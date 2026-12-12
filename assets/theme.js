@@ -19,3 +19,13 @@
     document.body.appendChild(b);
   });
 })();
+
+// Visit counter: GoatCounter (no cookies). The script is a local copy of their count.js; it skips localhost
+// by itself, and opening any page with #toggle-goatcounter stops counting your own visits in that browser.
+(function () {
+  const counter = document.createElement('script');
+  counter.async = true;
+  counter.dataset.goatcounter = 'https://galloween.goatcounter.com/count';
+  counter.src = new URL('vendor/count.js', document.currentScript.src).href;
+  document.head.appendChild(counter);
+})();
