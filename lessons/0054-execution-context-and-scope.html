@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>1 · Execution context and scope</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<title>1 · Execution context and scope</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 1</span><!--/crumbs--> · answers question j4 ("Explain execution context and scope")</p>
 <h1>Execution context and scope</h1>
@@ -15,6 +15,16 @@
 <dt>Execution context</dt><dd>The spec's record for tracking the evaluation of one piece of code: where it is up to, which function (if any), which realm, which script or module, and its environments (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-execution-contexts">ECMA-262: execution contexts</a>). MDN equates it with a stack frame.</dd>
 <dt>Execution context stack <span class="d">(call stack)</span></dt><dd>Last-in, first-out stack of contexts. The top one is the <em>running execution context</em>, at most one per agent (thread) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#stack_and_execution_contexts">MDN</a>).</dd>
 <dt>Environment record</dt><dd>The table of bindings (name → value) for one scope, with an <code>[[OuterEnv]]</code> link to the record that lexically surrounds it (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-environment-records">ECMA-262: environment records</a>).</dd>
+<dt>Block</dt><dd>Whatever sits between one pair of braces <code>{ … }</code> that groups statements: the body of an <code>if</code>, a <code>for</code>, a <code>while</code>, or just braces on their own. A <code>let</code>, <code>const</code> or <code>class</code> declared inside belongs to the block and disappears outside it; <code>var</code> ignores blocks and belongs to the whole function (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/block">MDN: block statement</a>). Braces that write an object, <code>const user = { name: 'Ana' }</code>, are <em>not</em> a block.
+<details class="ask example"><summary>a block keeps <code>let</code> in and lets <code>var</code> out</summary><pre><code>function f() {
+  if (true) {          // a block starts
+    let a = 1;
+    var b = 2;
+  }                    // the block ends
+
+  console.log(b);      // 2: var belongs to the function f
+  console.log(a);      // ReferenceError: a lived only in the block
+}</code></pre></details></dd>
 <dt>LexicalEnvironment</dt><dd>The record used to resolve identifiers right now. It changes as execution enters and leaves blocks.</dd>
 <dt>VariableEnvironment</dt><dd>The record that receives bindings made by <code>var</code> statements. Entering a block does not change it.</dd>
 <dt>Scope chain</dt><dd>The path followed by name lookup: current record, then <code>[[OuterEnv]]</code>, and so on to the global record, else <code>ReferenceError</code>. Fixed by where code is <em>written</em>.</dd>
@@ -28,43 +38,36 @@
 function log() { console.log(name); }
 function run() { const name = 'run'; log(); }
 run();   // 'global'</code></pre>
+<p><strong>Picture 1: who called whom.</strong> This is the <em>call stack</em>. It only answers "where do I go back to when I finish?".</p>
 <figure>
-<svg viewBox="0 0 400 540" role="img" aria-label="Left: the call stack holds the global script context, then run, then log on top. Right: environment records. The records for log and for run both point outward to the global record. log does not point to run, although run called it." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
-  <defs><marker id="ec-ar-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker><marker id="ec-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
-  <text x="200" y="18" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Execution context stack</text>
-  <rect x="60" y="30" width="280" height="52" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
-  <text x="200" y="52" font-size="14" text-anchor="middle" style="fill:var(--fg)">log()  (running)</text>
-  <text x="200" y="72" font-size="13" text-anchor="middle" style="fill:var(--muted)">LexicalEnvironment → log record</text>
-  <rect x="60" y="90" width="280" height="52" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
-  <text x="200" y="112" font-size="14" text-anchor="middle" style="fill:var(--fg)">run()</text>
-  <text x="200" y="132" font-size="13" text-anchor="middle" style="fill:var(--muted)">LexicalEnvironment → run record</text>
-  <rect x="60" y="150" width="280" height="52" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
-  <text x="200" y="172" font-size="14" text-anchor="middle" style="fill:var(--fg)">script (global)</text>
-  <text x="200" y="192" font-size="13" text-anchor="middle" style="fill:var(--muted)">LexicalEnvironment → global record</text>
-  <text x="200" y="224" font-size="13" text-anchor="middle" style="fill:var(--muted)">push on call, pop on return</text>
-  <text x="200" y="264" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Environment records (scope)</text>
-  <rect x="20" y="282" width="170" height="66" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
-  <text x="105" y="308" font-size="14" text-anchor="middle" style="fill:var(--fg)">log record</text>
-  <text x="105" y="331" font-size="13" text-anchor="middle" style="fill:var(--muted)">(no locals)</text>
-  <rect x="210" y="282" width="170" height="66" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
-  <text x="295" y="308" font-size="14" text-anchor="middle" style="fill:var(--fg)">run record</text>
-  <text x="295" y="331" font-size="13" text-anchor="middle" style="fill:var(--muted)">name = 'run'</text>
-  <path d="M60,56 C20,56 12,90 12,200 C12,260 30,262 46,280" fill="none" stroke-width="1.8" stroke-dasharray="5 4" style="stroke:var(--muted)" marker-end="url(#ec-ar)"/>
-  <path d="M105,348 L160,452" fill="none" stroke-width="2" style="stroke:var(--accent)" marker-end="url(#ec-ar-accent)"/>
-  <path d="M295,348 L240,452" fill="none" stroke-width="2" style="stroke:var(--accent)" marker-end="url(#ec-ar-accent)"/>
-  <path d="M190,315 H210" fill="none" stroke-width="1.8" stroke-dasharray="5 4" style="stroke:var(--bad)"/>
-  <path d="M192,307 L208,323 M208,307 L192,323" fill="none" stroke-width="2" style="stroke:var(--bad)"/>
-  <text x="200" y="382" font-size="13" text-anchor="middle" style="fill:var(--muted)">log does not see</text>
-  <text x="200" y="399" font-size="13" text-anchor="middle" style="fill:var(--muted)">run's locals</text>
-  <text x="78" y="412" font-size="13" text-anchor="middle" style="fill:var(--accent)">[[OuterEnv]]</text>
-  <text x="322" y="412" font-size="13" text-anchor="middle" style="fill:var(--accent)">[[OuterEnv]]</text>
-  <rect x="70" y="454" width="260" height="76" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
-  <text x="200" y="478" font-size="14" text-anchor="middle" style="fill:var(--fg)">global record</text>
-  <text x="200" y="500" font-size="13" text-anchor="middle" style="fill:var(--muted)">name = 'global', log, run</text>
-  <text x="200" y="519" font-size="13" text-anchor="middle" style="fill:var(--muted)">[[OuterEnv]] = null</text>
+<svg viewBox="0 0 360 150" role="img" aria-label="The script calls run, and run calls log" style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<defs><marker id="ec-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="50" width="90" height="44" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="55" y="77" font-size="14" text-anchor="middle" font-weight="400" style="fill:var(--fg)">script</text>
+<rect x="135" y="50" width="90" height="44" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="180" y="77" font-size="14" text-anchor="middle" font-weight="400" style="fill:var(--fg)">run()</text>
+<rect x="260" y="50" width="90" height="44" rx="10" stroke-width="2.5" style="fill:var(--code-bg);stroke:var(--accent)"/><text x="305" y="77" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">log()</text>
+<path d="M100,72 H133" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ec-ar)"/><path d="M225,72 H258" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ec-ar)"/>
+<text x="117" y="40" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">calls</text><text x="242" y="40" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">calls</text>
+<text x="305" y="116" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">running now</text>
+<text x="180" y="142" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">finishing goes back the way it came</text>
 </svg>
-<figcaption>The stack records who called whom (dynamic). The <code>[[OuterEnv]]</code> links record who is written inside whom (lexical). Name lookup follows only the second.</figcaption>
+<figcaption>Picture 1. <code>run</code> called <code>log</code>. That says nothing about which variables <code>log</code> can see.</figcaption>
 </figure>
+<p><strong>Picture 2: what is written inside what.</strong> This is <em>scope</em>. It answers "what does this name mean?". Draw each function as a box inside whatever surrounds it <em>in the source code</em>.</p>
+<figure>
+<svg viewBox="0 0 360 250" role="img" aria-label="A global box holding name equals global, with two separate boxes inside it: log and run. log looks outward to the global box and cannot see into run." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<defs><marker id="ec-ar-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
+<rect x="6" y="8" width="348" height="232" rx="10" stroke-width="1.5" style="fill:transparent;stroke:var(--rule)"/>
+<text x="20" y="32" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">global</text><text x="340" y="32" font-size="14" text-anchor="end" font-weight="700" style="fill:var(--fg)">name = 'global'</text>
+<rect x="22" y="110" width="148" height="112" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="96" y="134" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">log</text><text x="96" y="160" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">no name of its own</text>
+<rect x="190" y="110" width="148" height="112" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="264" y="134" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">run</text><text x="264" y="160" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">name = 'run'</text><text x="264" y="200" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">private to run</text>
+<path d="M96,108 V84 H316 V44" fill="none" stroke-width="2" style="stroke:var(--accent)" marker-end="url(#ec-ar-accent)"/>
+<text x="30" y="74" font-size="13" text-anchor="start" font-weight="700" style="fill:var(--accent)">1. not here: look outside</text>
+<text x="306" y="60" font-size="13" text-anchor="end" font-weight="700" style="fill:var(--accent)">2. found it</text>
+<text x="96" y="200" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">never looks next door</text>
+</svg>
+<figcaption>Picture 2. <code>log</code> and <code>run</code> are neighbours. Each can look <em>outward</em>, neither can look into the other.</figcaption>
+</figure>
+<p>So <code>log()</code> prints <code>'global'</code>, even though <code>run</code> called it. In the spec's words, each box is an <em>environment record</em> and the "look outside" step is its <code>[[OuterEnv]]</code> link.</p>
 
 <table>
 <tr><th></th><th>Call stack</th><th>Scope chain</th></tr>
@@ -368,7 +371,7 @@ console.log(globalThis.p === p);</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five harder scope puzzles" or "make me trace the environment records for this snippet".</p>
 
-<script src="../assets/quiz.js?v=99fabae7"></script>
-<script src="../assets/predict.js?v=99fabae7"></script>
-<script src="../assets/nav.js?v=99fabae7"></script>
+<script src="../assets/quiz.js?v=94f06fb5"></script>
+<script src="../assets/predict.js?v=94f06fb5"></script>
+<script src="../assets/nav.js?v=94f06fb5"></script>
 </main></body></html>

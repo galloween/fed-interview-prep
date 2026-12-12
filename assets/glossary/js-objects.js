@@ -82,4 +82,6 @@ window.GLOSSARY.push(
   { term: 'maxWait', href: 'lessons/0007-debounce-throttle.html#vocab', pages: ['0007', '0008'],
     def: 'A debounce option that forces a run at least this often, even if calls never stop.',
     code: 'const save = debounce(push, 300, { maxWait: 1000 });\n// typing non-stop: still saves every 1000 ms' },
+  {"term": "block", "aka": ["blocks"], "def": "Statements grouped between one pair of braces, such as the body of an if or a for. let, const and class declared inside exist only there; var does not care.", "href": "lessons/0054-execution-context-and-scope.html#vocab", "pages": ["0054", "0003", "0005", "0006", "0007"], "code": "if (true) {\n  let a = 1;   // only inside the braces\n}\na;             // ReferenceError"},
+  {"term": "IIFE", "aka": ["self-calling function", "immediately invoked function expression"], "def": "A function written and called at once, to get a private scope that nothing outside can see.", "href": "lessons/0003-scope-closures.html#iife", "code": "(function () {\n  var hidden = 1;\n})();\ntypeof hidden;   // 'undefined'"},
 );
