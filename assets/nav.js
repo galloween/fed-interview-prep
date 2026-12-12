@@ -193,6 +193,13 @@
 
     // Sections of the current page, listed under its menu entry. Read from the headings, so nothing to maintain.
     const heads = [...document.querySelectorAll('main h2, main h3')];
+    // "Continue reading" on the start page: the last lesson opened, down to the section.
+    const lesson = seq.find((i) => isHere(i.p));
+    const remember = (id, section) => {
+      if (!lesson) return;
+      try { localStorage.setItem('lastRead', JSON.stringify({ url: here + (id ? '#' + id : ''), title: lesson.t, section })); } catch (e) {}
+    };
+    remember('', '');
     if (cur && heads.length) {
       let generated = false;
       const label = (h) => { const c = h.cloneNode(true); c.querySelectorAll('.tier').forEach((t) => t.remove()); return c.textContent.trim(); };
@@ -246,6 +253,7 @@
         if (now === active) return;
         entries.forEach((e) => { e.a.classList.toggle('on', e === now); e.group.li.classList.toggle('open', !!now && e.group === now.group); });
         active = now;
+        remember(now ? now.h.id : '', now ? now.a.textContent : '');
         if (now && !list.hidden) {
           const a = now.a.getBoundingClientRect(), d = drawer.getBoundingClientRect();
           if (a.top < d.top + 40 || a.bottom > d.bottom - 40) drawer.scrollTop += a.top - d.top - drawer.clientHeight / 2;
@@ -322,6 +330,22 @@
       svg.before(wrap);
       wrap.appendChild(svg);
     });
+
+    const h1 = document.querySelector('main h1');
+    if (isHere('reference/start-here.html') && h1) {
+      let last = null;
+      try { last = JSON.parse(localStorage.getItem('lastRead')); } catch (e) {}
+      // Only follow a link back into this same site.
+      if (last && last.url && new URL(last.url, location.href).origin === location.origin) {
+        const box = mk('p', 'note continue', 'Continue reading: ');
+        const a = mk('a');
+        a.href = last.url;
+        a.textContent = last.title;
+        box.appendChild(a);
+        if (last.section) box.append(' · ' + last.section);
+        h1.after(box);
+      }
+    }
 
     const idx = seq.findIndex((i) => isHere(i.p));
     const bar = mk('nav', 'pager');
