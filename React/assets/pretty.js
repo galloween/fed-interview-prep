@@ -186,6 +186,50 @@
     h.appendChild(button);
   });
 
+  // Emoji stay black and white: wrap each one, wherever it turns up (menu, examples, highlighted code).
+  const EMOJI = /((?![©®™])\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier})?(?:‍\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier})?)*)/gu;
+  const greyOut = (scope) => {
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    const found = [];
+    for (let node = scope.nodeType === 3 ? scope : walker.nextNode(); node; node = walker.nextNode()) {
+      const host = node.parentElement;
+      EMOJI.lastIndex = 0;
+      if (host && !host.closest('.emoji, svg, script, style, textarea, option') && EMOJI.test(node.data)) found.push(node);
+    }
+    found.forEach((node) => {
+      // split() with a capturing group puts the emoji at the odd positions.
+      node.replaceWith(...node.data.split(EMOJI).map((text, i) => {
+        if (i % 2 === 0) return document.createTextNode(text);
+        const span = document.createElement('span');
+        span.className = 'emoji';
+        span.textContent = text;
+        return span;
+      }));
+    });
+  };
+  greyOut(document.body);
+  new MutationObserver((changes) => changes.forEach((c) => c.addedNodes.forEach((n) => { if (n.isConnected && (n.nodeType === 1 || n.nodeType === 3)) greyOut(n); })))
+    .observe(document.body, { childList: true, subtree: true });
+
+  // Home button, sharing the top-right corner with the theme switch.
+  const corner = () => {
+    const box = document.createElement('div');
+    box.className = 'top-right';
+    const home = document.createElement('a');
+    home.className = 'home-top';
+    // The React course sits one level deeper than this one.
+    home.href = new URL(/\/React\/assets\//.test(here) ? '../../index.html' : '../index.html', here).href;
+    home.dataset.hint = 'Home page';
+    home.setAttribute('aria-label', 'Home page');
+    home.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>';
+    box.appendChild(home);
+    const theme = document.querySelector('.theme-toggle');
+    if (theme) box.appendChild(theme);
+    document.body.appendChild(box);
+  };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', corner);
+  else corner();
+
   // "You are here": the current section and sub-section stay stacked under the page header.
   const bar = document.createElement('nav');
   bar.className = 'where-bar';
