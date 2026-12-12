@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>96 · Extension design exercise and mock</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>97 · Extension design exercise and mock</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 96</span><!--/crumbs--> · answers question E9 ("Extension architecture design exercise")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 97</span><!--/crumbs--> · answers question E9 ("Extension architecture design exercise")</p>
 <h1>Extension design exercise and mock interview</h1>
 <p><strong>Today's win:</strong> given "design an extension that…", you can clarify, place each responsibility in the right context, justify every permission, and volunteer the failure modes before the interviewer finds them.</p>
-<p class="muted">Time: about 45 minutes plus a 30-minute mock. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop">Chrome extension development docs</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions reference</a>. Builds on <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">93</span></a>, <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">94</span></a> and <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">95</span></a>; the general method is in <a href="0036-system-design-method.html">lesson <span data-ln="0036">36</span></a>.</p>
+<p class="muted">Time: about 45 minutes plus a 30-minute mock. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop">Chrome extension development docs</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions reference</a>. Builds on <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">94</span></a>, <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">95</span></a> and <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">96</span></a>; the general method is in <a href="0036-system-design-method.html">lesson <span data-ln="0036">37</span></a>.</p>
 
 <div class="plain"><p>This lesson is a practice design round. New to extensions? Read <a href="0050-extensions-architecture-mv3.html#start">the one-click trace</a> first. The product here, "Guard", is a safety net: if you are about to paste a card number or a secret key into a web form, it warns you.</p></div>
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
@@ -13,7 +13,7 @@
 <dt>Data-loss prevention (DLP)</dt><dd>Detecting sensitive data before it leaves where it should be; here, a browser-side guard against user mistakes.</dd>
 <dt>Capture-phase interception</dt><dd>Listening on <code>window</code> with <code>capture: true</code> so you see an event before the target's own handlers (<a href="0009-dom-events.html#dom-propagation">event propagation</a>).</dd>
 <dt>Shadow DOM UI</dt><dd>Extension UI attached under a shadow root, so page CSS does not leak in and yours does not leak out (<a href="0048-shadow-dom-forms-native-overrides.html">lesson <span data-ln="0048">15</span></a>).</dd>
-<dt>Stateless worker</dt><dd>A service worker that can be killed between any two events, so state lives in storage (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">worker lifecycle</a>).<p class="muted">Reminder: Chrome stops an idle extension worker after about 30 seconds (<a href="0050-extensions-architecture-mv3.html#sw">lesson <span data-ln="0050">93</span></a>).</p></dd>
+<dt>Stateless worker</dt><dd>A service worker that can be killed between any two events, so state lives in storage (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">worker lifecycle</a>).<p class="muted">Reminder: Chrome stops an idle extension worker after about 30 seconds (<a href="0050-extensions-architecture-mv3.html#sw">lesson <span data-ln="0050">94</span></a>).</p></dd>
 <dt>Managed policy</dt><dd>Administrator-set, read-only configuration in <code>storage.managed</code> (<a href="https://developer.chrome.com/docs/extensions/reference/api/storage">storage API</a>).<details class="ask example"><summary>reading policy</summary><pre><code>const policy = await chrome.storage.managed.get({ mode: 'warn' });
 // policy.mode is the administrator's value, or 'warn' if none is set</code></pre></details></dd>
 </dl>
@@ -141,7 +141,7 @@ passesLuhn('79927398710');               // false</code></pre></details>
 </table>
 <p>The sum is 70, which ends in 0, so it passes.</p>
 <p>Detectors are pure functions: unit-testable, no DOM, cheap. Candidates first by regex, then validated to cut false positives.</p>
-<p class="muted">Reminder: a <strong>pure function</strong> depends only on its arguments and changes nothing outside, so a test needs no setup (<a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">6</span></a>).</p>
+<p class="muted">Reminder: a <strong>pure function</strong> depends only on its arguments and changes nothing outside, so a test needs no setup (<a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">5</span></a>).</p>
 <pre><code data-tc="detect">export type Category = 'card' | 'iban' | 'privateKey';
 
 export function passesLuhn(digits: string): boolean {
@@ -281,7 +281,7 @@ addEventListener('input', (e) =&gt; {
 <details class="ask"><summary>Why not observe every DOM change and scan it?</summary><p>On a live dashboard that is thousands of mutations a second. Listeners already react to what the user does, so the observer has one narrow job: find new shadow roots. Batch it and keep it cheap.</p></details>
 <h3 id="state"><span class="secno">3.7 </span>Messaging, state and policy</h3>
 <div class="plain"><p><strong>Managed policy</strong> = settings the company administrator pushes, which the user cannot edit. The worker holds nothing it cannot reload from storage, because it may be stopped at any moment.</p></div>
-<p>Protocol as in <a href="0052-extensions-messaging-permissions-security.html#typed"><span data-ln="0052">95</span></a>: <code>settings/get</code> and <code>scan/report { category, count }</code>. Content scripts read a policy snapshot at start and update on <code>storage.onChanged</code>. The listeners must exist <em>before</em> that asynchronous read finishes, so start with safe defaults (warn) and tighten when policy arrives. Counters go to <code>storage.local</code> on every report, serialised through one promise chain to avoid lost updates.</p>
+<p>Protocol as in <a href="0052-extensions-messaging-permissions-security.html#typed"><span data-ln="0052">96</span></a>: <code>settings/get</code> and <code>scan/report { category, count }</code>. Content scripts read a policy snapshot at start and update on <code>storage.onChanged</code>. The listeners must exist <em>before</em> that asynchronous read finishes, so start with safe defaults (warn) and tighten when policy arrives. Counters go to <code>storage.local</code> on every report, serialised through one promise chain to avoid lost updates.</p>
 <pre><code data-tc="counter">let queue: Promise&lt;void&gt; = Promise.resolve();
 
 export function bump(category: string): Promise&lt;void&gt; {
@@ -308,7 +308,7 @@ export function bump(category: string): Promise&lt;void&gt; {
 <ul>
 <li>Consumer variant: ship with <code>optional_host_permissions</code> and enable per site, trading coverage for trust.</li>
 <li>Never store or send values. Even "category plus origin" is browsing data: disclose it, get consent, make telemetry opt-in or admin-controlled (<a href="https://developer.chrome.com/docs/webstore/program-policies/user-data-faq">user data FAQ</a>).</li>
-<li>No remote code, narrow web-accessible resources (none needed here), validate every message (<a href="0052-extensions-messaging-permissions-security.html#security"><span data-ln="0052">95</span> security</a>).</li>
+<li>No remote code, narrow web-accessible resources (none needed here), validate every message (<a href="0052-extensions-messaging-permissions-security.html#security"><span data-ln="0052">96</span> security</a>).</li>
 </ul>
 
 <details class="ask"><summary>Defend all-sites access to a sceptical reviewer.</summary><p>The feature is preventive: it must be listening before the paste happens, so a click-triggered grant is too late. The script reads only what the user enters, keeps it in the tab, and sends category and count. Offer the narrower variant: per-site opt-in with <code>optional_host_permissions</code>, at the cost of coverage.</p></details>
@@ -386,7 +386,7 @@ catch { /* fail open: let the action through */ }
 
 <h2 id="mock"><span class="secno">7. </span>Mock interview: E1 to E9</h2>
 <p>Answer aloud before opening. About 30 minutes; rate yourself honestly.</p>
-<div class="plain"><p>Note on question 3: Chrome's own pages disagree about the shortest alarm period (see <a href="0050-extensions-architecture-mv3.html#sw">lesson <span data-ln="0050">93</span>, section <span data-sec="0050#sw">4</span></a>). The safe thing to say is "do not rely on alarms under 30 seconds".</p></div>
+<div class="plain"><p>Note on question 3: Chrome's own pages disagree about the shortest alarm period (see <a href="0050-extensions-architecture-mv3.html#sw">lesson <span data-ln="0050">94</span>, section <span data-sec="0050#sw">4</span></a>). The safe thing to say is "do not rely on alarms under 30 seconds".</p></div>
 <p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
 
 <div class="mq" data-topic="E1: MV2 vs MV3" data-link="0050-extensions-architecture-mv3.html#e1">
@@ -455,8 +455,8 @@ catch { /* fail open: let the action through */ }
 <div id="mock-summary"></div>
 
 <h2 id="next">What next</h2>
-<p>Primary source again: <a href="https://developer.chrome.com/docs/extensions/develop">extension development docs</a>. Previous: <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">95</span> messaging, permissions and security</a>. Print the <a href="../reference/browser-extensions.html">cheat sheet</a>. To practise the round format again, revisit <a href="0037-frontend-system-design-case.html">the front-end design case</a>.</p>
+<p>Primary source again: <a href="https://developer.chrome.com/docs/extensions/develop">extension development docs</a>. Previous: <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">96</span> messaging, permissions and security</a>. Print the <a href="../reference/browser-extensions.html">cheat sheet</a>. To practise the round format again, revisit <a href="0037-frontend-system-design-case.html">the front-end design case</a>.</p>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: bring your own design for critique.</p>
-<script src="../assets/mock.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/mock.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

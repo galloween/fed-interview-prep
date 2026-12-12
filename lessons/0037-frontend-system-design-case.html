@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>37 · Front-end system design case: a real-time portfolio dashboard</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>38 · Front-end system design case: a real-time portfolio dashboard</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 37</span><!--/crumbs--> · answers "Design a real-time trading / portfolio dashboard" (front-end system design), plus autocomplete as "your turn"</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 38</span><!--/crumbs--> · answers "Design a real-time trading / portfolio dashboard" (front-end system design), plus autocomplete as "your turn"</p>
 <h1>Front-end system design: a real-time portfolio dashboard</h1>
 <p><strong>Today's win:</strong> you can design, end to end and on a clock, a web dashboard that shows live prices and a portfolio: component tree, state layers, data fetching and pagination, a WebSocket stream with sequence numbers and reconnection, rendering at frame rate, offline and stale states, accessibility, i18n, error states and testing. Then you do the classic second case, autocomplete, on your own.</p>
-<p class="muted">Time: about 45 minutes. Primary source: <a href="https://www.frontendinterviewhandbook.com/front-end-system-design">Front End Interview Handbook: front-end system design (RADIO)</a>. Method: <a href="0036-system-design-method.html">lesson <span data-ln="0036">36</span></a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://www.frontendinterviewhandbook.com/front-end-system-design">Front End Interview Handbook: front-end system design (RADIO)</a>. Method: <a href="0036-system-design-method.html">lesson <span data-ln="0036">37</span></a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
 
 <div class="plain"><p>A trading dashboard is a stadium scoreboard that each viewer customises. First you copy the whole board once (the snapshot), then you listen to the announcer for changes (the stream). If you miss an announcement you look at the board again rather than guess. Precisely: REST for the current state, a WebSocket for numbered deltas, a re-fetch on any gap, and painting no faster than the screen refreshes.</p></div>
 
@@ -41,7 +41,7 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <tr><th>Question you ask</th><th>Answer we assume</th><th>Design consequence</th></tr>
 <tr><td>Which asset classes? Trading hours?</td><td>Stocks (market hours) and crypto (24/7)</td><td>Per-instrument "market closed" state; stale price is normal for stocks at night</td></tr>
 <tr><td>How fresh must prices be?</td><td>"Live": under a second behind the feed is fine</td><td>Push stream; render at most once per frame</td></tr>
-<tr><td>Does the user place orders here?</td><td>Yes, market and limit orders</td><td>Order ticket with pending → accepted → filled states; idempotent client order ID (<a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">43</span></a>)</td></tr>
+<tr><td>Does the user place orders here?</td><td>Yes, market and limit orders</td><td>Order ticket with pending → accepted → filled states; idempotent client order ID (<a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">44</span></a>)</td></tr>
 <tr><td>Devices?</td><td>Desktop web first, responsive down to tablet</td><td>Grid layout, container queries for widgets</td></tr>
 <tr><td>Offline?</td><td>Show last known data clearly marked stale; no trading offline</td><td>Service worker for shell; stale banners; disable order ticket</td></tr>
 <tr><td>Accessibility, locales?</td><td>WCAG 2.2 AA; 10+ locales; many currencies</td><td>Intl formatting, no colour-only signals, quiet live regions</td></tr>
@@ -53,7 +53,7 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <li>Assume a watchlist of up to 200 instruments, 20–40 visible at once; a busy instrument may tick 10+ times a second.</li>
 <li>Worst case 200 × 10 = 2,000 updates/s arriving. A 60 Hz display shows at most 60 frames/s. So: conflate per instrument and paint once per frame, and subscribe only to visible instruments plus the portfolio.</li>
 <li>Transaction/order history: thousands of rows for an active user ⇒ cursor pagination and virtualisation.</li>
-<li>Server side (mention, do not design): one push connection per tab; the push tier fans out (see the fan-out estimate in <a href="0036-system-design-method.html#yourturn">lesson <span data-ln="0036">36</span>, prompt C</a>).</li>
+<li>Server side (mention, do not design): one push connection per tab; the push tier fans out (see the fan-out estimate in <a href="0036-system-design-method.html#yourturn">lesson <span data-ln="0036">37</span>, prompt C</a>).</li>
 </ul>
 
 <details class="ask"><summary>Why ask about freshness before choosing a transport?</summary><p>It decides the whole design. "A few times a day" means fetch on focus. "Every few seconds" means polling is fine and simplest. "Sub-second" justifies a push connection and everything that comes with it: reconnection, heartbeats, sequence gaps and a stateful server tier.</p></details>
@@ -144,7 +144,7 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <tr><th>Kind</th><th>Examples</th><th>Home</th><th>Why</th></tr>
 <tr><td>Server cache</td><td>Positions, order history, instrument metadata</td><td>Query layer (TanStack Query / RTK Query / Apollo; in Angular a service with signals or NgRx)</td><td>Caching, de-duplication, refetch on focus, invalidation after an order</td></tr>
 <tr><td>Stream state</td><td>Latest quote per symbol, connection status</td><td>Store slice written only by the stream manager</td><td>Single writer, conflated, readable by selectors</td></tr>
-<tr><td>URL state</td><td>Selected tab, chart range, filters</td><td>Router query params</td><td>Shareable, survives reload, back button works (covered later in <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">90</span></a>)</td></tr>
+<tr><td>URL state</td><td>Selected tab, chart range, filters</td><td>Router query params</td><td>Shareable, survives reload, back button works (covered later in <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">91</span></a>)</td></tr>
 <tr><td>Local UI state</td><td>Open dialog, hover, sort column</td><td>Component</td><td>Nobody else cares</td></tr>
 <tr><td>Form state</td><td>Order ticket inputs and validation</td><td>Form library / reactive forms</td><td>Validation, dirty tracking, server errors per field</td></tr>
 </table>
@@ -172,7 +172,7 @@ interface DashboardState {
   orders: Record&lt;string, Order&gt;;           // keyed by clientOrderId: known before the server answers
   connection: { status: 'connecting' | 'live' | 'reconnecting' | 'offline'; lastMessageAt?: number };
 }</code></pre>
-<p>Note the <code>'unknown'</code> order status: if the submit request times out, the client genuinely does not know whether the order exists. The UI says so and queries by <code>clientOrderId</code> (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">39</span></a> explains why this is the honest state).</p>
+<p>Note the <code>'unknown'</code> order status: if the submit request times out, the client genuinely does not know whether the order exists. The UI says so and queries by <code>clientOrderId</code> (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">40</span></a> explains why this is the honest state).</p>
 
 <h2 id="api"><span class="secno">8. </span>API sketch</h2>
 <pre><code>GET  /api/portfolio                         → { positions: Position[], cash: Money[], asOf }
@@ -233,7 +233,7 @@ buffered.filter((seq) =&gt; seq &gt; snapshotSeq);   // [103, 104]</code></pre><
 <h3><span class="secno">9.2 </span>Rendering at frame rate</h3>
 <ul>
 <li><strong>Conflate</strong> in the stream manager: a <code>Map&lt;id, Quote&gt;</code> of pending updates; flush once per <code>requestAnimationFrame</code> (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>). 2,000 messages/s becomes at most 60 store writes/s.</li>
-<li><strong>Granular subscriptions</strong>: each row selects its own quote, so one tick re-renders one row (Angular: signals or <code>OnPush</code> with per-row inputs; React: memoised rows plus selector equality, see the <a href="0060-react-render-commit.html">lesson <span data-ln="0060">50</span></a> (re-renders)).</li>
+<li><strong>Granular subscriptions</strong>: each row selects its own quote, so one tick re-renders one row (Angular: signals or <code>OnPush</code> with per-row inputs; React: memoised rows plus selector equality, see the <a href="0060-react-render-commit.html">lesson <span data-ln="0060">51</span></a> (re-renders)).</li>
 <li><strong>Virtualise</strong> long lists; draw the chart on <code>&lt;canvas&gt;</code>, not thousands of SVG nodes.</li>
 <li><strong>Animate cheaply</strong>: a price flash uses <code>opacity</code>/<code>background-color</code> on a small element, respects <code>prefers-reduced-motion</code>, never triggers layout (<a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>).</li>
 <li>Heavy work (indicators over long histories) goes to a Web Worker.</li>
@@ -265,7 +265,7 @@ console.log([...pending]); // [['AAPL', 102], ['MSFT', 50]]</code></pre></detail
                                ↘ (timeout / network) unknown → query by clientOrderId → one of the above</code></pre>
 <p>The client generates <code>clientOrderId</code> and an <code>Idempotency-Key</code> <em>once per user intent</em> (when the confirm dialog opens), so a double-click or a retry after a timeout cannot place two orders (<a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>). The button is disabled while submitting; the order appears in the list immediately but styled as "Sending…", not as a filled position.</p>
 
-<div class="plain"><p>An idempotency key is the number on a cloakroom ticket. Hand the same ticket in twice and you do not get two coats. The client makes up one unique ID per thing the user meant to do, and the server remembers which IDs it has already acted on (<a href="0038-backend-primer-money.html#distributed">lesson <span data-ln="0038">38</span></a>).</p></div>
+<div class="plain"><p>An idempotency key is the number on a cloakroom ticket. Hand the same ticket in twice and you do not get two coats. The client makes up one unique ID per thing the user meant to do, and the server remembers which IDs it has already acted on (<a href="0038-backend-primer-money.html#distributed">lesson <span data-ln="0038">39</span></a>).</p></div>
 <figure>
 <svg viewBox="0 0 760 288" width="100%" role="img" aria-label="Order submission with a lost response: the client posts with key K, the server creates the order, the response is lost, the client shows unknown and queries by client order ID, and learns the order was accepted.">
 <defs><marker id="sq37b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -296,7 +296,7 @@ console.log([...pending]); // [['AAPL', 102], ['MSFT', 50]]</code></pre></detail
   | { kind: 'loading'; previous?: T }            // keep old data on screen while refreshing
   | { kind: 'ok'; data: T; asOf: number; stale: boolean }
   | { kind: 'error'; error: AppError; previous?: T };</code></pre>
-<p>Model the states as a discriminated union so the template must handle all of them (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>). Testing: unit-test the delta reducer (gaps, out-of-order, reconnect) as pure functions; component tests with a mocked socket and MSW for REST; Storybook stories for every state of <code>Money</code>, <code>ConnectionBanner</code> and <code>OrderTicket</code> (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>); one Playwright E2E for "place order, lose network, recover".</p>
+<p>Model the states as a discriminated union so the template must handle all of them (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>). Testing: unit-test the delta reducer (gaps, out-of-order, reconnect) as pure functions; component tests with a mocked socket and MSW for REST; Storybook stories for every state of <code>Money</code>, <code>ConnectionBanner</code> and <code>OrderTicket</code> (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">35</span></a>); one Playwright E2E for "place order, lose network, recover".</p>
 
 <table>
 <tr><th>State</th><th>Comes from</th><th>What the user should see</th></tr>
@@ -313,13 +313,13 @@ console.log([...pending]); // [['AAPL', 102], ['MSFT', 50]]</code></pre></detail
 <tr><td>One socket per tab vs shared</td><td>One per tab</td><td>Many tabs ⇒ many sockets; a <code>SharedWorker</code> or <code>BroadcastChannel</code> leader tab can share one</td></tr>
 <tr><td>Store everything vs derive</td><td>Derive values with selectors</td><td>More CPU per frame; memoise per row</td></tr>
 <tr><td>BFF vs direct calls</td><td>BFF</td><td>One more hop and service to own; gains aggregation, payload shaping and a stable contract</td></tr>
-<tr><td>SSR vs CSR</td><td>CSR behind login, SSR/SSG for public marketing pages</td><td>Authenticated, highly dynamic dashboards gain little from SSR (<a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>)</td></tr>
+<tr><td>SSR vs CSR</td><td>CSR behind login, SSR/SSG for public marketing pages</td><td>Authenticated, highly dynamic dashboards gain little from SSR (<a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">34</span></a>)</td></tr>
 </table>
 
 <h2 id="tiers"><span class="secno">11. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Formatting money from minor units</h3>
 <pre><code>function formatMoney(minor: bigint, currency: string, decimals: number, locale = navigator.language): string {
-  // Safe as a Number for display while |minor| &lt; 2^53; arithmetic stays in bigint elsewhere (lesson <span data-ln="0038">38</span>)
+  // Safe as a Number for display while |minor| &lt; 2^53; arithmetic stays in bigint elsewhere (lesson <span data-ln="0038">39</span>)
   const _major = Number(minor) / 10 ** decimals;
   return new Intl.NumberFormat(locale, { style: 'currency', currency, minimumFractionDigits: decimals,
     maximumFractionDigits: decimals }).format(_major);
@@ -372,7 +372,7 @@ export function quotes$(ids: string[]): Observable&lt;ReadonlyMap&lt;string, Quo
 }</code></pre>
 <p><code>retry</code> takes <code>{ count?, delay?, resetOnSuccess? }</code> where <code>delay</code> can be a function returning a notifier (<a href="https://github.com/ReactiveX/rxjs/blob/7.x/src/internal/operators/retry.ts">RxJS source: retry</a>). After a reconnect the gap logic from tier 2 still has to trigger a snapshot re-fetch: <code>retry</code> restores the socket, not the data. <code>multiplex</code> sends the subscribe message on subscription and the unsubscribe message on teardown (<a href="https://rxjs.dev/api/webSocket/webSocket">RxJS: webSocket</a>).</p>
 
-<div class="angular"><p>This is home ground for you. In Angular, the stream manager is a root-provided service exposing signals (<code>toSignal(quotes$(ids))</code>) or an NgRx feature fed by an effect; rows are <code>OnPush</code> or signal-based components keyed with <code>track instrument.id</code>; <code>@angular/cdk/scrolling</code>'s <code>cdk-virtual-scroll-viewport</code> is the virtualiser; an HTTP interceptor adds the <code>Idempotency-Key</code>. Run the socket outside the zone (<code>NgZone.runOutsideAngular</code>) in zone-based apps so 2,000 messages a second do not trigger 2,000 change-detection passes, and bring results back once per frame. The React translation: an external store read with <code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">59</span></a>) and memoised rows.</p></div>
+<div class="angular"><p>This is home ground for you. In Angular, the stream manager is a root-provided service exposing signals (<code>toSignal(quotes$(ids))</code>) or an NgRx feature fed by an effect; rows are <code>OnPush</code> or signal-based components keyed with <code>track instrument.id</code>; <code>@angular/cdk/scrolling</code>'s <code>cdk-virtual-scroll-viewport</code> is the virtualiser; an HTTP interceptor adds the <code>Idempotency-Key</code>. Run the socket outside the zone (<code>NgZone.runOutsideAngular</code>) in zone-based apps so 2,000 messages a second do not trigger 2,000 change-detection passes, and bring results back once per frame. The React translation: an external store read with <code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span></a>) and memoised rows.</p></div>
 
 <details class="ask"><summary>How would polling, SSE and WebSocket differ on the wire?</summary><table>
 <tr><th></th><th>Polling</th><th>Server-sent events</th><th>WebSocket</th></tr>
@@ -380,7 +380,7 @@ export function quotes$(ids: string[]): Observable&lt;ReadonlyMap&lt;string, Quo
 <tr><td>Reconnect</td><td>Nothing to do</td><td>Built in</td><td>You write it</td></tr>
 <tr><td>Good for</td><td>Slow-changing data</td><td>Notifications, feeds</td><td>Trading, chat, subscriptions</td></tr>
 </table></details>
-<details class="ask"><summary>Why does a price of "101.20" travel as a string?</summary><p>JSON numbers become IEEE-754 doubles, which cannot represent most decimal fractions exactly and lose integer precision above 2<sup>53</sup>. A string preserves what the server sent; convert with a decimal library or to <code>bigint</code> minor units only for arithmetic (<a href="0038-backend-primer-money.html#money">lesson <span data-ln="0038">38</span></a>).</p></details>
+<details class="ask"><summary>Why does a price of "101.20" travel as a string?</summary><p>JSON numbers become IEEE-754 doubles, which cannot represent most decimal fractions exactly and lose integer precision above 2<sup>53</sup>. A string preserves what the server sent; convert with a decimal library or to <code>bigint</code> minor units only for arithmetic (<a href="0038-backend-primer-money.html#money">lesson <span data-ln="0038">39</span></a>).</p></details>
 <details class="ask example"><summary>what doubles do to decimals</summary><pre><code>console.log(0.1 + 0.2);            // 0.30000000000000004
 console.log(9007199254740993);     // 9007199254740992
 JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></details>
@@ -392,7 +392,7 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <p><strong>Requirements.</strong> Suggestions after 1–2 characters; results within ~100–200 ms of pausing; keyboard and screen-reader operable; recent searches when empty; works with 10k+ instruments; tolerate slow networks without showing results for an old query.</p>
 <p><strong>Architecture.</strong> <code>Combobox</code> component → <code>SuggestionsService</code> (debounce, cancel, cache) → <code>GET /api/instruments/search?q=app&amp;limit=8</code> on the BFF, backed by a search index. Optionally ship a small prefix index of the top few thousand symbols to the client for instant first results.</p>
 <p><strong>Data model.</strong> <code>Suggestion { id, symbol, name, exchange, type }</code>; cache <code>Map&lt;normalisedQuery, { items, at }&gt;</code> with LRU eviction and a short TTL.</p>
-<p><strong>Deep dive: request hygiene.</strong> Debounce input (~150–250 ms, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>); <code>distinctUntilChanged</code>; <code>switchMap</code> to cancel the previous request (it unsubscribes, which aborts the HTTP call), or <code>AbortController</code> with an ignore flag in React (covered later in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">89</span></a>); serve exact or prefix cache hits instantly; minimum query length; handle errors per request without killing the stream (<code>catchError</code> inside the <code>switchMap</code>).</p>
+<p><strong>Deep dive: request hygiene.</strong> Debounce input (~150–250 ms, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>); <code>distinctUntilChanged</code>; <code>switchMap</code> to cancel the previous request (it unsubscribes, which aborts the HTTP call), or <code>AbortController</code> with an ignore flag in React (covered later in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a>); serve exact or prefix cache hits instantly; minimum query length; handle errors per request without killing the stream (<code>catchError</code> inside the <code>switchMap</code>).</p>
 <pre><code>results$ = this.query.valueChanges.pipe(
   map((q) =&gt; q.trim().toLowerCase()),
   debounceTime(200),
@@ -467,16 +467,16 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <details><summary>"How do you avoid showing a wrong portfolio value?"</summary>
 <p>Value = quantity × latest price, computed per frame from fresh inputs. If either input is stale (reconnecting, market closed, snapshot older than a threshold), show the value with a stale marker and timestamp. Never mix a position snapshot from before a fill with a price from after it without re-fetching positions on the fill event.</p></details>
 <details><summary>"Would you use GraphQL subscriptions here?"</summary>
-<p>Possible for order and portfolio events, where the schema and cache normalisation help (covered later in <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">82</span></a>). For high-frequency prices, a lean dedicated stream with conflation is usually simpler and cheaper than pushing every tick through a GraphQL cache.</p></details>
+<p>Possible for order and portfolio events, where the schema and cache normalisation help (covered later in <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">83</span></a>). For high-frequency prices, a lean dedicated stream with conflation is usually simpler and cheaper than pushing every tick through a GraphQL cache.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary source again: <a href="https://www.frontendinterviewhandbook.com/front-end-system-design">Front End Interview Handbook: front-end system design</a>. Extra: <a href="https://www.w3.org/WAI/ARIA/apg/patterns/combobox/">WAI-ARIA APG combobox</a>, <a href="https://web.dev/articles/virtualize-long-lists-react-window">web.dev: virtualise long lists</a>.</li>
-<li>Back: <a href="0036-system-design-method.html">lesson <span data-ln="0036">36</span>, the method</a>. Next: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span>, the back-end primer on money</a>. Trading back end: <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">43</span></a>.</li>
+<li>Back: <a href="0036-system-design-method.html">lesson <span data-ln="0036">37</span>, the method</a>. Next: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span>, the back-end primer on money</a>. Trading back end: <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">44</span></a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "interview me on the autocomplete case and push on accessibility".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

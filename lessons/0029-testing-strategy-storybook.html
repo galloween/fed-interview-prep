@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>34 · Testing strategy and Storybook</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>35 · Testing strategy and Storybook</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 34</span><!--/crumbs--> · answers question 16 ("How do you test reusable components with Storybook?")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 35</span><!--/crumbs--> · answers question 16 ("How do you test reusable components with Storybook?")</p>
 <h1>Testing strategy: pyramid vs trophy, Testing Library, MSW, Storybook</h1>
 <p><strong>Today's win:</strong> you can lay out a test strategy for a component library and a product app (what to test at which level, with which tool, and why), and you can write a Storybook story whose <code>play</code> function is a real interaction test with accessibility checks, run in CI through Vitest. You can also translate any Jasmine/Karma test you have written into Vitest/Jest syntax without thinking.</p>
 <p class="muted">Time: about 40 minutes. Primary sources: <a href="https://storybook.js.org/docs/writing-tests">Storybook: How to test UIs with Storybook</a> (docs for Storybook 11), <a href="https://testing-library.com/docs/guiding-principles">Testing Library: guiding principles</a>, <a href="https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications">Kent C. Dodds: the Testing Trophy</a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>.</p>
@@ -96,6 +96,8 @@ expect(onChange).toHaveBeenCalledWith(200);</code></pre></details>
 expect(screen.queryByText('Saved')).toBeNull();  // the way to assert absence
 await screen.findByText('Saved');                // retries until it appears</code></pre></details>
 <p class="muted"><strong>Quick reminder:</strong> <code>await</code> and promises: <a href="0002-promises-async-await.html#model">promises and async/await (lesson <span data-ln="0002">8</span>)</a>. "By role" queries rely on accessible names, see <a href="0014-accessibility.html#role-name-state">role, name and state (lesson <span data-ln="0014">16</span>)</a>.</p>
+
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Render under test</td><td><code>TestBed.createComponent</code> or Testing Library <code>render</code></td><td>Testing Library <code>render(&lt;Panel /&gt;)</code></td></tr><tr><td>Replace a dependency</td><td>Override <code>providers</code></td><td>Wrap in a provider with a fake value, or mock the module</td></tr><tr><td>Fake HTTP</td><td><code>HttpTestingController</code></td><td>MSW</td></tr><tr><td>Wait for the UI</td><td><code>await fixture.whenStable()</code></td><td><code>await screen.findByRole(…)</code></td></tr></table>
 
 <h2 id="storybook"><span class="secno">4. </span>Storybook as a test bench for reusable components</h2>
 <p>For a design-system component the story file <em>is</em> the specification: one story per meaningful state (default, disabled, loading, error, long text, RTL, dark theme), each rendered in isolation with controlled args. From Storybook's docs, that one file feeds several kinds of test (<a href="https://storybook.js.org/docs/writing-tests">writing tests</a>):</p>
@@ -331,7 +333,7 @@ test('over-limit story renders the error', async () =&gt; {
 <tr><td>Pure logic (money maths, validators, reducers, selectors)</td><td>Unit, table-driven, property-based for edge cases</td><td>Cheap, exhaustive, fast</td></tr>
 <tr><td>Feature screen (exchange, transfer)</td><td>Integration with RTL/TestBed + MSW</td><td>Bugs live in the wiring: loading, error, retry, empty states</td></tr>
 <tr><td>Critical journeys (sign in, send money, card freeze)</td><td>A handful of Playwright E2E against a seeded environment</td><td>Proves the deployed system; keep them few because they are slow and flaky by nature</td></tr>
-<tr><td>Service boundaries, federated modules</td><td>Contract tests, schema validation</td><td>Catch drift between independently deployed parts (<a href="0028-frontend-architecture-at-scale.html#mfe">lesson <span data-ln="0028">33</span></a>)</td></tr>
+<tr><td>Service boundaries, federated modules</td><td>Contract tests, schema validation</td><td>Catch drift between independently deployed parts (<a href="0028-frontend-architecture-at-scale.html#mfe">lesson <span data-ln="0028">34</span></a>)</td></tr>
 </table>
 <p><strong>Playwright vs Cypress</strong>, briefly: Playwright drives Chromium, Firefox and WebKit out of process, has auto-waiting locators, parallel workers and trace viewer, and is free to parallelise; Cypress runs in the browser alongside your app, has an excellent interactive runner, and parallelisation and recording are tied to its cloud service. Either is a defensible answer; Playwright is the more common default for new projects in 2026, and Vitest browser mode uses it under the hood (<a href="https://playwright.dev/docs/intro">Playwright docs</a>).</p>
 <p><strong>Flakiness rules:</strong> no fixed sleeps (use <code>findBy</code>/auto-waiting); control time (<code>vi.useFakeTimers()</code>, fixed dates), randomness and network (MSW); isolate data per test; quarantine and fix flaky tests rather than retrying forever.</p>
@@ -344,7 +346,7 @@ test('over-limit story renders the error', async () =&gt; {
   localStorage.clear();
 });</code></pre></details>
 <details class="ask"><summary>E2E tests are flaky and slow the team. What do you do?</summary><p>Count them: most probably check things a cheaper level could. Keep the critical journeys, seed data per test, remove sleeps, quarantine flaky ones with an owner and a deadline.</p></details>
-<details class="ask"><summary>What runs on each pull request, and what nightly?</summary><p>On each PR: static checks, unit, integration and story tests for affected projects, plus a short smoke E2E. Nightly or before release: the broad cross-browser E2E and slow suites (<a href="0028-frontend-architecture-at-scale.html#delivery">CI/CD, lesson <span data-ln="0028">33</span></a>).</p></details>
+<details class="ask"><summary>What runs on each pull request, and what nightly?</summary><p>On each PR: static checks, unit, integration and story tests for affected projects, plus a short smoke E2E. Nightly or before release: the broad cross-browser E2E and slow suites (<a href="0028-frontend-architecture-at-scale.html#delivery">CI/CD, lesson <span data-ln="0028">34</span></a>).</p></details>
 
 <h2 id="mapping"><span class="secno">7. </span>Jasmine/Karma ↔ Vitest/Jest cheat sheet</h2>
 <table>
@@ -418,19 +420,19 @@ test('over-limit story renders the error', async () =&gt; {
 <details><summary>"How do you keep visual tests from becoming noise?"</summary>
 <p>Stable inputs: fixed fonts, disabled animations, mocked dates and network, deterministic data; snapshot per story rather than whole pages; review diffs as part of the PR with designers; and test only meaningful viewport/theme combinations.</p></details>
 <details><summary>"How would you test a debounced search component?"</summary>
-<p>Fake timers (<code>vi.useFakeTimers()</code> with <code>userEvent.setup({ advanceTimers: vi.advanceTimersByTime })</code>), MSW counting requests, assert one request after the pause and that a stale response arriving late is ignored. The component itself is covered later, in <a href="0030-react-answers-1.html#q10">lesson <span data-ln="0030">89</span></a>.</p></details>
+<p>Fake timers (<code>vi.useFakeTimers()</code> with <code>userEvent.setup({ advanceTimers: vi.advanceTimersByTime })</code>), MSW counting requests, assert one request after the pause and that a stale response arriving late is ignored. The component itself is covered later, in <a href="0030-react-answers-1.html#q10">lesson <span data-ln="0030">90</span></a>.</p></details>
 <details><summary>"What is your take on snapshot tests?"</summary>
 <p>Large DOM snapshots get rubber-stamped and break on every harmless change. Prefer explicit assertions plus visual tests; keep inline snapshots small, for serialised output like a generated config or an error message.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary sources: <a href="https://storybook.js.org/docs/writing-tests">Storybook testing docs</a>, <a href="https://testing-library.com/docs/queries/about">Testing Library queries</a>, <a href="https://mswjs.io/docs/">MSW docs</a>, <a href="https://martinfowler.com/articles/practical-test-pyramid.html">The Practical Test Pyramid</a>.</li>
-<li>React-specific testing depth: <a href="0082-react-testing.html">lesson <span data-ln="0082">72</span></a> and <a href="0093-react-testing-tools.html">lesson <span data-ln="0093">85</span></a>.</li>
-<li>Back: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span>, architecture at scale</a>. Forward: <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">35</span>, multi-CMS front end</a>. React interview answers come later, in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">89</span></a>.</li>
+<li>React-specific testing depth: <a href="0082-react-testing.html">lesson <span data-ln="0082">73</span></a> and <a href="0093-react-testing-tools.html">lesson <span data-ln="0093">86</span></a>.</li>
+<li>Back: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">34</span>, architecture at scale</a>. Forward: <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">36</span>, multi-CMS front end</a>. React interview answers come later, in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a>.</li>
 <li>Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "convert this Jasmine spec of mine to Vitest" or "write the stories and play functions for my date-picker".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

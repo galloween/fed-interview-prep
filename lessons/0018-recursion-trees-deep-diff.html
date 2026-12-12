@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>23 · Recursion, trees and deep diff</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>23 · Recursion, trees and deep diff</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 23</span><!--/crumbs--> · answers C1 ("compare two nested objects and identify changed properties")</p>
 <h1>Recursion, trees and deep diff</h1>
@@ -29,7 +29,7 @@ const b = (n: number): number =&gt; (n === 0 ? 0 : 1 + b(n - 1)); // not: must a
 <dt>Cycle / visited set</dt><dd>A reference back to an ancestor (<code>a.self = a</code>, parent pointers, DOM <code>parentNode</code>). Any recursive walk over arbitrary objects needs a visited set or it never terminates. Use a <code>WeakMap</code>/<code>WeakSet</code> so the bookkeeping does not keep objects alive.<details class="ask example"><summary>a cycle and what trips over it</summary><pre><code>const node: { self?: unknown } = {};
 node.self = node;
 JSON.stringify(node); // throws TypeError: Converting circular structure to JSON</code></pre></details></dd>
-<dt>Structural equality vs reference equality</dt><dd><code>===</code> compares references for objects; "deep equal" compares contents. <code>Object.is</code> differs from <code>===</code> only for <code>NaN</code> (equal) and <code>±0</code> (different) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/is">MDN</a>). Full treatment in <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>.<details class="ask example"><summary>same contents, different references</summary><pre><code>const a = { x: 1 }, b = { x: 1 };
+<dt>Structural equality vs reference equality</dt><dd><code>===</code> compares references for objects; "deep equal" compares contents. <code>Object.is</code> differs from <code>===</code> only for <code>NaN</code> (equal) and <code>±0</code> (different) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/is">MDN</a>). Full treatment in <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>.<details class="ask example"><summary>same contents, different references</summary><pre><code>const a = { x: 1 }, b = { x: 1 };
 console.log(a === b);      // false: two objects
 console.log(a === a);      // true: one object
 console.log(NaN === NaN, Object.is(NaN, NaN)); // false true</code></pre></details></dd>
@@ -191,7 +191,7 @@ Object.getPrototypeOf([]) === Object.prototype;          // false (Array.prototy
   return keysA.every((k) =&gt; Object.hasOwn(b, k) &amp;&amp; deepEqual((a as any)[k], (b as any)[k], seen));
 }
 // Short-circuits on the first difference: O(n) worst case, often much less.</code></pre>
-<p>Why not <code>JSON.stringify(a) === JSON.stringify(b)</code>? Key order matters (<code>{a:1,b:2}</code> vs <code>{b:2,a:1}</code> are "different"), <code>undefined</code> and functions vanish, <code>NaN</code> becomes <code>null</code>, <code>Date</code> becomes a string, <code>Map</code>/<code>Set</code> become <code>{}</code>, and cycles throw. Say this list; it is a favourite follow-up (lesson <span data-ln="0006">6</span> covers the copy side).</p>
+<p>Why not <code>JSON.stringify(a) === JSON.stringify(b)</code>? Key order matters (<code>{a:1,b:2}</code> vs <code>{b:2,a:1}</code> are "different"), <code>undefined</code> and functions vanish, <code>NaN</code> becomes <code>null</code>, <code>Date</code> becomes a string, <code>Map</code>/<code>Set</code> become <code>{}</code>, and cycles throw. Say this list; it is a favourite follow-up (lesson <span data-ln="0006">5</span> covers the copy side).</p>
 <details class="ask example"><summary>what JSON.stringify loses</summary><pre><code>JSON.stringify({ u: undefined, n: NaN, m: new Map([[1, 2]]) });
 // '{"n":null,"m":{}}'   u vanished, NaN became null, the Map is empty
 JSON.stringify(new Date(0)); // '"1970-01-01T00:00:00.000Z"' (a string now)</code></pre></details>
@@ -282,7 +282,7 @@ function findPath(nodes: readonly TreeNode[], id: number): string[] | null {
 <details class="ask"><summary>Turn the recursive DFS into a loop. What must you watch?</summary>
 <p>A stack pops the last thing pushed, so push the children in reverse order to visit them left to right. Post-order is harder: push each node with a "children done" flag, or record pre-order with children reversed and reverse the output.</p></details>
 
-<h3><span class="tier t3">Advanced</span>Deep clone with cycles (the recursive half of lesson <span data-ln="0006">6</span>)</h3>
+<h3><span class="tier t3">Advanced</span>Deep clone with cycles (the recursive half of lesson <span data-ln="0006">5</span>)</h3>
 <p class="muted">Reminders: a <code>WeakMap</code> holds its keys weakly, so it does not keep objects alive (<a href="0049-browser-memory-leaks.html#weak">weak references, lesson <span data-ln="0049">19</span></a>); a prototype is where methods of a class instance live (<a href="0005-prototypes-classes.html#model">prototypes, lesson <span data-ln="0005">4</span></a>).</p>
 <pre><code>function deepClone&lt;T&gt;(value: T, seen = new WeakMap&lt;object, unknown&gt;()): T {
   if (value === null || typeof value !== 'object') return value;   // primitives, functions as-is
@@ -456,7 +456,7 @@ diff(before, after);
 <details><summary>"Only report leaf paths, never whole subtrees"</summary>
 <p>When a key exists on one side only and its value is a container, recurse against an empty container of the same type (<code>{}</code> or <code>[]</code>) instead of emitting one change. The output gets longer but is directly usable as a list of form fields.</p></details>
 
-<div class="angular"><p>Diffing is the core of every UI framework, which is why interviewers like C1. Angular's <code>KeyValueDiffers</code> and <code>IterableDiffers</code> are "repositories of diffing strategies" used by <code>NgClass</code>, <code>NgStyle</code> and the old <code>NgFor</code> (<a href="https://angular.dev/api/core/KeyValueDiffers">Angular API</a>); the built-in <code>@for</code> block's <code>track</code> expression is the keyed diff above. Default change detection compares template bindings by <em>reference</em> per cycle, and <code>OnPush</code> only re-checks a component when an input reference changes, which is why immutable updates matter (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>): a deep diff on every cycle would be O(size of state) each time. React does the same with a virtual tree: its reconciliation compares element types and keys level by level instead of a full tree diff, see the <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">51</span></a> (reconciliation, keys and state identity). Practical Angular uses of a deep diff: "unsaved changes?" guards on reactive forms (compare <code>form.getRawValue()</code> with the loaded model), sending minimal PATCH payloads, and audit trails.</p></div>
+<div class="angular"><p>Diffing is the core of every UI framework, which is why interviewers like C1. Angular's <code>KeyValueDiffers</code> and <code>IterableDiffers</code> are "repositories of diffing strategies" used by <code>NgClass</code>, <code>NgStyle</code> and the old <code>NgFor</code> (<a href="https://angular.dev/api/core/KeyValueDiffers">Angular API</a>); the built-in <code>@for</code> block's <code>track</code> expression is the keyed diff above. Change detection compares template bindings by <em>reference</em>. <code>OnPush</code>, the default since Angular 22, checks a component only when an input reference changes, an event fires in it, or a signal it reads changes; the older behaviour is now called <code>Eager</code> (<a href="https://angular.dev/best-practices/skipping-subtrees">angular.dev</a>). Either way, mutating an object in place gives no new reference, which is why immutable updates matter (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>): a deep diff on every cycle would be O(size of state) each time. React does the same with a virtual tree: its reconciliation compares element types and keys level by level instead of a full tree diff, see the <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">52</span></a> (reconciliation, keys and state identity). Practical Angular uses of a deep diff: "unsaved changes?" guards on reactive forms (compare <code>form.getRawValue()</code> with the loaded model), sending minimal PATCH payloads, and audit trails.</p></div>
 
 <h2 id="iterative"><span class="secno">6. </span>Recursive or iterative?</h2>
 <table>
@@ -554,13 +554,13 @@ console.log(String(dfs(tree)), String(bfs(tree)));</code></pre>
 
 <h2 id="next">What next</h2>
 <ul>
-<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a>; for the framework angle, <a href="https://angular.dev/guide/templates/control-flow">Angular control flow (<code>track</code>)</a> and <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">51</span></a> (reconciliation).</li>
+<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a>; for the framework angle, <a href="https://angular.dev/guide/templates/control-flow">Angular control flow (<code>track</code>)</a> and <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">52</span></a> (reconciliation).</li>
 <li>Practise: LeetCode 104 (max depth), 102 (level order), 100 (same tree), 339 (nested list weight sum); implement <code>unflattenObject</code> (the inverse of <code>flattenObject</code>).</li>
-<li>Previous: <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">22</span>, Big-O and hash maps</a>. Next: <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span>, stacks, queues and graphs</a>. Copy/equality theory: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
+<li>Previous: <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">22</span>, Big-O and hash maps</a>. Next: <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span>, stacks, queues and graphs</a>. Copy/equality theory: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me diff an object with Maps inside" or "time me on C1 again with a twist".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/predict.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/predict.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

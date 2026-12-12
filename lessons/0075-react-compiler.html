@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>65 · The React Compiler</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>66 · The React Compiler</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 65</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 66</span><!--/crumbs--></p>
 <h1>The React Compiler: automatic memoisation and the rules it relies on</h1>
 <p><strong>Today's win:</strong> you can say what the compiler memoises and what it does not, spot the code that breaks it, and plan its adoption in an existing application.</p>
-<p class="muted">Time: about 35 minutes. Primary sources: <a href="https://react.dev/learn/react-compiler/introduction">React Compiler introduction</a> and <a href="https://react.dev/reference/rules">Rules of React</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0074-react-memoisation.html">lesson <span data-ln="0074">64</span></a>.</p>
+<p class="muted">Time: about 35 minutes. Primary sources: <a href="https://react.dev/learn/react-compiler/introduction">React Compiler introduction</a> and <a href="https://react.dev/reference/rules">Rules of React</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0074-react-memoisation.html">lesson <span data-ln="0074">65</span></a>.</p>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
@@ -18,7 +18,7 @@
 </dl>
 
 <div class="plain"><p>In the last lesson you added memoisation by hand and could get it wrong. The compiler reads your component, works out which values depend on which inputs, and writes the caching code itself. It can only do this safely if your component behaves predictably.</p></div>
-<div class="angular"><p>You already work with a compiler: Angular compiles templates into instructions that update only changed bindings. React's compiler does not replace re-rendering with such instructions. Your component still runs when its state changes; the compiler makes it reuse the parts whose inputs did not change. It is also not the AOT step: JSX is turned into element calls separately (<a href="0057-react-jsx.html">lesson <span data-ln="0057">47</span></a>).</p></div>
+<div class="angular"><p>You already work with a compiler: Angular compiles templates into instructions that update only changed bindings. React's compiler does not replace re-rendering with such instructions. Your component still runs when its state changes; the compiler makes it reuse the parts whose inputs did not change. It is also not the AOT step: JSX is turned into element calls separately (<a href="0057-react-jsx.html">lesson <span data-ln="0057">48</span></a>).</p></div>
 
 <h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
 <figure>
@@ -37,6 +37,7 @@
 <figcaption>Skipping means "leave that function as it was", not "fail the build".</figcaption>
 </figure>
 
+<table class="vs"><tr><th>Job</th><th>Angular compiler</th><th>React Compiler</th></tr><tr><td>What it reads</td><td>Templates and decorators</td><td>JavaScript or TypeScript of components and hooks</td></tr><tr><td>What it produces</td><td>Instructions that create and update the DOM</td><td>The same component with cached values</td></tr><tr><td>Is it needed to run the app?</td><td>Yes, templates must be compiled</td><td>No, it is an optional optimisation</td></tr></table>
 <h2 id="what"><span class="secno">3. </span>What it memoises</h2>
 <p>The documented focus is two things (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>):</p>
 <ul>
@@ -64,7 +65,7 @@ function Invoice({ lines, onPick }: Props) {
 <tr><td>Memoise ordinary functions that are not components or hooks</td><td>Optimise slow utilities yourself</td></tr>
 <tr><td>Share a cache between components</td><td>Cache expensive shared work yourself</td></tr>
 <tr><td>Make a slow calculation faster the first time</td><td>Improve the algorithm, or move it off the main thread</td></tr>
-<tr><td>Render fewer rows of a huge list</td><td>Virtualise (<a href="0076-react-performance.html">lesson <span data-ln="0076">66</span></a>)</td></tr>
+<tr><td>Render fewer rows of a huge list</td><td>Virtualise (<a href="0076-react-performance.html">lesson <span data-ln="0076">67</span></a>)</td></tr>
 <tr><td>Stop consumers of a changed context from rendering</td><td>Design context carefully (<a href="0067-react-context-di.html">context</a>)</td></tr>
 </table>
 <details class="ask"><summary>Should I delete my useMemo and useCallback?</summary><p>For new code, rely on the compiler and add them where you need precise control, for example a value an Effect depends on. For existing code, leave them or test carefully before removing: removal can change what the compiler produces (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>).</p></details>
@@ -82,6 +83,8 @@ function Invoice({ lines, onPick }: Props) {
 </table>
 <p>Local mutation is fine: an array you create during this render may be pushed to before you use it.</p>
 
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Change an array in state</td><td><code>items.update(a =&gt; [...a, x])</code></td><td><code>setItems(a =&gt; [...a, x])</code></td></tr><tr><td>Derive a value</td><td><code>computed()</code>, kept free of side effects</td><td>Plain code in the render body, which must be pure</td></tr><tr><td>Run a side effect</td><td><code>effect()</code> or an event handler</td><td><code>useEffect</code> or an event handler</td></tr></table>
+<p>The bite: an Angular derivation reruns only when its signals change; a React render body can rerun at any time, so purity matters more.</p>
 <h2 id="breaks"><span class="secno">5. </span>What breaks it</h2>
 <p>There are two different failures, and a good answer separates them (<a href="https://react.dev/learn/react-compiler/debugging">debugging</a>):</p>
 <ol>
@@ -193,11 +196,11 @@ function C() { n += 1; return &lt;p&gt;{n}&lt;/p&gt;; }</code></pre>
 
 <h2 id="next"><span class="secno">12. </span>What next</h2>
 <ul>
-<li><a href="0076-react-performance.html">Lesson <span data-ln="0076">66</span>: performance</a>: what memoisation cannot solve.</li>
-<li><a href="0077-react-mock-3.html">Mock interview 3</a> covers lessons <span data-ln="0071">61</span> to <span data-ln="0076">66</span>.</li>
+<li><a href="0076-react-performance.html">Lesson <span data-ln="0076">67</span>: performance</a>: what memoisation cannot solve.</li>
+<li><a href="0077-react-mock-3.html">Mock interview 3</a> covers lessons <span data-ln="0071">62</span> to <span data-ln="0076">67</span>.</li>
 <li>Primary source again: <a href="https://react.dev/learn/react-compiler/introduction">introduction</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=94f06fb5"></script><script src="../assets/predict.js?v=94f06fb5"></script><script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script><script src="../assets/predict.js?v=b2e11eaf"></script><script src="../assets/nav.js?v=b2e11eaf"></script>
 </body></html>

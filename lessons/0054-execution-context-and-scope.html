@@ -1,44 +1,37 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>1 · Execution context and scope</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>1 · What is running?</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 1</span><!--/crumbs--> · answers question j4 ("Explain execution context and scope")</p>
-<h1>Execution context and scope</h1>
-<p><strong>Today's win:</strong> you can draw the execution context stack and the environment chain for any snippet, keep "who called me" apart from "where was I written", and explain hoisting, the temporal dead zone, <code>this</code> and cross-realm <code>instanceof</code> failures from that one model.</p>
-<p class="muted">Time: about 35 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: JavaScript execution model</a> (spec companion: <a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html">ECMAScript, executable code and execution contexts</a>). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core</a>.</p>
-<p class="note">This lesson is the machinery underneath <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span> (scope, hoisting, closures)</a>, <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span> (<code>this</code>)</a> and <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (event loop)</a>. Closures and the four <code>this</code> rules are not repeated here.</p>
+<h1>What is running? The call stack and execution contexts</h1>
+<p><strong>Today's win:</strong> for any snippet you can say what is on the call stack at each line, what each entry holds, when it is removed or merely paused, and why a value from another realm can fail an <code>instanceof</code> check.</p>
+<p class="muted">Time: about 30 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: JavaScript execution model</a> (spec companion: <a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html">ECMAScript, executable code and execution contexts</a>). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core</a>.</p>
+<p>The first three lessons each answer <strong>one</strong> question. Keeping the questions apart is most of the work.</p>
+<table>
+<tr><th>Question</th><th>What the answer depends on</th><th>Lesson</th></tr>
+<tr><td>What is running, and where does it return to?</td><td>Who called whom, while the program runs</td><td>this one</td></tr>
+<tr><td>What does this name mean?</td><td>Where the code is <em>written</em></td><td><a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a></td></tr>
+<tr><td>What is <code>this</code>?</td><td>How the function is <em>called</em></td><td><a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a></td></tr>
+</table>
 
-<div class="plain"><p>Think of running code as a pile of open tasks. The <strong>execution context</strong> is the engine's bookmark for one task: which line it is on and which variables it can see. The <strong>call stack</strong> is the pile of bookmarks. The <strong>environment record</strong> is the list of variables for one pair of braces (or function), with an arrow to the list written around it.</p><p>Two different questions, two different arrows: "where do I go when I finish?" follows the stack; "what does this name mean?" follows the code's layout.</p></div>
+<div class="plain"><p>Think of running code as a pile of open tasks. Each time a function is called, a new task goes on top; when it finishes, it is thrown away and you carry on with the one underneath. The engine's bookmark for one task (which line it is on, and where to look things up) is an <strong>execution context</strong>. The pile of bookmarks is the <strong>call stack</strong>.</p></div>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
-<dt>Execution context</dt><dd>The spec's record for tracking the evaluation of one piece of code: where it is up to, which function (if any), which realm, which script or module, and its environments (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-execution-contexts">ECMA-262: execution contexts</a>). MDN equates it with a stack frame.</dd>
+<dt>Execution context</dt><dd>The spec's record for tracking the evaluation of one piece of code: where it is up to, which function (if any), which realm, which script or module, and where its names are looked up (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-execution-contexts">ECMA-262: execution contexts</a>). MDN equates it with a stack frame.</dd>
 <dt>Execution context stack <span class="d">(call stack)</span></dt><dd>Last-in, first-out stack of contexts. The top one is the <em>running execution context</em>, at most one per agent (thread) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#stack_and_execution_contexts">MDN</a>).</dd>
-<dt>Environment record</dt><dd>The table of bindings (name → value) for one scope, with an <code>[[OuterEnv]]</code> link to the record that lexically surrounds it (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-environment-records">ECMA-262: environment records</a>).</dd>
-<dt>Block</dt><dd>Whatever sits between one pair of braces <code>{ … }</code> that groups statements: the body of an <code>if</code>, a <code>for</code>, a <code>while</code>, or just braces on their own. A <code>let</code>, <code>const</code> or <code>class</code> declared inside belongs to the block and disappears outside it; <code>var</code> ignores blocks and belongs to the whole function (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/block">MDN: block statement</a>). Braces that write an object, <code>const user = { name: 'Ana' }</code>, are <em>not</em> a block.
-<details class="ask example"><summary>a block keeps <code>let</code> in and lets <code>var</code> out</summary><pre><code>function f() {
-  if (true) {          // a block starts
-    let a = 1;
-    var b = 2;
-  }                    // the block ends
-
-  console.log(b);      // 2: var belongs to the function f
-  console.log(a);      // ReferenceError: a lived only in the block
-}</code></pre></details></dd>
-<dt>LexicalEnvironment</dt><dd>The record used to resolve identifiers right now. It changes as execution enters and leaves blocks.</dd>
-<dt>VariableEnvironment</dt><dd>The record that receives bindings made by <code>var</code> statements. Entering a block does not change it.</dd>
-<dt>Scope chain</dt><dd>The path followed by name lookup: current record, then <code>[[OuterEnv]]</code>, and so on to the global record, else <code>ReferenceError</code>. Fixed by where code is <em>written</em>.</dd>
-<dt>Module</dt><dd>A file with its own scope: its top-level names are private unless exported, it is always in strict mode, and it runs once however many files import it. It is deferred when loaded by a script tag (<a href="0010-rendering-pipeline.html#many-scripts">several script tags</a>; the <a href="0055-singleton-and-java-vs-javascript.html#model">module as a singleton</a>).</dd>
+<dt>Stack overflow</dt><dd>The call stack has a size limit. Going past it, usually through a function that calls itself without stopping, throws <code>RangeError</code>.</dd>
+<dt>LexicalEnvironment</dt><dd>The part of a context that says where names are looked up right now. It changes as execution enters and leaves blocks (a <em>block</em> is the code between one pair of braces).</dd>
+<dt>VariableEnvironment</dt><dd>The part of a context that receives bindings (name and value pairs) made by <code>var</code> statements. Entering a block does not change it.</dd>
 <dt>Realm</dt><dd>A complete JavaScript world: its own global object and its own built-ins (<code>Array</code>, <code>Object.prototype</code>, ...) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#realms">MDN: realms</a>).</dd>
-<dt>Hoisting / TDZ</dt><dd>Visible effects of bindings being created before the code runs: initialised early (<code>function</code>, <code>var</code>) or left uninitialised until the declaration executes (<code>let</code>, <code>const</code>, <code>class</code>) (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Hoisting">MDN: hoisting</a>).</dd>
 </dl>
 
-<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<h2 id="model"><span class="secno">2. </span>The call stack: who called whom</h2>
 <pre><code>const name = 'global';
 function log() { console.log(name); }
 function run() { const name = 'run'; log(); }
-run();   // 'global'</code></pre>
-<p><strong>Picture 1: who called whom.</strong> This is the <em>call stack</em>. It only answers "where do I go back to when I finish?".</p>
+run();</code></pre>
+<p>The call stack only answers "what is running now, and where do I go back to when it finishes?".</p>
 <figure>
 <svg viewBox="0 0 360 150" role="img" aria-label="The script calls run, and run calls log" style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
 <defs><marker id="ec-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -50,139 +43,74 @@ run();   // 'global'</code></pre>
 <text x="305" y="116" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">running now</text>
 <text x="180" y="142" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">finishing goes back the way it came</text>
 </svg>
-<figcaption>Picture 1. <code>run</code> called <code>log</code>. That says nothing about which variables <code>log</code> can see.</figcaption>
+<figcaption><code>run</code> called <code>log</code>. That says nothing about which variables <code>log</code> can see.</figcaption>
 </figure>
-<p><strong>Picture 2: what is written inside what.</strong> This is <em>scope</em>. It answers "what does this name mean?". Draw each function as a box inside whatever surrounds it <em>in the source code</em>.</p>
-<figure>
-<svg viewBox="0 0 360 250" role="img" aria-label="A global box holding name equals global, with two separate boxes inside it: log and run. log looks outward to the global box and cannot see into run." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
-<defs><marker id="ec-ar-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
-<rect x="6" y="8" width="348" height="232" rx="10" stroke-width="1.5" style="fill:transparent;stroke:var(--rule)"/>
-<text x="20" y="32" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">global</text><text x="340" y="32" font-size="14" text-anchor="end" font-weight="700" style="fill:var(--fg)">name = 'global'</text>
-<rect x="22" y="110" width="148" height="112" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="96" y="134" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">log</text><text x="96" y="160" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">no name of its own</text>
-<rect x="190" y="110" width="148" height="112" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="264" y="134" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">run</text><text x="264" y="160" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">name = 'run'</text><text x="264" y="200" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">private to run</text>
-<path d="M96,108 V84 H316 V44" fill="none" stroke-width="2" style="stroke:var(--accent)" marker-end="url(#ec-ar-accent)"/>
-<text x="30" y="74" font-size="13" text-anchor="start" font-weight="700" style="fill:var(--accent)">1. not here: look outside</text>
-<text x="306" y="60" font-size="13" text-anchor="end" font-weight="700" style="fill:var(--accent)">2. found it</text>
-<text x="96" y="200" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">never looks next door</text>
-</svg>
-<figcaption>Picture 2. <code>log</code> and <code>run</code> are neighbours. Each can look <em>outward</em>, neither can look into the other.</figcaption>
-</figure>
-<p>So <code>log()</code> prints <code>'global'</code>, even though <code>run</code> called it. In the spec's words, each box is an <em>environment record</em> and the "look outside" step is its <code>[[OuterEnv]]</code> link.</p>
 
-<table>
-<tr><th></th><th>Call stack</th><th>Scope chain</th></tr>
-<tr><td>Made of</td><td>Execution contexts</td><td>Environment records</td></tr>
-<tr><td>Decided by</td><td>Who calls, at run time</td><td>Where code is written</td></tr>
-<tr><td>Used for</td><td>Where to return to, what runs now</td><td>Resolving identifiers</td></tr>
-<tr><td>Lifetime</td><td>Popped on return</td><td>Lives as long as something references it (a closure), then garbage collected</td></tr>
-<tr><td>Failure</td><td><code>RangeError</code> on overflow (V8 message: "Maximum call stack size exceeded")</td><td><code>ReferenceError</code> for an unresolved name</td></tr>
-</table>
-
-<details class="ask example"><summary>a stack that never stops growing</summary><pre><code>function down(n) { return down(n + 1); }   // never returns, so no context is ever popped
-try { down(0); } catch (e) { console.log(e.name); }   // RangeError</code></pre></details>
-<h3 id="trace">Worked trace of that snippet</h3>
+<p>Every call gets its <em>own</em> context, even when the function is the same. That is why recursion works: each level keeps its own <code>n</code>.</p>
+<div class="iv"><p>What is printed?</p><pre><code>function countdown(n) {
+  if (n === 0) return;
+  countdown(n - 1);
+  console.log(n);
+}
+countdown(3);</code></pre><details><summary>Show the answer</summary><p><code>1</code>, <code>2</code>, <code>3</code>. Four contexts are stacked (<code>n</code> = 3, 2, 1, 0) before anything is logged. Each <code>console.log</code> runs only after the deeper call has been popped, and each context still has its own <code>n</code>.</p></details></div>
+<h3 id="trace">Worked trace of the first snippet</h3>
 <table>
 <tr><th>Step</th><th>Stack (top first)</th><th>What happens</th></tr>
-<tr><td>1. Script set-up</td><td>global</td><td>Bindings <code>name</code> (uninitialised), <code>log</code> and <code>run</code> (functions) are created; each function remembers the global record</td></tr>
-<tr><td>2. <code>run()</code></td><td>run, global</td><td>New record for <code>run</code>; its outer link is global. Then <code>name = 'run'</code></td></tr>
-<tr><td>3. <code>log()</code></td><td>log, run, global</td><td>New record for <code>log</code>; its outer link is <em>global</em>, because that is where <code>log</code> was written</td></tr>
-<tr><td>4. look up <code>console</code>, <code>name</code></td><td>log, run, global</td><td><code>name</code>: not in <code>log</code>'s record, follow the outer link to global: <code>'global'</code>. <code>run</code>'s record is never consulted</td></tr>
-<tr><td>5. returns</td><td>global</td><td><code>log</code> and <code>run</code> are popped; with no closure holding them, their records can be garbage collected</td></tr>
+<tr><td>1. Script set-up</td><td>global</td><td>The script's context is pushed; the names <code>name</code>, <code>log</code> and <code>run</code> are created</td></tr>
+<tr><td>2. <code>run()</code></td><td>run, global</td><td>A new context for <code>run</code> goes on top; global waits</td></tr>
+<tr><td>3. <code>log()</code></td><td>log, run, global</td><td>A new context for <code>log</code>; <code>run</code> waits</td></tr>
+<tr><td>4. look up <code>name</code></td><td>log, run, global</td><td>Prints <code>'global'</code>, not <code>'run'</code>. The stack is <em>not</em> searched for names</td></tr>
+<tr><td>5. returns</td><td>global</td><td><code>log</code> is popped, then <code>run</code></td></tr>
 </table>
-<details class="ask"><summary>Why does the engine need both a stack and a scope chain? Would one not do?</summary><p>They answer different questions. A function can be passed around and called from anywhere, so "who called me" changes from call to call, while the variables its body names must mean the same thing every time. If lookup followed the callers (<em>dynamic scope</em>), renaming a local in one caller could change what an unrelated function prints, and closures would stop working.</p></details>
-<details class="ask"><summary>Where do closures fit in this picture?</summary><p>A function object stores the environment record it was created in (the spec's <code>[[Environment]]</code> slot). Calling it makes a new record whose outer link is that stored one. So a closure is nothing extra: it is this link, noticed after the outer function has returned. More in <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>.</p></details>
-<details class="ask example"><summary>the record outlives its context</summary><pre><code>function makeId() {
-  let last = 0;
-  return () =&gt; ++last;       // stores makeId's record
-}
-const next = makeId();       // makeId's context is already popped
-next(); console.log(next()); // 2</code></pre></details>
-<details class="ask"><summary>Does a closure keep the whole outer record alive, every variable in it?</summary><p>The specification describes the whole record. Engines optimise: V8 puts only variables that inner functions refer to into a heap object called a context, and leaves the rest on the stack (<a href="https://v8.dev/blog/preparser">V8: preparser</a>). The catch: inner functions of the same scope can share one context, so one long-lived callback may keep alive a large variable that only a sibling uses. Check with a heap snapshot (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</p></details>
+<p id="names-preview"><strong>Preview of the next question.</strong> Step 4 surprises many people: <code>run</code> called <code>log</code> and has a <code>name</code>, yet <code>log</code> prints the global one. Each context points to an <em>environment record</em>, the list of names for one function or pair of braces, and each record links to the one <em>written around it</em> in the source code. Name lookup follows those links, not the stack. That idea, with scope, hoisting, the temporal dead zone and closures, is the whole of <a href="0003-scope-closures.html#written-inside">lesson <span data-ln="0003">2</span></a>.</p>
 
+<h3>When the stack overflows</h3>
+<details class="ask example"><summary>a stack that never stops growing</summary><pre><code>function down(n) { return down(n + 1); }   // never returns, so no context is ever popped
+try { down(0); } catch (e) { console.log(e.name); }   // RangeError</code></pre></details>
+<div class="iv"><p>What is printed? (The interviewer wants the order.)</p><pre><code>let depth = 0;
+function down() {
+  depth++;
+  down();
+}
+try {
+  down();
+} catch (e) {
+  console.log(e.name);
+}
+console.log(depth &gt; 1000);</code></pre><details><summary>Show the answer</summary><p><code>RangeError</code>, then <code>true</code>. No call ever returns, so contexts pile up until the engine refuses another one. The error travels down the stack, popping every context, until it reaches the <code>try</code> in the script, and the program carries on. The exact depth depends on the engine and on the size of each frame, so never quote a number.</p></details></div>
+<div class="iv"><p>Spot the difference: what do the two logs show?</p><pre><code>function where() {
+  return new Error().stack.includes('outer') ? 'called by outer' : 'no outer';
+}
+function outer() {
+  return () =&gt; where();
+}
+function outerNow() {
+  return where();
+}
+const later = outer();
+console.log(later());
+console.log(outerNow());</code></pre><details><summary>Show the answer</summary><p><code>no outer</code>, then <code>called by outer</code>. <code>outer</code> has already returned and been popped when <code>later()</code> runs, so it is not on the stack, even though the arrow was written inside it. <code>outerNow</code> is still on the stack while it calls <code>where</code>. The stack records calls, never where code was written.</p></details></div>
 <h2 id="contexts"><span class="secno">3. </span>What a context holds, and which contexts exist</h2>
 <p>Every context carries code evaluation state (so it can be suspended and resumed), <code>Function</code>, <code>Realm</code> and <code>ScriptOrModule</code>. Contexts running JavaScript code add <code>LexicalEnvironment</code>, <code>VariableEnvironment</code> and <code>PrivateEnvironment</code> (for <code>#names</code>) (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-execution-contexts">ECMA-262</a>).</p>
 <p class="note"><strong>Where is <code>this</code>?</strong> Older material (and many interviewers) says a context has three parts: LexicalEnvironment, VariableEnvironment and ThisBinding, the ES5 wording. In the current spec the <code>this</code> value is stored in the <em>environment record</em>: a function record has <code>[[ThisValue]]</code>, and an arrow's record has none, so lookup walks outward (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-function-environment-records">function environment records</a>). Say the simple version, then add this sentence. The rules for choosing the value are in <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>.</p>
 <table>
-<tr><th>Code</th><th>Environment</th><th>Where declarations land</th><th><code>this</code> at top level</th></tr>
-<tr><td>Classic script (global)</td><td>Global record: an object record (backed by <code>globalThis</code>) plus a declarative record</td><td><code>var</code> and <code>function</code> become global object properties; <code>let</code>, <code>const</code>, <code>class</code> do not, but are still shared between classic scripts</td><td><code>globalThis</code></td></tr>
-<tr><td>Function call</td><td>New function record per call (subclass of declarative)</td><td>Parameters, <code>var</code>, inner functions, top-level <code>let</code>/<code>const</code></td><td>Depends on the call (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>); arrows inherit</td></tr>
-<tr><td>Block, <code>catch</code>, <code>for (let …)</code></td><td>New declarative record, but <em>no</em> new execution context</td><td><code>let</code>, <code>const</code>, <code>class</code>; <code>var</code> goes past it to the function or global</td><td>Unchanged</td></tr>
-<tr><td>ES module</td><td>Module record (declarative, outer is global); imports are live bindings</td><td>Everything stays in the module; nothing becomes a global property. Always strict</td><td><code>undefined</code></td></tr>
-<tr><td>Direct <code>eval(src)</code></td><td>Sees the caller's environments</td><td>Sloppy mode: <code>var</code> leaks into the caller's scope. Strict: stays inside. <code>let</code>/<code>const</code> always stay inside</td><td>Caller's</td></tr>
-<tr><td>Indirect <code>(0, eval)(src)</code>, <code>new Function</code></td><td>Global scope</td><td>Cannot see the caller's locals</td><td>Global (when sloppy)</td></tr>
+<tr><th>Code</th><th>New context on the stack?</th><th><code>this</code> at its top level</th></tr>
+<tr><td>Classic script (global)</td><td>yes</td><td><code>globalThis</code></td></tr>
+<tr><td>ES module</td><td>yes</td><td><code>undefined</code></td></tr>
+<tr><td>Function call</td><td>yes, one per call</td><td>Depends on the call (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>); arrows inherit</td></tr>
+<tr><td>Block, <code>catch</code>, <code>for (let …)</code></td><td><em>no</em>, only a new list of names</td><td>Unchanged</td></tr>
+<tr><td><code>eval(src)</code></td><td>yes</td><td>Depends on how <code>eval</code> is called</td></tr>
 </table>
-<p>Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval">MDN: eval</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules">MDN: modules</a>. CSP commonly blocks <code>eval</code> and <code>new Function</code> (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p>
-<details class="ask example"><summary>what <code>new Function</code> can see, and a module's live binding</summary><pre><code>function check() {
-  const limit = 5;                             // a local
-  return new Function('return typeof limit')(); // sees global scope only
+<p>Where each kind of code puts its declarations, and what <code>eval</code> can see, are questions about names: see <a href="0003-scope-closures.html#globals">where declarations land</a>.</p>
+<div class="iv"><p>At the line marked <code>here</code>, what is on the call stack, and does the <code>if</code> block add an entry?</p><pre><code>function pay(amount) {
+  if (amount &gt; 0) {
+    const fee = 1;
+    console.log(amount + fee);   // here
+  }
 }
-check();   // 'undefined'
-
-// counter.mjs
-export let count = 0;
-export const inc = () =&gt; count++;
-// main.mjs:  import { count, inc } from './counter.mjs'; inc(); count;   // 1</code></pre></details>
-
-<details class="ask"><summary>What is the practical difference between a top-level <code>var</code> and a top-level <code>let</code> in a classic script?</summary><p><code>var x</code> creates a property on the global object, so <code>window.x</code> sees it and it can collide with other scripts. <code>let x</code> is visible to later classic scripts by name, but is not a property of <code>window</code>. In a module neither leaks.</p></details>
-<details class="ask example"><summary>classic script globals</summary><pre><code>&lt;script&gt;var a = 1; let b = 2;&lt;/script&gt;
-&lt;script&gt;
-  console.log(window.a, window.b);   // 1 undefined
-  console.log(b);                    // 2: visible by name, but not a property
-&lt;/script&gt;</code></pre></details>
-<details class="ask"><summary>Why is <code>eval</code> discouraged, apart from being "unsafe"?</summary><p>Three reasons: it runs strings as code (injection), Content Security Policy commonly forbids it, and direct <code>eval</code> can read any local, so the engine must keep all of them available and optimises that scope poorly. For parsing data use <code>JSON.parse</code>; for dynamic behaviour use a lookup object of functions.</p></details>
-
-<h2 id="phases"><span class="secno">4. </span>Creation phase, then execution phase</h2>
-<p class="note">Reminder: a <em>declaration</em> is any line that introduces a name: <code>var</code>, <code>let</code>, <code>const</code>, <code>function</code>, <code>class</code>, a parameter or an <code>import</code>. The full comparison table is in <a href="0003-scope-closures.html#decl">lesson <span data-ln="0003">2</span></a>.</p>
-<p>"Two phases" is teaching vocabulary; the spec calls the first step <em>declaration instantiation</em> (<a href="https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-functiondeclarationinstantiation">for functions</a>). Before the first statement runs, the engine builds the records and creates every binding declared in that scope. Then it executes top to bottom.</p>
-<pre><code>function f(x) {
-  console.log(x, a, typeof g);   // 1 undefined 'function'
-  var a = 2;
-  let b = 3;
-  function g() {}
-}
-f(1);</code></pre>
-<table>
-<tr><th>Moment</th><th><code>x</code></th><th><code>a</code> (var)</th><th><code>g</code> (function)</th><th><code>b</code> (let)</th></tr>
-<tr><td>After creation phase</td><td>1</td><td><code>undefined</code></td><td>function object</td><td>uninitialised (TDZ)</td></tr>
-<tr><td>After <code>var a = 2</code></td><td>1</td><td>2</td><td>function object</td><td>uninitialised (TDZ)</td></tr>
-<tr><td>After <code>let b = 3</code></td><td>1</td><td>2</td><td>function object</td><td>3</td></tr>
-</table>
-<p>So hoisting and the TDZ are not extra rules: nothing moves. The binding exists from the start of its scope; only its initialisation time differs. The TDZ is about <em>time</em>, not position: code written above a <code>let</code> may use it if it <em>runs</em> after the declaration (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let#temporal_dead_zone_tdz">MDN: TDZ</a>). The declaration table is in <a href="0003-scope-closures.html#decl">lesson <span data-ln="0003">2</span></a>.</p>
-
-<div class="plain"><p><strong>Hoisting</strong> means: before running a scope, the engine first writes down every name declared in it. Nothing is physically moved. What differs is the starting value: a function declaration is ready to call, a <code>var</code> starts as <code>undefined</code>, and <code>let</code>/<code>const</code>/<code>class</code> are listed but locked until their line runs. The locked period is the <strong>temporal dead zone (TDZ)</strong>.</p></div>
-<details class="ask example"><summary>declaration against expression</summary><pre><code>declared();                       // 'ok'
-function declared() { return 'ok'; }
-expressed();                      // ReferenceError: still in the TDZ
-const expressed = () =&gt; 'ok';</code></pre></details>
-<details class="ask"><summary>Is <code>let</code> hoisted?</summary><p>Yes: the binding exists from the start of the block, which is why it shadows an outer name there. It is not initialised, so reading it throws. Proof:</p><pre><code>const x = 1;
-{
-  console.log(x);   // ReferenceError, not 1: the inner x already exists
-  const x = 2;
-}</code></pre></details>
-<details class="ask"><summary>Why have a TDZ at all? <code>var</code> managed without one.</summary><p>Reading a variable before it has a value is nearly always a bug, and <code>var</code> hides it behind <code>undefined</code>. The TDZ turns it into an immediate error, and it means a <code>const</code> is never observed with two different values.</p></details>
-<details class="ask"><summary>Function declaration or function expression: what changes?</summary><p><code>function f() {}</code> is callable from the top of its scope. <code>const f = function () {}</code> or an arrow follows the rules of <code>const</code>: calling it above the line throws <code>ReferenceError</code>. With <code>var f = …</code> the early call throws <code>TypeError</code>, because <code>f</code> is <code>undefined</code> at that moment.</p></details>
-
-<h2 id="tiers"><span class="secno">5. </span>Code, from trivial to advanced</h2>
-<h3><span class="tier t1">Trivial</span>Lexical, not dynamic</h3>
-<pre><code>const rate = 1;
-const price = (n: number) =&gt; n * rate;
-
-function withLocalRate() {
-  const rate = 100;
-  return price(2);           // 2, not 200: price was written next to the outer rate
-}</code></pre>
-
-<h3><span class="tier t2">Intermediate</span>Blocks change LexicalEnvironment, not VariableEnvironment</h3>
-<pre><code>function f() {
-  let level = 'function';
-  {
-    let level = 'block';     // new record; LexicalEnvironment points to it
-    var v = level;           // written to the function's VariableEnvironment
-  }                          // LexicalEnvironment restored
-  return [level, v];         // ['function', 'block']
-}</code></pre>
-
-<h3><span class="tier t2">Intermediate</span>Contexts can be suspended and resumed</h3>
+pay(10);</code></pre><details><summary>Show the answer</summary><p>Top first: <code>console.log</code>, <code>pay</code>, then the script. The block adds nothing to the stack. It only gives <code>pay</code>'s context a new list of names for <code>fee</code> (its LexicalEnvironment changes), and that is undone at the closing brace. It prints <code>11</code>.</p></details></div>
+<h2 id="tiers"><span class="secno">4. </span>Paused contexts: generators and async</h2>
+<p>Not every context that leaves the stack is thrown away. Two kinds of function can step off the stack half-way and be put back later: a <em>generator</em> (<code>function*</code>, which pauses at <code>yield</code>) and an <code>async</code> function (which pauses at <code>await</code>).</p>
 <pre><code>function* steps() {
   const state = 'kept';
   yield 1;                   // context leaves the stack, but is not discarded
@@ -196,24 +124,35 @@ it.next();   // { value: 'kept', done: true }: the local survived</code></pre></
 <details class="ask"><summary>Why does <code>try/catch</code> not catch an error from a call I did not <code>await</code>?</summary><p><code>try/catch</code> only covers what happens while its context is running. An <code>async</code> function returns a promise at once; the failure happens later, after your <code>try</code> block has been left.</p><pre><code>async function fail() { await null; throw new Error('late'); }
 try { fail(); } catch { /* never runs */ }
 try { await fail(); } catch { /* runs: the rejection is re-thrown here */ }</code></pre></details>
+<div class="iv"><p>What is printed?</p><pre><code>function* steps() {
+  console.log('A');
+  yield 1;
+  console.log('B');
+}
+const it = steps();
+console.log('C');
+it.next();
+console.log('D');
+it.next();</code></pre><details><summary>Show the answer</summary><p><code>C</code>, <code>A</code>, <code>D</code>, <code>B</code>. Calling a generator function runs none of its body. The first <code>next()</code> pushes its context, which runs to <code>yield</code> and steps off the stack. The second <code>next()</code> puts the same context back.</p></details></div>
+<div class="iv"><p>What is printed, in what order?</p><pre><code>async function load() {
+  console.log(2);
+  await null;
+  console.log(4);
+}
+console.log(1);
+load();
+console.log(3);</code></pre><details><summary>Show the answer</summary><p><code>1 2 3 4</code>. An <code>async</code> function runs on the stack like any other until its first <code>await</code>. There it is taken off, its caller carries on, and it is put back only once the stack is empty (the queueing rules are in <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>).</p></details></div>
+<div class="iv"><p>Spot the difference: which of the two calls logs <code>caught</code>?</p><pre><code>async function fail() { await null; throw new Error('late'); }
 
-<h3><span class="tier t3">Advanced</span>Parameter defaults get their own scope</h3>
-<pre><code>let x = 'outer';
-function f(read = () =&gt; x) {
-  var x = 'body';
-  return read();             // 'outer': a default cannot see body declarations
-}</code></pre>
-<p>With default expressions, the spec creates a separate environment for the body's <code>var</code>s, so here VariableEnvironment differs from the parameter scope (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions/Default_parameters#description">MDN: default parameters</a>).</p>
-
-<h3><span class="tier t3">Advanced</span>eval versus the engine</h3>
-<pre><code>function f() {
-  const secret = 42;
-  eval('secret');            // 42, direct eval reads local bindings
-  (0, eval)('typeof secret');// 'undefined', indirect eval runs in global scope
-}</code></pre>
-<p>Because direct <code>eval</code> may name any local, the engine cannot discard or optimise away bindings in that scope. That is the practical reason to avoid it, beyond injection risk.</p>
-
-<h2 id="realms"><span class="secno">6. </span>Realms: more than one global</h2>
+async function first() {
+  try { return fail(); } catch { console.log('caught in first'); }
+}
+async function second() {
+  try { return await fail(); } catch { console.log('caught in second'); }
+}
+first().catch(() =&gt; console.log('first rejected'));
+second();</code></pre><details><summary>Show the answer</summary><p>Only <code>second</code> logs <code>caught</code>: the output is <code>caught in second</code>, then <code>first rejected</code> (as run in Node 24). In <code>first</code>, <code>return fail()</code> leaves the <code>try</code> block before the promise fails, so its <code>catch</code> never runs. <code>await</code> keeps the context inside the <code>try</code> until the failure arrives.</p></details></div>
+<h2 id="realms"><span class="secno">5. </span>Realms: more than one global</h2>
 <p class="note">Reminder: a <em>prototype</em> is the fallback object that property lookup follows, and <code>instanceof</code> walks that chain. Both are explained in <a href="0005-prototypes-classes.html#instanceof">lesson <span data-ln="0005">4</span></a>.</p>
 <p>A browser tab can hold several realms: each <code>&lt;iframe&gt;</code> and each worker has its own global and its own built-ins; a same-origin iframe can share the thread while remaining a separate realm (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#realms">MDN</a>). Node's <code>vm</code> module creates them too. A function resolves global names in the realm where it was <em>created</em>, not where it is called.</p>
 <pre><code>const frame = document.createElement('iframe');
@@ -236,127 +175,92 @@ Object.prototype.toString.call(list);         // '[object Array]'
 <details class="ask"><summary>When would an ordinary app ever meet a second realm?</summary><p>Embedded iframes (payment widgets, previews), test runners that evaluate code in a <code>vm</code> context or a simulated DOM, browser extensions, and micro-frontends loaded in frames. If a check works in the app but fails in tests, a second realm or a second copy of a library is a good first suspect.</p></details>
 
 <p>The same failure appears with no iframe at all when a bundle contains two copies of a library: two constructors, two prototypes. The prototype walk itself is in <a href="0005-prototypes-classes.html#instanceof">lesson <span data-ln="0005">4</span></a>.</p>
-<p class="note"><strong>Isolated worlds are a related but different thing.</strong> A browser extension's content script shares the page's DOM but has a separate JavaScript environment, so page variables and prototype patches are not visible to it. See <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">94</span>: content scripts, worlds and iframes</a>.</p>
+<p class="note"><strong>Isolated worlds are a related but different thing.</strong> A browser extension's content script shares the page's DOM but has a separate JavaScript environment, so page variables and prototype patches are not visible to it. See <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">95</span>: content scripts, worlds and iframes</a>.</p><div class="iv"><p>What do the three checks print? (A Node ES module: <code>node:vm</code> creates a second realm, much as an iframe does in a browser.)</p><pre><code>import vm from 'node:vm';
+const list = vm.runInNewContext('[1, 2]');
+console.log(list instanceof Array);
+console.log(Array.isArray(list));
+console.log(list.length);</code></pre><details><summary>Show the answer</summary><p><code>false</code>, <code>true</code>, <code>2</code>. The array was built with the other realm's <code>Array</code>, so this realm's <code>Array.prototype</code> is not in its prototype chain. It is still a real array: <code>Array.isArray</code> and its data work normally.</p></details></div>
 
-<div class="angular"><p><strong>Injection context is a run-time context, not a lexical scope.</strong> <code>inject()</code> works in a constructor, a field initialiser or a provider factory because Angular sets "the current injector" while those run (<a href="https://angular.dev/guide/di/dependency-injection-context">angular.dev: injection context</a>). Call it in a click handler or after an <code>await</code> and it throws, even though the code is written inside the class: it depends on the call stack, not on the scope chain. Capture the injector and use <code>runInInjectionContext</code>. In templates, names resolve against the component instance and template variables, not against your <code>.ts</code> file's module scope, which is why an imported constant must be re-exposed as a class field.</p></div>
+<div class="angular"><p><strong>Injection context is a run-time context, not a lexical scope.</strong> <code>inject()</code> works in a constructor, a field initialiser or a provider factory because Angular sets "the current injector" while those run (<a href="https://angular.dev/guide/di/dependency-injection-context">angular.dev: injection context</a>). Call it in a click handler or after an <code>await</code> and it throws, even though the code is written inside the class: it depends on the call stack, not on the scope chain. Capture the injector and use <code>runInInjectionContext</code>.</p></div>
 
-<h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
-<p>Treat each snippet as its own classic script. Draw the records before typing.</p>
-<div class="predict" data-answer="undefined 2 1">
-<pre><code>var a = 1;
-function f() {
-  console.log(a);
-  var a = 2;
-  console.log(a);
+<h2 id="predict"><span class="secno">6. </span>Predict the output</h2>
+<p>Treat each snippet as its own classic script. Follow the stack before typing.</p>
+<div class="predict" data-answer="start mid end">
+<pre><code>function inner() { console.log('mid'); }
+function outer() {
+  console.log('start');
+  inner();
+  console.log('end');
+}
+outer();</code></pre>
+<div class="why"><code>outer</code> pauses while <code>inner</code> is on top of it, then carries on from the same line.</div></div>
+
+<div class="predict" data-answer="finally caught after">
+<pre><code>function risky() {
+  try { throw new Error('x'); }
+  finally { console.log('finally'); }
+}
+try { risky(); } catch { console.log('caught'); }
+console.log('after');</code></pre>
+<div class="why">The error pops contexts until it meets a <code>catch</code>. On the way out of <code>risky</code> its <code>finally</code> block still runs.</div></div>
+
+<div class="predict" data-answer="1 3 2">
+<pre><code>async function f() {
+  console.log(1);
+  await null;
+  console.log(2);
 }
 f();
-console.log(a);</code></pre>
-<div class="why">The creation phase of <code>f</code> makes a local <code>a</code> set to <code>undefined</code>, which shadows the global before the assignment runs.</div></div>
+console.log(3);</code></pre>
+<div class="why">The context of <code>f</code> leaves the stack at <code>await</code> and returns after the script has finished.</div></div>
 
-<div class="predict" data-answer="function number">
-<pre><code>console.log(typeof foo);
-var foo = 1;
-function foo() {}
-console.log(typeof foo);</code></pre>
-<div class="why">Creation: the function declaration initialises <code>foo</code> with the function; <code>var foo</code> adds nothing. Execution: <code>foo = 1</code> overwrites it.</div></div>
-
-<div class="predict" data-answer="global run">
-<pre><code>const who = 'global';
-function show() { console.log(who); }
-function run() {
-  const who = 'run';
-  show();
-  (() =&gt; console.log(who))();
-}
-run();</code></pre>
-<div class="why"><code>show</code>'s outer record is the global one. The arrow is written inside <code>run</code>, so its outer record is <code>run</code>'s.</div></div>
-
-<div class="predict" data-answer="local global">
-<pre><code>var v = 'global';
-(function () {
-  var v = 'local';
-  console.log(eval('v'));
-  console.log((0, eval)('v'));
-})();</code></pre>
-<div class="why">Direct <code>eval</code> resolves in the caller's environment. Indirect <code>eval</code> resolves in the global one.</div></div>
-
-<div class="predict" data-answer="ReferenceError 1">
-<pre><code>function f() {
-  const read = () =&gt; y;
-  try { read(); } catch (e) { console.log(e.name); }
-  let y = 1;
-  console.log(read());
-}
-f();</code></pre>
-<div class="why">The same closure fails, then works. The TDZ depends on <em>when</em> the access happens, not where it is written.</div></div>
-
-<div class="predict" data-answer="undefined true">
-<pre><code>var p = 1;
-let q = 2;
-console.log(globalThis.q);
-console.log(globalThis.p === p);</code></pre>
-<div class="why"><code>var</code> goes to the global object record, <code>let</code> to the global declarative record. (In a module or a Node CommonJS file, neither becomes a global property.)</div></div>
-
-<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<h2 id="quiz"><span class="secno">7. </span>Concept check</h2>
 <p class="score" id="score"></p>
-<div class="q"><p>1. What decides where a free variable is looked up?</p>
-<button>The stack of callers at run time</button>
-<button data-correct>The place where the function was written</button>
-<button>The object the method was called on</button>
-<button>The order in which scripts were loaded</button>
-<div class="why">Lexical scoping: the function's outer environment is captured where it is created. The call site affects <code>this</code>, not variable lookup.</div></div>
+<div class="q"><p>1. What happens to a context when its function returns?</p>
+<button data-correct>It is popped off the call stack</button>
+<button>It moves to the stack's bottom end</button>
+<button>It is copied into the calling context</button>
+<button>It waits there for the garbage collector</button>
+<div class="why">The context is removed. The variables may still live on if a function refers to them: a closure, see <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>.</div></div>
 
 <div class="q"><p>2. Entering a block containing <code>let</code> does what?</p>
 <button>Pushes a new context onto the stack</button>
 <button>Puts a new record in its VariableEnvironment</button>
 <button data-correct>Puts a new record in its LexicalEnvironment</button>
 <button>Copies each outer binding into the block</button>
-<div class="why">Blocks create environment records, not execution contexts, and <code>var</code> still targets the unchanged VariableEnvironment.</div></div>
+<div class="why">Blocks create environment records (lists of names), not execution contexts, and <code>var</code> still targets the unchanged VariableEnvironment.</div></div>
 
-<div class="q"><p>3. Why is accessing a <code>let</code> early an error?</p>
-<button>Its binding is absent until that line</button>
-<button>Its binding lives on the global object</button>
-<button>Its binding is moved during the parsing</button>
-<button data-correct>Its binding exists but is not initialised</button>
-<div class="why">The binding is created with the scope (so it shadows outer names) and initialised only when the declaration is evaluated.</div></div>
-
-<div class="q"><p>4. An iframe's array fails <code>instanceof Array</code> because:</p>
+<div class="q"><p>3. An iframe's array fails <code>instanceof Array</code> because:</p>
 <button data-correct>Each realm has its own Array prototype</button>
 <button>Each iframe runs on a separate thread</button>
 <button>Cross-frame arrays are turned into plain objects</button>
 <button>The operator only works on local variables</button>
 <div class="why"><code>instanceof</code> searches the chain for <em>this</em> realm's <code>Array.prototype</code>. Same-origin frames can share a thread and still be separate realms.</div></div>
 
-<div class="q"><p>5. After a function returns, its locals survive when:</p>
+<div class="q"><p>4. After a function returns, its locals survive when:</p>
 <button>The context stays on the call stack</button>
 <button data-correct>Something reachable still refers to that record</button>
 <button>They were all declared with var keywords</button>
 <button>The engine still has some queued microtasks</button>
 <div class="why">The context is popped, but a closure keeps the environment record alive on the heap. See <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a> and <a href="0049-browser-memory-leaks.html">memory leaks</a>.</div></div>
 
-<div class="q"><p>6. What is <code>this</code> at an ES module's top level?</p>
-<button>The global object, as in scripts</button>
-<button>The module's own namespace export object</button>
-<button data-correct>The value undefined, by the specification</button>
-<button>An empty object named module.exports instead</button>
-<div class="why">The module environment record's <code>this</code> binding is <code>undefined</code>. <code>module.exports</code> belongs to CommonJS.</div></div>
+<div class="q"><p>5. Where does an <code>async</code> function's context go at <code>await</code>?</p>
+<button>It stays on top and blocks everything</button>
+<button data-correct>Off the stack, to be resumed later</button>
+<button>Into the caller's context, merged with it</button>
+<button>Onto a second thread the engine starts</button>
+<div class="why">It is suspended, not discarded, so its local variables are still there when it resumes.</div></div>
 
-<h2 id="answer"><span class="secno">9. </span>Your spoken answer (90 seconds)</h2>
+<h2 id="answer"><span class="secno">8. </span>Your spoken answer (90 seconds)</h2>
 <p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="j4">
 <p>"An execution context is the engine's record of a piece of running code: global script, module, function call or eval. Contexts sit on a stack; the top one is running. Each points to an environment record for resolving names, a separate one for <code>var</code>s, and its realm; <code>this</code> comes from the function's environment record, and arrows take it from outside.</p>
 <p>Scope is different from the stack. Every environment record links to the record that lexically encloses it, so name lookup follows where code was written, not who called it. That link is what makes closures work: the context is popped, the record stays.</p>
 <p>Before code in a scope runs, all its bindings are created. Functions are initialised immediately, <code>var</code> as <code>undefined</code>, while <code>let</code>, <code>const</code> and <code>class</code> stay uninitialised until their line runs: hoisting and the temporal dead zone are just that. Finally, all of this happens inside a realm with its own globals and prototypes, which is why <code>instanceof</code> can fail across iframes and why I use <code>Array.isArray</code>."</p>
-</div></details>
-
-<h3>Follow-ups to rehearse</h3>
+</div></details><h3>Follow-ups to rehearse</h3>
 <details><summary>"LexicalEnvironment versus VariableEnvironment: when do they differ?"</summary>
 <p>Inside a block, <code>catch</code> or <code>for</code> with lexical declarations: LexicalEnvironment points to the inner record, VariableEnvironment stays at the function or global level. Also in functions with default parameter expressions.</p></details>
-<details><summary>"Is the scope chain the same as the prototype chain?"</summary>
-<p>No. The scope chain links environment records and resolves identifiers; a miss is a <code>ReferenceError</code>. The prototype chain links objects and resolves properties; a miss is <code>undefined</code> (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>). They meet only at the global object record.</p></details>
-<details><summary>"Why can mutually recursive ES modules call each other's functions?"</summary>
-<p>Imports are live bindings, and function declarations are initialised when the module is linked, before any module body runs. A <code>const</code> or <code>class</code> imported through a cycle can still be in its TDZ.</p></details>
 <details><summary>"What causes a stack overflow, and how do you avoid it?"</summary>
 <p>Too many nested contexts, usually unbounded recursion. Use iteration with an explicit stack (<a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">23</span></a>). Do not rely on tail calls: the spec requires them in strict mode, but of the major engines only Safari's implements it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#tail_calls">MDN</a>).</p></details>
 <details><summary>"How do you check types of data arriving from another frame?"</summary>
@@ -367,11 +271,11 @@ console.log(globalThis.p === p);</code></pre>
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: JavaScript execution model</a>.</li>
-<li>Next: <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>, closures</a>, then <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, <code>this</code></a>. Related: <a href="0055-singleton-and-java-vs-javascript.html"><span data-ln="0055">5</span>, singletons across realms</a> and <a href="../reference/javascript-core.html">the cheat sheet</a>.</li>
+<li>Next: <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>, what does this name mean?</a>, then <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Related: <a href="0055-singleton-and-java-vs-javascript.html"><span data-ln="0055">33</span>, singletons across realms</a> and <a href="../reference/javascript-core.html">the cheat sheet</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five harder scope puzzles" or "make me trace the environment records for this snippet".</p>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me trace the call stack for this snippet".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/predict.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/predict.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>58 · Custom hooks and composition</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>59 · Custom hooks and composition</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 58</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 59</span><!--/crumbs--></p>
 <h1>Custom hooks, composition and component APIs</h1>
 <p><strong>Today's win:</strong> you can extract a clean custom hook, design a component that others can extend without a pile of boolean props, build compound components, offer controlled and uncontrolled modes, and recognise render props and higher-order components in old code.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://react.dev/learn/reusing-logic-with-custom-hooks">react.dev: Reusing Logic with Custom Hooks</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
@@ -69,6 +69,8 @@ function B() { const [on] = useToggle(); }   // a different state</code></pre>
 <li>Functions passed <em>into</em> a hook and used in its effect should be wrapped with <code>useEffectEvent</code> inside the hook (<a href="0065-react-stale-closures-effect-events.html#effect-event">Effect Events</a>).</li>
 </ul>
 <div class="angular"><p>A custom hook covers what you would do with a service provided at component level, a host directive, or a function that calls <code>inject()</code>. Unlike a root service, it never gives two callers the same instance.</p></div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Reuse stateful logic</td><td>A function using <code>signal</code>, <code>effect</code>, <code>inject()</code></td><td>A custom hook <code>use…</code></td></tr><tr><td>Add behaviour to a host element</td><td>A directive, <code>hostDirectives</code></td><td>A hook returning props or a ref to spread on</td></tr><tr><td>Where it may be called</td><td>Injection context (if it needs one)</td><td>Top level of a component or hook</td></tr><tr><td>How often it runs</td><td>Once per instance</td><td>On every render</td></tr></table>
+<p>The last row is the one that bites: code in a hook body that you expect to run once runs again each time.</p>
 <details class="ask"><summary>What should a hook return: a tuple or an object?</summary><p>A tuple for two values that callers will want to rename, like <code>useState</code>. An object for three or more, so order does not matter and fields can be added.</p></details>
 
 <h2 id="composition"><span class="secno">4. </span>Composition: children and slots</h2>
@@ -95,6 +97,7 @@ function B() { const [on] = useToggle(); }   // a different state</code></pre>
 <p>Compare with a flag-driven API: <code>&lt;Panel showAddButton addLabel="Add" onAdd={add} addDisabled /&gt;</code>. Every new need adds props. With a slot, the caller just writes it.</p>
 <p>Composition also removes prop drilling, because the component that has the data creates the element that uses it (<a href="https://react.dev/learn/passing-data-deeply-with-context">before you use context</a>), and it limits re-renders (<a href="0060-react-render-commit.html#children-trick">the children trick</a>).</p>
 <div class="angular"><p><code>children</code> is <code>&lt;ng-content&gt;</code>; a named slot prop is <code>&lt;ng-content select="…"&gt;</code>. In React it is a plain value you can render conditionally, twice or not at all.</p></div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Named hole</td><td><code>&lt;ng-content select="[actions]" /&gt;</code></td><td><code>actions?: ReactNode</code></td></tr><tr><td>Is it type-checked as required?</td><td>No: projection is matched by selector</td><td>Yes, a non-optional prop</td></tr><tr><td>Hole that receives data</td><td><code>&lt;ng-template&gt;</code> + <code>ngTemplateOutlet</code></td><td>A function prop</td></tr></table>
 <details class="ask"><summary>Can a parent change the props of its children?</summary><p><code>cloneElement</code> and <code>Children.map</code> can, but React calls both uncommon and fragile: it is hidden data flow, and it breaks when a child is wrapped in another component. Prefer a render prop, context, or explicit components (<a href="https://react.dev/reference/react/cloneElement">cloneElement</a>, <a href="https://react.dev/reference/react/Children">Children</a>).</p></details>
 
 <h2 id="compound"><span class="secno">5. </span>Compound components</h2>
@@ -137,6 +140,7 @@ export function TabPanel({ id, children }: { id: string; children: ReactNode }) 
 &lt;/Tabs&gt;</code></pre>
 <p><code>useId</code> gives a stable unique string for accessibility attributes; it is not for list keys (<a href="https://react.dev/reference/react/useId">useId</a>). A production tabs widget also needs arrow-key navigation with roving <code>tabindex</code> (<a href="0014-accessibility.html">accessibility</a>), which is why teams often use a headless library (<a href="0091-react-ui-libraries.html">UI libraries</a>). Pattern background: <a href="0027-design-patterns.html#compound">design patterns</a>.</p>
 <div class="angular"><p>Like <code>mat-tab-group</code> with child tabs, where children find the parent through DI or <code>contentChildren</code>. React's version is context only: the parent does not query its children.</p></div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Part finds its parent</td><td><code>inject(Tabs)</code></td><td><code>useContext(TabsContext)</code></td></tr><tr><td>Parent finds its parts</td><td><code>contentChildren(Tab)</code></td><td>No query: parts register, or pass a data array</td></tr><tr><td>Unique ids for ARIA</td><td>Generate them yourself or with the CDK</td><td><code>useId()</code></td></tr></table>
 
 <h2 id="controlled"><span class="secno">6. </span>Controlled and uncontrolled components</h2>
 <p>You know this from inputs: <code>value</code> plus <code>onChange</code> is controlled, <code>defaultValue</code> is uncontrolled. Your own components can offer both.</p>
@@ -165,6 +169,7 @@ export function TabPanel({ id, children }: { id: string; children: ReactNode }) 
 <tr><td>Sync with URL or siblings</td><td>No</td><td>Yes</td></tr>
 </table>
 <div class="angular"><p>This is <code>model()</code> two-way binding spelled out: a value in, an event out. A <code>ControlValueAccessor</code> solves the form-integration side of the same problem.</p></div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Offer both modes</td><td><code>active = model('eur')</code></td><td><code>useControllable</code> (your own hook)</td></tr><tr><td>Caller binds</td><td><code>[(active)]="tab"</code></td><td><code>active={tab} onActiveChange={setTab}</code></td></tr><tr><td>Caller leaves it alone</td><td>Omit the binding</td><td>Pass <code>defaultActive</code> or nothing</td></tr></table>
 <details class="ask"><summary>Why are forms often uncontrolled for performance?</summary><p>A controlled field re-renders its owner on every keystroke. Keeping values in the DOM and reading them on submit avoids that; libraries such as React Hook Form build on it (<a href="0090-react-forms-libraries.html">forms libraries</a>).</p></details>
 
 <h2 id="legacy"><span class="secno">7. </span>Render props and higher-order components</h2>
@@ -262,9 +267,9 @@ function Button() {
 <h2 id="next"><span class="secno">12. </span>What next</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/reusing-logic-with-custom-hooks">custom hooks</a>, <a href="https://react.dev/learn/passing-props-to-a-component">passing props and children</a>, <a href="https://react.dev/learn/sharing-state-between-components">sharing state</a>.</li>
-<li>Previous: <a href="0067-react-context-di.html">context</a>. Next: <a href="0069-react-external-stores.html">lesson <span data-ln="0069">59</span>: external stores</a>.</li>
+<li>Previous: <a href="0067-react-context-di.html">context</a>. Next: <a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span>: external stores</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=94f06fb5"></script><script src="../assets/predict.js?v=94f06fb5"></script><script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script><script src="../assets/predict.js?v=b2e11eaf"></script><script src="../assets/nav.js?v=b2e11eaf"></script>
 </body></html>

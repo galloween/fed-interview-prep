@@ -1,18 +1,18 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>62 · How hooks work inside</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>63 · How hooks work inside</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 62</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 63</span><!--/crumbs--></p>
 <h1>How hooks work inside: a list, a queue and a call order</h1>
 <p><strong>Today's win:</strong> you can write a toy <code>useState</code> from memory and use it to <em>derive</em> the Rules of Hooks, stale values, batching and the same-value bailout, instead of reciting them.</p>
-<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/state-a-components-memory">react.dev: State, a component's memory</a>, <a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a> and <a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberHooks.js">ReactFiberHooks.js</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0071-react-fiber.html">lesson <span data-ln="0071">61</span></a>.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/state-a-components-memory">react.dev: State, a component's memory</a>, <a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a> and <a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberHooks.js">ReactFiberHooks.js</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0071-react-fiber.html">lesson <span data-ln="0071">62</span></a>.</p>
 
 <div class="note"><p>The <strong>rules</strong> and the <strong>observable behaviour</strong> are public API. The list, the queue and every field name below are <strong>implementation details</strong> of the current source, shown to explain that behaviour.</p></div>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
 <dt>Hook</dt><dd>A function whose name starts with <code>use</code> that lets a component use React features such as state (<a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a>).</dd>
-<dt>Custom hook</dt><dd>Your own <code>use…</code> function that calls hooks. It shares logic, not state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">58</span></a>).</dd>
+<dt>Custom hook</dt><dd>Your own <code>use…</code> function that calls hooks. It shares logic, not state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">59</span></a>).</dd>
 <dt>Call order</dt><dd>The sequence in which hooks run during one render. It is how React tells them apart (<a href="https://react.dev/learn/state-a-components-memory">react.dev</a>).</dd>
 <dt>Hook record <span class="d">(internal)</span></dt><dd>One entry in a per-component linked list, holding that call's memory.</dd>
 <dt>Update queue <span class="d">(internal)</span></dt><dd>The list of pending changes recorded by a setter, applied during the next render.</dd>
@@ -100,6 +100,8 @@ function useState&lt;T&gt;(initial: T) {
 }</code></pre>
 <p>Run <code>setN(n + 1); setN(n + 1); setN(x =&gt; x + 1)</code> with <code>n = 0</code>: the queue is <code>[1, 1, fn]</code>, and applying it gives 2. That is the whole explanation of the classic interview question.</p>
 
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Declare state</td><td><code>n = signal(0)</code>, a field on the instance</td><td><code>const [n, setN] = useState(0)</code>, a slot found by call order</td></tr><tr><td>Set it</td><td><code>n.set(1)</code></td><td><code>setN(1)</code> queues an update</td></tr><tr><td>Read it on the next line</td><td><code>n()</code> gives the new value</td><td><code>n</code> still holds this render's value</td></tr><tr><td>Update from the previous value</td><td><code>n.update(x =&gt; x + 1)</code></td><td><code>setN(x =&gt; x + 1)</code></td></tr></table>
+<p>The bite: a signal is changed at once, a React setter only asks for a render that will see the change.</p>
 <h2 id="real"><span class="secno">4. </span>What React really stores</h2>
 <p>In the source, a component's Fiber has a <code>memoizedState</code> field that points to a <strong>linked list</strong> of hook records, one per hook call, in order (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberHooks.js">source: the <code>Hook</code> type</a>).</p>
 <figure>
@@ -158,8 +160,9 @@ items.map((item) =&gt; &lt;Row key={item.id} item={item} /&gt;);</code></pre>
 <details class="ask"><summary>Why did React not use names or keys instead?</summary><p>A design choice for concise code and easy composition: two calls of one custom hook would otherwise need unique keys and could collide. The price is the ordering rule, which a linter can check.</p></details>
 <div class="angular"><p>Angular has a similar constraint for a different reason. <code>inject()</code> and <code>effect()</code> work only in an injection context, because they depend on an ambient "who is being constructed now". React hooks depend on an ambient "who is rendering now", plus position. Signals need no ordering rule: each signal is an object you hold a reference to.</p></div>
 
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>What a primitive relies on</td><td>An injection context, for <code>inject()</code> and <code>effect()</code></td><td>The component being rendered, plus call order</td></tr><tr><td>How state is identified</td><td>By the signal object you hold</td><td>By its position among the hook calls</td></tr><tr><td>Declared inside an <code>if</code></td><td><code>signal()</code> may be; it is just an object</td><td>Not allowed for hooks (<code>use</code> is the exception)</td></tr></table>
 <h2 id="closures"><span class="secno">6. </span>Stale values, explained by the list</h2>
-<p>The list holds the <em>latest</em> state. Your variables hold the value copied out during <em>one</em> render. A function created in that render keeps seeing that copy (<a href="0003-scope-closures.html">closures, lesson <span data-ln="0003">2</span></a>; <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">55</span></a>).</p>
+<p>The list holds the <em>latest</em> state. Your variables hold the value copied out during <em>one</em> render. A function created in that render keeps seeing that copy (<a href="0003-scope-closures.html">closures, lesson <span data-ln="0003">2</span></a>; <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">56</span></a>).</p>
 <pre><code>function later() {
   setTimeout(() =&gt; setCount(count + 1), 1000);      // count from that render
   setTimeout(() =&gt; setCount((c) =&gt; c + 1), 1000);   // latest queued value
@@ -234,11 +237,11 @@ const useRef = &lt;T,&gt;(initial: T) =&gt; useMemo(() =&gt; ({ current: initial
 
 <h2 id="next"><span class="secno">11. </span>What next</h2>
 <ul>
-<li><a href="0073-react-concurrent.html">Lesson <span data-ln="0073">63</span>: concurrent rendering</a>, where queued updates get priorities.</li>
-<li><a href="0075-react-compiler.html">Lesson <span data-ln="0075">65</span></a>: a compiler that depends on these rules.</li>
+<li><a href="0073-react-concurrent.html">Lesson <span data-ln="0073">64</span>: concurrent rendering</a>, where queued updates get priorities.</li>
+<li><a href="0075-react-compiler.html">Lesson <span data-ln="0075">66</span></a>: a compiler that depends on these rules.</li>
 <li>Primary source again: <a href="https://react.dev/learn/state-a-components-memory">State: a component's memory</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=94f06fb5"></script><script src="../assets/predict.js?v=94f06fb5"></script><script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script><script src="../assets/predict.js?v=b2e11eaf"></script><script src="../assets/nav.js?v=b2e11eaf"></script>
 </body></html>

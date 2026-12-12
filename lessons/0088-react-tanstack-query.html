@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>78 · TanStack Query</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>79 · TanStack Query</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 78</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 79</span><!--/crumbs--></p>
 <h1>TanStack Query: a cache for server data</h1>
 <p><strong>Today's win:</strong> you can fetch, cache, invalidate and mutate server data, and explain the two timers (<code>staleTime</code> and <code>gcTime</code>), the two statuses, and both kinds of optimistic update.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">Important defaults</a>. Version described: TanStack Query 5. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
@@ -20,8 +20,11 @@
 </dl>
 
 <h2 id="problem"><span class="secno">2. </span>What hand-written fetching forgets</h2>
-<p>You met the <code>useEffect</code> + <code>fetch</code> version with its <code>ignore</code> flag (<a href="0062-react-effects.html#cleanup">lesson <span data-ln="0062">52</span></a>). To finish it you would still need: a loading and error state, a shared cache for two components asking for the same user, retries, refetching when the user returns to the tab, and a way to say "that data changed". TanStack Query is that code, written once.</p>
+<p>You met the <code>useEffect</code> + <code>fetch</code> version with its <code>ignore</code> flag (<a href="0062-react-effects.html#cleanup">lesson <span data-ln="0062">53</span></a>). To finish it you would still need: a loading and error state, a shared cache for two components asking for the same user, retries, refetching when the user returns to the tab, and a way to say "that data changed". TanStack Query is that code, written once.</p>
 <div class="angular"><p>Think of an <code>HttpClient</code> call wrapped in <code>shareReplay</code>, a <code>BehaviorSubject</code> per id, a refresh trigger and retry operators, all provided as a library. Angular has its own <code>resource</code> APIs and TanStack publishes an Angular adapter; the concepts below carry over.</p></div>
+
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Read server data</td><td><code>httpResource()</code>, <code>HttpClient</code></td><td><code>useQuery()</code></td></tr><tr><td>Shared cache by key</td><td>Your own service (or TanStack's adapter)</td><td>Built into <code>QueryClient</code></td></tr><tr><td>Write</td><td><code>HttpClient.post()</code></td><td><code>useMutation()</code></td></tr><tr><td>Refresh after a write</td><td><code>resource.reload()</code></td><td><code>invalidateQueries()</code></td></tr></table>
+<p>The bite: <code>httpResource</code> belongs to whoever created it; a query is shared by every component that uses the same key.</p>
 
 <h2 id="first"><span class="secno">3. </span>First query</h2>
 <h3 id="setup"><span class="tier t1">Trivial</span>Set up one client</h3>
@@ -36,7 +39,7 @@ export function Root() {
     &lt;/QueryClientProvider&gt;
   );
 }</code></pre>
-<p>Creating the client inside a component body would throw the cache away on each render (<a href="https://tanstack.com/query/latest/docs/framework/react/quick-start">quick start</a>). With server rendering, create one per request instead, so that users never share a cache (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>).</p>
+<p>Creating the client inside a component body would throw the cache away on each render (<a href="https://tanstack.com/query/latest/docs/framework/react/quick-start">quick start</a>). With server rendering, create one per request instead, so that users never share a cache (<a href="0067-react-context-di.html">lesson <span data-ln="0067">58</span></a>).</p>
 
 <h3 id="use-query"><span class="tier t1">Trivial</span>Read something</h3>
 <pre><code>async function getUser(id: string, signal: AbortSignal): Promise&lt;User&gt; {
@@ -233,7 +236,7 @@ const rename = useMutation({
 </svg>
 <figcaption>Skip step 1 and a slow earlier refetch can overwrite your optimistic value.</figcaption>
 </figure>
-<p>Use the UI approach when one place shows the result, the cache approach when several do. For money, prefer an honest "pending" state to pretending the transfer happened (<a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">41</span></a>).</p>
+<p>Use the UI approach when one place shows the result, the cache approach when several do. For money, prefer an honest "pending" state to pretending the transfer happened (<a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">42</span></a>).</p>
 <div class="angular"><p>The NgRx equivalent is an optimistic action plus a failure action that restores state. Here the snapshot and restore live inside one mutation definition.</p></div>
 
 <h2 id="suspense"><span class="secno">8. </span>With Suspense, and versus other tools</h2>
@@ -241,13 +244,13 @@ const rename = useMutation({
   const { data } = useSuspenseQuery(userQuery(id));   // data is always defined
   return &lt;b&gt;{data.name}&lt;/b&gt;;
 }</code></pre>
-<p>Loading goes to <code>&lt;Suspense&gt;</code> and errors to an error boundary (by default only when there is no data to show). There is no <code>enabled</code> option, and several suspense queries in one component run one after another: prefetch in the router or on hover, or use <code>useSuspenseQueries</code> (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/suspense">suspense</a>, <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a>, <a href="0089-react-routing.html#with-query">routing</a>).</p>
+<p>Loading goes to <code>&lt;Suspense&gt;</code> and errors to an error boundary (by default only when there is no data to show). There is no <code>enabled</code> option, and several suspense queries in one component run one after another: prefetch in the router or on hover, or use <code>useSuspenseQueries</code> (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/suspense">suspense</a>, <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a>, <a href="0089-react-routing.html#with-query">routing</a>).</p>
 <p>Compared with <a href="0032-redux-toolkit.html">RTK Query</a>: similar ideas; RTK Query uses tags for invalidation and lives in the Redux store. Compared with <a href="0033-graphql-apollo.html">Apollo</a>: Apollo normalises objects by id, so one update reaches every list; TanStack Query caches by key, which is simpler and needs explicit invalidation.</p>
 
 <h2 id="interview"><span class="secno">9. </span>Interviewer asks</h2>
 <details class="ask"><summary>What is the difference between <code>staleTime</code> and <code>gcTime</code>?</summary><p><code>staleTime</code> controls when data must be rechecked while it is cached; <code>gcTime</code> controls how long an entry with no users stays in memory. One is about correctness, the other about memory.</p></details>
 <details class="ask"><summary>How are duplicate requests avoided?</summary><p>Components using the same key share one cache entry and one in-flight promise.</p></details>
-<details class="ask"><summary>Is TanStack Query a state manager?</summary><p>For server state, yes. It does not replace local or client state. After adopting it, what is left in a global store is often very small (<a href="0087-react-zustand-jotai.html#choose">lesson <span data-ln="0087">77</span></a>).</p></details>
+<details class="ask"><summary>Is TanStack Query a state manager?</summary><p>For server state, yes. It does not replace local or client state. After adopting it, what is left in a global store is often very small (<a href="0087-react-zustand-jotai.html#choose">lesson <span data-ln="0087">78</span></a>).</p></details>
 <details class="ask"><summary>How do you test a component that uses it?</summary><p>Render it inside a fresh <code>QueryClient</code> with <code>retry: false</code> and mock the network, not the hook (<a href="0093-react-testing-tools.html">testing tools</a>).</p></details>
 
 <details><summary>Show the model answer: "How do you keep server data and the UI consistent?" (say yours out loud first)</summary>
@@ -284,9 +287,9 @@ const rename = useMutation({
 <ul>
 <li>Build it: a paged payments list with an optimistic "add note", then make the request fail and watch the rollback.</li>
 <li>Read: <a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">defaults</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates">optimistic updates</a>. Compare <a href="0079-react-actions-forms.html">Actions and useOptimistic</a>.</li>
-<li>Next: <a href="0089-react-routing.html">lesson <span data-ln="0089">79</span>: Routing</a>.</li>
+<li>Next: <a href="0089-react-routing.html">lesson <span data-ln="0089">80</span>: Routing</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

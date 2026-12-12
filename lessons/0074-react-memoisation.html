@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>64 · memo, useMemo, useCallback</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>65 · memo, useMemo, useCallback</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 64</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 65</span><!--/crumbs--></p>
 <h1>memo, useMemo and useCallback: when they help and when they lie</h1>
 <p><strong>Today's win:</strong> you can look at a memoised tree and say whether the memoisation actually works, fix it if not, and argue for removing it when it earns nothing.</p>
 <p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/reference/react/memo">memo</a>, <a href="https://react.dev/reference/react/useMemo">useMemo</a>, <a href="https://react.dev/reference/react/useCallback">useCallback</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0060-react-render-commit.html">render and commit</a>.</p>
@@ -32,6 +32,7 @@ const onSave2 = useMemo(() =&gt; () =&gt; save(id), [id]);</code></pre>
 <details class="ask"><summary>Does useCallback stop the function from being created?</summary><p>No. The arrow function in the argument is created on every render as usual. <code>useCallback</code> throws the new one away and hands back the stored one while the dependencies are unchanged. Its value is identity, not saved allocation.</p></details>
 <p>All three are performance hints. React documents that <code>memo</code> is not a guarantee, and that memo caches can be discarded for specific reasons, so code must still be <strong>correct</strong> without them (<a href="https://react.dev/reference/react/useMemo">useMemo caveats</a>).</p>
 
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Skip an unchanged child</td><td><code>OnPush</code>, the default since v22</td><td><code>memo(Child)</code>, opt in per component</td></tr><tr><td>Cache a derived value</td><td><code>computed()</code>, dependencies tracked for you</td><td><code>useMemo</code>, dependencies listed by hand</td></tr><tr><td>Keep a callback's identity</td><td>A class method is already stable</td><td><code>useCallback</code></td></tr></table>
 <h2 id="model"><span class="secno">3. </span>The model: a chain that breaks at any link</h2>
 <figure>
 <svg viewBox="0 0 360 300" width="100%" style="max-width:520px" role="img" aria-label="Decision flow: memo skips a child only if every prop is identical and no state or context changed">
@@ -72,7 +73,7 @@ const options = useMemo(() =&gt; ({ currency }), [currency]);   // 3. memoise</c
 <pre><code>&lt;MemoCard&gt;
   &lt;p&gt;Hello&lt;/p&gt;          {/* a new element object each render, so "children" changed */}
 &lt;/MemoCard&gt;</code></pre>
-<p>Elements are objects created at render time (<a href="0056-react-elements.html">lesson <span data-ln="0056">46</span></a>). Accepting <code>children</code> helps when the <em>wrapper's own state</em> changes, not when the component that <em>writes</em> the JSX re-renders.</p>
+<p>Elements are objects created at render time (<a href="0056-react-elements.html">lesson <span data-ln="0056">47</span></a>). Accepting <code>children</code> helps when the <em>wrapper's own state</em> changes, not when the component that <em>writes</em> the JSX re-renders.</p>
 <h3 id="lie-dep">3. A dependency that is always new</h3>
 <pre><code>function List({ items, filter }: { items: Item[]; filter: { q: string } }) {
   const options = { caseSensitive: false };                 // new every render
@@ -80,7 +81,9 @@ const options = useMemo(() =&gt; ({ currency }), [currency]);   // 3. memoise</c
   // recomputes every time: move options inside the callback, or outside the component
 }</code></pre>
 <h3 id="lie-context">4. State and context go straight through</h3>
-<p><code>memo</code> only guards against the parent. A memoised component still renders when its own state changes or a context it reads changes (<a href="0067-react-context-di.html">context, lesson <span data-ln="0067">57</span></a>).</p>
+<p><code>memo</code> only guards against the parent. A memoised component still renders when its own state changes or a context it reads changes (<a href="0067-react-context-di.html">context, lesson <span data-ln="0067">58</span></a>).</p>
+<table class="vs"><tr><th>Job</th><th>Angular (<code>OnPush</code> child)</th><th>React (<code>memo</code> child)</th></tr><tr><td>A new input or prop reference</td><td>Checked (compared with <code>Object.is</code>)</td><td>Re-rendered (compared with <code>Object.is</code>)</td></tr><tr><td>Its own state changes</td><td>Checked when a signal read in its template changes</td><td>Re-rendered</td></tr><tr><td>Shared data changes</td><td>Checked when a service signal it reads changes</td><td>Re-rendered when a context it reads changes</td></tr><tr><td>An event in the component or below</td><td>Checked</td><td>Nothing, unless state is set</td></tr></table>
+<p>The bite: in React a click alone renders nothing; only a state change does.</p>
 <h3 id="lie-compare">5. A custom comparison that ignores a function</h3>
 <pre><code>memo(Chart, (a, b) =&gt; a.points === b.points);   // ignores onSelect
 // the child keeps the FIRST onSelect, with its old closure: a bug, not an optimisation</code></pre>
@@ -108,7 +111,7 @@ console.timeEnd('filter');     // react.dev suggests about 1 ms or more as worth
 <li><strong>Move state down</strong> to the component that uses it.</li>
 <li><strong>Pass content as children</strong> to a stateful wrapper (<a href="0060-react-render-commit.html#children-trick">children trick</a>).</li>
 <li><strong>Do not lift</strong> hover or form state to the top, or into a global store.</li>
-<li><strong>Remove Effects</strong> that set state in chains; compute during render (<a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">52</span></a>).</li>
+<li><strong>Remove Effects</strong> that set state in chains; compute during render (<a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">53</span></a>).</li>
 <li><strong>Remove an Effect dependency</strong> by moving the object or function inside the Effect, instead of memoising it.</li>
 </ul>
 <div class="angular"><p><code>memo</code> is close to <code>ChangeDetectionStrategy.OnPush</code>: skip unless inputs change by reference, so both reward immutable data. <code>useMemo</code> resembles <code>computed()</code>, with two differences: you list the dependencies by hand, and it caches per component instance, not as a reactive value you can pass around. A pure pipe is another near relative. Angular class methods are stable by nature, so there is no everyday equivalent of <code>useCallback</code>: a React function declared in a component is new on every render.</p></div>
@@ -226,11 +229,11 @@ const openRow = (r: Row) =&gt; open(r);
 
 <h2 id="next"><span class="secno">12. </span>What next</h2>
 <ul>
-<li><a href="0075-react-compiler.html">Lesson <span data-ln="0075">65</span>: the React Compiler</a>, which does this for you.</li>
-<li><a href="0076-react-performance.html">Lesson <span data-ln="0076">66</span>: measuring performance</a>.</li>
+<li><a href="0075-react-compiler.html">Lesson <span data-ln="0075">66</span>: the React Compiler</a>, which does this for you.</li>
+<li><a href="0076-react-performance.html">Lesson <span data-ln="0076">67</span>: measuring performance</a>.</li>
 <li>Primary source again: <a href="https://react.dev/reference/react/memo">memo</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=94f06fb5"></script><script src="../assets/predict.js?v=94f06fb5"></script><script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script><script src="../assets/predict.js?v=b2e11eaf"></script><script src="../assets/nav.js?v=b2e11eaf"></script>
 </body></html>

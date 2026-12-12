@@ -326,7 +326,7 @@ window.GLOSSARY.push(
     ['render', 'renders|rendering|rendered', 'To turn data or markup into what appears on screen.', 'list.innerHTML = \'\';\nfor (const t of todos) list.append(row(t));', RENDER],
     ['middleware', '', 'Code that sits between a request (or action) and its final handler, and can inspect, change or stop it.', "app.use((req, res, next) => {\n  log(req.url); next();\n});", L('0027-design-patterns', 'behavioural')],
     ['change detection', '', 'How Angular finds out that data changed and updates the screen.', '@Component({\n  changeDetection: ChangeDetectionStrategy.OnPush,\n})', PERF],
-    ['OnPush', '', 'An Angular strategy that checks a component only when an input reference changes, an event fires in it, or a signal or async pipe marks it.', '@Component({\n  changeDetection: ChangeDetectionStrategy.OnPush,\n})', PERF],
+    ['OnPush', '', 'The default Angular change detection since v22 (the older check-everything behaviour is now called Eager). It checks a component only when an input reference changes, an event fires in it, or a signal or async pipe marks it.', '@Component({\n  changeDetection: ChangeDetectionStrategy.OnPush,\n})', PERF],
     ['signal (reactive)', 'signals', 'A value holder that tells whatever reads it when it changes (used by Angular).', 'const n = signal(1);\nconst double = computed(() => n() * 2);', L('0021-build-it-yourself-utilities', 'signal'), '0011 0016 0021 0027 0030 0031'],
     ['AbortSignal', 'signal', 'The object you pass to fetch or addEventListener so that an AbortController can cancel it.', 'const c = new AbortController();\nfetch(url, { signal: c.signal });\nc.abort();', EV, '0009 0049'],
     // Types
@@ -373,7 +373,7 @@ window.GLOSSARY.push(
     '0044': '0044-behavioural-senior-staff', '0046': '0046-react-trade-offs', '0047': '0047-dom-traversal-mutationobserver',
     '0048': '0048-shadow-dom-forms-native-overrides', '0049': '0049-browser-memory-leaks', '0051': '0051-extensions-content-scripts-worlds-iframes',
     '0052': '0052-extensions-messaging-permissions-security', '0053': '0053-extensions-design-exercise',
-    '0054': '0054-execution-context-and-scope', '0055': '0055-singleton-and-java-vs-javascript',
+    '0054': '0054-execution-context-and-scope', '0055': '0055-singleton-and-java-vs-javascript', '0097': '0097-java-vs-javascript',
   };
   [
     ['0004', 'Runtime binding', '', 'The value of this is chosen when a function is called, by how it is called, not where it was written.', 'const a = { n: 1, f() { return this?.n; } };\na.f();           // 1\nconst g = a.f;\ng();             // undefined: no object before the dot'],
@@ -451,9 +451,31 @@ window.GLOSSARY.push(
     ['0054', 'LexicalEnvironment', '', 'The part of an execution context that tracks let, const and class bindings of the current block.', '{ let x = 1; } // a new one for the block'],
     ['0054', 'VariableEnvironment', '', 'The part of an execution context that holds var bindings, one for the whole function.', 'function f() {\n  { var x = 1; }\n  return x; // 1\n}'],
     ['0055', 'Module record', '', 'The engine\'s internal entry for one loaded module: its bindings and status. It is why a module runs once.', "// a.js and b.js both import './config.js'\n// config.js runs once; both see one object"],
-    ['0055', 'Structural vs nominal typing', 'structural typing|nominal typing', 'Structural: types match if their shapes match (TypeScript). Nominal: only if declared as the same type (Java).', 'type A = { n: number };\ntype B = { n: number };\nconst b: B = {} as A; // fine in TypeScript'],
-    ['0055', 'Happens-before', '', 'In Java, the guarantee that one thread\'s writes are visible to another, given by locks or volatile.', 'volatile boolean ready;\n// writes before ready = true\n// are visible to whoever reads ready == true'],
+    ['0097', 'Structural vs nominal typing', 'structural typing|nominal typing', 'Structural: types match if their shapes match (TypeScript). Nominal: only if declared as the same type (Java).', 'type A = { n: number };\ntype B = { n: number };\nconst b: B = {} as A; // fine in TypeScript'],
+    ['0097', 'Happens-before', '', 'In Java, the guarantee that one thread\'s writes are visible to another, given by locks or volatile.', 'volatile boolean ready;\n// writes before ready = true\n// are visible to whoever reads ready == true'],
   ].forEach(([page, term, aka, def, code]) => {
     window.GLOSSARY.push({ term, aka: aka ? aka.split('|') : [], def, code, href: href(F[page]), pages: page === '0039' && term.startsWith('Hold') ? ['0039', '0041'] : [page] });
   });
 })();
+
+// JavaScript quirks (lesson 0098).
+window.GLOSSARY.push(
+  { term: 'primitive', aka: ['primitives'], pages: ['0098'], href: 'lessons/0098-javascript-quirks.html#vocab',
+    def: 'A string, number, bigint, boolean, symbol, undefined or null: not an object, and it cannot be changed.',
+    code: 'typeof \'a\';      // \'string\'\ntypeof 1n;       // \'bigint\'\ntypeof null;     // \'object\' (an old bug)' },
+  { term: 'ToPrimitive', href: 'lessons/0098-javascript-quirks.html#to-primitive',
+    def: 'The step that turns an object into a primitive before an operator uses it, by calling Symbol.toPrimitive, valueOf or toString.',
+    code: 'const o = { valueOf: () => 5 };\no + 1;   // 6\n[] + 1;  // \'1\': [] became \'\'' },
+  { term: 'NaN', pages: ['0006', '0098'], href: 'lessons/0098-javascript-quirks.html#nan',
+    def: 'Not a Number: the number value for a failed numeric operation. It is not equal to anything, itself included.',
+    code: 'typeof NaN;          // \'number\'\nNaN === NaN;         // false\nNumber.isNaN(NaN);   // true' },
+  { term: 'safe integer', aka: ['safe integers', 'safe range'], href: 'lessons/0098-javascript-quirks.html#safe-integers',
+    def: 'A whole number between -(2**53 - 1) and 2**53 - 1. Beyond this range a number can no longer hold every integer exactly.',
+    code: 'Number.MAX_SAFE_INTEGER; // 9007199254740991\n2 ** 53 === 2 ** 53 + 1; // true' },
+  { term: 'sparse array', aka: ['sparse arrays'], href: 'lessons/0098-javascript-quirks.html#holes',
+    def: 'An array with holes: positions below length that hold no element at all.',
+    code: 'const a = [1, , 3];\na.length; // 3\n1 in a;   // false' },
+  { term: 'automatic semicolon insertion', aka: ['ASI'], href: 'lessons/0098-javascript-quirks.html#asi',
+    def: 'Parser rules that add some missing semicolons at line breaks, and not others you might expect.',
+    code: 'function f() {\n  return\n  1;\n}\nf(); // undefined' },
+);

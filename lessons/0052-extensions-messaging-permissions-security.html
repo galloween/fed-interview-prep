@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>95 · Message passing, permissions and security</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>96 · Message passing, permissions and security</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 95</span><!--/crumbs--> · answers questions E6 ("Message passing") and E7 ("Permissions and security")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 96</span><!--/crumbs--> · answers questions E6 ("Message passing") and E7 ("Permissions and security")</p>
 <h1>Message passing, permissions and security</h1>
 <p><strong>Today's win:</strong> you can draw every channel in an extension, say which side of each one is untrusted, write a typed request/response protocol that survives service-worker restarts, and defend a permission list line by line.</p>
-<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">Chrome: message passing</a>. Cheat sheet: <a href="../reference/browser-extensions.html#messaging">browser extensions reference</a>. Read first: <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">93</span> architecture and MV3</a> and <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">94</span> content scripts, worlds and iframes</a>. Version notes reflect the documentation as read in December 2026.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">Chrome: message passing</a>. Cheat sheet: <a href="../reference/browser-extensions.html#messaging">browser extensions reference</a>. Read first: <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">94</span> architecture and MV3</a> and <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">95</span> content scripts, worlds and iframes</a>. Version notes reflect the documentation as read in December 2026.</p>
 
 <div class="plain"><p>The parts of an extension are separate programs, so they cannot call each other's functions or share variables. They send <strong>messages</strong>: plain data that is copied across. <strong>Permissions</strong> are what the browser lets your extension do; <strong>security</strong> here mostly means "do not let a web page borrow those permissions".</p></div>
 <details class="ask example"><summary>one request, one reply</summary><pre><code>// content script
@@ -221,7 +221,7 @@ send({ type: 'settings/set' });     // compile error: not part of Request</code>
 <p>Use a port for streams (progress, live updates) or many messages in a conversation. A port is not permanent:</p>
 <ul>
 <li><code>onDisconnect</code> fires when the other end has no valid ports: no listener, tab or frame unloaded, or <code>disconnect()</code>. With one port per frame, several receivers can exist (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">port lifetime</a>).</li>
-<li>Opening a port does <em>not</em> keep the worker alive; since Chrome 114, <em>sending</em> messages over it resets the 30-second idle timer (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">worker lifecycle</a>). Design for reconnection, not for immortality (<a href="0050-extensions-architecture-mv3.html#e3"><span data-ln="0050">93</span></a>).</li>
+<li>Opening a port does <em>not</em> keep the worker alive; since Chrome 114, <em>sending</em> messages over it resets the 30-second idle timer (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">worker lifecycle</a>). Design for reconnection, not for immortality (<a href="0050-extensions-architecture-mv3.html#e3"><span data-ln="0050">94</span></a>).</li>
 <li>Since Chrome 123, a page entering the back/forward cache closes its extension ports; reconnect on <code>pageshow</code> with <code>persisted</code> (<a href="https://developer.chrome.com/blog/bfcache-extension-messaging-changes">Chrome blog</a>).</li>
 </ul>
 <pre><code data-tc="port">type FromWorker = { type: 'rules'; version: number };
@@ -274,7 +274,7 @@ window.addEventListener('pageshow', (event) =&gt; {
 </figure>
 <h3 id="bridge"><span class="tier t3">Advanced</span>Page to content script bridge: <code>window.postMessage</code></h3>
 <p>The two worlds share the DOM but not JavaScript objects, so <code>postMessage</code> is the usual bridge (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">content scripts</a>). Check <code>source</code> and <code>origin</code>, validate the shape, and name an exact target origin (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage">MDN: postMessage security</a>).</p>
-<p class="muted">Reminder: a "world" is a separate JavaScript environment over the same DOM (<a href="0051-extensions-content-scripts-worlds-iframes.html#worlds">lesson <span data-ln="0051">94</span></a>).</p>
+<p class="muted">Reminder: a "world" is a separate JavaScript environment over the same DOM (<a href="0051-extensions-content-scripts-worlds-iframes.html#worlds">lesson <span data-ln="0051">95</span></a>).</p>
 <pre><code data-tc="bridge">type PageMessage = { channel: 'acme-ext'; type: 'request-mask'; fieldId: string };
 
 function isPageMessage(value: unknown): value is PageMessage {
@@ -491,8 +491,8 @@ export async function rememberToken(token: string): Promise&lt;void&gt; {
 <details><summary>"Does a content script bypass CORS?"</summary><p>Do not rely on it: in MV3 cross-origin requests that depend on host permissions belong in the worker or an extension page. Have the content script send a narrow request by message, and let the worker choose the URL.</p></details>
 
 <h2 id="next">What next</h2>
-<p>Primary source again: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">message passing</a>, then <a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>. Previous: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">94</span> content scripts, worlds and iframes</a>. Next: <a href="0053-extensions-design-exercise.html"><span data-ln="0053">96</span> design exercise and mock</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>. Demo extension to load unpacked: <a href="../examples/mv3-demo/manifest.json">examples/mv3-demo</a>. Related: <a href="0013-frontend-security.html">front-end security</a>, <a href="0009-dom-events.html">DOM events</a>.</p>
+<p>Primary source again: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">message passing</a>, then <a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>. Previous: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">95</span> content scripts, worlds and iframes</a>. Next: <a href="0053-extensions-design-exercise.html"><span data-ln="0053">97</span> design exercise and mock</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>. Demo extension to load unpacked: <a href="../examples/mv3-demo/manifest.json">examples/mv3-demo</a>. Related: <a href="0013-frontend-security.html">front-end security</a>, <a href="0009-dom-events.html">DOM events</a>.</p>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: a permission list to critique, or a message flow to draw.</p>
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

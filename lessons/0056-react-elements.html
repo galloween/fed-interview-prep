@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>46 · Elements and UI as a function</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>47 · Elements and UI as a function</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main>
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 46</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 47</span><!--/crumbs--></p>
 <h1>JSX is just objects, and UI is a function of state</h1>
 <p><strong>Today's win:</strong> you can answer, precisely, "what does JSX compile to, and what does <em>rendering</em> actually mean?" This is the question that opens half of all React interviews, and every later internals day builds on it.</p>
 
@@ -17,24 +17,28 @@ jsx(Button, { variant: 'primary', children: 'Save' }, 'save')
 // what that returns (simplified)
 { type: Button, props: { variant: 'primary', children: 'Save' }, key: 'save' }</code></pre>
 <p>Note three things. <code>type</code> is the function itself (or a string like <code>'div'</code> for DOM elements). <code>children</code> is just a prop. <code>key</code> is pulled out of props; it is identity metadata for React, not data for your component. An element is a cheap, immutable <em>description</em> of what you want on screen; it is not a DOM node and not a component instance.</p>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Describe the UI</td><td>A template, compiled by Angular's compiler</td><td>JSX, turned into <code>jsx()</code> calls that return elements</td></tr><tr><td>Unit of UI</td><td>A <code>@Component</code> class with a template</td><td>A function that returns elements</td></tr><tr><td>Keep a piece of UI as a value</td><td><code>&lt;ng-template&gt;</code> (a <code>TemplateRef</code>)</td><td>Any element: assign it, return it, pass it as a prop</td></tr></table>
 
 <h2>2. A component is a function from props to elements</h2>
 <pre><code>type Props = { count: number };
 function Badge({ count }: Props) {
   return &lt;span&gt;{count} new&lt;/span&gt;;
 }</code></pre>
-<p>React calls <code>Badge(props)</code> and gets elements back. <strong>Rendering means calling your component functions to produce a description.</strong> It does not mean touching the DOM. Updating the DOM is a later, separate step (the commit, <a href="0060-react-render-commit.html">lesson <span data-ln="0060">50</span></a>). Hold onto that distinction; a large share of interview "gotchas" are this one idea in disguise.</p>
+<p>React calls <code>Badge(props)</code> and gets elements back. <strong>Rendering means calling your component functions to produce a description.</strong> It does not mean touching the DOM. Updating the DOM is a later, separate step (the commit, <a href="0060-react-render-commit.html">lesson <span data-ln="0060">51</span></a>). Hold onto that distinction; a large share of interview "gotchas" are this one idea in disguise.</p>
 
 <div class="angular">
 <p>Angular tracks <em>which bindings changed</em> (zone-triggered change detection, or signals notifying exact consumers) and patches those DOM spots. Default React does the opposite: when state changes, it re-calls the component function and compares the new element tree to the previous one. That is "UI = f(state)": you describe the whole result each time, and React works out the minimal DOM change. Think of every render as a fresh snapshot, not an incremental mutation.</p>
 </div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Notice a change</td><td>A signal read in a template is set, an input changes, an event fires</td><td>You call a state setter (or a context value changes)</td></tr><tr><td>Work done</td><td>Refresh the bindings of the views that need it</td><td>Call the component again, and by default its children</td></tr><tr><td>DOM update</td><td>Changed bindings are written</td><td>New and old element trees are compared, differences written</td></tr></table>
+<p>In practice: a value computed in a React component body is recomputed on every render, much as a template method call is re-evaluated, not cached like <code>computed()</code>.</p>
 
 <h2>3. Three consequences you will be tested on</h2>
 <ul>
-<li><strong>Never call a component as a function.</strong> <code>&lt;Badge /&gt;</code> lets React own the call and attach state to that component's position in the tree. <code>Badge()</code> runs it inline, so any hooks inside silently become the <em>caller's</em> hooks (<a href="0072-react-hooks-internals.html">lesson <span data-ln="0072">62</span></a> explains why).</li>
+<li><strong>Never call a component as a function.</strong> <code>&lt;Badge /&gt;</code> lets React own the call and attach state to that component's position in the tree. <code>Badge()</code> runs it inline, so any hooks inside silently become the <em>caller's</em> hooks (<a href="0072-react-hooks-internals.html">lesson <span data-ln="0072">63</span></a> explains why).</li>
 <li><strong>Render must be pure.</strong> Same props and state in, same elements out, no side effects. React may call it more than once (Strict Mode does so deliberately in development).</li>
 <li><strong>Not every JavaScript value renders as nothing.</strong> <code>null</code>, <code>undefined</code>, <code>true</code> and <code>false</code> render nothing. The number <code>0</code> does render, which is why <code>{count &amp;&amp; &lt;Badge /&gt;}</code> prints a literal "0" when <code>count</code> is zero. Use <code>{count &gt; 0 &amp;&amp; ...}</code> or a ternary.</li>
 </ul>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Show only when there is a count</td><td><code>@if (count()) { &lt;app-badge /&gt; }</code></td><td><code>{count &gt; 0 &amp;&amp; &lt;Badge /&gt;}</code></td></tr><tr><td>Count is <code>0</code></td><td><code>@if</code> renders nothing</td><td><code>count &amp;&amp; …</code> renders the text <code>0</code></td></tr></table>
 
 <h2>4. Retrieval practice</h2>
 <p>Try to answer before clicking. Being wrong here is the point; it is what makes the answer stick.</p>
@@ -80,8 +84,8 @@ function Badge({ count }: Props) {
 <h2>Read next (primary source)</h2>
 <p>react.dev: <a href="https://react.dev/learn/describing-the-ui">Describing the UI</a>, and for the object model, the first sections of Rodrigo Pombo's <a href="https://pomb.us/build-your-own-react/">Build your own React</a> (Step 0 and Step I: <code>createElement</code> and <code>render</code>). See RESOURCES.md.</p>
 
-<p class="note">Anything unclear? Ask your teacher (me) in the session. Questions like "how is this different from Angular signals?" are exactly the right ones. Tell me your quiz score and I will set tomorrow's difficulty: <a href="0058-react-props-purity.html">lesson <span data-ln="0058">48</span></a> covers props, purity and why render side effects break things.</p>
+<p class="note">Anything unclear? Ask your teacher (me) in the session. Questions like "how is this different from Angular signals?" are exactly the right ones. Tell me your quiz score and I will set tomorrow's difficulty: <a href="0058-react-props-purity.html">lesson <span data-ln="0058">49</span></a> covers props, purity and why render side effects break things.</p>
 <nav class="foot"><a href="../reference/syllabus.html#react-mental-model">← Course map</a></nav>
 </main>
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script></body></html>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script></body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>19 · Browser memory leaks</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>19 · Browser memory leaks</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 19</span><!--/crumbs--> · topic d10 (browser memory leaks)</p>
 <h1>Browser memory leaks</h1>
@@ -18,7 +18,7 @@
 <dt>Detached DOM node</dt><dd>Removed from the document but still referenced from JavaScript (<a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome</a>).</dd>
 <dt>Weak reference</dt><dd>A reference that does not keep its target alive: <code>WeakMap</code> keys, <code>WeakSet</code> members, <code>WeakRef</code>.</dd>
 </dl>
-<p class="note"><strong>Reminder:</strong> a <strong>closure</strong> is a function that keeps its surrounding variables (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>); <code>WeakMap</code>, <code>WeakSet</code> and <code>WeakRef</code> are introduced in <a href="0006-copying-equality-immutability.html#collections">lesson <span data-ln="0006">6</span></a>; the <strong>DOM</strong> is the page as a tree of nodes (<a href="0047-dom-traversal-mutationobserver.html#node-tree">lesson <span data-ln="0047">14</span></a>).</p>
+<p class="note"><strong>Reminder:</strong> a <strong>closure</strong> is a function that keeps its surrounding variables (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>); <code>WeakMap</code>, <code>WeakSet</code> and <code>WeakRef</code> are introduced in <a href="0006-copying-equality-immutability.html#collections">lesson <span data-ln="0006">5</span></a>; the <strong>DOM</strong> is the page as a tree of nodes (<a href="0047-dom-traversal-mutationobserver.html#node-tree">lesson <span data-ln="0047">14</span></a>).</p>
 
 <div class="plain"><p>JavaScript frees memory for you. It starts from things that are certainly alive (the <strong>roots</strong>: global variables, the code running now, things the browser holds such as timers and listeners) and follows every reference. Whatever it can reach is kept; the rest is freed. A <strong>leak</strong> is something you are done with that is still reachable.</p></div>
 <h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
@@ -144,7 +144,7 @@ panel.remove();   // gone from the page, not from memory: "detached"
 panel = null;     // last reference dropped: it can now be collected</code></pre></details>
 
 <div class="plain"><p>A normal <code>Map</code> says "I need this key, keep it". A <code>WeakMap</code> says "remember this about the key, but only for as long as somebody else needs the key".</p></div>
-<details class="ask"><summary>Why can you not loop over a <code>WeakMap</code>?</summary><p>Its contents depend on when the collector last ran, so listing them would give unpredictable results. If you must iterate, use a strong <code>Set</code> or <code>Map</code> and remove entries yourself (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>).</p></details>
+<details class="ask"><summary>Why can you not loop over a <code>WeakMap</code>?</summary><p>Its contents depend on when the collector last ran, so listing them would give unpredictable results. If you must iterate, use a strong <code>Set</code> or <code>Map</code> and remove entries yourself (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>).</p></details>
 <details class="ask"><summary>You have a <code>WeakMap</code>. Is the node now leak-free?</summary><p>No. The map stops being a reason to keep it, but a variable, array, closure or listener elsewhere can still hold it.</p></details>
 <h3><span class="tier t2">Intermediate</span>Closures share a scope</h3>
 <pre><code>function attach(report: Report) {
@@ -180,7 +180,7 @@ panel = null;     // last reference dropped: it can now be collected</code></pre
     _tracked.clear();
   }, { once: true });
 }</code></pre>
-<p>Also abort on extension reload or update: old content scripts stay in the page although their extension context is gone (<a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">94</span></a>).</p>
+<p>Also abort on extension reload or update: old content scripts stay in the page although their extension context is gone (<a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">95</span></a>).</p>
 
 <h3 id="weak"><span class="tier t3">Advanced</span><code>WeakRef</code> and <code>FinalizationRegistry</code></h3>
 <details class="ask example"><summary>deref() may come back empty</summary><pre><code>let report = { total: 5 };
@@ -262,6 +262,9 @@ const recall = (key: string) =&gt; _cache.get(key)?.deref();</code></pre>
   }
 }</code></pre></div>
 
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Teardown hook</td><td><code>DestroyRef.onDestroy</code></td><td>The function an Effect returns</td></tr><tr><td>Stream subscription</td><td><code>takeUntilDestroyed()</code>, <code>async</code> pipe</td><td>Unsubscribe in the cleanup</td></tr><tr><td>Template listeners</td><td>Removed for you</td><td>Removed for you</td></tr><tr><td>Catch a missing teardown early</td><td>Tests and heap snapshots</td><td>Also <code>&lt;StrictMode&gt;</code>: extra setup and cleanup in development</td></tr></table>
+<p>The bite: an Effect cleanup also runs before every re-run, so it must undo exactly what that run set up.</p>
+
 <h2 id="code"><span class="secno">6. </span>Your turn: coding task</h2>
 <p>A tooltip module keeps <code>const registry = new Map&lt;Element, { text: string; dispose(): void }&gt;()</code>. The page removes elements without telling you. Make it leak-free.</p>
 <details><summary>Show solution</summary>
@@ -339,18 +342,18 @@ document.addEventListener('pointerover', (e) =&gt; {
 <details><summary>"Why would removing an iframe not free its memory?"</summary>
 <p>The parent still holds a reference to something from the frame (a function, a node, an error object). That keeps its prototype chain and global alive, so the whole realm stays. Snapshots show several window objects.</p></details>
 <details><summary>"How would you catch leaks in CI?"</summary>
-<p>A browser test that repeats a flow, forces GC through the DevTools Protocol and asserts that node, listener or heap counts stay within a tolerance. Keep the tolerance generous to avoid flakiness, and test the teardown directly in unit tests (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>).</p></details>
+<p>A browser test that repeats a flow, forces GC through the DevTools Protocol and asserts that node, listener or heap counts stay within a tolerance. Keep the tolerance generous to avoid flakiness, and test the teardown directly in unit tests (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">35</span></a>).</p></details>
 <details><summary>"Does setting a variable to null free memory?"</summary>
 <p>It removes one reference. The object is freed at some later collection only if no other path reaches it. It helps for large values held by a long-lived scope; in short functions it is noise.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Previous: <a href="0013-frontend-security.html"><span data-ln="0013">18</span> · front-end security</a>. Next: <a href="0011-web-performance.html"><span data-ln="0011">20</span> · web performance</a>.</li>
-<li>Related: <a href="0009-dom-events.html"><span data-ln="0009">13</span> · listener leaks</a>, <a href="0003-scope-closures.html"><span data-ln="0003">2</span> · closures</a>, <a href="0006-copying-equality-immutability.html"><span data-ln="0006">6</span> · WeakMap and WeakRef</a>, <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> · observers</a>.</li>
+<li>Related: <a href="0009-dom-events.html"><span data-ln="0009">13</span> · listener leaks</a>, <a href="0003-scope-closures.html"><span data-ln="0003">2</span> · closures</a>, <a href="0006-copying-equality-immutability.html"><span data-ln="0006">5</span> · WeakMap and WeakRef</a>, <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> · observers</a>.</li>
 <li>Source again: <a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome: fix memory problems</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a leaky snippet and let me find the retainer".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

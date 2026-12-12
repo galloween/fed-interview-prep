@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>18 · Front-end security: XSS, CSP, CSRF, tokens</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>18 · Front-end security: XSS, CSP, CSRF, tokens</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 18</span><!--/crumbs--> · security round staple (no tagged question; asked in every fintech loop)</p>
 <h1>Front-end security: XSS, CSP, CSRF and where tokens live</h1>
@@ -100,6 +100,9 @@ el.innerHTML = v;     // harmless here (no markup), dangerous once it contains a
 <details class="ask"><summary>Is server-side rendering or a JSON API enough to be safe from DOM XSS?</summary><p>No. DOM XSS happens entirely in the browser: the server may never see the payload (everything after <code>#</code> is not sent). Only the client code, or Trusted Types, can stop it.</p></details>
 <details class="ask"><summary>If Angular escapes everything, how does XSS still happen in Angular apps?</summary><p>Through the ways around the template: <code>bypassSecurityTrust*</code>, <code>nativeElement.innerHTML</code>, third-party DOM libraries, building templates from user input on the server, and unsafe URLs passed to <code>window.open</code> or <code>location</code> from your own code.</p></details>
 
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Text binding</td><td><code>{{ value }}</code>, escaped</td><td><code>{value}</code>, escaped</td></tr><tr><td>Raw HTML</td><td><code>[innerHTML]</code>, sanitised</td><td><code>dangerouslySetInnerHTML</code>, not sanitised</td></tr><tr><td><code>javascript:</code> URL in <code>href</code></td><td>Sanitised</td><td>Blocked in React 19</td></tr><tr><td>Opt out of protection</td><td><code>DomSanitizer.bypassSecurityTrust…</code></td><td>There is nothing to opt out of for raw HTML: sanitise first (e.g. DOMPurify)</td></tr></table>
+<p>The bite for an Angular developer: <code>dangerouslySetInnerHTML</code> looks like <code>[innerHTML]</code> and does none of its cleaning.</p>
+
 <h2 id="csp"><span class="secno">4. </span>CSP and Trusted Types: the seatbelts</h2>
 <div class="plain"><p>A <strong>CSP</strong> is a list, sent by your server in a header, of what the page is allowed to run and load. A <strong>nonce</strong> ("number used once") is a random value the server puts both in the header and on its own <code>&lt;script&gt;</code> tags; an injected script does not know it, so it does not run.</p></div>
 <pre><code>Content-Security-Policy: script-src 'nonce-r4nd0m' 'strict-dynamic'
@@ -191,7 +194,7 @@ fetch('/api/me');</code></pre></details>
 <details class="ask"><summary>The access token lives in memory. What happens on page reload or in a second tab?</summary><p>It is gone, so the app silently asks the refresh endpoint (which receives the <code>HttpOnly</code> cookie) for a new one. With refresh-token rotation, two tabs refreshing at once can invalidate each other: coordinate them (Web Locks, <code>BroadcastChannel</code>) or let the BFF handle it.</p></details>
 
 <h2 id="other"><span class="secno">7. </span>Clickjacking, CORS myths, supply chain, secrets</h2>
-<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a page shown inside another page (messaging and isolation: covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#iframes">lesson <span data-ln="0051">94</span></a>).</p>
+<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a page shown inside another page (messaging and isolation: covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#iframes">lesson <span data-ln="0051">95</span></a>).</p>
 <ul>
 <li><strong>Clickjacking</strong>: send <code>Content-Security-Policy: frame-ancestors 'none'</code> (or <code>'self'</code>). <code>X-Frame-Options: DENY</code> is obsolete and ignored when <code>frame-ancestors</code> is present; send both only for very old browsers.</li>
 <li><strong>CORS is not a security feature for your server.</strong> It relaxes the SOP for <em>reading</em> responses in the browser. The server still receives the request (for simple requests the browser sends it and just hides the response), curl ignores CORS entirely, and <code>Access-Control-Allow-Origin: *</code> with credentials is refused by browsers. Reflecting any <code>Origin</code> back with <code>Allow-Credentials: true</code> is a real vulnerability: any site can read your users' data (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">MDN: CORS</a>). Mechanics in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</li>
@@ -224,7 +227,7 @@ fetch('/api/me');</code></pre></details>
 <li><strong>Session timeouts</strong>: an <em>idle</em> timeout and an <em>absolute</em> timeout, enforced server-side (the client timer is only UX). Warn before expiry with a dialog announced to screen readers (<a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span></a>), sync across tabs (<code>BroadcastChannel</code> or the <code>storage</code> event), and clear in-memory state and caches on logout. OWASP suggests shorter idle timeouts for high-value apps (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html">OWASP Session Management</a>).</li>
 <li><strong>Step-up authentication</strong>: re-authenticate (biometric, passkey/WebAuthn, OTP) before sensitive actions: new payee, large transfer, changing phone or email, revealing card number. Model it in the UI as a state ("pending step-up") and in the API as a short-lived elevated token bound to that action. In the EU this overlaps with PSD2 strong customer authentication.</li>
 <li><strong>Sensitive data on screen</strong>: mask by default, reveal on demand, <code>autocomplete="off"</code>/<code>one-time-code</code> where appropriate, never log PANs or tokens to analytics or error trackers (scrub breadcrumbs), and send <code>Cache-Control: no-store</code> on pages with account data.</li>
-<li><strong>Idempotency</strong> on payment submits (a client-generated key) is both a correctness and an anti-double-charge concern; see <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>.</li>
+<li><strong>Idempotency</strong> on payment submits (a client-generated key) is both a correctness and an anti-double-charge concern; see <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>.</li>
 </ul>
 
 <details class="ask"><summary>Is a client-side session timeout or a hidden button a security control?</summary><p>No. The user controls the browser: they can edit the code, stop the timer, or call the API directly. Route guards, disabled buttons and timers are user experience; the server must enforce every permission and expiry.</p></details>
@@ -371,11 +374,11 @@ fetch(api + '/e', { method: 'DELETE' });                                // 5</co
 <li>Primary sources: <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html">OWASP XSS</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html">OWASP CSP</a>, <a href="https://angular.dev/best-practices/security">Angular: Security</a>.</li>
 <li>Extra: <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS">MDN: XSS</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API">MDN: Trusted Types</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie">MDN: Set-Cookie</a>.</li>
 <li>Previous: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span>, networking and storage</a> (CORS mechanics, cookies, storage). Next: <a href="0049-browser-memory-leaks.html">lesson <span data-ln="0049">19</span>, memory leaks</a>. Mock: <a href="0016-mock-2-browser.html">mock 2</a>. Cheat sheet: <a href="../reference/browser-platform.html#security">browser and platform</a>.</li>
-<li>Later: idempotency and payment safety in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>; security in a system-design answer in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">37</span></a>.</li>
+<li>Later: idempotency and payment safety in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>; security in a system-design answer in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">38</span></a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "red-team my token storage design" or "give me five CSP bypass scenarios to explain".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/predict.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/predict.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

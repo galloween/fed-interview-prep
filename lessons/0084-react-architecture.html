@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>74 · Architecture, errors and accessibility</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>75 · Architecture, errors and accessibility</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 74</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 75</span><!--/crumbs--></p>
 <h1>React architecture: where state lives, module boundaries, error boundaries and accessibility</h1>
 <p><strong>Today's win:</strong> asked "how would you structure a large React app?", you can give a decision rule for every piece of state, a folder and dependency rule that survives growth, an error-handling layout, and the React-specific accessibility points.</p>
 <p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/managing-state">react.dev: Managing State</a>, <a href="https://react.dev/reference/react/Component">Component (error boundaries)</a>. Related: <a href="0028-frontend-architecture-at-scale.html">architecture at scale</a>, <a href="0014-accessibility.html">accessibility</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
@@ -39,13 +39,14 @@
 <tr><td>Transactions list</td><td>query cache (<a href="0088-react-tanstack-query.html">TanStack Query</a>)</td><td>needs staleness, refetch, dedupe</td></tr>
 <tr><td>Search text, page, tab</td><td>URL (<a href="0089-react-routing.html">routing</a>)</td><td>shareable, Back works</td></tr>
 <tr><td>Is this menu open</td><td>local</td><td>nobody else cares</td></tr>
-<tr><td>Theme, current user</td><td>context (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>)</td><td>read widely, changes rarely</td></tr>
+<tr><td>Theme, current user</td><td>context (<a href="0067-react-context-di.html">lesson <span data-ln="0067">58</span></a>)</td><td>read widely, changes rarely</td></tr>
 <tr><td>Multi-step editor shared by many panels</td><td>store (<a href="0087-react-zustand-jotai.html">Zustand, Jotai</a>, <a href="0032-redux-toolkit.html">Redux Toolkit</a>)</td><td>frequent updates, selective subscriptions</td></tr>
 </table>
 <p>The structure rules from react.dev apply inside each home: group related state, avoid contradictions, avoid redundant and duplicated state, avoid deep nesting (<a href="https://react.dev/learn/choosing-the-state-structure">Choosing the State Structure</a>).</p>
 <div class="angular"><p>In Angular an injectable service is the default home for shared state, and DI scopes it. React has no such default: a module-level object is an app-wide singleton, a context provider is a scoped instance, and a custom hook is reusable <em>logic</em> that creates separate state per caller, not a shared service.</p></div>
 <details class="ask"><summary>Why not put everything in one global store?</summary><p>Everything becomes reachable from everywhere, so features couple through data; local concerns need resets; and server data ends up as a hand-maintained cache without expiry or refetching. A store is for client state that is genuinely shared and changes often.</p></details>
 
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Derived value</td><td><code>computed()</code></td><td>Calculate during render</td></tr><tr><td>Server data</td><td>A service with <code>httpResource</code> or a query library</td><td>Query cache (TanStack Query)</td></tr><tr><td>URL state</td><td><code>ActivatedRoute</code> query params</td><td>The router's search params</td></tr><tr><td>State shared by one subtree</td><td>A service in a component's <code>providers</code></td><td>Context holding state</td></tr><tr><td>App-wide client state</td><td>A root service with signals, or NgRx</td><td>A store (Zustand, Jotai, Redux Toolkit)</td></tr></table>
 <h2 id="folders"><span class="secno">3. </span>Folders and module boundaries</h2>
 <p>Group by capability, not by file kind. A <code>components/</code>, <code>hooks/</code>, <code>utils/</code> split scatters one change across the tree.</p>
 <pre><code>src/
@@ -100,6 +101,7 @@ export const feeFor = (amount: number, plan: Plan) =&gt;
 <tr><td>errors thrown while rendering descendants and in their lifecycle code; errors inside a <code>useTransition</code> action</td><td>event handlers; <code>setTimeout</code> and other async callbacks; server rendering; errors in the boundary itself</td></tr>
 </table>
 <p>So a failed "Pay" click is handled with <code>try/catch</code> and state, not by hoping a boundary sees it.</p>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Report uncaught errors in one place</td><td><code>ErrorHandler</code></td><td><code>onCaughtError</code>, <code>onUncaughtError</code> on the root</td></tr><tr><td>Fallback UI for one part of the screen</td><td><code>@boundary</code> with <code>@error</code> (developer preview)</td><td>An error boundary</td></tr><tr><td>Failure in a click handler</td><td>Reaches <code>ErrorHandler</code></td><td>Not caught by boundaries: <code>try</code>/<code>catch</code> and state</td></tr></table>
 <h3 id="granularity">Where to put them</h3>
 <figure>
 <svg viewBox="0 0 360 300" role="img" aria-label="Three levels of boundaries nested: one around the whole app, one around each route, one around each independent widget." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
@@ -108,12 +110,12 @@ export const feeFor = (amount: number, plan: Plan) =&gt;
 </svg>
 <figcaption>A broken chart should not take the balance with it.</figcaption>
 </figure>
-<p>Place a boundary wherever an error message makes sense to the user, not around every component. For reporting from one place, the root options <code>onCaughtError</code>, <code>onUncaughtError</code> and <code>onRecoverableError</code> receive the error and component stack (<a href="https://react.dev/reference/react-dom/client/createRoot">createRoot</a>). Suspense pairs naturally with boundaries: one for waiting, one for failing (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a>).</p>
+<p>Place a boundary wherever an error message makes sense to the user, not around every component. For reporting from one place, the root options <code>onCaughtError</code>, <code>onUncaughtError</code> and <code>onRecoverableError</code> receive the error and component stack (<a href="https://react.dev/reference/react-dom/client/createRoot">createRoot</a>). Suspense pairs naturally with boundaries: one for waiting, one for failing (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a>).</p>
 <pre><code>createRoot(container, {
   onUncaughtError: (error, { componentStack }) =&gt; report(error, { componentStack, fatal: true }),
   onCaughtError: (error, { componentStack }) =&gt; report(error, { componentStack }),
 }).render(&lt;App /&gt;);</code></pre>
-<div class="angular"><p>Angular's <code>ErrorHandler</code> is one global hook. React's root callbacks are the counterpart for reporting; boundaries add something Angular lacks by default, a declarative fallback for one part of the screen.</p></div>
+<div class="angular"><p>Angular's <code>ErrorHandler</code> is one global hook. React's root callbacks are the counterpart for reporting; boundaries add a declarative fallback for one part of the screen. Angular's template counterpart, <code>@boundary</code> with <code>@error</code>, is still in developer preview (<a href="https://angular.dev/guide/templates/error-boundaries">angular.dev</a>).</p></div>
 <details class="ask"><summary>A user reports a blank page but the console shows nothing. What now?</summary><p>Check the error tracker fed by the root callbacks and <code>window</code> error and unhandled-rejection listeners; confirm source maps are uploaded so the minified component stack is readable; reproduce with the same data, flags and browser. Then add a boundary with a visible fallback and an error id so the next report is traceable. See also <a href="0046-react-trade-offs.html#r11-q">R11</a>.</p></details>
 
 <h2 id="a11y"><span class="secno">5. </span>Accessibility in React</h2>
@@ -138,6 +140,8 @@ export const feeFor = (amount: number, plan: Plan) =&gt;
   );
 }</code></pre>
 <p><code>useId</code> derives the value from the component's position in the tree, so server and client agree during hydration. It is not for list keys (<a href="https://react.dev/reference/react/useId">useId</a>).</p>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Trap focus in a dialog</td><td>CDK <code>cdkTrapFocus</code></td><td>Native <code>&lt;dialog&gt;</code> or a headless library</td></tr><tr><td>Announce a message</td><td>CDK <code>LiveAnnouncer</code></td><td>Your own live region, or a library's</td></tr></table>
+<p>The bite: React ships no accessibility kit like the CDK, so you choose one or build it.</p>
 <h3 id="focus">Focus: deletion, dialogs, route changes</h3>
 <pre><code>// after deleting a row, the focused button is gone: move focus somewhere sensible
 function remove(id: string) {
@@ -208,9 +212,9 @@ function remove(id: string) {
 <h2 id="next"><span class="secno">9. </span>What next</h2>
 <ul>
 <li><a href="https://react.dev/learn/managing-state">Managing State</a>, <a href="https://react.dev/learn/choosing-the-state-structure">Choosing the State Structure</a>.</li>
-<li>Next: <a href="0085-react-design-a-feature.html">lesson <span data-ln="0085">75</span>: design a feature end to end</a>.</li>
+<li>Next: <a href="0085-react-design-a-feature.html">lesson <span data-ln="0085">76</span>: design a feature end to end</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask follow-up questions in the chat; describe a screen you built in Angular and we will place its state the React way.</p>
 </main>
-<script src="../assets/quiz.js?v=94f06fb5"></script><script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script><script src="../assets/nav.js?v=b2e11eaf"></script>
 </body></html>

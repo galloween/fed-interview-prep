@@ -8,12 +8,12 @@
       { t: 'Course map (syllabus)', p: 'reference/syllabus.html' },
     ]},
     { group: 'Part 1 · JavaScript engine', seq: true, items: [
-      { t: 'Execution context and scope', p: 'lessons/0054-execution-context-and-scope.html' },
-      { t: 'Scope, hoisting and closures', p: 'lessons/0003-scope-closures.html' },
-      { t: 'this, binding and callbacks', p: 'lessons/0004-this-binding.html' },
+      { t: 'What is running?', p: 'lessons/0054-execution-context-and-scope.html' },
+      { t: 'What does this name mean?', p: 'lessons/0003-scope-closures.html' },
+      { t: 'What is this?', p: 'lessons/0004-this-binding.html' },
       { t: 'Prototypes, classes and objects', p: 'lessons/0005-prototypes-classes.html' },
-      { t: 'Singleton, and Java vs JavaScript', p: 'lessons/0055-singleton-and-java-vs-javascript.html' },
       { t: 'Copying, equality and immutability', p: 'lessons/0006-copying-equality-immutability.html' },
+      { t: 'JavaScript quirks', p: 'lessons/0098-javascript-quirks.html' },
       { t: 'The event loop: tasks, microtasks, rendering', p: 'lessons/0001-event-loop.html' },
       { t: 'Promises and async/await in depth', p: 'lessons/0002-promises-async-await.html' },
       { t: 'Debounce and throttle', p: 'lessons/0007-debounce-throttle.html' },
@@ -48,6 +48,7 @@
     { group: 'Part 5 · Design and architecture', seq: true, items: [
       { t: 'SOLID and friends', p: 'lessons/0026-solid-and-principles.html' },
       { t: 'Design patterns in front-end code', p: 'lessons/0027-design-patterns.html' },
+      { t: 'Singleton', p: 'lessons/0055-singleton-and-java-vs-javascript.html' },
       { t: 'Front-end architecture at scale', p: 'lessons/0028-frontend-architecture-at-scale.html' },
       { t: 'Testing strategy and Storybook', p: 'lessons/0029-testing-strategy-storybook.html' },
       { t: 'Multi-CMS front end', p: 'lessons/0034-multi-cms-frontend.html' },
@@ -130,6 +131,9 @@
       { t: 'Content scripts, worlds, iframes', p: 'lessons/0051-extensions-content-scripts-worlds-iframes.html' },
       { t: 'Messaging, permissions, security', p: 'lessons/0052-extensions-messaging-permissions-security.html' },
       { t: 'Design exercise and mock', p: 'lessons/0053-extensions-design-exercise.html' },
+    ]},
+    { group: 'Track · Full stack', seq: true, items: [
+      { t: 'Java vs JavaScript', p: 'lessons/0097-java-vs-javascript.html' },
     ]},
     { group: 'Reference', items: [
       { t: 'Interview question bank', p: 'reference/question-bank.html' },

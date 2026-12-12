@@ -1,31 +1,190 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>2 · Scope, hoisting and closures</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>2 · What does this name mean?</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 2</span><!--/crumbs--> · answers question 5 ("Closures and practical uses")</p>
-<h1>Scope, hoisting and closures</h1>
-<p><strong>Today's win:</strong> you can define a closure in one precise sentence, explain the <code>var</code>-in-a-loop bug and both fixes, predict hoisting and TDZ behaviour, and write the closure-based utilities interviewers ask for (counter, <code>once</code>, <code>memoize</code>, partial application, private state) in TypeScript, then name the two ways closures bite in production: stale values and retained memory.</p>
-<p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN: Closures</a>. Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>. Related: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, <code>this</code></a> (the other half of "what does this function see?").</p>
+<h1>What does this name mean? Scope, hoisting and closures</h1>
+<p><strong>Today's win:</strong> for any name in any snippet you can point to the declaration it refers to, say what value it has at that moment, define a closure in one precise sentence, fix the <code>var</code>-in-a-loop bug, and write the closure-based utilities interviewers ask for (counter, <code>once</code>, <code>memoize</code>, partial application, private state).</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN: Closures</a>. Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>. Related: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, <code>this</code></a> (the one thing that is <em>not</em> decided this way).</p>
+<div class="plain"><p>This lesson answers one question: <strong>what does this name mean?</strong> The answer depends on where the code is <strong>written</strong>, never on who runs it. <strong>Scope</strong> is "which names can this line see?". A <strong>closure</strong> is a function that still sees them after the code around it has finished.</p></div>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
+<dt>Binding and declaration</dt><dd>A <em>binding</em> is a name joined to a value. A <em>declaration</em> is any line that introduces one: <code>var</code>, <code>let</code>, <code>const</code>, <code>function</code>, <code>class</code>, a parameter or an <code>import</code>.</dd>
+<dt>Scope</dt><dd>The part of the source code in which a name can be used.</dd>
+<dt>Block</dt><dd>Whatever sits between one pair of braces <code>{ … }</code> that groups statements: the body of an <code>if</code>, a <code>for</code>, a <code>while</code>, or just braces on their own. A <code>let</code>, <code>const</code> or <code>class</code> declared inside belongs to the block and disappears outside it; <code>var</code> ignores blocks and belongs to the whole function (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/block">MDN: block statement</a>). Braces that write an object, <code>const user = { name: 'Ana' }</code>, are <em>not</em> a block.
+<details class="ask example"><summary>a block keeps <code>let</code> in and lets <code>var</code> out</summary><pre><code>function f() {
+  if (true) {          // a block starts
+    let a = 1;
+    var b = 2;
+  }                    // the block ends
+
+  console.log(b);      // 2: var belongs to the function f
+  console.log(a);      // ReferenceError: a lived only in the block
+}</code></pre></details></dd>
 <dt>Lexical (static) scope</dt><dd>What a name refers to is decided by <strong>where the code is written</strong>, not where or how it is called. (Contrast <code>this</code>, which is decided by how a function is called: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>.)</dd>
-<dt>Lexical environment</dt><dd>The spec's structure for a scope: a record of the bindings declared in it plus a reference to the <em>outer</em> environment. One is created for each function call, block, module and the global scope.</dd>
+<dt>Lexical environment</dt><dd>The spec's structure for a scope: a record of the bindings declared in it plus a reference to the <em>outer</em> environment. One is created for each function call, block, module and the global scope. The spec calls the record inside it an <em>environment record</em>: the table of bindings for one scope, with an <code>[[OuterEnv]]</code> link to the record written around it (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-environment-records">ECMA-262: environment records</a>).</dd>
 <dt>Scope chain</dt><dd>The linked list of environments walked outward when resolving a name: local → enclosing functions → module/global. Not found at the end: <code>ReferenceError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures#closure_scope_chain">MDN: closure scope chain</a>).</dd>
-<dt>Closure</dt><dd>"The combination of a function bundled together (enclosed) with references to its surrounding state (the lexical environment)." Closures are created <strong>every time a function is created</strong> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN</a>). Key word: <em>references</em>, not copies.</dd>
+<dt>Module</dt><dd>A file with its own scope: its top-level names are private unless exported, it is always in strict mode, and it runs once however many files import it. It is deferred when loaded by a script tag (<a href="0010-rendering-pipeline.html#many-scripts">several script tags</a>; the <a href="0055-singleton-and-java-vs-javascript.html#model">module as a singleton</a>).</dd>
 <dt>Hoisting</dt><dd>Declarations are processed before the code in their scope runs. <code>function</code> declarations are fully usable early; <code>var</code> is created as <code>undefined</code>; <code>let</code>/<code>const</code>/<code>class</code> are created but uninitialised (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Hoisting">MDN: Hoisting</a>).</dd>
 <dt>Temporal dead zone (TDZ)</dt><dd>From the start of the block until the <code>let</code>/<code>const</code>/<code>class</code> declaration runs, any access throws <code>ReferenceError</code>, even <code>typeof</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let#temporal_dead_zone_tdz">MDN: TDZ</a>).</dd>
+<dt>Closure</dt><dd>"The combination of a function bundled together (enclosed) with references to its surrounding state (the lexical environment)." Closures are created <strong>every time a function is created</strong> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN</a>). Key word: <em>references</em>, not copies.</dd>
 <dt>IIFE / module pattern</dt><dd>A "self-calling" function: an <em>immediately invoked function expression</em>, written and called in one go, <code>(function () { … })()</code>. Calling it creates a fresh private scope that nothing outside can see (<a href="#iife">why that was needed</a>); returning an object of functions from it gives private state with a public API. ES modules made this mostly unnecessary: module scope is already private.</dd>
-<dt>Stale closure</dt><dd>A callback that captured a binding from an <em>earlier</em> run (render, subscription, loop iteration) and keeps reading that old value. The React form is covered in the <a href="0062-react-effects.html">lesson <span data-ln="0062">52</span></a>.</dd>
+<dt>Stale closure</dt><dd>A callback that captured a binding from an <em>earlier</em> run (render, subscription, loop iteration) and keeps reading that old value. The React form is covered in the <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a>.</dd>
 </dl>
-
-<div class="plain"><p><strong>Scope</strong> is "which names can this line of code see?". A <strong>closure</strong> is a function that remembers the place where it was born: it keeps a link to the variables there, even after the code that made them has finished.</p></div>
 <details class="ask example"><summary>where it is written, not where it is called</summary><pre><code>const who = 'module';
 function say() { return who; }
 function caller() { const who = 'caller'; return say(); }
 caller();   // 'module'</code></pre></details>
 
-<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<h2 id="written-inside"><span class="secno">2. </span>What is written inside what</h2>
+<p>Start with the smallest example that separates "who called" from "where written".</p>
+<pre><code>const name = 'global';
+function log() { console.log(name); }
+function run() { const name = 'run'; log(); }
+run();   // 'global'</code></pre>
+<p>Draw each function as a box inside whatever surrounds it <em>in the source code</em>.</p>
+<figure>
+<svg viewBox="0 0 360 250" role="img" aria-label="A global box holding name equals global, with two separate boxes inside it: log and run. log looks outward to the global box and cannot see into run." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<defs><marker id="ec-ar-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
+<rect x="6" y="8" width="348" height="232" rx="10" stroke-width="1.5" style="fill:transparent;stroke:var(--rule)"/>
+<text x="20" y="32" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">global</text><text x="340" y="32" font-size="14" text-anchor="end" font-weight="700" style="fill:var(--fg)">name = 'global'</text>
+<rect x="22" y="110" width="148" height="112" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="96" y="134" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">log</text><text x="96" y="160" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">no name of its own</text>
+<rect x="190" y="110" width="148" height="112" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="264" y="134" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">run</text><text x="264" y="160" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">name = 'run'</text><text x="264" y="200" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">private to run</text>
+<path d="M96,108 V84 H316 V44" fill="none" stroke-width="2" style="stroke:var(--accent)" marker-end="url(#ec-ar-accent)"/>
+<text x="30" y="74" font-size="13" text-anchor="start" font-weight="700" style="fill:var(--accent)">1. not here: look outside</text>
+<text x="306" y="60" font-size="13" text-anchor="end" font-weight="700" style="fill:var(--accent)">2. found it</text>
+<text x="96" y="200" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">never looks next door</text>
+</svg>
+<figcaption><code>log</code> and <code>run</code> are neighbours. Each can look <em>outward</em>, neither can look into the other.</figcaption>
+</figure>
+<p>So <code>log()</code> prints <code>'global'</code>, even though <code>run</code> called it. The rule: look in your own box, then in the box around it, and so on out to the global box. That path is the <strong>scope chain</strong>, and because it is fixed by the layout of the source, this is called <strong>lexical scope</strong> ("lexical": about the written text). In the spec's words, each box is an <em>environment record</em> and the "look outside" step is its <code>[[OuterEnv]]</code> link. Nothing found anywhere: <code>ReferenceError</code>.</p>
+<details class="ask example"><summary>lexical, not dynamic</summary><pre><code>const rate = 1;
+const price = (n: number) =&gt; n * rate;
+
+function withLocalRate() {
+  const rate = 100;
+  return price(2);           // 2, not 200: price was written next to the outer rate
+}</code></pre></details>
+<div class="iv"><p>Spot the difference: what does each call print?</p><pre><code>const x = 'top';
+function show() { console.log(x); }
+
+function a() {
+  const x = 'inside a';
+  show();
+}
+function b() {
+  const x = 'inside b';
+  function show2() { console.log(x); }
+  show2();
+}
+a();
+b();</code></pre><details><summary>Show the answer</summary><p><code>top</code>, then <code>inside b</code>. <code>show</code> and <code>show2</code> have the same body. Only the place where each is written differs, and that place decides what <code>x</code> means.</p></details></div>
+<p>The <a href="0054-execution-context-and-scope.html#model">call stack of the previous lesson</a> is the other structure. They are easy to confuse, so keep them side by side.</p>
+<table>
+<tr><th></th><th>Call stack</th><th>Scope chain</th></tr>
+<tr><td>Made of</td><td>Execution contexts</td><td>Environment records</td></tr>
+<tr><td>Decided by</td><td>Who calls, at run time</td><td>Where code is written</td></tr>
+<tr><td>Used for</td><td>Where to return to, what runs now</td><td>Resolving identifiers</td></tr>
+<tr><td>Lifetime</td><td>Popped on return</td><td>Lives as long as something references it (a closure), then garbage collected</td></tr>
+<tr><td>Failure</td><td><code>RangeError</code> on overflow (V8 message: "Maximum call stack size exceeded")</td><td><code>ReferenceError</code> for an unresolved name</td></tr>
+</table>
+<details class="ask"><summary>Why does the engine need both a stack and a scope chain? Would one not do?</summary><p>They answer different questions. A function can be passed around and called from anywhere, so "who called me" changes from call to call, while the variables its body names must mean the same thing every time. If lookup followed the callers (<em>dynamic scope</em>), renaming a local in one caller could change what an unrelated function prints, and closures would stop working.</p></details>
+
+<h2 id="blocks"><span class="secno">3. </span>Which things are a box: functions, blocks, modules</h2>
+<p>A new box (a new scope) is made by a <strong>function</strong>, by a <strong>block</strong> (a pair of braces around statements), by a <strong>module</strong> (a file that uses <code>import</code> or <code>export</code>) and by the <strong>global</strong> scope around everything. The difference that matters: <code>let</code>, <code>const</code> and <code>class</code> respect every box, while <code>var</code> ignores blocks and goes to the nearest function.</p>
+<div class="iv"><p>What is printed, and which line throws?</p><pre><code>function f() {
+  if (true) {
+    var a = 1;
+    let b = 2;
+  }
+  console.log(a);
+  console.log(typeof b);
+  console.log(b);
+}
+f();</code></pre><details><summary>Show the answer</summary><p><code>1</code>, then <code>undefined</code>, then a <code>ReferenceError</code> on the last <code>console.log</code>. <code>var a</code> belongs to the whole function. <code>let b</code> lives only between the braces of the <code>if</code>, so outside them there is no <code>b</code> at all; <code>typeof</code> on a name that does not exist gives <code>'undefined'</code>, while reading it throws.</p></details></div>
+<h3 id="block-env">In spec words: LexicalEnvironment and VariableEnvironment</h3>
+<p>These are the two places where a <a href="0054-execution-context-and-scope.html#contexts">context</a> starts looking: a block swaps the first and leaves the second alone.</p>
+<pre><code>function f() {
+  let level = 'function';
+  {
+    let level = 'block';     // new record; LexicalEnvironment points to it
+    var v = level;           // written to the function's VariableEnvironment
+  }                          // LexicalEnvironment restored
+  return [level, v];         // ['function', 'block']
+}</code></pre>
+<h2 id="phases"><span class="secno">4. </span>Hoisting and the temporal dead zone</h2>
+<p>A scope knows all its names before its first line runs. This surprises people who read code strictly top to bottom.</p>
+<p>"Two phases" is teaching vocabulary; the spec calls the first step <em>declaration instantiation</em> (<a href="https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-functiondeclarationinstantiation">for functions</a>). Before the first statement runs, the engine builds the records and creates every binding declared in that scope. Then it executes top to bottom.</p>
+<pre><code>function f(x) {
+  console.log(x, a, typeof g);   // 1 undefined 'function'
+  var a = 2;
+  let b = 3;
+  function g() {}
+}
+f(1);</code></pre>
+<table>
+<tr><th>Moment</th><th><code>x</code></th><th><code>a</code> (var)</th><th><code>g</code> (function)</th><th><code>b</code> (let)</th></tr>
+<tr><td>After creation phase</td><td>1</td><td><code>undefined</code></td><td>function object</td><td>uninitialised (TDZ)</td></tr>
+<tr><td>After <code>var a = 2</code></td><td>1</td><td>2</td><td>function object</td><td>uninitialised (TDZ)</td></tr>
+<tr><td>After <code>let b = 3</code></td><td>1</td><td>2</td><td>function object</td><td>3</td></tr>
+</table>
+<p>So hoisting and the TDZ are not extra rules: nothing moves. The binding exists from the start of its scope; only its initialisation time differs. The TDZ is about <em>time</em>, not position: code written above a <code>let</code> may use it if it <em>runs</em> after the declaration (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let#temporal_dead_zone_tdz">MDN: TDZ</a>).</p>
+
+<div class="plain"><p><strong>Hoisting</strong> means: before running a scope, the engine first writes down every name declared in it. Nothing is physically moved. What differs is the starting value: a function declaration is ready to call, a <code>var</code> starts as <code>undefined</code>, and <code>let</code>/<code>const</code>/<code>class</code> are listed but locked until their line runs. The locked period is the <strong>temporal dead zone (TDZ)</strong>.</p></div>
+<details class="ask example"><summary>declaration against expression</summary><pre><code>declared();                       // 'ok'
+function declared() { return 'ok'; }
+expressed();                      // ReferenceError: still in the TDZ
+const expressed = () =&gt; 'ok';</code></pre></details>
+<details class="ask"><summary>Is <code>let</code> hoisted?</summary><p>Yes: the binding exists from the start of the block, which is why it shadows an outer name there. It is not initialised, so reading it throws. Proof:</p><pre><code>const x = 1;
+{
+  console.log(x);   // ReferenceError, not 1: the inner x already exists
+  const x = 2;
+}</code></pre></details>
+<details class="ask"><summary>Function declaration or function expression: what changes?</summary><p><code>function f() {}</code> is callable from the top of its scope. <code>const f = function () {}</code> or an arrow follows the rules of <code>const</code>: calling it above the line throws <code>ReferenceError</code>. With <code>var f = …</code> the early call throws <code>TypeError</code>, because <code>f</code> is <code>undefined</code> at that moment. A class declaration is in the TDZ until its line.</p></details>
+
+<div class="iv"><p>What is printed?</p><pre><code>console.log(typeof a, typeof b);
+console.log(c);
+var c = 1;
+function a() {}
+var b = function () {};</code></pre><details><summary>Show the answer</summary><p><code>function undefined</code>, then <code>undefined</code>. The declaration <code>a</code> is ready from the start. <code>b</code> and <code>c</code> are <code>var</code>s: the names exist, the values arrive when their lines run.</p></details></div>
+<h3 id="decl">var, let, const, function, class</h3>
+<table>
+<tr><th>Declaration</th><th>Scope</th><th>Hoisted as</th><th>Before the line</th><th>Redeclare</th><th>Top-level script creates <code>globalThis</code> property?</th></tr>
+<tr><td><code>var</code></td><td>function</td><td><code>undefined</code></td><td>reads <code>undefined</code></td><td>yes</td><td>yes</td></tr>
+<tr><td><code>let</code></td><td>block</td><td>uninitialised</td><td>TDZ: <code>ReferenceError</code></td><td>no (<code>SyntaxError</code>)</td><td>no</td></tr>
+<tr><td><code>const</code></td><td>block</td><td>uninitialised</td><td>TDZ</td><td>no</td><td>no</td></tr>
+<tr><td><code>function</code> declaration</td><td>function (block in strict mode)</td><td>whole function</td><td>callable</td><td>yes in scripts; no in blocks or module top level</td><td>yes</td></tr>
+<tr><td><code>class</code></td><td>block</td><td>uninitialised</td><td>TDZ</td><td>no</td><td>no</td></tr>
+</table>
+<p class="note"><code>const</code> makes the <em>binding</em> immutable, not the value: <code>const arr = []; arr.push(1)</code> is fine. Value immutability (freeze, immutable updates) is <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>. Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let">MDN: let</a> (TDZ, redeclaration, no <code>globalThis</code> property), <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/var">MDN: var</a>.</p>
+<details class="ask example"><summary>binding against value</summary><pre><code>const arr = [1];
+arr.push(2);     // fine: the array changes, the name still points to it
+arr = [3];       // TypeError: Assignment to constant variable</code></pre></details>
+
+<div class="iv"><p>What does this print? Why not <code>outer</code>?</p><pre><code>const x = 'outer';
+function f() {
+  try {
+    console.log(x);
+  } catch (e) {
+    console.log(e.name);
+  }
+  const x = 'inner';
+}
+f();</code></pre><details><summary>Show the answer</summary><p><code>ReferenceError</code>. The inner <code>x</code> belongs to the whole body of <code>f</code> from the first line, so lookup stops there. It has no value yet (the temporal dead zone), so reading it throws; it never falls back to the outer <code>x</code>.</p></details></div>
+<details class="ask"><summary>Is the TDZ about position in the file or about time?</summary><p>Time. A function may mention a <code>let</code> written further down, as long as it is <em>called</em> after that line has run.</p>
+<pre><code>const show = () =&gt; limit;   // fine: not executed yet
+const limit = 10;
+show();                     // 10. Calling show() one line earlier would throw</code></pre></details>
+<details class="ask example"><summary>the three kinds of early access</summary><pre><code>a();                          // 'ok': declaration, ready
+function a() { return 'ok'; }
+try { b(); } catch (e) { e.name; }   // 'TypeError': b is undefined
+var b = () =&gt; 1;
+try { c(); } catch (e) { e.name; }   // 'ReferenceError': TDZ
+const c = () =&gt; 1;</code></pre></details>
+
+<h2 id="model"><span class="secno">5. </span>Closures: the link that survives</h2>
+<p>A function keeps its outward link for as long as the function itself exists. Usually you do not notice. You notice when the function is still around after the code that made it has finished.</p>
 <figure>
 <svg viewBox="0 0 400 430" role="img" aria-label="Nested scopes: global contains makeCounter's environment which holds n. makeCounter returns an inner function whose hidden environment reference points at that environment, so n survives after makeCounter returns. A second call creates a separate environment." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
   <defs><marker id="ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -56,7 +215,7 @@ caller();   // 'module'</code></pre></details>
 <pre><code>function greeter(name) { return () =&gt; `hi ${name}`; }
 const hi = greeter('Ann');   // greeter has returned: its stack frame is gone…
 hi();                        // 'hi Ann': …but `name` lives on in the heap, because `hi` still points to it</code></pre>
-<p>This builds on <a href="0054-execution-context-and-scope.html#contexts">execution contexts in lesson <span data-ln="0054">1</span></a>. Stack and heap are pictured later, in <a href="0001-event-loop.html#memory">lesson <span data-ln="0001">7</span></a>.</p>
+<p>The calls that come and go are <a href="0054-execution-context-and-scope.html#contexts">execution contexts, in lesson <span data-ln="0054">1</span></a>. Stack and heap are pictured later, in <a href="0001-event-loop.html#memory">lesson <span data-ln="0001">7</span></a>.</p>
 <details class="ask"><summary>Is every function a closure?</summary><p>In the strict sense, yes: every function keeps a reference to the environment it was created in. People say "a closure" when that matters, because the function outlives the scope or is called from somewhere else.</p></details>
 <details class="ask"><summary>When is a closed-over variable freed?</summary><p>When no function that can reach it is reachable any more. Drop the last reference to the function (remove the listener, clear the interval, let the object go) and the environment can be garbage collected.</p></details>
 <details class="ask"><summary>Does a closure see the variable's value at creation, or at call time?</summary><p>At call time, because it holds the variable, not its value.</p>
@@ -64,39 +223,27 @@ hi();                        // 'hi Ann': …but `name` lives on in the heap, be
 const read = () =&gt; n;
 n = 2;
 read();   // 2</code></pre></details>
+<div class="iv"><p>What is printed?</p><pre><code>function makeCounter() {
+  let n = 0;
+  return () =&gt; ++n;
+}
+const a = makeCounter();
+const b = makeCounter();
+console.log(a(), a(), b());</code></pre><details><summary>Show the answer</summary><p><code>1 2 1</code>. Each call of <code>makeCounter</code> makes a new <code>n</code>. <code>a</code> keeps the first one alive and counts it up; <code>b</code> has its own.</p></details></div>
+<div class="iv"><p>Spot the difference: what do the two functions return after the change?</p><pre><code>let user = { name: 'Ann' };
+const byVariable = () =&gt; user.name;
+const byValue = ((u) =&gt; () =&gt; u.name)(user);
 
-<h3 id="decl">var, let, const, function, class</h3>
-<table>
-<tr><th>Declaration</th><th>Scope</th><th>Hoisted as</th><th>Before the line</th><th>Redeclare</th><th>Top-level script creates <code>globalThis</code> property?</th></tr>
-<tr><td><code>var</code></td><td>function</td><td><code>undefined</code></td><td>reads <code>undefined</code></td><td>yes</td><td>yes</td></tr>
-<tr><td><code>let</code></td><td>block</td><td>uninitialised</td><td>TDZ: <code>ReferenceError</code></td><td>no (<code>SyntaxError</code>)</td><td>no</td></tr>
-<tr><td><code>const</code></td><td>block</td><td>uninitialised</td><td>TDZ</td><td>no</td><td>no</td></tr>
-<tr><td><code>function</code> declaration</td><td>function (block in strict mode)</td><td>whole function</td><td>callable</td><td>yes in scripts; no in blocks or module top level</td><td>yes</td></tr>
-<tr><td><code>class</code></td><td>block</td><td>uninitialised</td><td>TDZ</td><td>no</td><td>no</td></tr>
-</table>
-<p class="note"><code>const</code> makes the <em>binding</em> immutable, not the value: <code>const arr = []; arr.push(1)</code> is fine. Value immutability (freeze, immutable updates) is <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>. Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let">MDN: let</a> (TDZ, redeclaration, no <code>globalThis</code> property), <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/var">MDN: var</a>.</p>
-<details class="ask example"><summary>binding against value</summary><pre><code>const arr = [1];
-arr.push(2);     // fine: the array changes, the name still points to it
-arr = [3];       // TypeError: Assignment to constant variable</code></pre></details>
-
-<div class="plain"><p>Before running a block, the engine first writes down every name declared in it. <code>var</code> names start as <code>undefined</code>, functions are ready to use, and <code>let</code>/<code>const</code>/<code>class</code> names are locked until their line runs. The locked period is the temporal dead zone.</p></div>
-<table>
-<tr><th>Line</th><th><code>var a</code></th><th><code>let b</code></th><th><code>function f</code></th></tr>
-<tr><td><code>// 1: start of the scope</code></td><td>undefined</td><td>locked (TDZ)</td><td>ready</td></tr>
-<tr><td><code>var a = 1;</code> has run</td><td>1</td><td>locked (TDZ)</td><td>ready</td></tr>
-<tr><td><code>let b = 2;</code> has run</td><td>1</td><td>2</td><td>ready</td></tr>
-</table>
-<details class="ask"><summary>Is the TDZ about position in the file or about time?</summary><p>Time. A function may mention a <code>let</code> written further down, as long as it is <em>called</em> after that line has run.</p>
-<pre><code>const show = () =&gt; limit;   // fine: not executed yet
-const limit = 10;
-show();                     // 10. Calling show() one line earlier would throw</code></pre></details>
-<details class="ask"><summary>Are function expressions and classes hoisted?</summary><p>The <em>variable</em> is, according to its keyword; the function value is not. <code>f(); var f = () =&gt; 1;</code> throws <code>TypeError</code> (<code>f</code> is <code>undefined</code>); with <code>const</code> it throws <code>ReferenceError</code>. A class declaration is in the TDZ until its line.</p></details>
-<details class="ask example"><summary>the three kinds of early access</summary><pre><code>a();                          // 'ok': declaration, ready
-function a() { return 'ok'; }
-try { b(); } catch (e) { e.name; }   // 'TypeError': b is undefined
-var b = () =&gt; 1;
-try { c(); } catch (e) { e.name; }   // 'ReferenceError': TDZ
-const c = () =&gt; 1;</code></pre></details>
+user = { name: 'Bob' };
+console.log(byVariable(), byValue());</code></pre><details><summary>Show the answer</summary><p><code>Bob Ann</code>. <code>byVariable</code> looks up the variable <code>user</code> each time it runs. <code>byValue</code> looks up its own parameter <code>u</code>, a second binding that was given the old object and never reassigned.</p></details></div>
+<details class="ask"><summary>Where do closures fit in this picture?</summary><p>A function object stores the environment record it was created in (the spec's <code>[[Environment]]</code> slot). Calling it makes a new record whose outer link is that stored one. So a closure is nothing extra: it is this link, noticed after the outer function has returned.</p></details>
+<details class="ask example"><summary>the record outlives its context</summary><pre><code>function makeId() {
+  let last = 0;
+  return () =&gt; ++last;       // stores makeId's record
+}
+const next = makeId();       // makeId's context is already popped
+next(); console.log(next()); // 2</code></pre></details>
+<details class="ask"><summary>Does a closure keep the whole outer record alive, every variable in it?</summary><p>The specification describes the whole record. Engines optimise: V8 puts only variables that inner functions refer to into a heap object called a context, and leaves the rest on the stack (<a href="https://v8.dev/blog/preparser">V8: preparser</a>). The catch: inner functions of the same scope can share one context, so one long-lived callback may keep alive a large variable that only a sibling uses. Check with a heap snapshot (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</p></details>
 
 <h3 id="loop">The loop bug, precisely</h3>
 <pre><code>for (var i = 0; i &lt; 3; i++) setTimeout(() =&gt; console.log(i));   // 3 3 3
@@ -148,17 +295,21 @@ while (i &lt; 3) {
   setTimeout(() =&gt; console.log(i, snapshot));            // 3 0, 3 1, 3 2
   i++;
 }</code></pre></details>
+<div class="iv"><p>Three timers each. What is printed, and how would you fix the first loop?</p><pre><code>for (var i = 0; i &lt; 3; i++) {
+  setTimeout(() =&gt; console.log('var', i));
+}
+for (let j = 0; j &lt; 3; j++) {
+  setTimeout(() =&gt; console.log('let', j));
+}</code></pre><details><summary>Show the answer</summary><p><code>var 3</code> three times, then <code>let 0</code>, <code>let 1</code>, <code>let 2</code>. There is one <code>i</code> for the whole first loop and it is 3 by the time the timers run; <code>let</code> makes a new <code>j</code> for every turn. Fix: use <code>let</code>.</p></details></div>
 
-<div class="angular"><p><strong>You use closures constantly in Angular, under other names.</strong> Functional guards, resolvers and interceptors are closures over what <code>inject()</code> returned; a guard <em>factory</em> such as <code>hasRole('admin')</code> is partial application. RxJS operators keep per-subscription state in closures (<code>scan</code>'s accumulator, <code>defer</code>'s factory, a custom operator's counter). And the classic Angular leak is a closure: a <code>subscribe</code> callback that references <code>this</code> keeps the destroyed component alive as long as the source lives, which is why you use <code>takeUntilDestroyed()</code>, the <code>async</code> pipe or <code>toSignal</code>. A <code>providedIn: 'root'</code> service is the module pattern with DI: one instance, private state, public methods. In React, closures are even more central, because every render creates new handler functions that close over that render's props and state ("state as a snapshot": <a href="0059-react-state-batching.html">lesson <span data-ln="0059">49</span></a>).</p></div>
+<div class="angular"><p><strong>You use closures constantly in Angular, under other names.</strong> Functional guards, resolvers and interceptors are closures over what <code>inject()</code> returned; a guard <em>factory</em> such as <code>hasRole('admin')</code> is partial application. RxJS operators keep per-subscription state in closures (<code>scan</code>'s accumulator, <code>defer</code>'s factory, a custom operator's counter). And the classic Angular leak is a closure: a <code>subscribe</code> callback that references <code>this</code> keeps the destroyed component alive as long as the source lives, which is why you use <code>takeUntilDestroyed()</code>, the <code>async</code> pipe or <code>toSignal</code>. A <code>providedIn: 'root'</code> service is the module pattern with DI: one instance, private state, public methods. In React, closures are even more central, because every render creates new handler functions that close over that render's props and state ("state as a snapshot": <a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span></a>).</p></div>
 
 <pre><code>// Angular: partial application via a closure-returning factory
 export const hasRole = (role: Role): CanActivateFn =&gt; () =&gt; {
   const auth = inject(AuthService);              // inject() runs in the guard's injection context
   return auth.roles().includes(role) || inject(Router).parseUrl('/forbidden');
 };
-// routes: { path: 'admin', canActivate: [hasRole('admin')], … }</code></pre>
-
-<h2 id="tiers"><span class="secno">3. </span>Code, from trivial to advanced</h2>
+// routes: { path: 'admin', canActivate: [hasRole('admin')], … }</code></pre><h2 id="tiers"><span class="secno">6. </span>Closures at work, from trivial to advanced</h2>
 <p class="note">Reminder: the examples use TypeScript. <code>&lt;A extends unknown[], R&gt;</code> only means "any argument list, any result"; generics are covered in <a href="0023-typescript-generics.html">lesson <span data-ln="0023">28</span></a>. <code>fn.apply(this, args)</code> means "call <code>fn</code> with this <code>this</code> and these arguments" (<a href="0004-this-binding.html#tiers">lesson <span data-ln="0004">3</span></a>).</p>
 <h3><span class="tier t1">Trivial</span>Counter factory: private state</h3>
 <pre><code>function makeCounter(start = 0) {
@@ -202,6 +353,17 @@ export const getRate = (pair: string) =&gt; cache.get(pair);</code></pre>
 <details class="ask example"><summary>fixing a setting in advance</summary><pre><code>const withPrefix = (prefix: string) =&gt; (msg: string) =&gt; `${prefix}: ${msg}`;
 const warn = withPrefix('WARN');
 warn('low balance');   // 'WARN: low balance'</code></pre></details>
+
+<div class="iv"><p>What is printed?</p><pre><code>const wallet = (function () {
+  let balance = 100;
+  return {
+    spend(n) { balance -= n; },
+    read: () =&gt; balance,
+    balance,
+  };
+})();
+wallet.spend(30);
+console.log(wallet.read(), wallet.balance, typeof balance);</code></pre><details><summary>Show the answer</summary><p><code>70 100 undefined</code>. <code>read</code> looks at the private variable. The property <code>balance</code> copied the number 100 when the object was built. Outside the self-calling function the name <code>balance</code> does not exist.</p></details></div>
 
 <h3><span class="tier t2">Intermediate</span><code>once</code>, <code>memoize</code>, partial application</h3>
 <pre><code>function once&lt;A extends unknown[], R&gt;(fn: (...args: A) =&gt; R): (...args: A) =&gt; R {
@@ -271,7 +433,7 @@ setInterval(() =&gt; fetchRates(filter), 5_000);
 // Fix 2: read from a mutable holder (React's useRef, a signal, a BehaviorSubject)
 const filter$ = new BehaviorSubject('EUR');
 filter$.pipe(switchMap((f) =&gt; timer(0, 5_000).pipe(switchMap(() =&gt; fetchRates(f))))).subscribe();</code></pre>
-<p>Rule: a closure sees the <em>current</em> value of a binding it shares, but if each run creates a <em>new</em> binding (a new render in React, a new loop iteration with <code>let</code>, a parameter), an old callback is stuck with the old one. React's version (an effect or interval reading old state, fixed by dependencies, functional updates or a ref) is in the <a href="0062-react-effects.html">lesson <span data-ln="0062">52</span></a> and in the search answer of <a href="0030-react-answers-1.html">lesson <span data-ln="0030">89</span></a>.</p>
+<p>Rule: a closure sees the <em>current</em> value of a binding it shares, but if each run creates a <em>new</em> binding (a new render in React, a new loop iteration with <code>let</code>, a parameter), an old callback is stuck with the old one. React's version (an effect or interval reading old state, fixed by dependencies, functional updates or a ref) is in the <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a> and in the search answer of <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a>.</p>
 <details class="ask example"><summary>stale and live side by side</summary><pre><code>let currency = 'EUR';
 const stale = ((c) =&gt; () =&gt; c)(currency);   // copied the value
 const live = () =&gt; currency;                // reads the variable
@@ -288,12 +450,61 @@ live();    // 'GBP'</code></pre></details>
   el.addEventListener('click', () =&gt; console.log(label));   // only needs `label`…
   return () =&gt; huge;                                  // …but another closure from the same scope uses `huge`
 }</code></pre>
-<p>Engines optimise closures to keep only the variables they reference, but in V8 closures created in the same scope share a single context object, so if <em>any</em> of them references <code>huge</code>, it stays alive as long as <em>any</em> of them does (an implementation detail, but a real source of leaks; verify with a heap snapshot rather than asserting it). The common, engine-independent leaks are simpler: listeners, timers and subscriptions that are never removed keep their closures, and everything those closures reference (often a whole component or detached DOM tree), reachable. Fixes: remove listeners (<code>AbortController</code> <code>signal</code>, <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>), clear intervals, unsubscribe, null out big captured values, and use <code>WeakMap</code>/<code>WeakRef</code> for caches keyed by objects (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>).</p>
+<p>Engines optimise closures to keep only the variables they reference, but in V8 closures created in the same scope share a single context object, so if <em>any</em> of them references <code>huge</code>, it stays alive as long as <em>any</em> of them does (an implementation detail, but a real source of leaks; verify with a heap snapshot rather than asserting it). The common, engine-independent leaks are simpler: listeners, timers and subscriptions that are never removed keep their closures, and everything those closures reference (often a whole component or detached DOM tree), reachable. Fixes: remove listeners (<code>AbortController</code> <code>signal</code>, <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>), clear intervals, unsubscribe, null out big captured values, and use <code>WeakMap</code>/<code>WeakRef</code> for caches keyed by objects (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>).</p>
 
-<details class="ask"><summary>Are closures themselves a memory leak?</summary><p>No. Keeping variables alive is what they are for. It becomes a leak when something long-lived (a global cache, a listener on <code>window</code>, a root service) holds a function after you have finished with it. See <a href="0049-browser-memory-leaks.html#sources">lesson <span data-ln="0049">19</span></a>.</p></details>
+<details class="ask"><summary>Are closures themselves a memory leak?</summary><p>No. Keeping variables alive is what they are for. It becomes a leak when something long-lived (a global cache, a listener on <code>window</code>, a root service) holds a function after you have finished with it. See <a href="0049-browser-memory-leaks.html#sources">lesson <span data-ln="0049">19</span></a>.</p></details><h2 id="globals"><span class="secno">7. </span>Where declarations land: scripts, modules, <code>eval</code></h2>
+<p>The same line of code can create its name in different places, depending on how the code is run. A <em>classic script</em> is an ordinary <code>&lt;script&gt;</code>; all classic scripts on a page share one global scope. An <em>ES module</em> has its own.</p>
+<table>
+<tr><th>Code</th><th>Environment</th><th>Where declarations land</th><th><code>this</code> at top level</th></tr>
+<tr><td>Classic script (global)</td><td>Global record: an object record (backed by <code>globalThis</code>) plus a declarative record</td><td><code>var</code> and <code>function</code> become global object properties; <code>let</code>, <code>const</code>, <code>class</code> do not, but are still shared between classic scripts</td><td><code>globalThis</code></td></tr>
+<tr><td>Function call</td><td>New function record per call (subclass of declarative)</td><td>Parameters, <code>var</code>, inner functions, top-level <code>let</code>/<code>const</code></td><td>Depends on the call (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>); arrows inherit</td></tr>
+<tr><td>Block, <code>catch</code>, <code>for (let …)</code></td><td>New declarative record, but <em>no</em> new execution context</td><td><code>let</code>, <code>const</code>, <code>class</code>; <code>var</code> goes past it to the function or global</td><td>Unchanged</td></tr>
+<tr><td>ES module</td><td>Module record (declarative, outer is global); imports are live bindings</td><td>Everything stays in the module; nothing becomes a global property. Always strict</td><td><code>undefined</code></td></tr>
+<tr><td>Direct <code>eval(src)</code></td><td>Sees the caller's environments</td><td>Sloppy mode: <code>var</code> leaks into the caller's scope. Strict: stays inside. <code>let</code>/<code>const</code> always stay inside</td><td>Caller's</td></tr>
+<tr><td>Indirect <code>(0, eval)(src)</code>, <code>new Function</code></td><td>Global scope</td><td>Cannot see the caller's locals</td><td>Global (when sloppy)</td></tr>
+</table>
+<p>Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval">MDN: eval</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules">MDN: modules</a>. CSP commonly blocks <code>eval</code> and <code>new Function</code> (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p>
+<details class="ask example"><summary>what <code>new Function</code> can see, and a module's live binding</summary><pre><code>function check() {
+  const limit = 5;                             // a local
+  return new Function('return typeof limit')(); // sees global scope only
+}
+check();   // 'undefined'
 
-<h2 id="predict"><span class="secno">4. </span>Predict the output</h2>
-<p>Type the logged values in order, then press <em>Check</em>. Every snippet was run in Node 24.</p>
+// counter.mjs
+export let count = 0;
+export const inc = () =&gt; count++;
+// main.mjs:  import { count, inc } from './counter.mjs'; inc(); count;   // 1</code></pre></details>
+
+<details class="ask"><summary>What is the practical difference between a top-level <code>var</code> and a top-level <code>let</code> in a classic script?</summary><p><code>var x</code> creates a property on the global object, so <code>window.x</code> sees it and it can collide with other scripts. <code>let x</code> is visible to later classic scripts by name, but is not a property of <code>window</code>. In a module neither leaks.</p></details>
+<details class="ask example"><summary>classic script globals</summary><pre><code>&lt;script&gt;var a = 1; let b = 2;&lt;/script&gt;
+&lt;script&gt;
+  console.log(window.a, window.b);   // 1 undefined
+  console.log(b);                    // 2: visible by name, but not a property
+&lt;/script&gt;</code></pre></details>
+<details class="ask"><summary>Why is <code>eval</code> discouraged, apart from being "unsafe"?</summary><p>Three reasons: it runs strings as code (injection), Content Security Policy commonly forbids it, and direct <code>eval</code> can read any local, so the engine must keep all of them available and optimises that scope poorly. For parsing data use <code>JSON.parse</code>; for dynamic behaviour use a lookup object of functions.</p></details>
+<div class="iv"><p>This is a <strong>classic script</strong>, not a module. What is printed?</p><pre><code>var a = 1;
+let b = 2;
+console.log(globalThis.a, globalThis.b);
+console.log(a, b);</code></pre><details><summary>Show the answer</summary><p><code>1 undefined</code>, then <code>1 2</code>. A top-level <code>var</code> becomes a property of the global object; <code>let</code> is a global name without being a property. In an ES module (or a Node file) the first line would show <code>undefined undefined</code>.</p></details></div>
+
+<h3><span class="tier t3">Advanced</span>Parameter defaults get their own scope</h3>
+<pre><code>let x = 'outer';
+function f(read = () =&gt; x) {
+  var x = 'body';
+  return read();             // 'outer': a default cannot see body declarations
+}</code></pre>
+<p>With default expressions, the spec creates a separate environment for the body's <code>var</code>s, so here VariableEnvironment differs from the parameter scope (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions/Default_parameters#description">MDN: default parameters</a>).</p>
+
+<h3 id="eval-engine"><span class="tier t3">Advanced</span>eval versus the engine</h3>
+<pre><code>function f() {
+  const secret = 42;
+  eval('secret');            // 42, direct eval reads local bindings
+  (0, eval)('typeof secret');// 'undefined', indirect eval runs in global scope
+}</code></pre>
+<p>Because direct <code>eval</code> may name any local, the engine cannot discard or optimise away bindings in that scope. That is the practical reason to avoid it, beyond injection risk.</p>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<p>Type the logged values in order, then press <em>Check</em>. Treat each snippet as its own classic script. Every snippet was run in Node 24.</p>
 <div class="predict" data-answer="3 3 3 0 1 2">
 <pre><code>for (var i = 0; i &lt; 3; i++) setTimeout(() =&gt; console.log(i));
 for (let j = 0; j &lt; 3; j++) setTimeout(() =&gt; console.log(j));</code></pre>
@@ -362,7 +573,62 @@ for (let i = 0; i &lt; 3; i++) {
 console.log(fns.map((f) =&gt; f()).join('|'));</code></pre>
 <div class="why">Hard mode. Each iteration's binding is a copy made at the start of the next iteration. Iteration 1: <code>i</code> is 0, the body bumps <em>this iteration's</em> binding to 1, and the closure sees 1. The copy (1) is incremented by the loop to 2, the body bumps it to 3. The next copy becomes 4 and the loop ends. Two closures: 1 and 3.</div></div>
 
-<h2 id="quiz"><span class="secno">5. </span>Concept check</h2>
+<div class="predict" data-answer="undefined 2 1">
+<pre><code>var a = 1;
+function f() {
+  console.log(a);
+  var a = 2;
+  console.log(a);
+}
+f();
+console.log(a);</code></pre>
+<div class="why">The creation phase of <code>f</code> makes a local <code>a</code> set to <code>undefined</code>, which shadows the global before the assignment runs.</div></div>
+
+<div class="predict" data-answer="function number">
+<pre><code>console.log(typeof foo);
+var foo = 1;
+function foo() {}
+console.log(typeof foo);</code></pre>
+<div class="why">Creation: the function declaration initialises <code>foo</code> with the function; <code>var foo</code> adds nothing. Execution: <code>foo = 1</code> overwrites it.</div></div>
+
+<div class="predict" data-answer="global run">
+<pre><code>const who = 'global';
+function show() { console.log(who); }
+function run() {
+  const who = 'run';
+  show();
+  (() =&gt; console.log(who))();
+}
+run();</code></pre>
+<div class="why"><code>show</code>'s outer record is the global one. The arrow is written inside <code>run</code>, so its outer record is <code>run</code>'s.</div></div>
+
+<div class="predict" data-answer="local global">
+<pre><code>var v = 'global';
+(function () {
+  var v = 'local';
+  console.log(eval('v'));
+  console.log((0, eval)('v'));
+})();</code></pre>
+<div class="why">Direct <code>eval</code> resolves in the caller's environment. Indirect <code>eval</code> resolves in the global one.</div></div>
+
+<div class="predict" data-answer="ReferenceError 1">
+<pre><code>function f() {
+  const read = () =&gt; y;
+  try { read(); } catch (e) { console.log(e.name); }
+  let y = 1;
+  console.log(read());
+}
+f();</code></pre>
+<div class="why">The same closure fails, then works. The TDZ depends on <em>when</em> the access happens, not where it is written.</div></div>
+
+<div class="predict" data-answer="undefined true">
+<pre><code>var p = 1;
+let q = 2;
+console.log(globalThis.q);
+console.log(globalThis.p === p);</code></pre>
+<div class="why"><code>var</code> goes to the global object record, <code>let</code> to the global declarative record. (In a module or a Node CommonJS file, neither becomes a global property.)</div></div>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
 <p class="score" id="score"></p>
 <div class="q"><p>1. Which definition of a closure would satisfy a strict interviewer?</p>
 <button>A function that is defined inside another function</button>
@@ -406,7 +672,21 @@ console.log(fns.map((f) =&gt; f()).join('|'));</code></pre>
 <button>Either, because engines inline both the same way</button>
 <div class="why">Both give real privacy, but a factory allocates new method functions per instance. With many instances, prototype methods plus <code>#fields</code> use less memory. Closures win when you need methods that work without <code>this</code>.</div></div>
 
-<h2 id="answer"><span class="secno">6. </span>Your spoken answer (2 minutes)</h2>
+<div class="q"><p>7. What decides where a free variable is looked up?</p>
+<button>The stack of callers at run time</button>
+<button data-correct>The place where the function was written</button>
+<button>The object the method was called on</button>
+<button>The order in which scripts were loaded</button>
+<div class="why">Lexical scoping: the function's outer environment is captured where it is created. The call site affects <code>this</code>, not variable lookup.</div></div>
+
+<div class="q"><p>8. Why is accessing a <code>let</code> early an error?</p>
+<button>Its binding is absent until that line</button>
+<button>Its binding lives on the global object</button>
+<button>Its binding is moved during the parsing</button>
+<button data-correct>Its binding exists but is not initialised</button>
+<div class="why">The binding is created with the scope (so it shadows outer names) and initialised only when the declaration is evaluated.</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (2 minutes)</h2>
 <p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="q5">
@@ -419,7 +699,7 @@ console.log(fns.map((f) =&gt; f()).join('|'));</code></pre>
 <details><summary>"What is hoisting, really?"</summary>
 <p>Before a scope's code runs, the engine creates bindings for all declarations in it. <code>function</code> declarations are initialised with the function, <code>var</code> with <code>undefined</code>, and <code>let</code>/<code>const</code>/<code>class</code> are left uninitialised (TDZ). Nothing is physically moved; "hoisting" is shorthand for that creation phase.</p></details>
 <details><summary>"Why does the TDZ exist?"</summary>
-<p>To make use-before-declaration an error instead of a silent <code>undefined</code>, to give <code>const</code> a single, observable initialisation, and so that shadowing is consistent (the inner name is in scope for the whole block, it just cannot be read yet).</p></details>
+<p>Reading a variable before it has a value is nearly always a bug, and <code>var</code> hides it behind <code>undefined</code>. The TDZ exists to make use-before-declaration an error, to give <code>const</code> a single, observable initialisation, and so that shadowing is consistent (the inner name is in scope for the whole block, it just cannot be read yet).</p></details>
 <details><summary>"Fix the <code>var</code> loop without changing <code>var</code> to <code>let</code>."</summary>
 <p>Create a new scope per iteration: <code>setTimeout(((n) =&gt; () =&gt; console.log(n))(i))</code>, or pass the value as an extra <code>setTimeout</code> argument: <code>setTimeout(console.log, 0, i)</code>, or use <code>forEach</code> whose callback parameter is a fresh binding per call.</p></details>
 <details><summary>"Implement a function that can be called only once, and keeps <code>this</code>."</summary>
@@ -428,16 +708,21 @@ console.log(fns.map((f) =&gt; f()).join('|'));</code></pre>
 <p>DevTools Memory panel: take a heap snapshot, perform the action several times (open/close the modal), take another, and compare. Look for growing counts of detached DOM nodes or components, then follow the retainers path; closures show up as <code>(closure)</code> and <code>context</code> entries. Covered with DOM leaks in <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>.</p></details>
 <details><summary>"Closures vs classes vs ES modules for encapsulation?"</summary>
 <p>Modules: one private scope per module, evaluated once, so singletons. Closures: per-instance privacy with no <code>this</code>, at the cost of per-instance functions. Classes with <code>#private</code>: per-instance privacy with shared prototype methods, but methods depend on <code>this</code> (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>) and <code>#</code> fields are hard-private even to proxies and subclasses (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>).</p></details>
+<details><summary>"Is the scope chain the same as the prototype chain?"</summary>
+<p>No. The scope chain links environment records and resolves identifiers; a miss is a <code>ReferenceError</code>. The prototype chain links objects and resolves properties; a miss is <code>undefined</code> (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>). They meet only at the global object record.</p></details>
+<details><summary>"Why can mutually recursive ES modules call each other's functions?"</summary>
+<p>Imports are live bindings, and function declarations are initialised when the module is linked, before any module body runs. A <code>const</code> or <code>class</code> imported through a cycle can still be in its TDZ.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Read the primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN: Closures</a> (lexical scoping, scope chain, loops, performance), then <a href="https://developer.mozilla.org/en-US/docs/Glossary/Hoisting">MDN: Hoisting</a>.</li>
 <li>Extra practice: <a href="https://javascript.info/closure">javascript.info: Variable scope, closure</a> (has good exercises with lexical-environment diagrams).</li>
-<li>Previous: <a href="0054-execution-context-and-scope.html">lesson <span data-ln="0054">1</span>, execution context and scope</a>. Next: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, <code>this</code></a>. Closures applied: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span>, debounce and throttle</a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>, memoize/curry/once</a>. Stale closures in React: <a href="0062-react-effects.html">lesson <span data-ln="0062">52</span></a> (effects). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
+<li>Previous: <a href="0054-execution-context-and-scope.html">lesson <span data-ln="0054">1</span>, what is running?</a>. Next: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Closures applied: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span>, debounce and throttle</a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>, memoize/curry/once</a>. Stale closures in React: <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a> (effects). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five more hoisting and TDZ puzzles" or "make me implement memoize with a WeakMap and an LRU bound".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/predict.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/predict.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>
+

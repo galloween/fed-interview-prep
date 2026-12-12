@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>94 · Content scripts, injection timing, worlds and iframes</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>95 · Content scripts, injection timing, worlds and iframes</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 94</span><!--/crumbs--> · answers e4 (script injection and timing), e5 (isolated vs main world), e8 (iframes)</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 95</span><!--/crumbs--> · answers e4 (script injection and timing), e5 (isolated vs main world), e8 (iframes)</p>
 <h1>Content scripts, injection timing, worlds and iframes</h1>
 <p><strong>Today's win:</strong> given a requirement ("intercept the page's fetch, in every frame, before the page runs") you can name the manifest keys or API call, the world, the bridge and the security checks.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">Chrome: content scripts</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>. Runnable code: <a href="https://github.com/galloween/fed-interview-prep/tree/main/examples/mv3-demo">the MV3 demo</a> (<a href="../examples/mv3-demo/manifest.json">manifest</a>, <a href="../examples/mv3-demo/content-main.js">MAIN script</a>, <a href="../examples/mv3-demo/content-isolated.js">isolated script</a>, <a href="../examples/mv3-demo/service-worker.js">worker</a>).</p>
@@ -71,7 +71,7 @@ const results = await chrome.scripting.executeScript({
 results.forEach((r) =&gt; console.log(r.frameId, r.documentId, r.result));</code></pre>
 <p><code>func</code> is serialised, so it cannot see your closure; pass JSON-serialisable <code>args</code>. A returned promise is awaited. By default it runs at <code>document_idle</code>; <code>injectImmediately</code> (Chrome 102+) asks for sooner but does not guarantee "before page load".</p>
 
-<details class="ask"><summary>Which injection method would you choose, and why?</summary><table><tr><th>Requirement</th><th>Choice</th></tr><tr><td>Always run on our own two sites</td><td>Manifest <code>content_scripts</code></td></tr><tr><td>User adds sites in settings</td><td><code>registerContentScripts</code> after <code>permissions.request</code></td></tr><tr><td>"Summarise this page" button</td><td><code>activeTab</code> + <code>executeScript</code></td></tr></table><p>Prefer the narrowest: it decides the install warning (<a href="0052-extensions-messaging-permissions-security.html#permissions"><span data-ln="0052">95</span></a>).</p></details>
+<details class="ask"><summary>Which injection method would you choose, and why?</summary><table><tr><th>Requirement</th><th>Choice</th></tr><tr><td>Always run on our own two sites</td><td>Manifest <code>content_scripts</code></td></tr><tr><td>User adds sites in settings</td><td><code>registerContentScripts</code> after <code>permissions.request</code></td></tr><tr><td>"Summarise this page" button</td><td><code>activeTab</code> + <code>executeScript</code></td></tr></table><p>Prefer the narrowest: it decides the install warning (<a href="0052-extensions-messaging-permissions-security.html#permissions"><span data-ln="0052">96</span></a>).</p></details>
 <details class="ask"><summary>Why does func lose my variables?</summary><p>The function is turned into source text and rebuilt in the tab, a different program, so the closure does not travel (<a href="0003-scope-closures.html">closures</a>).</p><pre><code>const selector = 'a';
 func: () =&gt; document.querySelectorAll(selector).length        // ReferenceError in the tab
 func: (s) =&gt; document.querySelectorAll(s).length, args: [selector] // works</code></pre></details>
@@ -227,7 +227,7 @@ window.addEventListener('message', (e: MessageEvent&lt;unknown&gt;) =&gt; {
   const { amount, currency } = e.data;        // copy fields, never forward the object
   chrome.runtime.sendMessage({ type: 'price', amount, currency });
 });</code></pre>
-<p>Never let a page message name an action ("fetch this URL", "read this key"): that turns your content script into a confused deputy. The worker validates again and uses the browser-provided <code>sender</code>. Details in <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">95</span></a>; see also <a href="0013-frontend-security.html">front-end security</a>.</p>
+<p>Never let a page message name an action ("fetch this URL", "read this key"): that turns your content script into a confused deputy. The worker validates again and uses the browser-provided <code>sender</code>. Details in <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">96</span></a>; see also <a href="0013-frontend-security.html">front-end security</a>.</p>
 <p><code>window.origin</code>, not <code>location.origin</code>: in an <code>about:srcdoc</code> frame the latter is <code>"null"</code> although the document inherits its parent's origin.</p>
 
 <div class="predict" data-answer="A ping B micro message"><pre><code>// same window; listeners registered first
@@ -241,7 +241,7 @@ Promise.resolve().then(() =&gt; console.log('micro'));
 console.log('B');</code></pre>
 <div class="why"><code>dispatchEvent</code> calls listeners synchronously; <code>postMessage</code> queues a task, which runs after the script and its microtasks (<a href="0001-event-loop.html">event loop</a>).</div></div>
 
-<details class="ask"><summary>What does confused deputy mean here?</summary><p>A party with power is tricked into using it for someone without. The page cannot fetch your bank API with your extension's permissions, but if your relay accepts <code>{ fetch: url }</code>, the page just asks and your extension does it (<a href="0052-extensions-messaging-permissions-security.html#confused-deputy"><span data-ln="0052">95</span></a>).</p></details>
+<details class="ask"><summary>What does confused deputy mean here?</summary><p>A party with power is tricked into using it for someone without. The page cannot fetch your bank API with your extension's permissions, but if your relay accepts <code>{ fetch: url }</code>, the page just asks and your extension does it (<a href="0052-extensions-messaging-permissions-security.html#confused-deputy"><span data-ln="0052">96</span></a>).</p></details>
 <details class="ask"><summary>postMessage or CustomEvent?</summary><table><tr><th></th><th>postMessage</th><th>CustomEvent</th></tr><tr><td>Delivery</td><td>Later, as a task</td><td>Immediately, inside <code>dispatchEvent</code></td></tr><tr><td>Data</td><td>Structured clone</td><td>Send a string</td></tr><tr><td>Sender check</td><td><code>source</code>, <code>origin</code></td><td>None available</td></tr></table><p>Neither is private.</p></details>
 <h2 id="iframes"><span class="secno">6. </span>Iframes</h2>
 <div class="plain"><p>A page is often several documents nested like boxes: an advert, a video player, a payment form, each possibly from a different company. Your content script is not one program for the tab: it is one copy per document it was allowed into.</p></div>
@@ -380,11 +380,11 @@ sandboxed.contentWindow!.postMessage({ type: 'init' }, '*');</code></pre>
 <ul>
 <li>Do the "experiments to try" in <a href="https://github.com/galloween/fed-interview-prep/tree/main/examples/mv3-demo">the demo README</a>.</li>
 <li>Re-read <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">Chrome's content script guide</a>; cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>.</li>
-<li>Previous: <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">93</span>: architecture and MV3</a>. Next: <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">95</span>: messaging, permissions and security</a>.</li>
+<li>Previous: <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">94</span>: architecture and MV3</a>. Next: <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">96</span>: messaging, permissions and security</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, for example "give me three injection-timing puzzles".</p>
 
-<script src="../assets/quiz.js?v=94f06fb5"></script>
-<script src="../assets/predict.js?v=94f06fb5"></script>
-<script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script>
+<script src="../assets/predict.js?v=b2e11eaf"></script>
+<script src="../assets/nav.js?v=b2e11eaf"></script>
 </main></body></html>

@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>51 · Reconciliation, keys and state identity</title><link rel="stylesheet" href="../assets/style.css?v=94f06fb5"><script src="../assets/theme.js?v=94f06fb5"></script></head>
+<title>52 · Reconciliation, keys and state identity</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 51</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 52</span><!--/crumbs--></p>
 <h1>Where does state live? In the tree position, and keys decide identity</h1>
-<p><strong>Today's win:</strong> you can predict when a component's state survives and when it is destroyed, fix "my input lost its text" and "my list shows the wrong data" bugs, and explain React's diffing in a way an interviewer recognises. In <a href="0060-react-render-commit.html#commit">lesson <span data-ln="0060">50</span>'s commit step</a> we said React "diffs the new tree against the old": this lesson is that diff.</p>
+<p><strong>Today's win:</strong> you can predict when a component's state survives and when it is destroyed, fix "my input lost its text" and "my list shows the wrong data" bugs, and explain React's diffing in a way an interviewer recognises. In <a href="0060-react-render-commit.html#commit">lesson <span data-ln="0060">51</span>'s commit step</a> we said React "diffs the new tree against the old": this lesson is that diff.</p>
 
 <h2 id="diff">1. The diffing heuristic: two assumptions</h2>
 <p>A general tree diff is far too expensive, so React uses two assumptions (<a href="https://legacy.reactjs.org/docs/reconciliation.html">React reconciliation docs</a>, legacy site but still the clearest statement):</p>
@@ -13,7 +13,7 @@
 <li><strong>A <code>key</code> tells React which children are "the same one" across renders.</strong></li>
 </ol>
 <p>If the type is the same: for DOM elements React keeps the node and updates only changed attributes/styles; for components it keeps the instance (so state persists), updates props, re-renders, and recurses into the result.</p>
-<p>Vocabulary: this process is <strong>reconciliation</strong>. The tree of elements being compared is what people informally call the "virtual DOM"; the work is carried by internal objects called <strong>fibers</strong> (one per component or DOM node), which you will meet properly on <a href="../reference/syllabus.html#react-mental-model" title="planned lesson">lesson <span data-ln="0071">61</span></a>. For now: a fiber is where a component's state is stored.</p>
+<p>Vocabulary: this process is <strong>reconciliation</strong>. The tree of elements being compared is what people informally call the "virtual DOM"; the work is carried by internal objects called <strong>fibers</strong> (one per component or DOM node), which you will meet properly on <a href="../reference/syllabus.html#react-mental-model" title="planned lesson">lesson <span data-ln="0071">62</span></a>. For now: a fiber is where a component's state is stored.</p>
 <div class="angular"><p>Angular's equivalent: the view instance is tied to the template location, and <code>@if</code> creates/destroys embedded views; <code>@for ... track</code> reconciles lists. React has no template: identity comes from "type + key + position in the returned tree". <code>track</code> ≈ <code>key</code>, and the same warnings apply (never track by index when items reorder).</p></div>
 
 <h2 id="position">2. State belongs to a position in the tree</h2>
@@ -31,6 +31,9 @@
 {fancy ? &lt;Counter /&gt; : &lt;p&gt;Nothing&lt;/p&gt;}                              // Counter → p: Counter unmounts, state destroyed
 {fancy &amp;&amp; &lt;Counter /&gt;}                                           // false → Counter: mounts fresh each time</code></pre>
 <p>Facts from <a href="https://react.dev/learn/preserving-and-resetting-state">react.dev: Preserving and Resetting State</a>: state is tied to tree position, preserved while the same component renders at the same position, and reset when the component is removed or replaced by a different type.</p>
+
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Same component in both branches of a condition</td><td><code>@if</code> and <code>@else</code> are separate views: switching creates a new instance</td><td>Same type at the same position: state survives</td></tr><tr><td>Remove, then show again</td><td><code>@if</code> destroys and recreates</td><td><code>{show &amp;&amp; …}</code> unmounts and remounts</td></tr></table>
+<p>The first row is the surprise: a React ternary does not give you two instances. Add different <code>key</code>s if you want them.</p>
 
 <h3><span class="tier t2">Intermediate</span>The nested component definition trap</h3>
 <pre><code>function Parent() {
@@ -62,8 +65,9 @@
 <h3><span class="tier t2">Intermediate</span>Keys to <em>reset</em> state</h3>
 <pre><code>&lt;Profile key={userId} userId={userId} /&gt;        // new userId → new instance → fresh state
 &lt;Form key={version} /&gt;                           // bump `version` to clear the whole form</code></pre>
-<p>Keys are not only for lists: changing a key makes React treat it as a different component and destroy the old one. This is the recommended way to "reset state when a prop changes" instead of an Effect (<a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>; <a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">52</span></a>).</p>
+<p>Keys are not only for lists: changing a key makes React treat it as a different component and destroy the old one. This is the recommended way to "reset state when a prop changes" instead of an Effect (<a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>; <a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">53</span></a>).</p>
 <div class="angular"><p>In Angular you reset a component by recreating it, e.g. <code>@if</code> toggle, or <code>*ngFor</code> with <code>trackBy</code>, or <code>ngOnChanges</code> hand-rolled reset code. In React, <code>key</code> is the one-line equivalent of "treat this as a brand-new instance".</p></div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>List identity</td><td><code>track item.id</code> (required)</td><td><code>key={item.id}</code> (a warning if missing)</td></tr><tr><td>Static list</td><td><code>track $index</code></td><td><code>key={index}</code></td></tr><tr><td>Identity outside lists</td><td><code>track</code> belongs to <code>@for</code> only</td><td><code>key</code> works on any element</td></tr><tr><td>Reset local state when an id changes</td><td><code>linkedSignal</code>, or recreate the view</td><td><code>&lt;Profile key={userId} /&gt;</code></td></tr></table>
 
 <h2 id="more">4. Other consequences interviewers like</h2>
 <ul>
@@ -146,9 +150,9 @@
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/preserving-and-resetting-state">Preserving and Resetting State</a>, <a href="https://react.dev/learn/rendering-lists">Rendering Lists</a>.</li>
 <li><a href="https://legacy.reactjs.org/docs/reconciliation.html">Reconciliation (legacy docs)</a>.</li>
-<li>Next lesson: <a href="0062-react-effects.html">lesson <span data-ln="0062">52</span>: Effects as synchronisation</a>. Then <a href="0063-react-mock-1.html">lesson <span data-ln="0063">53</span>: Mock interview 1</a>.</li>
+<li>Next lesson: <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span>: Effects as synchronisation</a>. Then <a href="0063-react-mock-1.html">lesson <span data-ln="0063">54</span>: Mock interview 1</a>.</li>
 </ul>
 <p class="note">Questions? Ask me. Report your score, and whether the key simulator made the index bug click.</p>
 </main>
-<script src="../assets/quiz.js?v=94f06fb5"></script><script src="../assets/react-sims.js?v=94f06fb5"></script><script src="../assets/nav.js?v=94f06fb5"></script>
+<script src="../assets/quiz.js?v=b2e11eaf"></script><script src="../assets/react-sims.js?v=b2e11eaf"></script><script src="../assets/nav.js?v=b2e11eaf"></script>
 </body></html>
