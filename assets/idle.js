@@ -9,8 +9,6 @@
   const crashes = () => { try { return Number(sessionStorage.getItem('idleCrashes')) || 0; } catch (e) { return 0; } };
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
-  const STAGE_SECONDS = 7;
-
   const random = (min, max) => min + Math.random() * (max - min);
   const NOISE = '#%&@$?!<>/\\{}[]=+*01';
   const bands = new Set();
@@ -171,11 +169,68 @@
     });
   };
 
+  // Corrupted video memory: blocks of noise pile up faster and faster, and whole scanline runs slide sideways.
+  const corrupt = (seconds) => {
+    const screen = temp(make('canvas', 'position:fixed;inset:0;width:100vw;height:100vh;z-index:999;pointer-events:none', document.body));
+    screen.width = innerWidth;
+    screen.height = innerHeight;
+    const pen = screen.getContext('2d');
+    const began = performance.now();
+    const snap = (n) => Math.floor(n / 8) * 8;
+    const tick = () => {
+      if (!screen.isConnected) return;
+      const k = Math.min(1, (performance.now() - began) / (seconds * 1000));
+      // Old noise keeps being wiped in places, so the collapsing page stays visible through it until the very end.
+      for (let i = Math.floor(2 + k * 10); i > 0; i--) pen.clearRect(snap(random(-60, screen.width)), snap(random(0, screen.height)), snap(random(60, 260)), snap(random(16, 90)));
+      for (let i = Math.floor(2 + k * k * k * 55); i > 0; i--) {
+        const streak = Math.random() < 0.25;
+        pen.fillStyle = Math.random() < 0.2 ? (Math.random() < 0.6 ? '#000' : '#fff') : neon();
+        pen.fillRect(snap(random(-40, screen.width)), snap(random(0, screen.height)),
+          snap(streak ? random(60, 120 + k * 500) : random(8, 16 + k * 70)) || 8, streak ? 8 : snap(random(8, 16 + k * 56)) || 8);
+      }
+      for (let i = Math.floor(k * 9); i > 0; i--) {
+        const y = snap(random(0, screen.height)), h = snap(random(8, 90)) || 8;
+        pen.drawImage(screen, 0, y, screen.width, h, snap(random(-90, 90) * (0.3 + k)), y + snap(random(-8, 8) * k), screen.width, h);
+      }
+      later(tick, 260 - k * 170);
+    };
+    tick();
+  };
+
+  // The page itself comes to bits: every visible piece works loose, sags, turns and slides off.
+  let falls = [];
+  const crumble = (seconds) => {
+    const pieces = onScreen('main h1, main h2, main h3, main p, main li, main pre, main tr, main dt, main dd, main summary, main figure, main svg.soft-banner, .cover > svg, .cta a, .topbar, .kicker, .pager a');
+    for (const el of pieces) {
+      const lean = random(-1, 1);
+      falls.push(el.animate([
+        { translate: '0 0', rotate: '0deg', scale: '1 1', filter: 'blur(0)' },
+        { translate: `${lean * 30}px ${random(0, 40)}px`, rotate: `${lean * 7}deg`, scale: `${random(0.9, 1.15)} ${random(0.85, 1.1)}`, offset: 0.35 },
+        { translate: `${lean * 110}px ${random(80, 260)}px`, rotate: `${lean * random(12, 40)}deg`, scale: `${random(0.6, 1.5)} ${random(0.3, 1.6)}`, offset: 0.7 },
+        { translate: `${lean * random(150, 500)}px ${innerHeight * random(0.5, 1.3)}px`, rotate: `${lean * random(60, 260)}deg`, scale: `${random(0.2, 2)} ${random(0.1, 2)}`, filter: 'blur(3px)' },
+      ], { duration: seconds * 1000 * random(0.6, 1), delay: random(0, seconds * 350), fill: 'forwards', easing: 'cubic-bezier(.6,0,.9,.6)' }));
+    }
+  };
+
+  // The tube gives up: the picture folds to a bright line, then to a dot, then nothing.
+  const powerOff = () => {
+    const black = temp(make('div', 'position:fixed;inset:0;z-index:1001;pointer-events:none', document.body));
+    const hole = make('div', 'position:absolute;left:0;top:0;width:100%;height:100%;box-shadow:0 0 0 200vmax #000;border-radius:2px', black);
+    hole.animate([
+      { transform: 'scale(1, 1)', background: 'transparent' },
+      { transform: 'scale(1.02, .006)', background: '#fff', offset: 0.55 },
+      { transform: 'scale(.004, .006)', background: '#fff', offset: 0.85 },
+      { transform: 'scale(0, 0)', background: '#fff' },
+    ], { duration: 1300, fill: 'forwards', easing: 'ease-in' });
+  };
+
   const reset = () => {
     stage = 0;
     clearTimeout(nextBurst);
     live.forEach((el) => el.remove());
     live.clear();
+    falls.forEach((a) => a.cancel());
+    falls = [];
     timers.forEach(clearTimeout);
     timers = [];
     restore();
@@ -229,10 +284,16 @@
     tube();
     burst();
     // The stages overlap: letters are already dropping and the drawings dripping while the page is still twitching.
-    later(() => { drop(0.07, 90, 4); bleed(14); }, 2500);
-    later(() => { stage = 2; drop(0.3, 320, 5); smear(); bleed(26); stain(4); }, STAGE_SECONDS * 1000);
-    later(() => { stage = 3; drop(0.4, 260, 6); smear(); bleed(40, true); stain(7); }, STAGE_SECONDS * 1700);
-    later(crash, STAGE_SECONDS * 3000);
+    const at = (second, fn) => later(fn, second * 1000);
+    at(2.5, () => { drop(0.07, 90, 4); bleed(14); });
+    at(7, () => { stage = 2; drop(0.3, 320, 5); smear(); bleed(26); stain(4); });
+    at(9, () => corrupt(17));
+    at(12, () => { stage = 3; drop(0.4, 260, 6); smear(); bleed(40, true); stain(7); });
+    at(16, () => crumble(10));
+    at(19, () => { drop(0.9, 500, 5); bleed(60, true); stain(6); });
+    at(23, () => { smear(); bleed(80, true); stain(8); });
+    at(26.5, powerOff);
+    at(28, crash);
   };
 
   const wake = () => {
