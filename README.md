@@ -10,7 +10,7 @@ A course for preparing for senior front-end interviews, written for readers who 
 
 - **55 lessons** with code examples, diagrams, quizzes and mock interviews.
 - **Core course:** JavaScript, the browser and DOM, algorithms, TypeScript, design and architecture, system design, behavioural rounds.
-- **Optional tracks:** React and friends, and browser extensions.
+- **Optional tracks:** React (from the mental model to internals and the library ecosystem), and browser extensions.
 - **Cheat sheets, a glossary and a question bank.**
 - Search (press `/`), tags, and a changelog.
 
