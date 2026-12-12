@@ -10,7 +10,7 @@
     const b = document.createElement('button');
     b.className = 'theme-toggle';
     b.type = 'button';
-    const label = () => { b.textContent = root.getAttribute('data-theme') === 'dark' ? 'Light mode' : 'Dark mode'; };
+    const label = () => { b.textContent = root.getAttribute('data-theme') === 'dark' ? 'Light mode' : 'Dark mode'; b.dataset.hint = b.textContent; };
     b.addEventListener('click', () => {
       const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
       apply(next); save(next); label();
