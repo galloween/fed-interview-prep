@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>64 · Concurrent rendering</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>68 · Concurrent rendering</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 64</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 68</span><!--/crumbs--></p>
 <h1>Concurrent rendering: urgent and non-urgent updates</h1>
 <p><strong>Today's win:</strong> you can keep an input responsive while something slow re-renders, choose correctly between <code>useTransition</code>, <code>useDeferredValue</code> and debouncing, and explain what "concurrent" does and does not mean.</p>
-<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://react.dev/reference/react/useTransition">useTransition</a>, <a href="https://react.dev/reference/react/useDeferredValue">useDeferredValue</a>, <a href="https://react.dev/blog/2022/03/29/react-v18">React 18 announcement</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Helpful first: <a href="0071-react-fiber.html">lesson <span data-ln="0071">62</span></a>.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://react.dev/reference/react/useTransition">useTransition</a>, <a href="https://react.dev/reference/react/useDeferredValue">useDeferredValue</a>, <a href="https://react.dev/blog/2022/03/29/react-v18">React 18 announcement</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Helpful first: <a href="0071-react-fiber.html">lesson <span data-ln="0071">66</span></a>.</p>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
@@ -84,7 +84,7 @@ function select(next: string) {
   const saved = await save(draft);
   startTransition(() =&gt; setDraft(saved));   // wrap again after await
 });</code></pre>
-<p><code>isPending</code> stays true until the Action's asynchronous work has finished. Responses can still arrive out of order; <code>useActionState</code> and form actions handle ordering (<a href="0079-react-actions-forms.html">lesson <span data-ln="0079">70</span></a>).</p>
+<p><code>isPending</code> stays true until the Action's asynchronous work has finished. Responses can still arrive out of order; <code>useActionState</code> and form actions handle ordering (<a href="0079-react-actions-forms.html">lesson <span data-ln="0079">74</span></a>).</p>
 <p>Outside a component, for example in a store or router, import <code>startTransition</code> from <code>react</code>. It has no pending flag (<a href="https://react.dev/reference/react/startTransition">reference</a>).</p>
 <div class="iv" id="q-5ef05624"><p>The component shows tab "a". One click calls <code>select</code>. What do the following renders log?</p><pre><code>const [tab, setTab] = useState('a');
 const [isPending, startTransition] = useTransition();
@@ -94,8 +94,22 @@ const select = () =&gt; startTransition(() =&gt; setTab('b'));</code></pre><deta
 <div class="iv" id="q-ec65351b"><p>Is this state update a Transition?</p><pre><code>startTransition(() =&gt; {
   setTimeout(() =&gt; setPage('reports'), 0);
 });</code></pre><details><summary>Show the answer</summary><p>No. Only updates made <em>while</em> the function runs are marked. The callback runs later and its update is ordinary. Put <code>startTransition</code> inside the timeout.</p></details></div>
+<div class="iv" id="iv-action-saving"><p>The button shows "idle". It is clicked, and <code>save()</code> takes two seconds. What does it show during those two seconds?</p><pre><code>const [msg, setMsg] = useState('idle');
+const [isPending, startTransition] = useTransition();
+const onClick = () =&gt; startTransition(async () =&gt; {
+  setMsg('saving');
+  await save();
+  startTransition(() =&gt; setMsg('saved'));
+});
+return &lt;button onClick={onClick}&gt;{msg}&lt;/button&gt;;</code></pre><details><summary>Show the answer</summary><p>Still "idle". <code>setMsg('saving')</code> is part of the Transition, and React does not show a Transition's updates until its async Action has finished; then "saved" appears. For feedback during the wait, use <code>isPending</code>, set the message before calling <code>startTransition</code>, or use <code>useOptimistic</code> (<a href="0079-react-actions-forms.html">Actions and forms</a>).</p></details></div>
+<details class="ask" id="ask-transition-words"><summary>Transition, <code>startTransition</code>, <code>useTransition</code>, Action: how many things?</summary>
+<table><tr><th>Name</th><th>What it is</th></tr>
+<tr><td>Transition</td><td>The kind of update: non-urgent. Unrelated to CSS <code>transition</code></td></tr>
+<tr><td><code>startTransition</code></td><td>The function that marks updates as a Transition</td></tr>
+<tr><td><code>useTransition</code></td><td>A hook that gives you <code>startTransition</code> plus an <code>isPending</code> flag</td></tr>
+<tr><td>Action</td><td>The function you pass <em>to</em> <code>startTransition</code></td></tr></table></details>
 <h3 id="suspense">Transitions and Suspense</h3>
-<p>If a new screen is not ready and suspends, an ordinary update shows the nearest fallback spinner. A Transition keeps the already visible content on screen and uses <code>isPending</code> for feedback instead. That is why routers wrap navigation in a Transition (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a>).</p>
+<p>If a new screen is not ready and suspends, an ordinary update shows the nearest fallback spinner. A Transition keeps the already visible content on screen and uses <code>isPending</code> for feedback instead. That is why routers wrap navigation in a Transition (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">73</span></a>).</p>
 
 <div class="iv" id="q-df8536dd"><p><code>Reports</code> suspends (its data is not ready) inside a <code>Suspense</code> that already shows Home. Spot the difference.</p><pre><code>// A
 setTab('reports');
@@ -116,7 +130,7 @@ return (
   &lt;/&gt;
 );
 const HugeList = memo(function HugeList({ filter }: { filter: string }) { /* … */ });</code></pre>
-<div class="note"><p><strong>The part people miss:</strong> <code>HugeList</code> must be memoised (by <code>memo</code> or the compiler). Without that it re-renders on the urgent pass anyway, because its parent did, and nothing is gained (<a href="0074-react-memoisation.html">lesson <span data-ln="0074">65</span></a>).</p></div>
+<div class="note"><p><strong>The part people miss:</strong> <code>HugeList</code> must be memoised (by <code>memo</code> or the compiler). Without that it re-renders on the urgent pass anyway, because its parent did, and nothing is gained (<a href="0074-react-memoisation.html">lesson <span data-ln="0074">69</span></a>).</p></div>
 <details class="ask" id="q-886849b5"><summary>Why must the value be a primitive or a stable object?</summary><p>React compares with <code>Object.is</code>. An object created during render is new every time, so every render would schedule another background render.</p></details>
 <details class="ask" id="q-adb51316"><summary>Is there a delay?</summary><p>No fixed one. The background render starts as soon as the urgent one finishes, and further typing interrupts it. On a fast machine you will not notice; on a slow one the list lags in proportion.</p></details>
 <details class="ask" id="q-ee160fbd"><summary>What is the second argument?</summary><p><code>useDeferredValue(value, initialValue)</code> uses <code>initialValue</code> on the first render and then renders the real value in the background. Without it, the first render is not deferred.</p></details>
@@ -157,7 +171,7 @@ return &lt;HugeList filter={deferred} onPick={(id) =&gt; select(id)} /&gt;;</cod
 <p>Between slices React gives the thread back through its Scheduler package, which queues the continuation with a <code>MessageChannel</code> message in the browser. Slices are a few milliseconds long (<a href="https://github.com/facebook/react/blob/main/packages/scheduler/src/SchedulerFeatureFlags.js">source: scheduler flags</a>). Do not quote exact numbers as facts about React: they are tunable constants.</p>
 <details class="ask" id="q-51502f35"><summary>Can React interrupt one slow component?</summary><p>No. It can only pause <em>between</em> components. A single component body that runs for 300 ms blocks for 300 ms. Split it, or move the computation elsewhere.</p></details>
 <details class="ask" id="q-13f7ff34"><summary>What happens to the half-done work when an urgent update arrives?</summary><p>React renders the urgent update from the current tree and then starts the Transition render afresh, with both changes applied. Component bodies run again, which is one more reason they must be pure.</p></details>
-<details class="ask" id="q-4bb04b31"><summary>Can two parts of the screen show different versions of the same data?</summary><p>Not for React state: each render sees a consistent snapshot and is committed whole. An external mutable store could change between slices, which is called tearing. <code>useSyncExternalStore</code> prevents it, at the price that mutations of that store cannot be non-blocking Transitions (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span></a>).</p></details>
+<details class="ask" id="q-4bb04b31"><summary>Can two parts of the screen show different versions of the same data?</summary><p>Not for React state: each render sees a consistent snapshot and is committed whole. An external mutable store could change between slices, which is called tearing. <code>useSyncExternalStore</code> prevents it, at the price that mutations of that store cannot be non-blocking Transitions (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">64</span></a>).</p></details>
 
 <div class="iv" id="q-509bea88"><p>One click runs both lines, and <code>BigList</code> is slow. What does the first committed screen show?</p><pre><code>setCount((c) =&gt; c + 1);
 startTransition(() =&gt; setFilter('done'));
@@ -242,7 +256,7 @@ function onChange(value: string) {
 <p>A parent holds <code>query</code> and renders <code>&lt;input&gt;</code>, a counter badge and <code>&lt;Table rows={rows} query={query} /&gt;</code> with 3,000 rows. Typing lags. Give an ordered plan.</p>
 <details><summary>Show solution</summary>
 <ol>
-<li>Profile first: confirm it is rendering the table that costs the time (<a href="0076-react-performance.html">lesson <span data-ln="0076">67</span></a>).</li>
+<li>Profile first: confirm it is rendering the table that costs the time (<a href="0076-react-performance.html">lesson <span data-ln="0076">71</span></a>).</li>
 <li><code>const deferred = useDeferredValue(query)</code>; pass <code>deferred</code> to a memoised <code>Table</code>, and keep <code>rows</code> a stable reference.</li>
 <li>Dim the table while <code>query !== deferred</code>.</li>
 <li>Still slow after typing stops? Virtualise, so only visible rows are rendered.</li>
@@ -255,11 +269,11 @@ function onChange(value: string) {
 
 <h2 id="next"><span class="secno">13. </span>What next</h2>
 <ul>
-<li><a href="0074-react-memoisation.html">Lesson <span data-ln="0074">65</span>: memoisation</a>, which deferred values depend on.</li>
-<li><a href="0081-react-new-apis.html">Lesson <span data-ln="0081">72</span></a>: <code>Activity</code> and <code>ViewTransition</code> build on the same machinery.</li>
+<li><a href="0074-react-memoisation.html">Lesson <span data-ln="0074">69</span>: memoisation</a>, which deferred values depend on.</li>
+<li><a href="0081-react-new-apis.html">Lesson <span data-ln="0081">76</span></a>: <code>Activity</code> and <code>ViewTransition</code> build on the same machinery.</li>
 <li>Primary source again: <a href="https://react.dev/reference/react/useTransition">useTransition troubleshooting</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/predict.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

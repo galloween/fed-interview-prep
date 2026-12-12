@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>53 · Effects as synchronisation</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>57 · Effects as synchronisation</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 53</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 57</span><!--/crumbs--></p>
 <h1>Effects: keeping the outside world in sync, and when not to use them</h1>
 <p><strong>Today's win:</strong> you can write a correct <code>useEffect</code> (setup, cleanup, honest dependencies), read a dependency array like a sentence, and, more importantly for interviews, recognise the many places where an Effect is the <em>wrong</em> tool. "You might not need an Effect" is the most common senior code-review question in React interviews.</p>
 
@@ -113,7 +113,7 @@ useEffect(() =&gt; {
     .catch((e) =&gt; { if (e.name !== 'AbortError') setError(e); });
   return () =&gt; controller.abort();
 }, [id]);</code></pre>
-<p>Without cleanup, typing quickly can show results for an earlier query that arrived last. React's docs list this as the reason fetching in Effects needs an <code>ignore</code> flag; they recommend a framework or a query library (TanStack Query, <a href="0088-react-tanstack-query.html#problem">lesson <span data-ln="0088">79</span></a>) over hand-rolled fetching.</p>
+<p>Without cleanup, typing quickly can show results for an earlier query that arrived last. React's docs list this as the reason fetching in Effects needs an <code>ignore</code> flag; they recommend a framework or a query library (TanStack Query, <a href="0088-react-tanstack-query.html#problem">lesson <span data-ln="0088">83</span></a>) over hand-rolled fetching.</p>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Load when an id changes</td><td><code>httpResource(() =&gt; url)</code></td><td>Effect with <code>fetch</code>, or a query library</td></tr><tr><td>Drop the outdated request</td><td>The resource cancels it</td><td>Abort or ignore it in the cleanup</td></tr><tr><td>Loading and error</td><td><code>isLoading()</code>, <code>error()</code></td><td>Your own state, or the library's</td></tr></table>
 <details class="ask" id="ask-async-effect"><summary>Why can the Effect callback not be <code>async</code>?</summary><p>An <code>async</code> function returns a promise, and React expects either nothing or a cleanup function. Declare an <code>async</code> function inside the Effect and call it, and keep the <code>ignore</code> flag or abort in the returned cleanup (<a href="https://react.dev/reference/react/useEffect#fetching-data-with-effects">fetching data with Effects</a>).</p><pre><code>useEffect(() =&gt; {
   let ignore = false;
@@ -127,6 +127,21 @@ useEffect(() =&gt; {
 <details class="ask example"><summary>Abort in one picture</summary><pre><code>type "a"  -&gt; request 1 starts
 type "ab" -&gt; cleanup aborts request 1, request 2 starts</code></pre><p><span data-tip="AbortController">AbortController</span> cancels the request; an <code>ignore</code> flag only discards its result.</p></details>
 
+<details class="ask" id="ask-ignore-reach"><summary>The request has already left. How can the cleanup still affect it?</summary><p>It cannot touch the request, only a variable that the request's <code>.then</code> callback will read. Each run of the Effect has its <strong>own</strong> <code>ignore</code>, and that run's callback and cleanup both close over it. Nothing is stored in React.</p>
+<figure>
+<svg viewBox="0 0 400 214" role="img" aria-label="Two runs of the Effect, each with its own ignore variable. The first run's cleanup sets its ignore to true, so its late reply is dropped. The second run's ignore stays false, so its reply is used." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="6" y="6" width="186" height="202" rx="8"/><rect x="208" y="6" width="186" height="202" rx="8" style="stroke:var(--accent)"/></g>
+  <g text-anchor="middle" font-size="14" style="fill:var(--fg)">
+    <text x="99" y="30" font-weight="700">Run 1: Alice</text><text x="301" y="30" font-weight="700">Run 2: Bob</text>
+    <text x="99" y="62">ignore = false</text><text x="301" y="62">ignore = false</text>
+    <text x="99" y="92">request sent</text><text x="301" y="92">request sent</text>
+    <text x="99" y="126">person changes:</text><text x="99" y="145">cleanup sets</text><text x="99" y="164" font-weight="700">ignore = true</text>
+    <text x="301" y="126">no cleanup yet:</text><text x="301" y="145">still</text><text x="301" y="164" font-weight="700">ignore = false</text>
+    <text x="99" y="194">late reply dropped</text><text x="301" y="194">reply used</text>
+  </g>
+</svg>
+<figcaption>Two runs, two variables with the same name.</figcaption>
+</figure></details>
 <h3 id="strict-twice"><span class="tier t2">Intermediate</span>Strict Mode and "why does my effect run twice?"</h3>
 <p>In development, React mounts, unmounts and remounts every component once, so the Effect runs setup → cleanup → setup. State and DOM are preserved. It exists to catch missing cleanup. Do <strong>not</strong> "fix" it with a <code>ref</code> guard (<code>if (!started.current)</code>): that hides the leak. Fix: make cleanup symmetric. Production runs setup once (<a href="https://react.dev/learn/synchronizing-with-effects">react.dev</a>).</p>
 
@@ -139,11 +154,11 @@ type "ab" -&gt; cleanup aborts request 1, request 2 starts</code></pre><p><span 
 <tr><th>You wrote</th><th>Instead</th></tr>
 <tr><td>Effect that sets <code>fullName</code> state from <code>firstName</code> + <code>lastName</code></td><td>Compute it during render: <code>const fullName = first + ' ' + last</code></td></tr>
 <tr><td>Effect filtering a list into state</td><td>Derive in render (<code>useMemo</code> only if measured slow)</td></tr>
-<tr><td>Effect resetting state when a prop changes</td><td><code>key</code> on the component (<a href="0061-react-reconciliation-keys.html#keys">lesson <span data-ln="0061">52</span></a>)</td></tr>
+<tr><td>Effect resetting state when a prop changes</td><td><code>key</code> on the component (<a href="0061-react-reconciliation-keys.html#keys">lesson <span data-ln="0061">56</span></a>)</td></tr>
 <tr><td>Effect running logic because "the user clicked"</td><td>Put it in the event handler</td></tr>
 <tr><td>Chain of Effects that each set state to trigger the next</td><td>Compute everything in one handler or during render</td></tr>
-<tr><td>Effect calling <code>onChange(parentState)</code> after local state changed</td><td>Call <code>onChange</code> in the same event handler, or lift state up (<a href="0059-react-state-batching.html#lifting">lesson <span data-ln="0059">50</span></a>)</td></tr>
-<tr><td>Hand-written subscription to an external store</td><td><code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html#api">lesson <span data-ln="0069">60</span></a>)</td></tr>
+<tr><td>Effect calling <code>onChange(parentState)</code> after local state changed</td><td>Call <code>onChange</code> in the same event handler, or lift state up (<a href="0059-react-state-batching.html#lifting">lesson <span data-ln="0059">54</span></a>)</td></tr>
+<tr><td>Hand-written subscription to an external store</td><td><code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html#api">lesson <span data-ln="0069">64</span></a>)</td></tr>
 <tr><td>App initialisation in <code>useEffect(..., [])</code></td><td>Module-level code (it runs twice in dev otherwise)</td></tr>
 </table>
 <pre><code>// BAD: extra render, flash of stale value, two sources of truth
@@ -173,7 +188,7 @@ console.log('render', JSON.stringify(full));</code></pre><details><summary>Show 
     return () =&gt; connection.disconnect();
   }, [roomId]);                                         // muted is not a dependency: no reconnect
 }</code></pre>
-<p>An Effect Event is a function that always sees the latest props and state but is excluded from dependencies. Rules (<a href="https://react.dev/reference/react/useEffectEvent">useEffectEvent reference</a>): call it only from Effects, never during render, never pass it to other components or hooks, never list it as a dependency, and never use it to hide a dependency that <em>should</em> re-run the Effect. It is the principled answer to many stale-closure questions (more on those on <a href="../reference/syllabus.html#react-mental-model" title="planned lesson">lesson <span data-ln="0065">56</span></a>).</p>
+<p>An Effect Event is a function that always sees the latest props and state but is excluded from dependencies. Rules (<a href="https://react.dev/reference/react/useEffectEvent">useEffectEvent reference</a>): call it only from Effects, never during render, never pass it to other components or hooks, never list it as a dependency, and never use it to hide a dependency that <em>should</em> re-run the Effect. It is the principled answer to many stale-closure questions (more on those on <a href="../reference/syllabus.html#react-mental-model" title="planned lesson">lesson <span data-ln="0065">60</span></a>).</p>
 
 <div class="iv" id="iv-effect-event"><p>The user toggles <code>muted</code> while connected. In which version does the chat reconnect, and in which is the notification decision wrong?</p><pre><code>// A
 useEffect(() =&gt; connect(roomId, () =&gt; { if (!muted) notify(); }), [roomId]);
@@ -268,9 +283,9 @@ useEffect(() =&gt; connect(roomId, onUp), [roomId]);</code></pre><details><summa
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/synchronizing-with-effects">Synchronizing with Effects</a>, <a href="https://react.dev/learn/lifecycle-of-reactive-effects">Lifecycle of Reactive Effects</a>, <a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>.</li>
 <li>Dan Abramov, <a href="https://overreacted.io/a-complete-guide-to-useeffect/">A Complete Guide to useEffect</a>: each render has its own props, state and effects.</li>
-<li>Next: <a href="0063-react-mock-1.html">lesson <span data-ln="0063">54</span>: Mock interview 1</a>.</li>
+<li>Next: <a href="0063-react-mock-1.html">lesson <span data-ln="0063">58</span>: Mock interview 1</a>.</li>
 </ul>
-<p class="note">Questions? Ask me. This topic recurs on lessons <a href="0065-react-stale-closures-effect-events.html"><span data-ln="0065">56</span></a> and <a href="0069-react-external-stores.html"><span data-ln="0069">60</span></a>; flag any case that still feels like magic.</p>
+<p class="note">Questions? Ask me. This topic recurs on lessons <a href="0065-react-stale-closures-effect-events.html"><span data-ln="0065">60</span></a> and <a href="0069-react-external-stores.html"><span data-ln="0069">64</span></a>; flag any case that still feels like magic.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/react-sims.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/react-sims.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

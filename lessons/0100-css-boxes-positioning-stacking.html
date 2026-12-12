@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>23 · CSS boxes, positioning and stacking</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script>
+<style>
+/* Demo-only styles, scoped under .demo-* */
+.demo-margins>div{background:var(--code-bg);margin-block:0 0}
+.demo-margins .wrap{outline:1px dashed var(--muted);background:none}
+.demo-margins .wrap p{margin:24px 0;background:var(--code-bg);padding:.1em .5em}
+.demo-margins .root{display:flow-root}
+.demo-sticky{max-height:11rem;overflow:auto}
+.demo-sticky h4{position:sticky;top:0;margin:0;padding:.3em .5em;background:var(--code-bg);font-size:1em}
+.demo-sticky p{margin:.4em .5em}
+</style></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#modern-css">Modern CSS</a> · Lesson 23</span><!--/crumbs--></p>
+<h1>Boxes, positioning and stacking</h1>
+<p><strong>Today's win:</strong> you can explain a gap that should not be there, a <code>position: fixed</code> element in the wrong place, a sticky header that does not stick and a <code>z-index</code> that does nothing, each by naming the rule behind it.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_display/Containing_block">MDN: containing block</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_positioned_layout/Stacking_context">MDN: stacking context</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform reference</a>. A short first pass over the same ground is in <a href="0015-css-layout.html#boxmodel">lesson <span data-ln="0015">12</span></a>; this lesson goes underneath it.</p>
+
+<div class="plain"><p>Every element is a rectangle. Three separate questions decide what you see: <strong>how big</strong> is it (box model), <strong>where</strong> is it and measured against what (containing block), and <strong>what is on top</strong> (stacking context). Most layout bugs come from mixing these up.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Box model</dt><dd>Content, padding, border and margin, from the inside out (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_box_model/Introduction_to_the_CSS_box_model">MDN</a>).</dd>
+<dt>Margin collapsing</dt><dd>Touching block-direction margins merge into one instead of adding up (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_box_model/Mastering_margin_collapsing">MDN</a>).</dd>
+<dt>Block formatting context</dt><dd>A region whose inner layout is independent: it contains its floats and its children's margins (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_display/Block_formatting_context">MDN</a>).</dd>
+<dt>Containing block</dt><dd>The rectangle against which an element's position and percentage sizes are calculated (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_display/Containing_block">MDN</a>).</dd>
+<dt>Scroll container</dt><dd>An element with <code>overflow</code> of <code>hidden</code>, <code>scroll</code> or <code>auto</code>, even if nothing overflows (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Scroll_container">MDN</a>).</dd>
+<dt>Stacking context</dt><dd>A group of elements painted as one unit; <code>z-index</code> values are compared only inside it (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_positioned_layout/Stacking_context">MDN</a>).</dd>
+<dt>Top layer</dt><dd>A layer above the whole document, used by modal dialogs, popovers and full screen (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Top_layer">MDN</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: the box in one picture</h2>
+<figure>
+<svg viewBox="0 0 340 236" width="100%" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="Four nested rectangles: margin outside, then border, then padding, then content. With border-box, width covers border, padding and content.">
+  <rect x="6" y="6" width="328" height="180" style="fill:none;stroke:var(--muted)" stroke-dasharray="5 5"/>
+  <rect x="34" y="32" width="272" height="128" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="5"/>
+  <rect x="96" y="80" width="148" height="44" style="fill:var(--bg);stroke:var(--ok)" stroke-width="1.5"/>
+  <g style="fill:var(--fg)" font-size="13" text-anchor="middle">
+    <text x="170" y="23">margin (outside, transparent)</text><text x="170" y="52">border</text><text x="170" y="72">padding</text><text x="170" y="107">content</text>
+  </g>
+  <path d="M34,200 H306 M34,193 V207 M306,193 V207" style="stroke:var(--fg);fill:none" stroke-width="1.5"/>
+  <text x="170" y="224" font-size="13" text-anchor="middle" style="fill:var(--fg)">width, when box-sizing is border-box</text>
+</svg>
+<figcaption>With the default <code>content-box</code>, <code>width</code> means only the inner green box, and padding and border are added outside it.</figcaption>
+</figure>
+
+<h2 id="sizing"><span class="secno">3. </span>Sizes and percentages</h2>
+<pre><code>*, *::before, *::after { box-sizing: border-box; }   /* the usual global reset */</code></pre>
+<p>A percentage is always a percentage <em>of something</em>. For <code>width</code> it is the containing block's width. Two cases surprise people:</p>
+<ul>
+<li>Percentage <code>padding</code> and <code>margin</code>, <strong>top and bottom included</strong>, refer to the containing block's <em>width</em> (its inline size).</li>
+<li>Percentage <code>height</code> needs a containing block with a definite height. If the parent's height comes from its content, the percentage behaves as <code>auto</code>.</li>
+</ul>
+<div class="iv" id="q-b89a911a"><p>How tall is <code>.child</code>?</p><pre><code>.parent { min-height: 100px; }
+.child  { height: 100%; }        /* the child holds one line of text */</code></pre><details><summary>Show the answer</summary><p>One line tall. <code>min-height</code> does not give the parent a definite <code>height</code>, so there is nothing to take 100% of. Make the parent a flex column or a grid and let the child stretch (<code>flex: 1</code>), or give the parent a real <code>height</code>.</p></details></div>
+<div class="iv" id="q-59240299"><p>The container is 300px wide. What are the two values in pixels?</p><pre><code>.box { padding-top: 10%; margin-top: 10%; }</code></pre><details><summary>Show the answer</summary><p>30px and 30px: both refer to the width, not the height. This is the old trick for keeping a ratio; today use <a href="0101-css-responsive-theming.html#aspect-ratio"><code>aspect-ratio</code></a>.</p></details></div>
+
+<h2 id="margins"><span class="secno">4. </span>Margin collapsing</h2>
+<p>Only margins in the block direction (top and bottom, in English text) of blocks in normal flow collapse. Never margins of flex or grid items, floats or absolutely positioned boxes.</p>
+<table>
+<tr><th>Case</th><th>Result</th></tr>
+<tr><td>Two siblings: 24px below, 16px above</td><td>24px gap (the larger one)</td></tr>
+<tr><td>One negative: 24px and -8px</td><td>16px (they are added)</td></tr>
+<tr><td>Parent and first or last child, with nothing between</td><td>the child's margin sticks out of the parent</td></tr>
+<tr><td>An empty block</td><td>its own top and bottom margins merge</td></tr>
+</table>
+<p>"Nothing between" means no border, padding, line of text, height (for the bottom) or new formatting context.</p>
+<div class="iv" id="q-5353e19b"><p>The heading has <code>margin-top: 32px</code>. Where does the space appear?</p><pre><code>.hero   { background: navy; }
+.hero h1 { margin-top: 32px; }   /* first child of .hero */</code></pre><details><summary>Show the answer</summary><p>Above the navy box, not inside it. The child's margin collapses with the parent's. Fix with <code>display: flow-root</code> on <code>.hero</code>, or use padding instead.</p></details></div>
+<div class="demo-box demo-margins"><p>A child with a 24px margin in an ordinary parent (dashed outline): the space falls outside.</p><div class="wrap"><p>child</p></div><p>The same parent with <code>display: flow-root</code>: the space stays inside.</p><div class="wrap root"><p>child</p></div></div>
+
+<h2 id="bfc"><span class="secno">5. </span>Formatting contexts</h2>
+<p>A <strong>formatting context</strong> is the set of layout rules a box's children follow: block, flex, grid or table. Starting a new one walls the inside off from the outside.</p>
+<table>
+<tr><th>Creates a new block formatting context</th><th>What you get</th></tr>
+<tr><td><code>display: flow-root</code> (made for this, no side effects)</td><td rowspan="4">Floats inside are contained; children's margins stay in; the box sits beside an outside float instead of flowing under it</td></tr>
+<tr><td><code>overflow</code> other than <code>visible</code> and <code>clip</code></td></tr>
+<tr><td>Flex and grid items, <code>inline-block</code>, table cells</td></tr>
+<tr><td>Floated and absolutely positioned boxes, <code>contain: layout</code></td></tr>
+</table>
+<details class="ask" id="q-90e4f60c"><summary>Why not <code>overflow: hidden</code> to contain floats?</summary><p>It also clips shadows and dropdowns and turns the box into a scroll container, which changes how <a href="#sticky">sticky</a> behaves. <code>flow-root</code> does only the one job.</p></details>
+
+<h2 id="containing-block"><span class="secno">6. </span>Positioning and the containing block</h2>
+<table>
+<tr><th><code>position</code></th><th>Keeps its space?</th><th>Containing block</th></tr>
+<tr><td><code>static</code>, <code>relative</code></td><td>yes</td><td>content box of the nearest block ancestor</td></tr>
+<tr><td><code>absolute</code></td><td>no</td><td><strong>padding box</strong> of the nearest positioned ancestor, else the initial containing block (the size of the viewport, at the top of the page)</td></tr>
+<tr><td><code>fixed</code></td><td>no</td><td>the viewport</td></tr>
+<tr><td><code>sticky</code></td><td>yes</td><td>as <code>relative</code>; it then slides inside the nearest scroll container</td></tr>
+</table>
+<p>The rows for <code>absolute</code> and <code>fixed</code> have an exception that interviewers love. An ancestor with any of these also becomes their containing block: <code>transform</code>, <code>translate</code>, <code>scale</code>, <code>rotate</code>, <code>perspective</code>, <code>filter</code>, <code>backdrop-filter</code>, <code>contain: layout</code> or <code>paint</code>, <code>content-visibility: auto</code>, or <code>will-change</code> naming one of the transform or filter family.</p>
+<figure>
+<svg viewBox="0 0 340 250" width="100%" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="A fixed child is placed against the viewport, but if an ancestor card has a transform it is placed against that card.">
+  <rect x="6" y="6" width="328" height="238" rx="8" style="fill:none;stroke:var(--muted)" stroke-width="1.5"/>
+  <text x="326" y="24" font-size="13" text-anchor="end" style="fill:var(--muted)">viewport</text>
+  <rect x="6" y="6" width="116" height="34" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"/>
+  <text x="64" y="28" font-size="13" text-anchor="middle" style="fill:var(--fg)">fixed: usual</text>
+  <rect x="50" y="78" width="250" height="140" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="175" y="200" font-size="13" text-anchor="middle" style="fill:var(--fg)">card with transform</text>
+  <rect x="50" y="78" width="190" height="34" rx="6" style="fill:var(--bg);stroke:var(--bad)" stroke-width="2"/>
+  <text x="145" y="100" font-size="13" text-anchor="middle" style="fill:var(--fg)">fixed: captured</text>
+</svg>
+<figcaption>Both boxes say <code>position: fixed; top: 0; left: 0</code>.</figcaption>
+</figure>
+<div class="iv" id="q-7461ac3e"><p>A tooltip inside this card is <code>position: fixed</code> and suddenly appears in the wrong place when the card is hovered. Why only then?</p><pre><code>.card         { transition: transform .2s; }
+.card:hover   { transform: translateY(-4px); }
+.card .tip    { position: fixed; top: 0; left: 0; }</code></pre><details><summary>Show the answer</summary><p>While hovered the card has a <code>transform</code>, so it becomes the containing block of the fixed tooltip. Move the tooltip out of the card, or use the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Popover_API">Popover API</a>, which renders in the top layer.</p></details></div>
+<div class="iv" id="q-c18b7bcc"><p>How wide is <code>.badge</code>?</p><pre><code>.box   { position: relative; width: 200px; padding: 20px; }  /* content-box */
+.badge { position: absolute; width: 50%; }</code></pre><details><summary>Show the answer</summary><p>120px. For an absolute box the containing block is the padding box: 200 + 20 + 20 = 240px, half of which is 120px. An ordinary child with <code>width: 50%</code> would be 100px.</p></details></div>
+<details class="ask" id="q-ad1e0c0c"><summary>How would you position a dropdown next to its button today?</summary><p>CSS anchor positioning (<code>anchor-name</code>, <code>position-anchor</code>, <code>position-area</code>) ties a positioned box to another element without JavaScript. It reached all major browsers recently (Chrome 125, Safari 26, Firefox 147), so keep a library or a fallback for older ones (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_anchor_positioning">MDN</a>).</p></details>
+
+<h2 id="sticky"><span class="secno">7. </span>Sticky that "does not work"</h2>
+<p>A sticky box behaves normally until its scrolling area reaches the offset you gave, then holds that position, but <strong>never leaves its parent</strong>.</p>
+<figure>
+<svg viewBox="0 0 340 200" width="100%" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="Left: a sticky header holds at the top of the scroll container while its parent section is on screen. Right: once the parent scrolls out, the header leaves with it.">
+  <g style="fill:none;stroke:var(--muted)" stroke-width="1.5"><rect x="6" y="34" width="156" height="126" rx="6"/><rect x="178" y="34" width="156" height="126" rx="6"/></g>
+  <g style="fill:none;stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="4 4"><rect x="14" y="8" width="140" height="186"/><rect x="186" y="2" width="140" height="48"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"><rect x="14" y="34" width="140" height="28"/><rect x="186" y="22" width="140" height="28"/></g>
+  <g style="fill:var(--fg)" font-size="12.5" text-anchor="middle"><text x="84" y="53">stuck header</text><text x="256" y="41">pushed out</text><text x="84" y="110">parent section</text><text x="256" y="110">next section</text></g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle"><text x="84" y="178">parent visible</text><text x="256" y="178">parent ending</text></g>
+</svg>
+<figcaption>Solid frame: the scroll container. Dashed: the sticky element's parent.</figcaption>
+</figure>
+<p>Check in this order:</p>
+<ol>
+<li><strong>No inset</strong>: without <code>top</code> (or <code>bottom</code>, <code>left</code>, <code>right</code>) it never sticks.</li>
+<li><strong>An ancestor with <code>overflow: hidden</code> or <code>auto</code></strong>: that ancestor is now the scroll container the box sticks to, and if it never scrolls, nothing happens. <code>overflow: clip</code> clips without this effect.</li>
+<li><strong>A parent with no spare height</strong>: the box has nowhere to travel.</li>
+<li><strong>A stretched flex or grid item</strong>: a sidebar as tall as the row cannot move. Give it <code>align-self: start</code>.</li>
+</ol>
+<div class="demo-box"><div class="demo-sticky" tabindex="0"><section><h4>January</h4><p>Rent</p><p>Groceries</p><p>Train pass</p></section><section><h4>February</h4><p>Rent</p><p>Books</p><p>Insurance</p></section><section><h4>March</h4><p>Rent</p><p>Bicycle</p><p>Groceries</p></section></div></div>
+<div class="iv" id="q-7546e380"><p>The sidebar scrolls away. Name the cause.</p><pre><code>.layout  { display: flex; }
+.sidebar { position: sticky; top: 0; }
+main     { flex: 1; }   /* very long */</code></pre><details><summary>Show the answer</summary><p>Flex items stretch by default, so the sidebar is exactly as tall as <code>.layout</code> and has no room to slide. Add <code>align-self: flex-start</code> (and <code>max-height: 100vh; overflow: auto</code> if the sidebar itself can be long).</p></details></div>
+
+<h2 id="stacking"><span class="secno">8. </span>Stacking contexts and z-index</h2>
+<p>Inside one stacking context the browser paints from back to front:</p>
+<ol>
+<li>the context element's own background and border;</li>
+<li>positioned children with negative <code>z-index</code>;</li>
+<li>ordinary blocks, then floats, then text and inline content;</li>
+<li>positioned elements with <code>z-index: auto</code> or <code>0</code>, in document order;</li>
+<li>positive <code>z-index</code>, lowest first.</li>
+</ol>
+<p><code>z-index</code> works on positioned elements and on flex and grid items; on an ordinary static block it does nothing. A new context is created by the root, by positioned elements with a <code>z-index</code>, by <code>fixed</code> and <code>sticky</code>, and by <code>opacity</code> below 1, <code>transform</code> and friends, <code>filter</code>, <code>mix-blend-mode</code>, <code>clip-path</code>, <code>mask</code>, <code>contain: paint</code> and <code>isolation: isolate</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_positioned_layout/Stacking_context">full list</a>).</p>
+<p class="note">MDN's list (and <a href="0015-css-layout.html#boxmodel">lesson <span data-ln="0015">12</span></a>) also names <code>container-type</code>. The current specification no longer gives size containers layout containment, and Chrome 158 created no stacking context for <code>container-type: inline-size</code> when tested for this lesson. Do not rely on it either way; Firefox and Safari were not tested.</p>
+<figure>
+<svg viewBox="0 0 340 268" width="100%" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="A tree of stacking contexts. The root contains a header with z-index 10 and a card with z-index 1. The menu with z-index 9999 is inside the card, so it only competes there.">
+  <g style="stroke:var(--muted);fill:none" stroke-width="1.5"><path d="M170,44 V62 H86 V80 M170,62 H254 V80 M254,128 V196"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="100" y="8" width="140" height="36" rx="7"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="2"><rect x="10" y="80" width="152" height="48" rx="7"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"><rect x="178" y="80" width="152" height="48" rx="7"/></g>
+  <g style="fill:var(--bg);stroke:var(--bad)" stroke-width="2"><rect x="178" y="196" width="152" height="48" rx="7"/></g>
+  <g style="fill:var(--fg)" font-size="13" text-anchor="middle">
+    <text x="170" y="31">root</text><text x="86" y="100">header</text><text x="86" y="118">z-index: 10</text><text x="254" y="100">card</text><text x="254" y="118">z-index: 1</text><text x="254" y="216">menu</text><text x="254" y="234">z-index: 9999</text>
+  </g>
+  <text x="86" y="162" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">10 beats 1,</text>
+  <text x="86" y="180" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">menu and all</text>
+</svg>
+<figcaption>Compare siblings in the tree. A child's number is like a minor version: 1.9999 is still below 10.</figcaption>
+</figure>
+<div class="iv" id="q-60118d74"><p>Which square is on top where they overlap: red or blue?</p><pre><code>.fade { opacity: .99; }
+.red  { position: relative; z-index: 5; }      /* inside .fade */
+.blue { position: absolute; z-index: 1; }      /* sibling of .fade, overlapping */</code></pre><details><summary>Show the answer</summary><p>Blue. <code>opacity</code> below 1 makes <code>.fade</code> a stacking context that sits at level 0 in the parent. Red's 5 counts only inside it, and blue's 1 beats 0. This is why a fade-in animation can break an overlay.</p></details></div>
+<div class="iv" id="q-2297a7d7"><p>The pseudo-element is meant to be a shadow behind the card's text but above its white background. It is invisible. Fix it with one declaration.</p><pre><code>.card         { position: relative; background: white; }
+.card::before { content: ""; position: absolute; inset: 0;
+                z-index: -1; background: gold; }</code></pre><details><summary>Show the answer</summary><p><code>isolation: isolate</code> on <code>.card</code>. Without its own context, the negative layer drops behind the card in an ancestor's context. With it, the order is: card background, <code>::before</code>, card text.</p></details></div>
+<details class="ask" id="q-8a52c057"><summary>What is <code>isolation: isolate</code> for?</summary><p>It creates a stacking context and does nothing else. Put it on a component root and its internal <code>z-index</code> values can never fight with the rest of the page.</p></details>
+<details class="ask" id="q-dd5eb5d9"><summary>How do you put something above everything, reliably?</summary><p>The top layer: <code>dialog.showModal()</code> or a <code>popover</code>. It is outside all stacking contexts, so no ancestor can trap it. In Angular, the CDK Overlay instead moves the content to a container near the end of <code>body</code>.</p></details>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Padding-top is 10%. Ten percent of what?</p>
+<button data-correct>The width of the element's own containing block</button>
+<button>The height of the element's own containing block</button>
+<button>The current height of the browser's layout viewport</button>
+<div class="why">All percentage padding and margin use the inline size of the containing block.</div></div>
+<div class="q"><p>2. Which ancestor style lets a child stay sticky to the page?</p>
+<button>Setting overflow hidden on the wrapping parent element</button>
+<button data-correct>Setting overflow clip on the wrapping parent element</button>
+<button>Setting overflow auto on the wrapping parent element</button>
+<div class="why"><code>clip</code> does not create a scroll container. The other two do.</div></div>
+<div class="q"><p>3. Which declaration contains floats and margins with no other effect?</p>
+<button>The overflow property set to hidden</button>
+<button>The display property set to inline-block</button>
+<button data-correct>The display property set to flow-root</button>
+<div class="why">The others work too, but clip content or change how the box flows.</div></div>
+<div class="q"><p>4. Where does a fixed child of a transformed element sit?</p>
+<button>Against the viewport, exactly as it usually would</button>
+<button data-correct>Against that transformed ancestor, not the whole viewport</button>
+<button>Against the body element, ignoring that transform altogether</button>
+<div class="why">The transform makes that ancestor the containing block.</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (60 seconds)</h2>
+<p>Say your own version out loud first.</p>
+<details><summary>Show the model answer: "A dropdown is hidden behind something despite a huge z-index. How do you debug it?"</summary>
+<div class="answer" id="css-stacking-answer"><p>"z-index is only compared between boxes in the same stacking context, so I do not raise the number. I walk up from the dropdown and find the first ancestor that creates a context: a z-index on a positioned element, a transform, opacity, filter, sticky or fixed. That ancestor is what really competes with the thing on top. I also check for <code>overflow</code> clipping, which looks similar but is a different bug. The fix is to remove the accidental context, raise the right ancestor, or best, render the overlay in the top layer with a popover or dialog, or move it to the end of the body as the CDK Overlay does. On components I use <code>isolation: isolate</code> so internal layers stay internal."</p></div></details>
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Why did adding a fade-in break our modal?"</summary><p>The animated ancestor became a stacking context, and if it also animates a transform, the containing block of fixed children. Animate the modal itself, or render it outside.</p></details>
+<details><summary>"Where do collapsed margins not happen?"</summary><p>Between flex or grid items, on floats and absolute boxes, across a new formatting context, and in the inline direction.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Previous: <a href="0099-css-cascade.html">lesson <span data-ln="0099">22</span>, the cascade</a>. Next: <a href="0101-css-responsive-theming.html">lesson <span data-ln="0101">24</span>, responsive layout and theming</a>. Related: <a href="0015-css-layout.html">lesson <span data-ln="0015">12</span></a>, <a href="0010-rendering-pipeline.html#layers">compositor layers</a>.</li>
+<li>Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_box_model/Mastering_margin_collapsing">MDN: margin collapsing</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/position">MDN: position</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_display/Block_formatting_context">MDN: block formatting context</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
+</main></body></html>

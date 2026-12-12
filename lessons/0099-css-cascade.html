@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>22 · CSS cascade, specificity and scoping</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script>
+<style>
+/* Demo-only styles, scoped to .demo-scope */
+@scope (.demo-scope) to (.slot) {
+  p { border-inline-start: 4px solid var(--accent); padding-inline-start: .6em; margin: .4em 0; }
+}
+.demo-scope .slot { border: 1px dashed var(--rule); border-radius: 8px; padding: .2em .8em; }
+</style></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#modern-css">Modern CSS</a> · Lesson 22</span><!--/crumbs--></p>
+<h1>The cascade: specificity, inheritance, layers and scoping</h1>
+<p><strong>Today's win:</strong> shown two rules that fight over one element, you can say which wins and at which step it was decided, and you can structure a style sheet so that the fight does not start.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade">MDN: the cascade</a> and <a href="https://drafts.csswg.org/css-cascade-6/">CSS Cascading and Inheritance (spec)</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform reference</a>. Layout itself is in <a href="0015-css-layout.html">lesson <span data-ln="0015">12</span></a>.</p>
+
+<div class="plain"><p>Many rules can set the same property on the same element. The <strong>cascade</strong> is the fixed list of tie-breakers that picks one of them. If no rule sets the property at all, the element either copies its parent's value (<strong>inheritance</strong>) or takes the property's default.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Cascade</dt><dd>The algorithm that chooses one declared value for each property of each element (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade">MDN</a>).</dd>
+<dt>Specificity</dt><dd>A score for a selector in three columns: IDs, then classes, attributes and pseudo-classes, then element names and pseudo-elements (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Specificity">MDN</a>).</dd>
+<dt>Inheritance</dt><dd>When nothing sets a property on an element, some properties take the parent's value (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Inheritance">MDN</a>).</dd>
+<dt>Style origin</dt><dd>Who wrote the rule: the browser (user agent), the user, or the page (author) (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade#origin_types">MDN</a>).</dd>
+<dt>Cascade layers</dt><dd>Named groups of author rules, declared with <code>@layer</code>, whose order beats specificity (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@layer">MDN</a>).</dd>
+<dt>Nesting selector</dt><dd><code>&amp;</code>: inside a nested rule it stands for the elements matched by the outer rule (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Nesting_selector">MDN</a>).</dd>
+<dt>Scoping root</dt><dd>The element at which an <code>@scope</code> block starts to apply (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@scope">MDN</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<p>For one property on one element the browser collects every declaration that matches, then asks the questions below in order. The first question that separates two declarations ends the contest.</p>
+<figure>
+<svg viewBox="0 0 340 392" width="100%" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="The cascade as six questions asked in order: origin and importance, inline style, layer, specificity, scope proximity, order of appearance.">
+  <g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+    <rect x="10" y="6" width="320" height="50" rx="8"/><rect x="10" y="74" width="320" height="50" rx="8"/><rect x="10" y="142" width="320" height="50" rx="8"/>
+    <rect x="10" y="210" width="320" height="50" rx="8"/><rect x="10" y="278" width="320" height="50" rx="8"/><rect x="10" y="346" width="320" height="42" rx="8"/>
+  </g>
+  <g style="stroke:var(--muted);fill:none" stroke-width="1.5">
+    <path d="M170,58 V72 M165,66 L170,72 L175,66 M170,126 V140 M165,134 L170,140 L175,134 M170,194 V208 M165,202 L170,208 L175,202 M170,262 V276 M165,270 L170,276 L175,270 M170,330 V344 M165,338 L170,344 L175,338"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="170" y="27">1. Origin and !important</text><text x="170" y="95">2. In the style attribute?</text><text x="170" y="163">3. Cascade layer</text>
+    <text x="170" y="231">4. Specificity</text><text x="170" y="299">5. Scope proximity</text><text x="170" y="372">6. Which comes last</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle">
+    <text x="170" y="46">browser, user, page; transitions</text><text x="170" y="114">inline beats any selector</text><text x="170" y="182">later layer wins; unlayered last</text>
+    <text x="170" y="250">IDs, then classes, then elements</text><text x="170" y="318">nearer @scope root wins</text>
+  </g>
+</svg>
+<figcaption>Specificity is only step 4. A layer (step 3) overrules any specificity; source order is the last resort.</figcaption>
+</figure>
+<p>Step 1 in full, strongest first. Notice that <code>!important</code> turns the order of origins upside down, so that a user's important style (large text, for example) cannot be overridden by a page.</p>
+<table>
+<tr><th>Rank</th><th>Declaration</th></tr>
+<tr><td>1</td><td>A running <a href="0102-css-motion-rendering.html#transitions">transition</a></td></tr>
+<tr><td>2</td><td>Browser <code>!important</code>, then user <code>!important</code>, then page <code>!important</code></td></tr>
+<tr><td>3</td><td>A running <a href="0102-css-motion-rendering.html#animations">animation</a> (<code>@keyframes</code>)</td></tr>
+<tr><td>4</td><td>Page normal, then user normal, then browser normal</td></tr>
+</table>
+<p>With <a href="0048-shadow-dom-forms-native-overrides.html#shadow">shadow DOM</a> there is one more question between steps 1 and 2, about which tree the rule comes from: for normal declarations the outer page beats the component's own <code>:host</code> rule, and for important ones it is the reverse.</p>
+<div class="iv" id="q-d5353785"><p>What colour is the paragraph one second after the page loads?</p><pre><code>@keyframes pulse { from, to { color: blue; } }
+p        { color: red; animation: pulse 2s infinite; }
+#intro.x { color: green; }   /* &lt;p id="intro" class="x"&gt; */</code></pre><details><summary>Show the answer</summary><p>Blue. A running animation is above every normal declaration, whatever its specificity. Only <code>!important</code> (or a transition) would beat it.</p></details></div>
+
+<h2 id="specificity"><span class="secno">3. </span>Specificity: three columns, not one number</h2>
+<p>Count each column separately and compare from the left. Eleven classes never add up to one ID. Combinators (space, <code>&gt;</code>, <code>+</code>, <code>~</code>) and <code>*</code> count nothing.</p>
+<table>
+<tr><th>Selector</th><th>(IDs, classes, elements)</th></tr>
+<tr><td><code>ul li a</code></td><td>(0, 0, 3)</td></tr>
+<tr><td><code>a:hover</code></td><td>(0, 1, 1)</td></tr>
+<tr><td><code>[type="text"].big</code></td><td>(0, 2, 0)</td></tr>
+<tr><td><code>p::first-line</code></td><td>(0, 0, 2)</td></tr>
+<tr><td><code>#nav .item &gt; a</code></td><td>(1, 1, 1)</td></tr>
+</table>
+<details class="ask" id="q-a37abe49"><summary>Does a longer selector win?</summary><p>Not because it is longer. <code>html body main div p</code> is (0,0,5) and loses to <code>.note</code> at (0,1,0).</p></details>
+
+<h3 id="is-where-has"><span class="secno">3.1 </span>:is(), :where(), :not() and :has()</h3>
+<p>These pseudo-classes take a list of selectors inside the brackets. What they differ in is the score.</p>
+<table>
+<tr><th>Selector</th><th>Matches</th><th>Specificity it adds</th></tr>
+<tr><td><code>:is(a, b)</code></td><td>what <code>a</code> or <code>b</code> matches</td><td>that of the strongest item in the list</td></tr>
+<tr><td><code>:where(a, b)</code></td><td>the same</td><td>zero</td></tr>
+<tr><td><code>:not(a, b)</code></td><td>what neither matches</td><td>that of the strongest item</td></tr>
+<tr><td><code>:has(a)</code></td><td>an element that has <code>a</code> relative to it</td><td>that of the strongest item</td></tr>
+</table>
+<p>Use <code>:where()</code> in resets and component libraries, so that users can override you with a single class:</p>
+<pre><code>:where(.btn) { padding: .5em 1em; }   /* (0,0,0): any rule beats it */
+.wide        { padding-inline: 3em; } /* wins, wherever it is written */</code></pre>
+<div class="iv" id="q-0ae76599"><p><code>#sidebar</code> does not exist on this page. What colour is the text?</p><pre><code>:is(#sidebar, .card) p { color: red; }
+.card.dark p           { color: white; }
+/* &lt;div class="card dark"&gt;&lt;p&gt;Hi&lt;/p&gt;&lt;/div&gt; */</code></pre><details><summary>Show the answer</summary><p>Red. <code>:is()</code> takes the score of its strongest argument whether or not that argument is the one that matched: (1,0,1) against (0,2,1). With <code>:where()</code> it would be (0,0,1) and white would win.</p></details></div>
+
+<p><code>:has()</code> is often called the parent selector: it styles an element according to what is inside it, or after it. It works in all major browsers (Firefox since version 121).</p>
+<pre><code>.card:has(&gt; img)          { padding-top: 0; }        /* card with a direct image child */
+label:has(+ input:required)::after { content: " *"; } /* label before a required input */
+form:has(:user-invalid) .submit   { opacity: .5; }   /* form with a failed field */
+body:has(dialog[open])            { overflow: hidden; } /* lock scroll, no JavaScript */</code></pre>
+<div class="iv" id="q-819b2802"><p>Which colour does the paragraph get?</p><pre><code>.card:has(&gt; img.hero) p { color: red; }
+#main .card p           { color: blue; }
+/* #main &gt; .card &gt; img.hero + p */</code></pre><details><summary>Show the answer</summary><p>Blue. <code>:has(&gt; img.hero)</code> adds the score of <code>img.hero</code>, giving (0,2,2), but an ID in the other selector gives (1,1,1).</p></details></div>
+<details class="ask" id="q-49320b40"><summary>Is <code>:has()</code> slow?</summary><p>It can be if the browser has to recheck a large part of the page on every change. Anchor it to a narrow element (<code>.field:has(…)</code>, not <code>body:has(…)</code> over a huge tree) and prefer <code>&gt;</code> or <code>+</code> inside the brackets. Measure before worrying.</p></details>
+<details class="ask" id="q-518323f4"><summary>What is a forgiving selector list?</summary><p>One invalid selector normally throws away the whole rule. Inside <code>:is()</code> and <code>:where()</code> only the invalid item is ignored. <code>:has()</code> and <code>:not()</code> are not forgiving (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Selector_list">MDN: selector list</a>).</p></details>
+
+<h2 id="inheritance"><span class="secno">4. </span>Inheritance and the reset keywords</h2>
+<p>Text properties mostly inherit (<code>color</code>, <code>font</code>, <code>line-height</code>, <code>text-align</code>, <code>visibility</code>, <code>cursor</code>, and every <a href="0101-css-responsive-theming.html#custom-properties">custom property</a>). Box properties mostly do not (<code>margin</code>, <code>padding</code>, <code>border</code>, <code>width</code>, <code>background</code>, <code>position</code>). An inherited value is the weakest of all: <em>any</em> rule that matches the element directly beats it, even one from the browser's own style sheet.</p>
+<div class="iv" id="q-e2092904"><p>Why is the link not red?</p><pre><code>#menu { color: red; }
+/* &lt;div id="menu"&gt;&lt;a href="/"&gt;Home&lt;/a&gt;&lt;/div&gt; */</code></pre><details><summary>Show the answer</summary><p>The browser's style sheet sets a colour on <code>a</code> with an <code>href</code>. A declared value on the element beats an inherited one, however specific the parent's selector is. Write <code>#menu a { color: inherit; }</code>.</p></details></div>
+<table>
+<tr><th>Keyword</th><th>Gives the property</th></tr>
+<tr><td><code>inherit</code></td><td>the parent's value, even for a property that does not inherit</td></tr>
+<tr><td><code>initial</code></td><td>the value from the CSS specification (<code>display: initial</code> is <code>inline</code>, also on a <code>div</code>)</td></tr>
+<tr><td><code>unset</code></td><td><code>inherit</code> if the property inherits, else <code>initial</code></td></tr>
+<tr><td><code>revert</code></td><td>what it would be without the page's styles: usually the browser default</td></tr>
+<tr><td><code>revert-layer</code></td><td>what earlier layers would give</td></tr>
+</table>
+<p><code>all: unset</code> (or <code>all: revert</code>) applies one of these to almost every property at once, which is handy for stripping a <code>&lt;button&gt;</code>. Keep a visible focus style if you do.</p>
+
+<h2 id="layers"><span class="secno">5. </span>@layer: order that beats specificity</h2>
+<p>A layer is a named box for rules. You state the order once; a later layer then beats an earlier one, however weak its selectors. Rules outside every layer beat all layers. Available in all major browsers since 2022.</p>
+<pre><code>@layer reset, vendor, components, utilities;              /* the order, weakest first */
+@import url("datepicker.css") layer(vendor);              /* @import must precede rules */
+
+@layer components { .btn { display: inline-block; } }
+@layer utilities  { .hidden { display: none; } }          /* beats .btn, no !important */</code></pre>
+<p class="note">In a real file the <code>@import</code> lines come first; only <code>@charset</code> and <code>@layer a, b;</code> statements may precede them.</p>
+<p><code>!important</code> reverses the layer order: the <em>earliest</em> layer's important declaration wins, and it even beats unlayered important ones. That lets a reset or an accessibility layer make a rule that later code cannot undo.</p>
+<div class="iv" id="q-1decfb1d"><p>What colour is <code>#x</code>?</p><pre><code>@layer base, theme;
+@layer theme { #x { color: blue !important; } }
+@layer base  { #x { color: red  !important; } }
+#x { color: green !important; }</code></pre><details><summary>Show the answer</summary><p>Red. For important declarations the order is reversed: <code>base</code> (declared first) beats <code>theme</code>, and both beat unlayered. Without any <code>!important</code> the answer would be green.</p></details></div>
+<details class="ask" id="q-fafa362f"><summary>How do you override a third-party style sheet without <code>!important</code>?</summary><p>Import it into a layer and write your own rules unlayered or in a later layer. Its IDs and long selectors stop mattering.</p></details>
+
+<h2 id="nesting"><span class="secno">6. </span>Native nesting</h2>
+<p>Rules can be written inside rules, with no preprocessor. All major browsers support it (Chrome 120, Firefox 117, Safari 17.2).</p>
+<pre><code>.card {
+  padding: 1rem;
+  &amp;:hover        { border-color: royalblue; }  /* .card:hover */
+  &amp; .title       { font-weight: 700; }         /* .card .title */
+  .title         { margin: 0; }                /* same target: &amp; is implied */
+  .dark &amp;        { background: black; }        /* .dark .card */
+  @media (width &gt;= 40rem) { padding: 2rem; }  /* no selector needed */
+}</code></pre>
+<p>Two differences from Sass catch people out:</p>
+<ul>
+<li><code>&amp;__title</code> does not build the class <code>.card__title</code>. <code>&amp;</code> is a selector, not a string.</li>
+<li><code>&amp;</code> behaves like <code>:is(the outer selector list)</code>, so it takes the score of the strongest selector in that list.</li>
+</ul>
+<div class="iv" id="q-628a64e0"><p>What colour is the text?</p><pre><code>#app, .panel { p { color: red; } }
+.panel .body p.lead { color: blue; }
+/* &lt;div class="panel"&gt;&lt;div class="body"&gt;&lt;p class="lead"&gt; */</code></pre><details><summary>Show the answer</summary><p>Red. The nested rule means <code>:is(#app, .panel) p</code>, which scores (1,0,1) even for elements that matched through <code>.panel</code>. The second selector is only (0,3,1).</p></details></div>
+
+<h2 id="scope"><span class="secno">7. </span>@scope: a start, an end and proximity</h2>
+<p><code>@scope</code> limits rules to a part of the page: from a <strong>scoping root</strong> down, and optionally not past a <strong>lower boundary</strong>. It is in all major browsers only recently (Chrome 118, Safari 26.4, Firefox 146), so check which versions you must support.</p>
+<pre><code>@scope (.card) to (.card-slot) {
+  :scope { border: 1px solid #ccc; }  /* the .card itself */
+  p      { margin: 0; }               /* paragraphs in the card, not in its slot */
+}</code></pre>
+<div class="demo-box demo-scope"><p>Inside the scope: this paragraph gets the bar.</p><div class="slot"><p>Inside the slot (past the lower boundary): no bar.</p></div><p>Back inside the scope: bar again.</p></div>
+<p><strong>Specificity:</strong> the scoping root adds nothing to a bare selector (<code>p</code> stays (0,0,1)). Writing <code>:scope p</code> adds one class-level point. <strong>Proximity:</strong> when two scoped rules tie on specificity, the one whose root is nearer to the element wins, which plain descendant selectors cannot express.</p>
+<div class="iv" id="q-3ae357ee"><p>The dark theme is nested inside the light one. What colour is the link in (b)?</p><pre><code>@scope (.dark)  { a { color: white; } }
+@scope (.light) { a { color: black; } }
+/* (a) .dark  &gt; .light &gt; a
+   (b) .light &gt; .dark  &gt; a */</code></pre><details><summary>Show the answer</summary><p>White in (b), black in (a): the nearer root wins. With <code>.dark a</code> and <code>.light a</code> both (0,1,1), the later rule would win in both cases, so (b) would be wrong.</p></details></div>
+<p>Frameworks solve the same "styles leak" problem at build time:</p>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr>
+<tr><td>Keep styles local</td><td>Component <code>styles</code>, <code>View<wbr>Encapsulation<wbr>.Emulated</code></td><td>CSS Modules (from the build tool)</td></tr>
+<tr><td>How</td><td>Added attributes</td><td>Rewritten class names</td></tr>
+<tr><td>Opt out</td><td><code>View<wbr>Encapsulation<wbr>.None</code></td><td><code>:global(.x)</code></td></tr></table>
+<p>The difference that bites: Angular's version also keeps your styles off child components' internals, while a CSS Module's <code>.card p</code> reaches every <code>p</code> below, including other components'. More in <a href="0015-css-layout.html#arch">lesson <span data-ln="0015">12</span>: architecture</a> and <a href="0092-react-styling.html">React styling</a>.</p>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<div class="predict" data-answer="red blue green red" data-placeholder="Four colours, in order" data-label="Predict the colour">
+<p>The element is <code>&lt;p id="x" class="a"&gt;</code> inside <code>&lt;body&gt;</code>. Each numbered block is a separate style sheet.</p>
+<pre><code>/* 1 */ body p.a { color: red; }  :where(body #x.a) { color: blue; }
+/* 2 */ @layer one { #x { color: red; } }
+        @layer two { p  { color: blue; } }
+/* 3 */ #x { color: red; }  body { color: green !important; }
+        #x { color: inherit; }
+/* 4 */ :not(#y) { color: red; }  .a.a.a { color: blue; }</code></pre>
+<div class="why">(1) <code>:where()</code> scores zero. (2) The later layer wins despite the weaker selector. (3) The last <code>#x</code> rule asks for the parent's colour; the body is green. <code>!important</code> on <code>body</code> only competes with other rules on <code>body</code>. (4) <code>:not(#y)</code> scores as an ID.</div></div>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Two normal rules sit in different layers. What decides between them?</p>
+<button>The selector with the higher specificity score</button>
+<button data-correct>The order in which layers were declared</button>
+<button>The rule written lower in the file</button>
+<div class="why">Layer order is step 3; specificity is only compared within one layer.</div></div>
+<div class="q"><p>2. A library wants styles that are trivially easy to override. What should it use?</p>
+<button>Wrap every selector inside the whole :is() pseudo-class</button>
+<button>Add an !important flag to every declaration block</button>
+<button data-correct>Wrap every selector inside the whole :where() pseudo-class</button>
+<div class="why"><code>:where()</code> scores zero, so any selector of the user's beats it.</div></div>
+<div class="q"><p>3. Which value does an element get from <code>revert</code>?</p>
+<button>The default written down in the CSS specification</button>
+<button>The computed value found on its parent element</button>
+<button data-correct>What it would get without the page's styles</button>
+<div class="why">That is normally the browser style sheet's value. The specification default is <code>initial</code>.</div></div>
+<div class="q"><p>4. What does <code>&amp;__icon</code> produce in native nesting?</p>
+<button data-correct>No joined class name, unlike the Sass language</button>
+<button>One class made by joining the parent name</button>
+<button>A descendant selector matching elements that are icons</button>
+<div class="why">The nesting selector is not string interpolation.</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (60 seconds)</h2>
+<p>Say your own version out loud first.</p>
+<details><summary>Show the model answer: "How does the browser decide which style wins?"</summary>
+<div class="answer" id="css-cascade-answer"><p>"It runs the cascade per property. First origin and importance: page styles beat browser defaults, important declarations reverse that order, animations sit above normal rules and transitions above everything. Then inline styles, then cascade layers, then specificity (IDs, classes, elements, compared column by column), then scope proximity, and finally source order. If nothing is declared, inherited properties take the parent's value and the rest take their initial value. In a large codebase I avoid the fight rather than win it: layers for reset, vendor, components and utilities, <code>:where()</code> in shared defaults, and scoping through the framework's encapsulation."</p></div></details>
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Why is <code>!important</code> a smell, and when is it fine?"</summary><p>It jumps out of the normal ordering, and the only way to beat it is another <code>!important</code>. It is reasonable in utility classes and user or accessibility overrides; layers remove most other uses.</p></details>
+<details><summary>"Inline style against <code>!important</code> in a style sheet?"</summary><p>The important style-sheet rule wins: importance is decided at step 1, before the style attribute is considered. An inline <code>!important</code> beats both.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Next: <a href="0100-css-boxes-positioning-stacking.html">lesson <span data-ln="0100">23</span>, boxes, positioning and stacking</a>. Related: <a href="0015-css-layout.html">lesson <span data-ln="0015">12</span>, Flexbox and Grid</a>.</li>
+<li>Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade">MDN: cascade</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_nesting/Nesting_and_specificity">MDN: nesting and specificity</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@scope">MDN: @scope</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
+</main></body></html>

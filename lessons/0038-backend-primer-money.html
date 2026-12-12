@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>39 · Back-end primer: money is hard</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>43 · Back-end primer: money is hard</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 39</span><!--/crumbs--> · answers "How would you model money and balances?" and supplies the vocabulary for SD1–SD6 and BE1–BE5</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 43</span><!--/crumbs--> · answers "How would you model money and balances?" and supplies the vocabulary for SD1–SD6 and BE1–BE5</p>
 <h1>Back-end primer: money is hard</h1>
 <p><strong>Today's win:</strong> you can explain, from first principles and in the words a back-end interviewer expects, how a fintech stores money: integer minor units with a currency, a double-entry ledger where balances are derived from immutable postings, ACID transactions and isolation levels, idempotency keys, at-least-once delivery, the transactional outbox, sagas with compensation, event sourcing, streams, eventual consistency and reconciliation. You can draw the journal entry for a EUR→GBP exchange that balances in each currency.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://www.moderntreasury.com/journal/accounting-for-developers-part-i">Modern Treasury: Accounting for Developers, Part I</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
@@ -12,7 +12,7 @@
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
 <dt>Minor units</dt><dd>The smallest unit of a currency, stored as an integer: cents, pence. EUR 12.34 is <code>1234</code>. Not every currency has two decimals: JPY has none, a few (such as KWD, BHD) have three, per the <a href="https://www.iso.org/iso-4217-currency-codes.html">ISO 4217</a> exponent. Never floats: <code>0.1 + 0.2 !== 0.3</code>.</dd>
-<dt>Money type</dt><dd>A value object of <em>amount + currency</em> that refuses to add EUR to GBP and owns rounding rules (<a href="https://martinfowler.com/eaaCatalog/money.html">Fowler: Money</a>). In TypeScript, a branded type (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>).</dd>
+<dt>Money type</dt><dd>A value object of <em>amount + currency</em> that refuses to add EUR to GBP and owns rounding rules (<a href="https://martinfowler.com/eaaCatalog/money.html">Fowler: Money</a>). In TypeScript, a branded type (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span></a>).</dd>
 <dt>Account</dt><dd>A named bucket of value in one currency: "Alice's EUR balance", "FX fee revenue (EUR)". In a bank's own books, a customer's balance is a <em>liability</em>: money the bank owes the customer.</dd>
 <dt>Journal entry <span class="d">(a.k.a. ledger transaction)</span></dt><dd>One atomic business event ("Alice exchanged EUR→GBP") made of two or more <strong>postings</strong> (entries). It is accepted whole or not at all.</dd>
 <dt>Posting <span class="d">(a.k.a. entry, line)</span></dt><dd>A signed amount against one account. Debits and credits are <em>directions</em>, not "add/remove": a debit increases debit-normal accounts (assets, expenses) and decreases credit-normal ones (liabilities, equity, revenue) (<a href="https://www.moderntreasury.com/journal/accounting-for-developers-part-i">Modern Treasury</a>).</dd>
@@ -75,7 +75,7 @@
 </svg>
 <figcaption>One journal entry, five postings, two currencies, each balanced on its own. The two <code>treasury:fx-position</code> accounts are the bridge between currencies (the "currency trading account" idea from <a href="https://www.mathstat.dal.ca/~selinger/accounting/tutorial.html">Selinger's tutorial on multiple-currency accounting</a>; Modern Treasury makes the same point that a conversion needs at least four accounts, not two entries and a rate). Account names are illustrative, not any company's chart of accounts.</figcaption>
 </figure>
-<p>Read it as a front-end engineer: the user sees two numbers change (EUR down 100.00, GBP up 85.57). Underneath, the system wrote <em>one</em> atomic record with five lines that must all exist or none. That atomicity is exactly what BE1 is about when it goes wrong (<a href="0039-concurrency-consistency.html#be1-walk">lesson <span data-ln="0039">40</span></a>).</p>
+<p>Read it as a front-end engineer: the user sees two numbers change (EUR down 100.00, GBP up 85.57). Underneath, the system wrote <em>one</em> atomic record with five lines that must all exist or none. That atomicity is exactly what BE1 is about when it goes wrong (<a href="0039-concurrency-consistency.html#be1-walk">lesson <span data-ln="0039">44</span></a>).</p>
 <table>
 <tr><th>Account kind</th><th>Normal balance</th><th>Debit means</th><th>Credit means</th><th>Example</th></tr>
 <tr><td>Asset</td><td>Debit</td><td>increase</td><td>decrease</td><td>Our cash at a partner bank (a "nostro")</td></tr>
@@ -98,11 +98,46 @@ console.log(sums); // { EUR: 0, GBP: 0 }</code></pre></details>
 <details class="ask" id="q-5d1e1a5e"><summary>What is the difference between "posted", "pending" and "available"?</summary><p>Posted: final entries. Pending: reserved but not final, such as a card hold. Available = posted − holds, which is what you can spend now. Example: posted 100, hold 30, available 70.</p></details>
 <details class="ask" id="q-bc9973c9"><summary>A posting is wrong. Why not just fix the row?</summary><p>Other things were already built from it: statements, reports, the other side of a reconciliation. Editing changes the past silently. A reversal plus a new entry keeps the history and the explanation (see Prompt C in <a href="#yourturn">Your turn</a>).</p></details>
 
+<details class="ask" id="q-8d5f5f8a"><summary>&ldquo;Transaction&rdquo; and &ldquo;entry&rdquo;: how many different things are these?</summary><table>
+<tr><th>Word</th><th>What it is</th><th>Where it lives</th></tr>
+<tr><td>Posting (also called an entry or line)</td><td>one signed amount on one account</td><td>a row in <code>postings</code></td></tr>
+<tr><td>Journal entry (ledger transaction)</td><td>one business event: a set of postings</td><td>a row in <code>journal_entries</code> plus its postings</td></tr>
+<tr><td>Database transaction</td><td>the all-or-nothing wrapper around writes</td><td><code>BEGIN … COMMIT</code></td></tr>
+<tr><td>Double-entry</td><td>the bookkeeping rule: debits equal credits</td><td>the sum check</td></tr>
+</table><p>Say &ldquo;posting&rdquo; for one line and &ldquo;journal entry&rdquo; for the whole event and nobody gets lost.</p></details>
+<figure>
+<svg viewBox="0 0 400 330" width="100%" style="max-width:460px;display:block;margin:0 auto" role="img" aria-label="One database transaction contains the idempotency key, one journal entry with its postings, the updated cached balances and one outbox row. They are saved together or not at all.">
+<defs><marker id="g38tx-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="6" width="388" height="318" rx="9" style="fill:none;stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="18" y="28" text-anchor="start" font-size="13" font-weight="700" style="fill:var(--fg)">database transaction (BEGIN … COMMIT)</text>
+<rect x="18" y="40" width="364" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="200" y="59.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">idempotency key</text>
+<rect x="18" y="80" width="364" height="148" rx="7" style="fill:none;stroke:var(--fg)" stroke-width="1.5"/>
+<text x="30" y="100" text-anchor="start" font-size="13" font-weight="700" style="fill:var(--fg)">journal entry (ledger transaction)</text>
+<rect x="30" y="110" width="340" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="200" y="129.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">posting: Alice EUR +10000</text>
+<rect x="30" y="148" width="340" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="200" y="167.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">posting: FX position EUR −10000</text>
+<text x="200" y="200" text-anchor="middle" font-size="13" style="fill:var(--muted)">… and the GBP postings</text>
+<text x="200" y="218" text-anchor="middle" font-size="13" style="fill:var(--muted)">each currency sums to zero</text>
+<rect x="18" y="240" width="364" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="200" y="259.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">cached balances updated</text>
+<rect x="18" y="280" width="364" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="200" y="299.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">outbox row: the message to send</text>
+</svg>
+<figcaption>The journal entry is a business record inside the database transaction, not the same thing. Fee posting left out here.</figcaption>
+</figure>
+
+<details class="ask example"><summary>What does &ldquo;current state is a fold over the events&rdquo; mean?</summary><p>&ldquo;Fold&rdquo; is what JavaScript calls <code>reduce</code>: start from nothing and apply each event in order. A <em>projection</em> is the stored result of doing that.</p><pre><code>const events = [{ type: 'deposit', minor: 100 }, { type: 'spend', minor: 30 }];
+const balance = events.reduce(
+  (total, e) =&gt; total + (e.type === 'deposit' ? e.minor : -e.minor), 0);
+balance; // 70</code></pre></details>
+
 <h2 id="money"><span class="secno">3. </span>Representing money</h2>
 <ul>
 <li><strong>Integers in minor units</strong>, with the currency next to the amount, always. In the database: <code>bigint</code> plus <code>char(3)</code> currency, or <code>numeric</code> with fixed scale where sub-minor precision is needed (FX rates, crypto quantities).</li>
 <li><strong>Rates are not money.</strong> Store rates as decimals with many digits (strings or <code>numeric</code>), and round only when producing a money amount, with an explicit rounding rule stated in the product (e.g. round half-even, or always in the customer's favour).</li>
-<li><strong>In JavaScript</strong>: <code>number</code> is an IEEE-754 double, exact for integers only up to 2<sup>53</sup> − 1 (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER">MDN</a>). Use <code>bigint</code> or a decimal library for arithmetic, send amounts over JSON as strings, and format with <code>Intl.NumberFormat</code> at the edge (<a href="0037-frontend-system-design-case.html#tiers">lesson <span data-ln="0037">38</span></a>).</li>
+<li><strong>In JavaScript</strong>: <code>number</code> is an IEEE-754 double, exact for integers only up to 2<sup>53</sup> − 1 (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER">MDN</a>). Use <code>bigint</code> or a decimal library for arithmetic, send amounts over JSON as strings, and format with <code>Intl.NumberFormat</code> at the edge (<a href="0037-frontend-system-design-case.html#tiers">lesson <span data-ln="0037">42</span></a>).</li>
 <li><strong>Splitting</strong> (3 instalments of EUR 100.00) must allocate the remainder explicitly: 33.34 + 33.33 + 33.33, never three times 33.33 and a lost cent.</li>
 </ul>
 
@@ -122,7 +157,7 @@ JSON.stringify({ minor: String(1234n) });    // '{"minor":"1234"}'
 BigInt(JSON.parse('{"minor":"1234"}').minor); // 1234n</code></pre></details>
 
 <h2 id="acid"><span class="secno">4. </span>Transactions and isolation levels</h2>
-<p class="muted"><strong>Quick reminder:</strong> a <em>race condition</em> is two requests reading the same value and both acting on it; the worked case and three fixes are in <a href="0039-concurrency-consistency.html#race">concurrency and consistency (lesson <span data-ln="0039">40</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> a <em>race condition</em> is two requests reading the same value and both acting on it; the worked case and three fixes are in <a href="0039-concurrency-consistency.html#race">concurrency and consistency (lesson <span data-ln="0039">44</span>)</a>.</p>
 <div class="plain"><p>ACID is the promise a good bank teller makes. <strong>Atomic</strong>: both the withdrawal and the deposit happen, or neither. <strong>Consistent</strong>: the rules still hold afterwards. <strong>Isolated</strong>: the teller next door does not see your half-finished paperwork. <strong>Durable</strong>: once you have the receipt, a power cut does not undo it.</p></div>
 <table>
 <tr><th>Anomaly</th><th>What goes wrong, in one example (balance starts at 100)</th></tr>
@@ -142,7 +177,7 @@ BigInt(JSON.parse('{"minor":"1234"}').minor); // 1234n</code></pre></details>
 </table>
 <ul>
 <li>At repeatable read and serializable, Postgres aborts a conflicting transaction with a serialisation failure (SQLSTATE <code>40001</code>); the application <strong>must retry the whole transaction</strong>. That is only safe if the request is idempotent.</li>
-<li>At read committed, an <code>UPDATE … WHERE</code> that waits on a concurrently updated row re-checks its <code>WHERE</code> against the new row version once the other transaction commits. That is why <code>UPDATE balances SET b = b - 80 WHERE id = $1 AND b &gt;= 80</code> is a correct overdraft guard even at the default level (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">40</span></a>).</li>
+<li>At read committed, an <code>UPDATE … WHERE</code> that waits on a concurrently updated row re-checks its <code>WHERE</code> against the new row version once the other transaction commits. That is why <code>UPDATE balances SET b = b - 80 WHERE id = $1 AND b &gt;= 80</code> is a correct overdraft guard even at the default level (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span></a>).</li>
 <li>Explicit row locks (<code>SELECT … FOR UPDATE</code>) block other writers and lockers of the same rows until commit (<a href="https://www.postgresql.org/docs/current/explicit-locking.html">PostgreSQL docs: explicit locking</a>).</li>
 </ul>
 
@@ -213,7 +248,7 @@ WHERE p.account_id = $1 AND e.status = 'posted' AND e.created_at &lt;= $2;</code
 <p>Summing millions of postings per read is slow, so real systems keep a <strong>cached balance</strong> row per account (<code>posted</code>, <code>pending</code>, <code>version</code>) updated <em>in the same transaction</em> as the postings. The cache is a projection; the postings remain the truth and a nightly job can recompute and compare. Corrections are never edits: you post a <strong>reversal</strong> entry that mirrors the original, then the correct one.</p>
 
 <div class="plain"><p>Reading the SQL: <code>CREATE TABLE</code> is like declaring a TypeScript interface for rows the database will enforce. <code>PRIMARY KEY</code> is the row's unique ID, <code>REFERENCES</code> means "must point at an existing row", <code>UNIQUE</code> means "no two rows may share this value", <code>CHECK</code> is a validation rule. These run inside the database, so no buggy service can skip them.</p></div>
-<details class="ask" id="q-b5f8ca11"><summary>Why check in the database if the application already validates?</summary><p>Several services, scripts and future versions write to the same data. A constraint holds for all of them and for concurrent writes, which an application "check then insert" cannot guarantee (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">40</span></a>).</p></details>
+<details class="ask" id="q-b5f8ca11"><summary>Why check in the database if the application already validates?</summary><p>Several services, scripts and future versions write to the same data. A constraint holds for all of them and for concurrent writes, which an application "check then insert" cannot guarantee (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">44</span></a>).</p></details>
 <details class="ask" id="q-4ceb4338"><summary>What is an index, and why would the balance query need one?</summary><p>A sorted lookup structure, like the index at the back of a book. Without one on <code>postings(account_id)</code> the database reads every posting of every user to find one account's lines.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>Validating an entry in application code</h3>
@@ -248,10 +283,10 @@ ON CONFLICT (user_id, key) DO NOTHING;
 -- 0 rows inserted ⇒ ROLLBACK and return the stored response (or 409 if still 'started',
 --   or 422 if request_hash differs: same key reused for a different request)
 
--- 2. Lock the source balance row and check funds (see lesson <span data-ln="0039">40</span> for alternatives)
+-- 2. Lock the source balance row and check funds (see lesson <span data-ln="0039">44</span> for alternatives)
 SELECT posted_minor FROM balances WHERE account_id = $alice_eur FOR UPDATE;
 
--- 3. Validate the quote (exists, belongs to user, not expired, not used) - lesson <span data-ln="0040">41</span>
+-- 3. Validate the quote (exists, belongs to user, not expired, not used) - lesson <span data-ln="0040">45</span>
 -- 4. Insert journal entry + 5 postings, assert balanced, update cached balances
 -- 5. Insert the outbox row: { type: 'exchange.completed', entryId } for notifications etc.
 -- 6. Store the response on the key
@@ -280,7 +315,7 @@ COMMIT;                                         -- key, money and outbox message
 <details class="ask" id="q-7864b4c3"><summary>How long are keys kept?</summary><p>Long enough to cover every possible retry. Stripe's API may remove keys once they are at least 24 hours old, and it errors if a reused key arrives with different parameters (<a href="https://docs.stripe.com/api/idempotent_requests">Stripe API: idempotent requests</a>).</p></details>
 <details class="ask" id="q-df7dc340"><summary>Is a <code>GET</code> or <code>DELETE</code> already idempotent?</summary><p>HTTP defines <code>GET</code>, <code>PUT</code> and <code>DELETE</code> as idempotent: repeating them has the same intended effect. <code>POST</code> is not, which is why money-creating calls need the explicit key (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Idempotent">MDN: idempotent</a>).</p></details>
 
-<div class="angular"><p>You have built the front-end halves of these patterns already. An HTTP interceptor that attaches an <code>Idempotency-Key</code> generated once per user action (not per HTTP attempt) is the client side of idempotency; RxJS <code>retry({ delay })</code> with backoff is the retry policy (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>). An offline queue in IndexedDB flushed by a service worker is a client-side <em>outbox</em>: persist the intent locally first, send later, tolerate duplicates. And an NgRx store rebuilt from actions is event sourcing in miniature. In React the same ideas appear as TanStack Query mutations with retry and optimistic updates (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a>), where for money you keep the optimistic part to "pending" only.</p></div>
+<div class="angular"><p>You have built the front-end halves of these patterns already. An HTTP interceptor that attaches an <code>Idempotency-Key</code> generated once per user action (not per HTTP attempt) is the client side of idempotency; RxJS <code>retry({ delay })</code> with backoff is the retry policy (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>). An offline queue in IndexedDB flushed by a service worker is a client-side <em>outbox</em>: persist the intent locally first, send later, tolerate duplicates. And an NgRx store rebuilt from actions is event sourcing in miniature. In React the same ideas appear as TanStack Query mutations with retry and optimistic updates (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">83</span></a>), where for money you keep the optimistic part to "pending" only.</p></div>
 
 <h2 id="distributed"><span class="secno">6. </span>When one database is not enough</h2>
 <div class="plain"><p>Words for this section. A <strong>message broker</strong> is a post office for programs (Kafka, RabbitMQ, SQS). A <strong>consumer</strong> is a program that reads the post. The <strong>dual-write problem</strong>: saving to your database and posting a letter are two separate actions, and a crash between them leaves one done and not the other. The outbox fixes it by writing the letter into the database, in the same transaction, for a postman to collect.</p></div>
@@ -304,7 +339,7 @@ COMMIT;                                         -- key, money and outbox message
 <table>
 <tr><th>Problem</th><th>Pattern</th><th>Key point</th><th>Source</th></tr>
 <tr><td>Client retries after a timeout</td><td>Idempotency key</td><td>Same key ⇒ same result, side effect once</td><td><a href="https://stripe.com/blog/idempotency">Stripe</a></td></tr>
-<tr><td>Retries stampede a struggling server</td><td>Exponential backoff + jitter</td><td>Spread retries out in time</td><td><a href="https://stripe.com/blog/idempotency">Stripe</a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a></td></tr>
+<tr><td>Retries stampede a struggling server</td><td>Exponential backoff + jitter</td><td>Spread retries out in time</td><td><a href="https://stripe.com/blog/idempotency">Stripe</a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a></td></tr>
 <tr><td>Broker delivers a message twice</td><td>Idempotent consumer</td><td>Record processed message IDs, e.g. a table keyed by (subscriber, messageId)</td><td><a href="https://microservices.io/patterns/communication-style/idempotent-consumer.html">microservices.io</a></td></tr>
 <tr><td>"Update DB and publish event" can half-happen</td><td>Transactional outbox</td><td>Message is sent if and only if the DB transaction commits; relay may duplicate</td><td><a href="https://microservices.io/patterns/data/transactional-outbox.html">microservices.io</a></td></tr>
 <tr><td>Business transaction spans services</td><td>Saga (orchestrated or choreographed)</td><td>Local transactions + compensations; no isolation between sagas, so design countermeasures (e.g. pending states, holds)</td><td><a href="https://microservices.io/patterns/data/saga.html">microservices.io</a></td></tr>
@@ -313,7 +348,7 @@ COMMIT;                                         -- key, money and outbox message
 <tr><td>Our records vs theirs disagree</td><td>Reconciliation</td><td>Match, flag breaks, post adjustments; clearing accounts should net to zero</td><td><a href="https://stripe.dev/blog/ledger-stripe-system-for-tracking-and-validating-money-movement">Stripe Ledger</a></td></tr>
 </table>
 <p><strong>Delivery semantics in one line:</strong> "exactly once" end to end is achieved in practice as <em>at-least-once delivery plus idempotent processing</em>. Kafka defaults to at-least-once; its idempotent producer and transactions give exactly-once within Kafka itself (<a href="https://docs.confluent.io/kafka/design/delivery-semantics.html">Confluent docs</a>), but your database write and your Kafka offset are still two systems unless you design for it.</p>
-<p><strong>Queues and streams.</strong> A queue (SQS, RabbitMQ) hands each message to one consumer and deletes it; a log/stream (Kafka) keeps messages for a retention period, consumers track their own offsets, and events with the same key go to the same partition and are read in the order written (<a href="https://kafka.apache.org/42/getting-started/introduction/">Apache Kafka: introduction</a>). Keying by account ID therefore gives per-account ordering, which is the basis of the "single writer per account" fix in <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">40</span></a>.</p>
+<p><strong>Queues and streams.</strong> A queue (SQS, RabbitMQ) hands each message to one consumer and deletes it; a log/stream (Kafka) keeps messages for a retention period, consumers track their own offsets, and events with the same key go to the same partition and are read in the order written (<a href="https://kafka.apache.org/42/getting-started/introduction/">Apache Kafka: introduction</a>). Keying by account ID therefore gives per-account ordering, which is the basis of the "single writer per account" fix in <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span></a>.</p>
 <p><strong>CAP and eventual consistency.</strong> During a network partition a system must choose between refusing some requests and serving possibly stale data. Kleppmann argues the CP/AP labels are too coarse; say instead, per operation, what consistency you need (<a href="https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html">Kleppmann</a>). For fintech: the <em>debit decision</em> (can this payment go through?) needs a strongly consistent read of the account; the <em>transaction history screen</em> can be eventually consistent, seconds behind, as long as the UI says "pending" honestly.</p>
 
 <table>
@@ -343,9 +378,9 @@ COMMIT;                                         -- key, money and outbox message
 
 <h2 id="yourturn"><span class="secno">8. </span>Your turn</h2>
 <details><summary>Prompt A: write the journal entries for Alice sending Bob EUR 20.00 inside the app (both are customers).</summary>
-<div class="answer"><p>One entry, two postings, one currency: debit <code>customer:alice:EUR</code> 20.00 (liability down), credit <code>customer:bob:EUR</code> 20.00 (liability up). No cash moves at any bank: an internal transfer is purely a ledger entry, which is why it can be instant (<a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">42</span></a>). If a fraud check must run first, either hold it as a <code>pending</code> entry (Alice's available balance drops, Bob's does not yet rise) and post on approval, or archive the pending entry on rejection.</p></div></details>
+<div class="answer"><p>One entry, two postings, one currency: debit <code>customer:alice:EUR</code> 20.00 (liability down), credit <code>customer:bob:EUR</code> 20.00 (liability up). No cash moves at any bank: an internal transfer is purely a ledger entry, which is why it can be instant (<a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">46</span></a>). If a fraud check must run first, either hold it as a <code>pending</code> entry (Alice's available balance drops, Bob's does not yet rise) and post on approval, or archive the pending entry on rejection.</p></div></details>
 <details><summary>Prompt B: a card payment is authorised for EUR 50.00 and settles three days later at EUR 52.00 (tip). Sketch the entries.</summary>
-<div class="answer"><p>At authorisation, a <strong>hold</strong>: a pending entry debiting Alice EUR 50.00 against a card-clearing (or "holds") account; available balance drops, posted does not. At settlement: archive or release the hold and post the final entry for 52.00, debiting Alice and crediting a card-network settlement/clearing account. When the network actually pays out, a separate entry moves value between the clearing account and our cash (asset) account. The clearing account should return to zero once everything matches; if it does not, reconciliation flags it. Matching auth to settlement is BE2 in <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">43</span></a>.</p></div></details>
+<div class="answer"><p>At authorisation, a <strong>hold</strong>: a pending entry debiting Alice EUR 50.00 against a card-clearing (or "holds") account; available balance drops, posted does not. At settlement: archive or release the hold and post the final entry for 52.00, debiting Alice and crediting a card-network settlement/clearing account. When the network actually pays out, a separate entry moves value between the clearing account and our cash (asset) account. The clearing account should return to zero once everything matches; if it does not, reconciliation flags it. Matching auth to settlement is BE2 in <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span></a>.</p></div></details>
 <details><summary>Prompt C: product asks to "fix" a wrong exchange by editing the GBP posting. What do you say?</summary>
 <div class="answer"><p>No edits to posted entries: postings are append-only, because audit, reconciliation and every downstream projection depend on history being stable. Post a reversal entry that mirrors JE-7001 (all signs flipped, <code>reverses_id</code> set), then post the corrected entry. Both appear in history; the net effect is the correction, and anyone can see what happened and when. The UI shows a "Correction" line rather than silently changing a past amount.</p></div></details>
 
@@ -422,11 +457,11 @@ COMMIT;                                         -- key, money and outbox message
 <ul>
 <li>Primary source again: <a href="https://www.moderntreasury.com/journal/accounting-for-developers-part-i">Modern Treasury: Accounting for Developers, Part I</a>, then <a href="https://www.moderntreasury.com/journal/how-to-scale-a-ledger-part-v">How to Scale a Ledger, Part V</a> and <a href="https://stripe.dev/blog/ledger-stripe-system-for-tracking-and-validating-money-movement">Stripe: Ledger</a>.</li>
 <li>Patterns: <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>, <a href="https://microservices.io/patterns/data/transactional-outbox.html">transactional outbox</a>, <a href="https://microservices.io/patterns/data/saga.html">saga</a>, <a href="https://martinfowler.com/eaaDev/EventSourcing.html">event sourcing</a>.</li>
-<li>Back: <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">38</span></a>. Next: <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">40</span>, concurrency and consistency (BE5, BE1)</a>, then <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">41</span>, multi-currency and FX</a>.</li>
+<li>Back: <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span></a>. Next: <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span>, concurrency and consistency (BE5, BE1)</a>, then <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">45</span>, multi-currency and FX</a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five ledger scenarios and I'll write the postings".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

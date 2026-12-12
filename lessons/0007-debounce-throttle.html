@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>9 · Debounce and throttle</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>9 · Debounce and throttle</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 9</span><!--/crumbs--> · answers question 9 ("Explain debouncing and throttling")</p>
 <h1>Debounce and throttle</h1>
@@ -141,6 +141,18 @@ const user = {
   save: debounce(function (field) { console.log(this?.name, field); }, 100),
 };
 user.save('email');</code></pre><details><summary>Show the answer</summary><p><code>undefined email</code>. <code>user.save(…)</code> calls the arrow wrapper, which cannot receive <code>this</code>, and <code>fn(...args)</code> is a plain call. The arguments survive; the object is lost. The fix is a <code>function</code> wrapper that keeps <code>this</code> and calls <code>fn.apply(ctx, args)</code>.</p></details></div>
+<details class="ask" id="q-0b74ee64"><summary>What is the smallest change that keeps <code>this</code>? Which <code>this</code> is which?</summary><p>Make the returned wrapper an ordinary <code>function</code>, and pass its <code>this</code> on with <code>apply</code>. The inner callback stays an arrow, so it sees the wrapper's <code>this</code>.</p><pre><code>function debounce(fn, wait) {
+  let timer;
+  return function (...args) {                          // ordinary function: user.save(…) gives this = user
+    clearTimeout(timer);
+    timer = setTimeout(() =&gt; fn.apply(this, args), wait);  // arrow: same this; apply hands it to fn
+  };
+}
+const user = {
+  name: 'Ann',
+  save: debounce(function (field) { console.log(this.name, field); }, 100),
+};
+user.save('email');                                    // 100 ms later: Ann email</code></pre></details>
 <details class="ask" id="q-eae68a0f"><summary>Why must the timer variable live in a closure, not inside the returned function?</summary><p>A variable declared inside the returned function is new on every call, so <code>clearTimeout</code> would have nothing to clear and every call would fire. The outer variable is the memory shared between calls (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p></details>
 <details class="ask" id="q-fbaf4d25"><summary>My debounced handler never debounces. What is the usual reason?</summary><p>A new wrapper is created for each event, so each has its own timer: <code>(input)="debounce(search, 300)($event)"</code>, or calling <code>debounce(…)</code> inside a React component body. Create it once (a class field; <code>useMemo</code> or <code>useRef</code> in React).</p></details>
 <details class="ask example"><summary>a new wrapper per event against one wrapper</summary><pre><code>input.addEventListener('input', () =&gt; debounce(search, 300)());   // wrong: every call runs, only delayed
@@ -352,7 +364,7 @@ setTimeout(() =&gt; move(3), 100);    // a later frame</code></pre><details><sum
   }, 300);
 }
 // Verified: typing "a", "an", "ang" (slow response) then "angular" renders only ANGULAR.</code></pre>
-<p>Debounce alone is not enough: a slow response for an old query can arrive after a fast one for the new query and overwrite it. That is the second half of question 10, answered for React in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a> and for promises in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>.</p>
+<p>Debounce alone is not enough: a slow response for an old query can arrive after a fast one for the new query and overwrite it. That is the second half of question 10, answered for React in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a> and for promises in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>.</p>
 <div class="iv" id="q-aa770afa"><p>Find the bug. The search should cancel the previous request, yet it never shows anything.</p><pre><code>const fakeFetch = (q, signal) =&gt; new Promise((resolve, reject) =&gt; {
   if (signal.aborted) return reject(signal.reason);
   setTimeout(() =&gt; resolve('results for ' + q), 10);
@@ -409,7 +421,7 @@ setTimeout(() =&gt; search('rxjs'), 200);</code></pre><details><summary>Show the
 <tr><td>Scroll: sticky header, progress bar, "back to top"</td><td>rAF throttle, or throttle 100 ms</td><td>Passive listener; for visibility use <code>IntersectionObserver</code> instead.</td></tr>
 <tr><td>Infinite scroll</td><td>Neither</td><td><code>IntersectionObserver</code> on a sentinel element.</td></tr>
 <tr><td>Drag, pointermove, live cursor</td><td>rAF throttle</td><td>Write with <code>transform</code>; read layout once per frame.</td></tr>
-<tr><td>"Pay" / "Submit" double-click</td><td>Leading debounce, or better: disable while pending</td><td>In fintech, the real protection is a server-side idempotency key (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>).</td></tr>
+<tr><td>"Pay" / "Submit" double-click</td><td>Leading debounce, or better: disable while pending</td><td>In fintech, the real protection is a server-side idempotency key (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>).</td></tr>
 <tr><td>Analytics, telemetry, WebSocket cursor sync</td><td>Throttle</td><td>Regular sampling; batch sends.</td></tr>
 </table>
 
@@ -445,7 +457,7 @@ export class SearchComponent {
     { initialValue: [] as Result[] },
   );
 }</code></pre>
-<p>For scroll or pointer streams, avoid running change detection on every event in zone-based apps: subscribe inside <code>NgZone.runOutsideAngular</code> with <code>fromEvent(window, 'scroll', { passive: true }).pipe(auditTime(0, animationFrameScheduler))</code>, and re-enter (<code>zone.run</code>) or set a signal only when the derived value actually changes. In React the same ideas appear as a <code>useDebouncedValue</code> hook or <code>useDeferredValue</code>: see <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a> and the <a href="../reference/syllabus.html#react-mental-model">the React lessons</a> (<a href="0073-react-concurrent.html">lesson <span data-ln="0073">64</span></a>, concurrent rendering).</p></div>
+<p>For scroll or pointer streams, avoid running change detection on every event in zone-based apps: subscribe inside <code>NgZone.runOutsideAngular</code> with <code>fromEvent(window, 'scroll', { passive: true }).pipe(auditTime(0, animationFrameScheduler))</code>, and re-enter (<code>zone.run</code>) or set a signal only when the derived value actually changes. In React the same ideas appear as a <code>useDebouncedValue</code> hook or <code>useDeferredValue</code>: see <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a> and the <a href="../reference/syllabus.html#react-mental-model">the React lessons</a> (<a href="0073-react-concurrent.html">lesson <span data-ln="0073">68</span></a>, concurrent rendering).</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Debounce typed input</td><td><code>debounceTime(300)</code></td><td>Timer in an Effect, cleared by its cleanup</td></tr><tr><td>Drop stale requests</td><td><code>switchMap</code></td><td><code>AbortController</code> aborted in cleanup, or a query library</td></tr><tr><td>Keep a throttled or debounced function</td><td>A class field</td><td><code>useRef</code> or <code>useMemo</code>, cancelled in an Effect cleanup</td></tr></table>
 <p>The bite in React: <code>debounce(fn, 300)</code> written in the component body makes a new timer on every render, so nothing is debounced.</p>
@@ -557,7 +569,7 @@ at(150, () =&gt; s.next('d')); at(400, () =&gt; s.next('e'));</code></pre>
 <details><summary>"Why not just use setInterval to poll?"</summary>
 <p>Polling runs even when nothing happens, wastes battery, and samples out of phase with frames. Event-driven throttling does work only when events arrive; rAF aligns with paint and pauses in background tabs.</p></details>
 <details><summary>"Debounce on the client vs rate limiting on the server?"</summary>
-<p>Client debounce is a UX and cost optimisation that a malicious or buggy client can bypass. Real protection is server-side: rate limits per user/IP (token bucket), and idempotency keys for money-moving requests so a double submit cannot double-charge (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>).</p></details>
+<p>Client debounce is a UX and cost optimisation that a malicious or buggy client can bypass. Real protection is server-side: rate limits per user/IP (token bucket), and idempotency keys for money-moving requests so a double submit cannot double-charge (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>).</p></details>
 
 <details class="ask" id="q-40e2d13d"><summary>Can I rely on <code>flush()</code> when the tab is being closed?</summary><p>Flush on <code>visibilitychange</code> to hidden rather than hoping for <code>unload</code>, which is unreliable, especially on mobile. A normal request may be cut off; use <code>navigator.sendBeacon</code> or <code>fetch</code> with <code>keepalive: true</code> for the final save, both limited to small payloads (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Navigator/sendBeacon">MDN: sendBeacon</a>).</p></details>
 
@@ -565,11 +577,11 @@ at(150, () =&gt; s.next('d')); at(400, () =&gt; s.next('e'));</code></pre>
 <ul>
 <li>Primary sources: <a href="https://lodash.com/docs/4.17.15#debounce">lodash debounce</a> and <a href="https://lodash.com/docs/4.17.15#throttle">throttle</a> docs; RxJS <a href="https://rxjs.dev/api/operators/debounceTime">debounceTime</a>, <a href="https://rxjs.dev/api/operators/throttleTime">throttleTime</a>, <a href="https://rxjs.dev/api/operators/auditTime">auditTime</a>. Visual playground: <a href="https://rxmarbles.com/#debounceTime">RxMarbles</a>.</li>
 <li>Extra practice: <a href="https://javascript.info/task/debounce">javascript.info: debounce decorator</a> and <a href="https://javascript.info/task/throttle">throttle decorator</a>.</li>
-<li>Previous: <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span>, promises and async/await</a>. Next: <a href="0008-mock-1-javascript.html">mock interview 1: JavaScript</a>. Forward links: search with stale-response handling (Q10) in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a>; a debounce recap among build-it-yourself utilities in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>. Cheat sheet: <a href="../reference/javascript-core.html#debounce">JavaScript core reference</a>.</li>
+<li>Previous: <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span>, promises and async/await</a>. Next: <a href="0008-mock-1-javascript.html">mock interview 1: JavaScript</a>. Forward links: search with stale-response handling (Q10) in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a>; a debounce recap among build-it-yourself utilities in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>. Cheat sheet: <a href="../reference/javascript-core.html#debounce">JavaScript core reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "time me writing throttle with leading and trailing" or "give me three marble diagrams to predict".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

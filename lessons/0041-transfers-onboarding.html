@@ -1,25 +1,25 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>42 · Instant P2P transfers and onboarding at scale</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>46 · Instant P2P transfers and onboarding at scale</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 42</span><!--/crumbs--> · answers SD3 (instant cross-border P2P) and BE4 (KYC backlog)</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 46</span><!--/crumbs--> · answers SD3 (instant cross-border P2P) and BE4 (KYC backlog)</p>
 <h1>Instant P2P transfers, and onboarding that survives a viral spike</h1>
 <p><strong>Today's win:</strong> you can design a peer-to-peer transfer that <em>feels</em> instant while sanctions, fraud and per-country limit checks still run, explaining exactly which checks sit on the critical path, which run asynchronously behind a hold, and what the user sees in each state. You can also answer the "KYC backlog" incident question without ever saying "we skip checks for a while".</p>
-<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>, <a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">UK Money Laundering Regulations 2017, regulation 30 (timing of verification)</a>, <a href="https://ofac.treasury.gov/faqs/topic/1501">OFAC FAQs on sanctions basics</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Builds on <a href="0038-backend-primer-money.html#ledger">lesson <span data-ln="0038">39</span> (ledger)</a>, <a href="0039-concurrency-consistency.html"><span data-ln="0039">40</span> (concurrency)</a> and <a href="0040-multi-currency-fx.html"><span data-ln="0040">41</span> (FX quotes)</a>.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>, <a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">UK Money Laundering Regulations 2017, regulation 30 (timing of verification)</a>, <a href="https://ofac.treasury.gov/faqs/topic/1501">OFAC FAQs on sanctions basics</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Builds on <a href="0038-backend-primer-money.html#ledger">lesson <span data-ln="0038">43</span> (ledger)</a>, <a href="0039-concurrency-consistency.html"><span data-ln="0039">44</span> (concurrency)</a> and <a href="0040-multi-currency-fx.html"><span data-ln="0040">45</span> (FX quotes)</a>.</p>
 <p class="note">Honesty note: nothing here describes Revolut's (or any bank's) real internals. It is <strong>a reasonable design</strong> that a Senior/Staff interviewer would accept, with the regulatory facts linked to their sources. Say "a reasonable design is…" in the interview too: it signals judgement, not insider knowledge.</p>
 
 <div class="plain"><p>If you and your friend keep money with the same cloakroom, "sending" it is the attendant moving a line in one notebook from your name to theirs: no van, no other bank. That is why it can be instant. The checks are the attendant's glance at a wanted list and your daily allowance. If something looks odd, the coins go into a locked drawer while someone takes a closer look: neither of you has lost them, neither can spend them.</p></div>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
-<dt>On-us (internal, book) transfer</dt><dd>Both sender and recipient hold accounts on <em>your</em> ledger, so no external payment rail is needed: the transfer is a pair of ledger postings (debit A, credit B) in one database transaction. This is why it can be instant. See <a href="0038-backend-primer-money.html#ledger">lesson <span data-ln="0038">39</span></a>.</dd>
+<dt>On-us (internal, book) transfer</dt><dd>Both sender and recipient hold accounts on <em>your</em> ledger, so no external payment rail is needed: the transfer is a pair of ledger postings (debit A, credit B) in one database transaction. This is why it can be instant. See <a href="0038-backend-primer-money.html#ledger">lesson <span data-ln="0038">43</span></a>.</dd>
 <dt>Idempotency key</dt><dd>A client-generated unique ID sent with a mutating request so the server can recognise a retry and return the original result instead of moving money twice (<a href="https://stripe.com/blog/idempotency">Stripe</a>).</dd>
 <dt>Sanctions screening</dt><dd>Matching names, dates of birth, countries and payment text against official lists (UK OFSI consolidated list, US OFAC SDN list, EU and UN lists). A true match means the funds must be frozen and reported, not merely declined; OFAC requires a report within 10 business days of blocking (<a href="https://ofac.treasury.gov/faqs/topic/1501">OFAC FAQ 9</a>). Entities 50%+ owned by listed persons are also blocked (<a href="https://ofac.treasury.gov/faqs/topic/1501">FAQ 91</a>).</dd>
 <dt>Fuzzy matching / false positive</dt><dd>Names are matched approximately (transliteration, typos, word order), so most alerts are false positives that need a human or a second-stage model to clear. Screening is therefore a <em>pipeline</em>, not a boolean.</dd>
 <dt>Risk-based approach</dt><dd>Spend checking effort in proportion to risk: low-risk transfers get light, fast checks; high-risk ones get holds and human review. It is the organising principle of AML regulation, and the justification for different paths through your system.</dd>
-<dt>Hold (reservation)</dt><dd>Funds taken out of "available" without being finally moved. The money can't be double-spent, but the movement can still be released or reversed. Card holds work the same way (<a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">43</span></a>).</dd>
+<dt>Hold (reservation)</dt><dd>Funds taken out of "available" without being finally moved. The money can't be double-spent, but the movement can still be released or reversed. Card holds work the same way (<a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span></a>).</dd>
 <dt>KYC / CDD</dt><dd>Know Your Customer / Customer Due Diligence: identify and verify who the customer is (document, liveness, address, sanctions and PEP screening). In the UK, verification must happen before the business relationship, with a narrow exception allowing an account to be <em>opened</em> first only if "no transactions are carried out" until verification is complete (<a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">MLR 2017 reg. 30(4)</a>).</dd>
-<dt>Transactional outbox</dt><dd>Write the business change and the "event to publish" in the same DB transaction; a relay publishes the event later, at least once. Guarantees that a committed transfer always produces its notification (<a href="https://microservices.io/patterns/data/transactional-outbox.html">microservices.io</a>, <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>).</dd>
+<dt>Transactional outbox</dt><dd>Write the business change and the "event to publish" in the same DB transaction; a relay publishes the event later, at least once. Guarantees that a committed transfer always produces its notification (<a href="https://microservices.io/patterns/data/transactional-outbox.html">microservices.io</a>, <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>).</dd>
 <dt>Velocity limit</dt><dd>A cap over a rolling window (e.g. amount sent per 24 h per user, per corridor). Needs an atomic check-and-increment, or two concurrent requests both pass: the same race as <a href="0039-concurrency-consistency.html#be5">BE5</a>.</dd>
 </dl>
 
@@ -105,7 +105,7 @@
 <figcaption>A reasonable design for SD3. Everything above the ledger is synchronous and budgeted; everything below the event stream is asynchronous and retried. The only place money moves is the ledger transaction.</figcaption>
 </figure>
 
-<div class="angular"><p>The split is the same one you make in an Angular app between a component's synchronous state update and side effects kicked off in an effect or an NgRx effect: the reducer is the source of truth, the effect follows. Here the ledger transaction is the "reducer" and every notification, scoring job and case is a follower that reads committed events. In React terms, it is the difference between state and effects (<a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a> (effects as synchronisation)).</p></div>
+<div class="angular"><p>The split is the same one you make in an Angular app between a component's synchronous state update and side effects kicked off in an effect or an NgRx effect: the reducer is the source of truth, the effect follows. Here the ledger transaction is the "reducer" and every notification, scoring job and case is a follower that reads committed events. In React terms, it is the difference between state and effects (<a href="0062-react-effects.html">lesson <span data-ln="0062">57</span></a> (effects as synchronisation)).</p></div>
 
 <figure>
 <svg viewBox="0 0 760 424" width="100%" role="img" aria-label="Instant path and held path of a transfer. App sends the transfer; the transfer service runs inline checks, posts the ledger entry and returns 201. In the second case the checks say medium risk, money moves to a holding account, 202 is returned, the async lane reviews and releases, and the app is notified.">
@@ -127,19 +127,27 @@
 <details class="ask" id="q-95f9540e"><summary>Why a holding account rather than just a "held" flag?</summary><p>The ledger then shows where the money is and the balances add up. A flag would leave the sender's balance looking spendable unless every reader remembers to subtract it.</p></details>
 <details class="ask" id="q-ca9c7fc1"><summary>What if both users are in countries with different rules?</summary><p>Apply both: the sender's limits and screening obligations and the recipient's. The strictest wins. Treat rules as configuration per corridor (sender country, recipient country) owned by compliance.</p></details>
 
+<details class="ask" id="q-0d71c0d0"><summary>Limit &ldquo;reservation&rdquo; and money &ldquo;hold&rdquo;: the same thing?</summary><p>No. Both set something aside before the outcome is known, but they protect different things.</p><table>
+<tr><th></th><th>Limit reservation</th><th>Hold</th></tr>
+<tr><td>Sets aside</td><td>part of an allowance (say &pound;1,000 a day)</td><td>actual money in the sender&rsquo;s account</td></tr>
+<tr><td>Stored in</td><td>a usage counter</td><td>the ledger</td></tr>
+<tr><td>Stops</td><td>sending more than the rules allow</td><td>spending the same money twice</td></tr>
+<tr><td>When</td><td>every transfer</td><td>only the risky ones, in this design</td></tr>
+</table><p>A <strong>corridor</strong>, used for limits here, is one sender country and recipient country pair, such as GB to PL.</p></details>
+
 <h2 id="sd3-walkthrough"><span class="secno">3. </span>SD3 worked walkthrough</h2>
-<p class="muted"><strong>Quick reminder:</strong> postings and journal entries are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">39</span>)</a>, the balance race (BE5) in <a href="0039-concurrency-consistency.html#race">concurrency and consistency (lesson <span data-ln="0039">40</span>)</a>, and quotes with an expiry in <a href="0040-multi-currency-fx.html#sd2-data">multi-currency and FX (lesson <span data-ln="0040">41</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> postings and journal entries are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">43</span>)</a>, the balance race (BE5) in <a href="0039-concurrency-consistency.html#race">concurrency and consistency (lesson <span data-ln="0039">44</span>)</a>, and quotes with an expiry in <a href="0040-multi-currency-fx.html#sd2-data">multi-currency and FX (lesson <span data-ln="0040">45</span>)</a>.</p>
 <h3><span class="secno">3.1 </span>Clarifying questions (ask 4–6, then state assumptions)</h3>
 <ul>
 <li><strong>Are both users on our platform?</strong> If yes, it is an on-us transfer (ledger postings). If the recipient is at another bank, it rides an external rail (Faster Payments, SEPA Instant) and "instant" depends on that rail.</li>
-<li><strong>Same currency or cross-currency?</strong> UK sender in GBP to a Polish recipient who wants PLN means an FX step: lock a quote with an expiry before confirmation (<a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">41</span>, SD2</a>).</li>
+<li><strong>Same currency or cross-currency?</strong> UK sender in GBP to a Polish recipient who wants PLN means an FX step: lock a quote with an expiry before confirmation (<a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">45</span>, SD2</a>).</li>
 <li><strong>Same legal entity?</strong> Users in different countries are often customers of different licensed entities of the group. A reasonable design books the user-facing postings instantly and settles between entities later, in a netted batch, through inter-entity accounts.</li>
 <li><strong>What does "instant" mean to product?</strong> P95 time from tap to "Sent" on screen, for example under 2 s. Agree what share of transfers may legitimately take longer (held for checks).</li>
 <li><strong>Limits:</strong> which ones (per transfer, daily, monthly, per corridor, per new-account age) and who configures them (compliance, per country).</li>
 <li><strong>Scale:</strong> transfers per second at peak, and the read/write ratio of the feed.</li>
 </ul>
 <h3><span class="secno">3.2 </span>Scale assumptions (say them, round numbers)</h3>
-<p>Say 50 million users, 5% send one P2P transfer a day: 2.5 M/day, about 30/s average; peak at 10× average is about 300 transfers/s. Each transfer writes roughly one transfer row, two to four postings and one outbox row: well within one well-indexed relational cluster, partitioned by account if needed. The read side (activity feed, balances) is far larger and is served from replicas or a read model. <em>The hard problems are correctness and latency, not throughput.</em> (Numbers are illustrative assumptions, not Revolut data; see <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">37</span></a> for how to estimate.)</p>
+<p>Say 50 million users, 5% send one P2P transfer a day: 2.5 M/day, about 30/s average; peak at 10× average is about 300 transfers/s. Each transfer writes roughly one transfer row, two to four postings and one outbox row: well within one well-indexed relational cluster, partitioned by account if needed. The read side (activity feed, balances) is far larger and is served from replicas or a read model. <em>The hard problems are correctness and latency, not throughput.</em> (Numbers are illustrative assumptions, not Revolut data; see <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">41</span></a> for how to estimate.)</p>
 
 <details class="ask" id="q-dc6eee5e"><summary>Why is 300 transfers per second not a scaling problem?</summary><p>A single well-indexed relational database can handle far more small transactions than that. The contention risk is a few very busy accounts (the same row updated repeatedly), not the total. State it as an assumption to be load-tested.</p></details>
 <details class="ask" id="q-d07deced"><summary>What is a "netted batch" between entities?</summary><p>Instead of sending money between companies for every transfer, add up the day's transfers each way and move only the difference. A owes B 500, B owes A 450: one payment of 50.</p></details>
@@ -207,9 +215,9 @@ POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre
 </ul>
 
 <h4>Idempotency</h4>
-<p>Unique constraint on <code>(sender_id, idempotency_key)</code>. The handler stores the request fingerprint and the final response; a retry with the same key returns the stored response; same key with a different body is a 409. The client generates the key when the confirm screen opens and reuses it for every retry of that confirmation (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>: retry with backoff and jitter</a>).</p>
+<p>Unique constraint on <code>(sender_id, idempotency_key)</code>. The handler stores the request fingerprint and the final response; a retry with the same key returns the stored response; same key with a different body is a 409. The client generates the key when the confirm screen opens and reuses it for every retry of that confirmation (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span>: retry with backoff and jitter</a>).</p>
 
-<details class="ask" id="q-80e00436"><summary>The key is checked first, then the row is inserted. Is that not a race?</summary><p>It would be if the check were the protection. The unique constraint on <code>(sender_id, idempotency_key)</code> is: two concurrent attempts both pass the lookup, one insert wins, the other fails and then returns the winner's response. It is check-then-act made safe by the database (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">40</span></a>).</p></details>
+<details class="ask" id="q-80e00436"><summary>The key is checked first, then the row is inserted. Is that not a race?</summary><p>It would be if the check were the protection. The unique constraint on <code>(sender_id, idempotency_key)</code> is: two concurrent attempts both pass the lookup, one insert wins, the other fails and then returns the winner's response. It is check-then-act made safe by the database (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">44</span></a>).</p></details>
 
 <h4>Failure modes, timeouts and fallbacks</h4>
 <table>
@@ -266,9 +274,9 @@ console.log(used + 100 &lt;= cap); // false: a calendar-day cap would allow it</
 <li><strong>Idempotent submit button:</strong> create the key when the confirm screen opens; disable the button on submit; on network error, retry with the <em>same</em> key and show "Still sending…", never a second "Send".</li>
 <li><strong>No optimistic "Sent":</strong> show "Sending…" until the server answers <code>posted</code>. Optimistic UI is fine for a like button, not for money (see the <a href="../reference/system-design.html#fe-money">FE checklist</a>).</li>
 <li><strong>Held state UX:</strong> "We're running a quick check" with an honest ETA, a status in the activity feed, and a push when it resolves. Neutral copy (tipping-off rules).</li>
-<li><strong>Quote expiry:</strong> for cross-currency, show the locked rate and a countdown; on expiry, re-quote before allowing confirm (<a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">41</span></a>).</li>
+<li><strong>Quote expiry:</strong> for cross-currency, show the locked rate and a countdown; on expiry, re-quote before allowing confirm (<a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">45</span></a>).</li>
 <li><strong>Step-up auth:</strong> above a threshold or for a new payee, require biometric or PIN re-auth before the POST (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</li>
-<li><strong>Type the states:</strong> a discriminated union makes illegal UI states unrepresentable (<a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">29</span></a>).</li>
+<li><strong>Type the states:</strong> a discriminated union makes illegal UI states unrepresentable (<a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">33</span></a>).</li>
 </ul>
 
 <details class="ask" id="q-748b43e2"><summary>Why can the recipient not see "incoming" money while it is held?</summary><p>They can, if product and compliance agree, but never as spendable. Showing it creates expectations (and support calls) if the review returns the money, and may reveal that the sender is under review.</p></details>
@@ -291,7 +299,7 @@ function label(t: TransferView): string {
     case 'held':     return `Checking (usually under ${t.etaMinutes} min)`;
     case 'returned': return 'Returned to your balance';
     case 'declined': return 'Not sent';
-    default: { const _never: never = t; return _never; }   // exhaustiveness, lesson <span data-ln="0024">29</span>
+    default: { const _never: never = t; return _never; }   // exhaustiveness, lesson <span data-ln="0024">33</span>
   }
 }</code></pre>
 
@@ -320,7 +328,7 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 <p>Why retrying a timed-out POST is safe: the key makes the server return the stored result if the first attempt actually committed. Without the key, a timeout is ambiguous and retrying could pay twice.</p>
 
 <details class="ask" id="q-fbd8bf19"><summary>Why retry 500 and 503 but not 400 or 422?</summary><p>5xx and 429 say "I could not do it now"; the same request may work later. 400 or 422 say "this request is wrong or not allowed"; repeating it gives the same answer. Honour <code>Retry-After</code> when the server sends it.</p></details>
-<details class="ask" id="q-a1a3f362"><summary>All retries failed with timeouts. What does the UI say?</summary><p>Not "failed". The outcome is unknown: keep the key, say "We are still confirming", and check status later (<a href="0039-concurrency-consistency.html#fe">lesson <span data-ln="0039">40</span></a>).</p></details>
+<details class="ask" id="q-a1a3f362"><summary>All retries failed with timeouts. What does the UI say?</summary><p>Not "failed". The outcome is unknown: keep the key, say "We are still confirming", and check status later (<a href="0039-concurrency-consistency.html#fe">lesson <span data-ln="0039">44</span></a>).</p></details>
 
 <h3><span class="tier t3">Advanced</span>Server: idempotency, inline checks with timeouts, one ledger transaction</h3>
 <pre><code>async function createTransfer(cmd: CreateTransfer): Promise&lt;Result&gt; {
@@ -419,7 +427,7 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 <tr><td>Autoscale</td><td>Add more worker copies automatically as the queue grows</td></tr>
 <tr><td>Rate limit</td><td>The most requests a vendor accepts per second or minute</td></tr>
 <tr><td>Token bucket</td><td>A jar refilled with tickets at a steady rate; each call spends one, so bursts are bounded and the average is respected</td></tr>
-<tr><td>Circuit breaker</td><td>Stop calling a failing service for a while (<a href="0036-system-design-method.html#circuit-breaker">lesson <span data-ln="0036">37</span></a>)</td></tr>
+<tr><td>Circuit breaker</td><td>Stop calling a failing service for a while (<a href="0036-system-design-method.html#circuit-breaker">lesson <span data-ln="0036">41</span></a>)</td></tr>
 <tr><td>Synthetic identity</td><td>A fake person assembled from real and invented details</td></tr>
 </table>
 
@@ -548,18 +556,18 @@ const tryCall = () =&gt; tokens &gt; 0 &amp;&amp; (tokens--, true);
 <details><summary>B. Add "Request money": user B requests £20 from A, who pays with one tap.</summary>
 <p>A request is its own entity (<code>requested → paid | declined | expired | cancelled</code>). Paying it creates a normal transfer with the request id as part of the idempotency scope, so double taps or two devices cannot pay it twice (unique constraint on <code>request_id</code> in transfers). Requests are an abuse vector (spam, scam requests that look official), so rate limit them and show the requester's verified name clearly.</p></details>
 <details><summary>C. The sender taps "Cancel" while the transfer is held.</summary>
-<p>Allowed only from <code>held</code>, as a state-machine transition (<a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>) guarded in the database: <code>UPDATE transfers SET status='cancelled' WHERE id=:id AND status='held'</code>. If the review released it a millisecond earlier, the update affects zero rows and the API returns "already sent". The UI disables Cancel while a cancel request is in flight and renders whatever the server says.</p></details>
+<p>Allowed only from <code>held</code>, as a state-machine transition (<a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span></a>) guarded in the database: <code>UPDATE transfers SET status='cancelled' WHERE id=:id AND status='held'</code>. If the review released it a millisecond earlier, the update affects zero rows and the API returns "already sent". The UI disables Cancel while a cancel request is in flight and renders whatever the server says.</p></details>
 <details><summary>D. Split a bill between five friends in three currencies.</summary>
 <p>A "split" aggregate holds the obligations; each settlement is an independent transfer with its own idempotency key and its own FX quote. Never one giant multi-party transaction across currencies and users: partial success is normal and the UI shows per-person status.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Re-read the primary sources: <a href="https://stripe.com/blog/idempotency">Stripe on idempotency</a>, <a href="https://microservices.io/patterns/data/transactional-outbox.html">transactional outbox</a>, <a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">MLR 2017 reg. 30</a>.</li>
-<li>Previous: <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">41</span>, multi-currency and FX</a>. Next: <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">43</span>, card authorisation, fraud and settlement</a>.</li>
-<li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Method refresher: <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">37</span></a>.</li>
+<li>Previous: <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">45</span>, multi-currency and FX</a>. Next: <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span>, card authorisation, fraud and settlement</a>.</li>
+<li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Method refresher: <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">41</span></a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "play the interviewer for SD3 and push me on cross-entity settlement" or "grill me on BE4 for ten minutes".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

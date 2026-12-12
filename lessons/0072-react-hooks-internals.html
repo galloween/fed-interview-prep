@@ -1,18 +1,18 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>63 · How hooks work inside</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>67 · How hooks work inside</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 63</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 67</span><!--/crumbs--></p>
 <h1>How hooks work inside: a list, a queue and a call order</h1>
 <p><strong>Today's win:</strong> you can write a toy <code>useState</code> from memory and use it to <em>derive</em> the Rules of Hooks, stale values, batching and the same-value bailout, instead of reciting them.</p>
-<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/state-a-components-memory">react.dev: State, a component's memory</a>, <a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a> and <a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberHooks.js">ReactFiberHooks.js</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0071-react-fiber.html">lesson <span data-ln="0071">62</span></a>.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/state-a-components-memory">react.dev: State, a component's memory</a>, <a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a> and <a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberHooks.js">ReactFiberHooks.js</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0071-react-fiber.html">lesson <span data-ln="0071">66</span></a>.</p>
 
 <div class="note"><p>The <strong>rules</strong> and the <strong>observable behaviour</strong> are public API. The list, the queue and every field name below are <strong>implementation details</strong> of the current source, shown to explain that behaviour.</p></div>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
 <dt>Hook</dt><dd>A function whose name starts with <code>use</code> that lets a component use React features such as state (<a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a>).</dd>
-<dt>Custom hook</dt><dd>Your own <code>use…</code> function that calls hooks. It shares logic, not state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">59</span></a>).</dd>
+<dt>Custom hook</dt><dd>Your own <code>use…</code> function that calls hooks. It shares logic, not state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">63</span></a>).</dd>
 <dt>Call order</dt><dd>The sequence in which hooks run during one render. It is how React tells them apart (<a href="https://react.dev/learn/state-a-components-memory">react.dev</a>).</dd>
 <dt>Hook record <span class="d">(internal)</span></dt><dd>One entry in a per-component linked list, holding that call's memory.</dd>
 <dt>Update queue <span class="d">(internal)</span></dt><dd>The list of pending changes recorded by a setter, applied during the next render.</dd>
@@ -83,6 +83,8 @@ function mount(body: () =&gt; unknown) {
 setN(n + 1); setN(n + 1);
 // B
 setN((x) =&gt; x + 1); setN((x) =&gt; x + 1);</code></pre><details><summary>Show the answer</summary><p>A: one render, <code>n = 1</code>; the second call asks for 1 when the slot already holds 1. B: two renders, <code>n = 2</code>. The values match React, but the render count in B does not: React would batch both into one render.</p></details></div>
+<div class="iv" id="iv-toy-capture"><p>In the slots toy, <code>n</code> is 0 and a click runs these two lines. <code>component</code> stands for this component's <code>owner</code> object. What is printed?</p><pre><code>setN(5);
+console.log(n, component.slots[0]);</code></pre><details><summary>Show the answer</summary><p><code>0 5</code>. The slot is what is <strong>stored</strong>. <code>n</code> is a copy taken from it during one render. The setter captures neither: it captures <code>owner</code> and <code>i</code>, the <em>address</em> of the slot, so it always writes to the right place. One difference from React: this toy makes a new setter on every render, while React creates it once and hands back the same function.</p></details></div>
 <h3><span class="tier t3">Advanced</span>Queue the updates instead of applying them</h3>
 <p>Real React does not overwrite the value inside the setter. It records an update and computes the result during the next render, so several calls in one event lead to one render (<a href="0059-react-state-batching.html#batching">batching</a>).</p>
 <pre><code>type Slot&lt;T&gt; = { state: T; queue: Array&lt;T | ((p: T) =&gt; T)&gt; };
@@ -192,7 +194,7 @@ if (reversed) {
   [last] = useState('Lovelace');
 }</code></pre><details><summary>Show the answer</summary><p>The values swap: <code>first</code> becomes "Lovelace" and <code>last</code> becomes "Ada". The number of calls is the same, so nothing complains, but record 1 still holds "Ada" and is now read into <code>last</code>.</p></details></div>
 <h2 id="closures"><span class="secno">6. </span>Stale values, explained by the list</h2>
-<p>The list holds the <em>latest</em> state. Your variables hold the value copied out during <em>one</em> render. A function created in that render keeps seeing that copy (<a href="0003-scope-closures.html">closures, lesson <span data-ln="0003">2</span></a>; <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">56</span></a>).</p>
+<p>The list holds the <em>latest</em> state. Your variables hold the value copied out during <em>one</em> render. A function created in that render keeps seeing that copy (<a href="0003-scope-closures.html">closures, lesson <span data-ln="0003">2</span></a>; <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">60</span></a>).</p>
 <pre><code>function later() {
   setTimeout(() =&gt; setCount(count + 1), 1000);      // count from that render
   setTimeout(() =&gt; setCount((c) =&gt; c + 1), 1000);   // latest queued value
@@ -269,11 +271,11 @@ const useRef = &lt;T,&gt;(initial: T) =&gt; useMemo(() =&gt; ({ current: initial
 
 <h2 id="next"><span class="secno">11. </span>What next</h2>
 <ul>
-<li><a href="0073-react-concurrent.html">Lesson <span data-ln="0073">64</span>: concurrent rendering</a>, where queued updates get priorities.</li>
-<li><a href="0075-react-compiler.html">Lesson <span data-ln="0075">66</span></a>: a compiler that depends on these rules.</li>
+<li><a href="0073-react-concurrent.html">Lesson <span data-ln="0073">68</span>: concurrent rendering</a>, where queued updates get priorities.</li>
+<li><a href="0075-react-compiler.html">Lesson <span data-ln="0075">70</span></a>: a compiler that depends on these rules.</li>
 <li>Primary source again: <a href="https://react.dev/learn/state-a-components-memory">State: a component's memory</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/predict.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

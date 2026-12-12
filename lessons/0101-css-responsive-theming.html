@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>24 · Modern CSS: responsive values and theming</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script>
+<style>
+/* Demo-only styles, scoped under .demo-* */
+.demo-cq .resize{resize:horizontal;overflow:auto;width:100%;min-width:12rem;max-width:100%;border:1px dashed var(--rule);padding:.5em;container-type:inline-size}
+.demo-cq .row{display:grid;gap:.5em}
+.demo-cq .row>div{background:var(--code-bg);border-radius:6px;padding:.5em;min-width:0}
+@container (width >= 22rem){.demo-cq .row{grid-template-columns:1fr 2fr}}
+.demo-theme .sw{display:flex;flex-wrap:wrap;gap:.5em;margin-top:.6em}
+.demo-theme .sw span{padding:.5em .8em;border-radius:8px;border:1px solid var(--rule);background:var(--c);color:var(--fg)}
+.demo-theme input:checked~.sw{--brand:#c2571a}
+.demo-theme .sw span{--c:var(--brand,#2b6cb0);--c:color-mix(in oklab,var(--brand,#2b6cb0) var(--amount),var(--bg))}
+</style></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#modern-css">Modern CSS</a> · Lesson 24</span><!--/crumbs--></p>
+<h1>Modern responsive layout and theming</h1>
+<p><strong>Today's win:</strong> you can make a component adapt to its slot, size type and spacing without breakpoints, survive mobile browser toolbars and right-to-left text, and build a theme with custom properties that switches at run time.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries">MDN: container queries</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascading_variables/Using_CSS_custom_properties">MDN: custom properties</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform reference</a>. Flexbox, Grid and media queries are in <a href="0015-css-layout.html#responsive">lesson <span data-ln="0015">12</span></a>.</p>
+
+<div class="plain"><p>Two ideas run through this lesson. Sizes can be <strong>formulas</strong> the browser keeps recalculating, instead of numbers fixed at breakpoints. And design values can be <strong>live variables</strong> that children inherit, instead of constants baked in when the CSS is built.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Container query</dt><dd>A condition on the size (or a custom property) of an ancestor instead of the viewport (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries">MDN</a>).</dd>
+<dt>Dynamic viewport units</dt><dd><code>dvh</code> and <code>dvw</code>: percentages of the viewport as it is now, with browser toolbars shown or hidden (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/length#viewport-percentage_lengths">MDN</a>).</dd>
+<dt>Logical properties</dt><dd>Properties named by the flow of text (start, end, inline, block) instead of left, right, top, bottom (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_logical_properties_and_values">MDN</a>).</dd>
+<dt>Aspect ratio</dt><dd>Width divided by height, kept by the <code>aspect-ratio</code> property when one dimension is free (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/aspect-ratio">MDN</a>).</dd>
+<dt>Subgrid</dt><dd>A nested grid that reuses its parent's rows or columns (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Subgrid">MDN</a>).</dd>
+<dt>Custom property</dt><dd>A property you name yourself, <code>--like-this</code>, read with <code>var()</code>. It follows the cascade and inherits (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/--*">MDN</a>).</dd>
+<dt>OKLCH</dt><dd>A colour written as lightness, chroma (strength) and hue, designed so equal steps look equal (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/oklch">MDN</a>).</dd>
+</dl>
+
+<h2 id="container"><span class="secno">2. </span>Container queries: the details that bite</h2>
+<p>The basics are in <a href="0015-css-layout.html#responsive">lesson <span data-ln="0015">12</span></a>. You mark an ancestor with <code>container-type</code>, then query it. Size queries work in all major browsers.</p>
+<pre><code>.slot { container: card-slot / inline-size; }         /* name / type */
+@container card-slot (width &gt;= 30rem) {
+  .card { display: flex; }                            /* a descendant of .slot */
+}
+.title { font-size: clamp(1rem, 6cqi, 2rem); }        /* 1cqi = 1% of container width */</code></pre>
+<div class="demo-box demo-cq"><p>Drag the lower right corner (desktop). The two blocks sit side by side only when the dashed box is at least 22rem wide.</p><div class="resize"><div class="row"><div>Image</div><div>Text of the card</div></div></div></div>
+<div class="iv" id="q-dc6f6570"><p>Why does the padding never change?</p><pre><code>.card { container-type: inline-size; }
+@container (width &gt;= 30rem) {
+  .card { padding: 2rem; }
+}</code></pre><details><summary>Show the answer</summary><p>A container cannot be styled by a query about itself: the query looks at ancestors of the styled element. Wrap the card in a container, or style a child of the card.</p></details></div>
+<div class="iv" id="q-4676b663"><p>After adding the first line, the badge collapses to a sliver. Why?</p><pre><code>.badge { container-type: inline-size; position: absolute; }
+/* &lt;span class="badge"&gt;Overdue&lt;/span&gt; */</code></pre><details><summary>Show the answer</summary><p>An absolute box takes its width from its content, but <code>inline-size</code> containment says the content must not influence the width. It computes as if empty. A query container needs its size to come from outside: a block, a grid track, or an explicit width.</p></details></div>
+<details class="ask" id="q-5cd73c40"><summary>Can a container query test a value instead of a size?</summary><p>Yes, <strong>style queries</strong> on custom properties: <code>@container style(--density: compact) { … }</code>. No <code>container-type</code> is needed. They reached all major browsers only recently (Firefox 151). Scroll-state queries, such as "is this stuck?", work only in Chromium.</p></details>
+
+<h2 id="math"><span class="secno">3. </span>clamp(), min() and max()</h2>
+<table>
+<tr><th>Function</th><th>Result</th><th>Reads as</th></tr>
+<tr><td><code>min(90vw, 60rem)</code></td><td>the smaller</td><td>"90% of the screen, but at most 60rem"</td></tr>
+<tr><td><code>max(1rem, 2.5vw)</code></td><td>the larger</td><td>"2.5vw, but at least 1rem"</td></tr>
+<tr><td><code>clamp(a, b, c)</code></td><td><code>max(a, min(b, c))</code></td><td>"b, kept between a and c"</td></tr>
+</table>
+<p>The naming trap: <code>min()</code> sets an upper limit and <code>max()</code> a lower one. Inside these functions you can do arithmetic without <code>calc()</code>, and mix units.</p>
+<div class="iv" id="q-bd5ef40e"><p>The root font size is 16px. What is the width at viewports of 400px and 1600px?</p><pre><code>.page { width: clamp(20rem, 50vw, 40rem); }</code></pre><details><summary>Show the answer</summary><p>320px and 640px. At 400px, 50vw is 200px, below the minimum of 20rem. At 1600px, 50vw is 800px, above the maximum of 40rem.</p></details></div>
+<p>For text, always keep a <code>rem</code> part in the middle value (<code>clamp(1rem, .9rem + .5vw, 1.25rem)</code>): pure <code>vw</code> text does not grow when the user zooms.</p>
+
+<h2 id="viewport"><span class="secno">4. </span>Viewport units: vh, svh, lvh, dvh</h2>
+<p>On a phone the browser's toolbars slide away as you scroll, so "the height of the screen" has two answers. All major browsers have the newer units.</p>
+<figure>
+<svg viewBox="0 0 340 230" width="100%" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="With the toolbar shown the visible height is smaller: that is svh. With it hidden the height is larger: that is lvh. dvh follows whichever is current.">
+  <g style="fill:none;stroke:var(--fg)" stroke-width="2"><rect x="30" y="28" width="112" height="180" rx="14"/><rect x="198" y="28" width="112" height="180" rx="14"/></g>
+  <rect x="34" y="172" width="104" height="32" rx="8" style="fill:var(--code-bg);stroke:var(--muted)"/>
+  <text x="86" y="193" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">toolbar</text>
+  <path d="M17,32 V170 M12,32 H22 M12,170 H22 M326,32 V204 M321,32 H331 M321,204 H331" style="stroke:var(--accent);fill:none" stroke-width="2"/>
+  <g style="fill:var(--fg)" font-size="14" text-anchor="middle" font-weight="700"><text x="86" y="100">100svh</text><text x="254" y="115">100lvh</text></g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle"><text x="86" y="18">toolbar shown</text><text x="254" y="18">toolbar hidden</text><text x="170" y="226">dvh = whichever is true now</text></g>
+</svg>
+<figcaption><code>vh</code> behaves like <code>lvh</code> in mobile browsers, so <code>100vh</code> can hide a bottom button behind the toolbar.</figcaption>
+</figure>
+<table>
+<tr><th>Unit</th><th>Use when</th></tr>
+<tr><td><code>svh</code></td><td>content must be fully visible from the start</td></tr>
+<tr><td><code>lvh</code></td><td>a background should cover the screen even with toolbars gone</td></tr>
+<tr><td><code>dvh</code></td><td>a panel should track the visible area; it relayouts while toolbars move</td></tr>
+</table>
+<details class="ask" id="q-c13a409a"><summary>Do these units react to the on-screen keyboard?</summary><p>Not by default: the keyboard usually overlays the page without changing the layout viewport. Use the <a href="https://developer.mozilla.org/en-US/docs/Web/API/VisualViewport">VisualViewport API</a> when an input bar must stay above it, and test on real devices.</p></details>
+
+<h2 id="logical"><span class="secno">5. </span>Logical properties</h2>
+<p>In Arabic or Hebrew the line starts on the right. If you write "start" and "end", the browser mirrors the layout for you when <code>dir="rtl"</code> is set.</p>
+<table>
+<tr><th>Physical</th><th>Logical</th></tr>
+<tr><td><code>margin-left</code></td><td><code>margin-inline-start</code></td></tr>
+<tr><td><code>padding-top</code> + <code>padding-bottom</code></td><td><code>padding-block</code></td></tr>
+<tr><td><code>width</code>, <code>height</code></td><td><code>inline-size</code>, <code>block-size</code></td></tr>
+<tr><td><code>top: 0; right: 0; bottom: 0; left: 0</code></td><td><code>inset: 0</code></td></tr>
+<tr><td><code>text-align: left</code></td><td><code>text-align: start</code></td></tr>
+<tr><td><code>border-top-left-radius</code></td><td><code>border-start-start-radius</code></td></tr>
+</table>
+<div class="iv" id="q-70216069"><p>Where is the space in an <code>rtl</code> page?</p><pre><code>.icon { margin-inline-end: .5rem; }</code></pre><details><summary>Show the answer</summary><p>On the icon's left, the side where the line continues. <code>margin-right</code> would have stayed on the right and detached the icon from its label.</p></details></div>
+
+<h2 id="aspect-ratio"><span class="secno">6. </span>aspect-ratio and subgrid</h2>
+<pre><code>.video  { width: 100%; aspect-ratio: 16 / 9; }        /* height follows width */
+.avatar { width: 3rem; aspect-ratio: 1; object-fit: cover; }</code></pre>
+<p>It reserves the space before an image or embed loads, which prevents <a href="0011-web-performance.html#cls">layout shift</a>. It only applies while at least one dimension is automatic.</p>
+<div class="iv" id="q-1e141d0f"><p>The text is longer than a square would hold. What happens?</p><pre><code>.tile { width: 100px; aspect-ratio: 1; }</code></pre><details><summary>Show the answer</summary><p>The box grows taller than 100px: by default the content's height is a minimum. Add <code>min-height: 0</code> with <code>overflow: auto</code> if the ratio must win.</p></details></div>
+<p><strong>Subgrid</strong> lets nested boxes line up on the parent's tracks, for example the titles and footers of a row of cards. It is in all major browsers since 2023 and is worked through with forms and cards in <a href="0015-css-layout.html#subgrid">lesson <span data-ln="0015">12</span></a>.</p>
+<pre><code>.card { display: grid; grid-row: span 3; grid-template-rows: subgrid; }</code></pre>
+
+<h2 id="custom-properties"><span class="secno">7. </span>Custom properties are not preprocessor variables</h2>
+<table>
+<tr><th>Question</th><th>CSS <code>--x</code></th><th>Sass <code>$x</code></th></tr>
+<tr><td>Exists in the browser?</td><td>yes, readable and writable from JavaScript</td><td>no, replaced when the CSS is built</td></tr>
+<tr><td>Scope</td><td>the element and its descendants (cascade)</td><td>the block in the source file</td></tr>
+<tr><td>Changes with media query or theme class?</td><td>yes, live</td><td>no, you generate more CSS</td></tr>
+<tr><td>Usable in a media query condition?</td><td>no</td><td>yes</td></tr>
+<tr><td>Wrong value</td><td>found late, the declaration silently falls back</td><td>often a build error</td></tr>
+</table>
+<pre><code>:root      { --brand: #2b6cb0; --pad: .5rem; }
+.btn       { background: var(--brand); padding: var(--pad) var(--pad-x, 1rem); } /* 1rem: fallback */
+.compact   { --pad: .25rem; }     /* every .btn inside now has less padding */</code></pre>
+<div class="iv" id="q-b0c685a2"><p>What colour is the paragraph?</p><pre><code>body { color: green; }
+p    { color: red; --c: 12px; color: var(--c); }</code></pre><details><summary>Show the answer</summary><p>Green, not red. The browser cannot know at parse time that <code>var(--c)</code> is nonsense, so the last declaration wins the cascade. When the value turns out invalid for <code>color</code>, the property acts as <code>unset</code> and inherits. It does not go back to the earlier declaration.</p></details></div>
+<div class="iv" id="q-5416cd14"><p>How wide is <code>.wide</code>?</p><pre><code>:root  { --base: 4px; --gap: calc(var(--base) * 2); }
+.wide  { --base: 10px; width: var(--gap); }</code></pre><details><summary>Show the answer</summary><p>8px. <code>var()</code> inside <code>--gap</code> is resolved on <code>:root</code>, where <code>--gap</code> is declared, and the finished value is inherited. Changing <code>--base</code> lower down does not recompute it. Declare <code>--gap</code> on the element that needs it (or on <code>*</code>).</p></details></div>
+<details class="ask" id="q-58a788f0"><summary>What does <code>@property</code> add?</summary><p>It gives a custom property a type, a default and a choice of inheriting. A typed property rejects wrong values and can be animated: <code>@property --angle { syntax: "&lt;angle&gt;"; inherits: false; initial-value: 0deg; }</code>. In all major browsers since Firefox 128.</p></details>
+<p>Frameworks pass run-time values to CSS through these properties:</p>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr>
+<tr><td>Set a variable from data</td><td><code>[style.--progress]="ratio()"</code></td><td><code>style={{ '--progress': ratio }}</code></td></tr></table>
+<p>The difference that bites: React adds <code>px</code> to plain numbers for many ordinary style properties, but never to a custom property, so write the unit yourself (<code>`${width}px`</code>). In TypeScript, React's <code>style</code> object also needs a cast or an extended type for <code>--</code> keys.</p>
+
+<h2 id="colour"><span class="secno">8. </span>Colour and theming: oklch, color-mix, light-dark</h2>
+<p>All three work in all major browsers; <code>light-dark()</code> is the newest (Safari 17.5).</p>
+<pre><code>:root {
+  color-scheme: light dark;                      /* required by light-dark() */
+  --brand: oklch(55% 0.15 250);                  /* lightness, chroma, hue */
+  --surface: light-dark(white, #1c1c1c);
+  --brand-soft: color-mix(in oklab, var(--brand) 15%, var(--surface));
+}
+[data-theme="light"] { color-scheme: light; }    /* manual switch */
+[data-theme="dark"]  { color-scheme: dark; }</code></pre>
+<p>In <code>hsl()</code>, a yellow and a blue with the same "lightness" look very different in brightness. In OKLCH they look alike, so you can generate a palette by changing one number and keep contrast predictable. Still check contrast (<a href="0014-accessibility.html">accessibility</a>).</p>
+<div class="demo-box demo-theme">
+<input type="checkbox" id="swap"> <label for="swap">Change the one brand variable</label>
+<div class="sw"><span style="--amount:15%">15%</span><span style="--amount:30%">30%</span><span style="--amount:45%">45%</span></div>
+</div>
+<div class="iv" id="q-06524b71"><p>The page has no <code>color-scheme</code>, and the system is in dark mode. Which colour is used?</p><pre><code>body { background: light-dark(white, black); }</code></pre><details><summary>Show the answer</summary><p>White. <code>light-dark()</code> follows the element's used colour scheme, and without <code>color-scheme</code> that is light, whatever the system says.</p></details></div>
+<details class="ask" id="q-5feaae27"><summary>How do you avoid a flash of the wrong theme?</summary><p>Let CSS follow the system by itself (<code>color-scheme: light dark</code>), and for a stored manual choice set the attribute with a small script in <code>head</code>, before the first paint. With server rendering, a cookie lets the server send the right attribute.</p></details>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which function sets an upper limit on a fluid width?</p>
+<button data-correct>The min function with both sizes listed</button>
+<button>The max function with both sizes listed</button>
+<button>The calc function with both sizes added</button>
+<div class="why"><code>min(100%, 40rem)</code> never exceeds 40rem.</div></div>
+<div class="q"><p>2. A login button must be visible on first load on phones. Which height?</p>
+<button>One hundred units of the large viewport height</button>
+<button data-correct>One hundred units of the small viewport height</button>
+<button>One hundred units of the classic viewport height</button>
+<div class="why"><code>100svh</code> fits even with the toolbars showing.</div></div>
+<div class="q"><p>3. An invalid var() value reaches the colour property. What applies?</p>
+<button>The previous declaration written in the same rule</button>
+<button>The browser default colour for this element type</button>
+<button data-correct>The same result as writing the unset keyword</button>
+<div class="why">It is invalid at computed-value time, after the cascade has already chosen it.</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (60 seconds)</h2>
+<p>Say your own version out loud first.</p>
+<details><summary>Show the model answer: "How would you build theming for a design system?"</summary>
+<div class="answer" id="css-theming-answer"><p>"Design tokens as custom properties, in two levels: raw palette values, then meaning such as surface, text and danger that components use. A theme is just another set of values for the meaning tokens on an ancestor, so switching is instant and needs no rebuild, and any subtree can have its own theme. I set <code>color-scheme</code> so native controls match, use <code>light-dark()</code> for the pairs, OKLCH and <code>color-mix()</code> to derive hover and soft shades, and check contrast for each theme. Components expose a few custom properties as their styling API, which also works through Angular's encapsulation and shadow DOM. Sass stays for loops and breakpoints, since custom properties cannot be used in media query conditions."</p></div></details>
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Media query or container query?"</summary><p>Media for page layout and user preferences; container for components that can be placed in slots of different widths.</p></details>
+<details><summary>"Why <code>margin-inline</code> rather than left and right?"</summary><p>It follows the writing direction, so right-to-left locales need no override style sheet.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Previous: <a href="0100-css-boxes-positioning-stacking.html">lesson <span data-ln="0100">23</span>, boxes and stacking</a>. Next: <a href="0102-css-motion-rendering.html">lesson <span data-ln="0102">25</span>, motion and rendering</a>.</li>
+<li>Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_size_and_style_queries">MDN: size and style queries</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/light-dark">MDN: light-dark()</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@property">MDN: @property</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
+</main></body></html>

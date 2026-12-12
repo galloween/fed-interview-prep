@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>25 · CSS motion and rendering</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script>
+<style>
+/* Demo-only styles, scoped under .demo-* */
+.demo-acc .panel{display:grid;grid-template-rows:0fr;visibility:hidden}
+.demo-acc .panel>div{overflow:hidden;min-height:0}
+.demo-acc input:checked~.panel{grid-template-rows:1fr;visibility:visible}
+.demo-scroll{max-height:10rem;overflow:auto}
+.demo-scroll .bar{position:sticky;top:0;height:8px;background:var(--accent);transform-origin:left;display:none}
+.demo-scroll p{margin:.5em 0}
+@supports (animation-timeline: scroll()){
+  .demo-scroll .bar{display:block;animation:demo-grow linear both;animation-timeline:scroll(nearest)}
+}
+@keyframes demo-grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media (prefers-reduced-motion: no-preference){
+  .demo-acc .panel{transition:grid-template-rows .3s,visibility .3s}
+}
+</style></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#modern-css">Modern CSS</a> · Lesson 25</span><!--/crumbs--></p>
+<h1>Motion and rendering</h1>
+<p><strong>Today's win:</strong> you can choose between a transition and an animation, keep motion smooth, open an accordion to its natural height, animate elements in and out of the page, and do it all without harming people who are made ill by motion.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_transitions/Using_CSS_transitions">MDN: transitions</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API">MDN: View Transition API</a> and <a href="https://web.dev/articles/animations-guide">web.dev: animations guide</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform reference</a>. How a frame is drawn is in <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>.</p>
+
+<div class="plain"><p>A screen is redrawn many times a second. To draw a frame the browser may have to work out sizes and positions (<strong>layout</strong>), fill in pixels (<strong>paint</strong>) and stack the finished pictures (<strong>composite</strong>). Motion is smooth when each frame needs only the last and cheapest step.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Transition</dt><dd>A smooth change from one value of a property to the next, started when the value changes (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_transitions/Using_CSS_transitions">MDN</a>).</dd>
+<dt>Keyframes</dt><dd>The named steps of an animation, written with <code>@keyframes</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@keyframes">MDN</a>).</dd>
+<dt>Compositing</dt><dd>Putting already painted layers together on screen, often on a separate thread and the graphics processor (<a href="https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/CSS_JavaScript_animation_performance">MDN</a>).</dd>
+<dt>Discrete animation</dt><dd>A change of a property that has no values in between, such as <code>display</code>: it can only flip at one moment (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/transition-behavior">MDN</a>).</dd>
+<dt>View transition</dt><dd>An animation between two states of the page made from snapshots of before and after (<a href="https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API">MDN</a>).</dd>
+<dt>Scroll-driven animation</dt><dd>An animation whose progress follows a scroll position instead of the clock (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_scroll-driven_animations">MDN</a>).</dd>
+<dt>Reduced motion</dt><dd>A system setting a user turns on to limit movement, readable with <code>prefers-reduced-motion</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@media/prefers-reduced-motion">MDN</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: what a change costs</h2>
+<figure>
+<svg viewBox="0 0 340 214" width="100%" style="display:block;max-width:420px;margin:0 auto" role="img" aria-label="Changing width runs style, layout, paint and composite. Changing background runs style, paint and composite. Changing transform or opacity can run style and composite only.">
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle"><text x="42" y="18">style</text><text x="128" y="18">layout</text><text x="214" y="18">paint</text><text x="298" y="18">composite</text></g>
+  <g style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="2"><rect x="4" y="50" width="76" height="28" rx="5"/><rect x="90" y="50" width="76" height="28" rx="5"/><rect x="176" y="50" width="76" height="28" rx="5"/><rect x="260" y="50" width="76" height="28" rx="5"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"><rect x="4" y="116" width="76" height="28" rx="5"/><rect x="176" y="116" width="76" height="28" rx="5"/><rect x="260" y="116" width="76" height="28" rx="5"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="2"><rect x="4" y="182" width="76" height="28" rx="5"/><rect x="260" y="182" width="76" height="28" rx="5"/></g>
+  <g style="fill:var(--fg)" font-size="13"><text x="4" y="42">width, height, top, margin</text><text x="4" y="108">color, background, box-shadow</text><text x="4" y="174">transform, opacity</text></g>
+</svg>
+<figcaption>Each box is work done on every frame. The bottom row is what "compositor-only" means.</figcaption>
+</figure>
+
+<h2 id="transitions"><span class="secno">3. </span>Transitions</h2>
+<pre><code>.btn       { transition: transform .15s ease-out, background-color .15s; }
+.btn:hover { transform: translateY(-2px); background-color: navy; }</code></pre>
+<p>Put the <code>transition</code> on the base state, so that it works both ways. Avoid <code>transition: all</code>: it also animates things you change by accident, including expensive ones. A transition needs a previous value and a new one, so it does not run on an element's first appearance (see <a href="#enter-exit">entry and exit</a>).</p>
+<div class="iv" id="q-bcea612c"><p>Hovering in is slow and leaving is instant. Why?</p><pre><code>.tile       { opacity: .6; }
+.tile:hover { opacity: 1; transition: opacity 2s; }</code></pre><details><summary>Show the answer</summary><p>The transition used is the one on the state being entered. On hover that rule has it; when the pointer leaves, the base rule applies and has none. Move it to <code>.tile</code>.</p></details></div>
+
+<h2 id="animations"><span class="secno">4. </span>Animations</h2>
+<pre><code>@keyframes pop { from { transform: scale(.8); opacity: 0; } }
+.toast { animation: pop .2s ease-out both; }</code></pre>
+<table>
+<tr><th></th><th>Transition</th><th>Animation</th></tr>
+<tr><td>Starts</td><td>when a value changes</td><td>when the rule applies</td></tr>
+<tr><td>Steps</td><td>two: old and new</td><td>any number of keyframes</td></tr>
+<tr><td>Repeats</td><td>no</td><td><code>infinite</code>, <code>alternate</code></td></tr>
+<tr><td>Reversal halfway</td><td>turns back smoothly from where it is</td><td>removing it snaps to the normal style</td></tr>
+<tr><td>Use for</td><td>state changes: hover, open, selected</td><td>loaders, attention, entrances</td></tr>
+</table>
+<div class="iv" id="q-6895343f"><p>What is the box's opacity after the animation has finished?</p><pre><code>@keyframes fade { to { opacity: 0; } }
+.box { animation: fade 1s; }</code></pre><details><summary>Show the answer</summary><p>1. When an animation ends, its values stop applying. <code>animation-fill-mode: forwards</code> (or <code>both</code>) keeps the last keyframe; often it is cleaner to set the final value in the rule itself and animate <code>from</code> the start value.</p></details></div>
+<details class="ask" id="q-9ca96395"><summary>CSS or JavaScript for animation?</summary><p>CSS for simple state changes. The <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Animations_API">Web Animations API</a> (<code>element.animate()</code>) when values are computed at run time or you need to pause, reverse or await <code>finished</code>. <code>requestAnimationFrame</code> only for what neither can express.</p></details>
+
+<h2 id="compositor"><span class="secno">5. </span>Staying on the compositor</h2>
+<p>Move with <code>transform</code> (or <code>translate</code>, <code>scale</code>, <code>rotate</code>) and fade with <code>opacity</code>. These can usually run without layout or paint, even while the main thread is busy. <code>will-change: transform</code> asks for a layer in advance; each layer costs memory, so add it only where you measured a problem and remember it also creates a <a href="0100-css-boxes-positioning-stacking.html#stacking">stacking context</a>.</p>
+<div class="iv" id="q-b1746ea7"><p>This slide-in stutters on cheap phones. Rewrite it.</p><pre><code>.drawer      { position: fixed; left: -300px; width: 300px; transition: left .3s; }
+.drawer.open { left: 0; }</code></pre><details><summary>Show the answer</summary><p><code>left: 0; transform: translateX(-100%); transition: transform .3s;</code> and <code>.open { transform: none; }</code>. <code>left</code> needs layout on every frame; <code>transform</code> can be done by the compositor. Also set <code>visibility: hidden</code> when closed, so hidden links cannot be focused.</p></details></div>
+<details class="ask" id="q-bbbf926e"><summary>How do you animate a list reorder cheaply?</summary><p>The FLIP technique: record the First position, apply the change (Last), Invert the difference with a <code>transform</code>, then Play it back to zero. One layout, then only compositing. View transitions do this for you.</p></details>
+
+<h2 id="height-auto"><span class="secno">6. </span>Animating to height: auto</h2>
+<p><code>height: 0</code> to <code>height: auto</code> jumps: <code>auto</code> is a keyword, not a number to move towards.</p>
+<table>
+<tr><th>Technique</th><th>Support</th><th>Note</th></tr>
+<tr><td>Grid row <code>0fr</code> to <code>1fr</code></td><td>all major browsers</td><td>needs a wrapper and a child with <code>min-height: 0; overflow: hidden</code></td></tr>
+<tr><td><code>interpolate-size: allow-keywords</code></td><td>Chromium only (in preview in Safari, not in Firefox)</td><td>then <code>height: auto</code> simply transitions</td></tr>
+<tr><td>Measure <code>scrollHeight</code> in JavaScript</td><td>everywhere</td><td>reset to <code>auto</code> afterwards</td></tr>
+<tr><td><code>max-height</code> to a large number</td><td>everywhere</td><td>timing is wrong, the guess can clip; avoid</td></tr>
+</table>
+<pre><code>.panel      { display: grid; grid-template-rows: 0fr; visibility: hidden;
+              transition: grid-template-rows .3s, visibility .3s; }
+.panel &gt; div { overflow: hidden; min-height: 0; }
+.open       { grid-template-rows: 1fr; visibility: visible; }</code></pre>
+<div class="demo-box demo-acc"><input type="checkbox" id="acc"> <label for="acc">Show the fees</label><div class="panel"><div><p>Card payments abroad cost nothing on weekdays. At weekends a small mark-up applies, shown before you confirm.</p></div></div></div>
+<p>These still run layout on every frame, so use them for small panels, not whole pages.</p>
+
+<h2 id="enter-exit"><span class="secno">7. </span>Entering and leaving the page</h2>
+<p>Two problems: a new element has no previous value to transition from, and <code>display: none</code> removes it at once. Two features solve them:</p>
+<pre><code>.toast {
+  opacity: 1;
+  transition: opacity .3s, display .3s allow-discrete;   /* keep it until the fade ends */
+  @starting-style { opacity: 0; }                        /* where entry starts from */
+}
+.toast.gone { opacity: 0; display: none; }</code></pre>
+<p><code>@starting-style</code> works in all major browsers. Transitioning <code>display</code> does <strong>not</strong> work in Firefox yet, so the exit fade is skipped there and the element just disappears. For a popover or dialog leaving the top layer, the <code>overlay</code> property that keeps it on top during the fade is Chromium only.</p>
+<div class="iv" id="q-777aa418"><p>The panel has a transition on opacity, but appears without fading. Why?</p><pre><code>.panel      { display: none;  opacity: 0; transition: opacity .3s; }
+.panel.open { display: block; opacity: 1; }</code></pre><details><summary>Show the answer</summary><p>While it was <code>display: none</code> it had no rendered style, so there is no old value to start from. Add <code>@starting-style { .panel.open { opacity: 0; } }</code>.</p></details></div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr>
+<tr><td>Animate on insert and removal</td><td><code>animate<wbr>.enter</code>, <code>animate<wbr>.leave</code></td><td><code>&lt;View<wbr>Transition&gt;</code> with a transition update</td></tr></table>
+<p>The difference that bites: Angular delays removing the element until your leave animation ends; React on its own removes it at once unless a view transition or an animation library handles the exit (<a href="https://angular.dev/guide/animations">Angular</a>, <a href="https://react.dev/reference/react/ViewTransition">React</a>).</p>
+
+<h2 id="view-transitions"><span class="secno">8. </span>View transitions</h2>
+<p>The browser photographs the old state, lets you change the DOM, then cross-fades to the new one. An element with the same <code>view-transition-name</code> in both is animated from its old place and size to the new.</p>
+<pre><code>function show(update: () =&gt; void) {
+  if (!document.startViewTransition) return update();   // progressive enhancement
+  document.startViewTransition(update);
+}</code></pre>
+<pre><code>.product-photo { view-transition-name: hero; }          /* unique on the page */
+@view-transition { navigation: auto; }                  /* between two documents, same origin */</code></pre>
+<p>Both same-document and cross-document transitions are in all major browsers, but the second is very new in Firefox (version 162), so treat it as an enhancement.</p>
+<div class="iv" id="q-99a7113f"><p>Each row of a list gets this rule and the transition stops working. Why?</p><pre><code>.row { view-transition-name: row; }</code></pre><details><summary>Show the answer</summary><p>Names must be unique among rendered elements; duplicates make the browser skip the transition. Give each row its own name from its id (or use <code>view-transition-name: match-element</code> after checking support), and use <code>view-transition-class</code> to style them together.</p></details></div>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr>
+<tr><td>Animate route changes</td><td><code>provideRouter(routes, <wbr>with<wbr>View<wbr>Transitions())</code></td><td><code>&lt;View<wbr>Transition&gt;</code> (19.3); depends on the router</td></tr></table>
+<p>The difference that bites: Angular switches it on for the router in one line; in React only updates made in a transition (or Suspense, deferred values) animate. See <a href="https://angular.dev/guide/routing/route-transition-animations">Angular route transitions</a>.</p>
+
+<h2 id="scroll-driven"><span class="secno">9. </span>Scroll-driven animation</h2>
+<p>Keep the keyframes, replace the clock with a scroll position. No scroll listener, no JavaScript.</p>
+<pre><code>@keyframes grow { from { transform: scaleX(0); } }
+.progress { transform-origin: left; animation: grow linear both;
+            animation-timeline: scroll(root); }       /* after the shorthand */
+.card     { animation: fade-in linear both;
+            animation-timeline: view();               /* this element crossing the viewport */
+            animation-range: entry 0% cover 30%; }</code></pre>
+<p>Supported by current versions of all major browsers (Chrome 115, Safari 26, Firefox 159), but older ones are still around, so wrap it in <code>@supports (animation-timeline: scroll())</code>.</p>
+<div class="demo-box"><div class="demo-scroll" tabindex="0"><div class="bar"></div><p>Scroll inside this box and the bar at the top follows.</p><p>A scroll timeline runs from the start of scrolling (0%) to the end (100%).</p><p>A view timeline instead follows one element as it crosses the visible area.</p><p>Both can run on the compositor when they animate transform or opacity.</p><p>Without support, the bar is simply hidden.</p><p>The end.</p></div></div>
+<div class="iv" id="q-54a7d200"><p>The bar plays once over time instead of following the scroll. Why?</p><pre><code>.bar { animation-timeline: scroll();
+       animation: grow linear both; }</code></pre><details><summary>Show the answer</summary><p>The <code>animation</code> shorthand resets <code>animation-timeline</code> to <code>auto</code>. Declare the timeline after the shorthand.</p></details></div>
+
+<h2 id="content-visibility"><span class="secno">10. </span>content-visibility: skip what is off screen</h2>
+<pre><code>.section { content-visibility: auto; contain-intrinsic-size: auto 600px; }</code></pre>
+<p>The browser skips layout and paint for the insides of sections that are not near the screen. The content stays in the DOM, so find-in-page and screen readers can still reach it. The second property is a placeholder size, so the scrollbar does not jump. All major browsers support it (Safari 18).</p>
+<table>
+<tr><th></th><th>Rendered?</th><th>Found by search?</th><th>State kept?</th></tr>
+<tr><td><code>content-visibility: auto</code></td><td>when near the screen</td><td>yes</td><td>yes</td></tr>
+<tr><td><code>content-visibility: hidden</code></td><td>no</td><td>no</td><td>yes, cheap to show again</td></tr>
+<tr><td><code>display: none</code></td><td>no</td><td>no</td><td>DOM yes, layout redone</td></tr>
+<tr><td><a href="0011-web-performance.html">Virtualisation</a></td><td>visible rows only</td><td>no</td><td>no</td></tr>
+</table>
+<details class="ask" id="q-c0f30f38"><summary>What side effects does it have?</summary><p><code>auto</code> applies layout, style and paint containment: content cannot overflow the box visibly, and the element becomes a containing block for fixed children and a stacking context. A dropdown inside such a section can be clipped.</p></details>
+
+<h2 id="reduced-motion"><span class="secno">11. </span>prefers-reduced-motion</h2>
+<p>Large movement, zooming and parallax can cause dizziness and nausea. The safest pattern adds motion only for people who have not asked for less:</p>
+<pre><code>@media (prefers-reduced-motion: no-preference) {
+  .drawer { transition: transform .3s; }
+  html    { scroll-behavior: smooth; }
+  @view-transition { navigation: auto; }
+}</code></pre>
+<p>Reduced does not mean none: a short fade or a colour change is usually fine. JavaScript animations are not covered by the media query, so check it there too:</p>
+<pre><code>const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+element.animate(frames, { duration: reduce.matches ? 0 : 300 });</code></pre>
+<div class="iv" id="q-0cbe7e24"><p>A team "supports reduced motion" with this. What can break?</p><pre><code>@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}</code></pre><details><summary>Show the answer</summary><p>Code that waits for <code>animationend</code> or <code>transitionend</code> (to remove a toast, say) never gets the event, and styles that relied on a fill mode are lost. Turn off the specific movement, or shorten durations to almost zero.</p></details></div>
+
+<h2 id="quiz"><span class="secno">12. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which pair of properties is usually cheapest to animate?</p>
+<button>The width and height of the element</button>
+<button data-correct>The transform and opacity of the element</button>
+<button>The top and left of the element</button>
+<div class="why">They can be handled by the compositor without layout or paint.</div></div>
+<div class="q"><p>2. Which accordion technique works in all major browsers?</p>
+<button data-correct>Transitioning a grid row from zero to one</button>
+<button>Transitioning the height to auto using just interpolate-size</button>
+<button>Transitioning the display property from none to block</button>
+<div class="why"><code>interpolate-size</code> is Chromium only; <code>display</code> has no in-between values.</div></div>
+<div class="q"><p>3. What must each view-transition-name be?</p>
+<button>Shared by all the elements that move together</button>
+<button>Identical to the element's own id attribute exactly</button>
+<button data-correct>Unique among all the elements currently being rendered</button>
+<div class="why">Use <code>view-transition-class</code> for shared styling.</div></div>
+
+<h2 id="answer"><span class="secno">13. </span>Your spoken answer (60 seconds)</h2>
+<p>Say your own version out loud first.</p>
+<details><summary>Show the model answer: "How do you make animations smooth and accessible?"</summary>
+<div class="answer" id="css-motion-answer"><p>"I animate transform and opacity so frames need only compositing, and keep layout properties for small, short cases like an accordion. Transitions for state changes, keyframes for loops and entrances, the Web Animations API when values are dynamic. For page and list changes I use view transitions as progressive enhancement, and scroll timelines instead of scroll listeners. I check in the Performance panel on a throttled CPU, use <code>will-change</code> only after measuring, and use <code>content-visibility</code> for long pages. Motion is added under <code>prefers-reduced-motion: no-preference</code>, in JavaScript too, and hidden content must not stay focusable."</p></div></details>
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Why does the animation still stutter although it only uses transform?"</summary><p>Something else is busy: long tasks if it is driven from JavaScript, too many or very large layers using memory, or an expensive paint when the layer is first created. Profile it.</p></details>
+<details><summary>"Why is a <code>box-shadow</code> hover slow, and the usual fix?"</summary><p>It repaints every frame. Paint the big shadow once on a pseudo-element and animate that element's <code>opacity</code>.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Previous: <a href="0101-css-responsive-theming.html">lesson <span data-ln="0101">24</span>, responsive layout and theming</a>. Related: <a href="0010-rendering-pipeline.html">the rendering pipeline</a>, <a href="0011-web-performance.html">web performance</a>, <a href="0014-accessibility.html">accessibility</a>.</li>
+<li>Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@starting-style">MDN: @starting-style</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/content-visibility">MDN: content-visibility</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_scroll-driven_animations">MDN: scroll-driven animations</a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
+</main></body></html>

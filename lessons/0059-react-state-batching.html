@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>50 · State as a snapshot, batching and immutability</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>54 · State as a snapshot, batching and immutability</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 50</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 54</span><!--/crumbs--></p>
 <h1>State is a snapshot, not a variable</h1>
 <p><strong>Today's win:</strong> you can predict exactly what a handler with several <code>setState</code> calls does, explain stale-looking values, and update objects and arrays immutably without thinking. This is the most failed topic in React interviews, and the place where Angular instincts (signals) mislead you the most.</p>
 
@@ -55,12 +55,46 @@ const [filter, setFilter] = useState&lt;'all' | 'open'&gt;('all');</code></pre>
 <p>Click once: the alert shows <strong>0</strong> and the number becomes <strong>1</strong>, not 3. In this render, <code>number</code> is literally <code>0</code>; the handler is <code>setNumber(0 + 1)</code> three times. React documents this "substitution" way of reading handlers (<a href="https://react.dev/learn/state-as-a-snapshot">react.dev: State as a Snapshot</a>). The values captured by a handler belong to the render that created it, even if you use them 5 seconds later in a <code>setTimeout</code>.</p>
 <pre><code>setNumber(number + 5);
 setTimeout(() =&gt; alert(number), 3000);   // still the OLD number, 3 seconds later</code></pre>
-<div class="angular"><p>In Angular you would write <code>this.count.update(...)</code> then read <code>this.count()</code> and see the new value, and a delayed callback would see the latest value, because it reads through <code>this</code>. In React, a callback closes over <em>that render's</em> constants. This is the "stale closure" family of bugs (<a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">56</span></a>) and it is a feature, not a flaw: each render is internally consistent.</p></div>
+<div class="angular"><p>In Angular you would write <code>this.count.update(...)</code> then read <code>this.count()</code> and see the new value, and a delayed callback would see the latest value, because it reads through <code>this</code>. In React, a callback closes over <em>that render's</em> constants. This is the "stale closure" family of bugs (<a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">60</span></a>) and it is a feature, not a flaw: each render is internally consistent.</p></div>
 
 <div class="iv" id="q-735ca333"><p>The count is 0. You press "Show later", then press "+1" three times before the alert opens. What does it say, and why?</p><pre><code>const [count, setCount] = useState(0);
 const showLater = () =&gt; setTimeout(() =&gt; alert(count), 3000);</code></pre><details><summary>Show the answer</summary><p>It says 0. The timeout callback was created by the render in which <code>count</code> was 0, and that constant never changes. The screen shows 3 because later renders have their own <code>count</code>.</p></details></div>
 <details class="ask" id="q-74caa21d"><summary>How do I read the latest value inside a delayed callback?</summary><p>If you only need it to compute the next state, use an updater function. If you need to read it, keep a copy in a ref and read <code>ref.current</code> in the callback (<a href="0064-react-refs-layout-effects.html">refs</a>); in effects, see <a href="0065-react-stale-closures-effect-events.html">stale closures and Effect Events</a>.</p></details>
 
+<h3 id="captured-stored">What is stored, and what is captured, in plain JavaScript</h3>
+<p>Two different places hold "the count". React <strong>stores</strong> the current value between renders, outside your function. Each call of your component <strong>copies</strong> it into a <code>const</code>, and the functions created in that call <strong>capture</strong> that copy (a <a href="0003-scope-closures.html">closure</a>).</p>
+<figure>
+<svg viewBox="0 0 400 236" role="img" aria-label="React stores the current state, 1. The first render copied 0 into its own constant, and its handler still sees 0. The second render copied 1, and its handler sees 1." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="m59c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="80" y="6" width="240" height="56" rx="8" style="fill:var(--code-bg);stroke:var(--accent);stroke-width:1.5"/>
+  <text x="200" y="29" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">React stores (between renders)</text>
+  <text x="200" y="49" font-size="14" text-anchor="middle" style="fill:var(--fg)">state: 1 (it was 0)</text>
+  <path d="M140,62 L100,118" style="stroke:var(--muted);fill:none;stroke-dasharray:5 4" marker-end="url(#m59c)"/>
+  <path d="M260,62 L300,118" style="stroke:var(--muted);fill:none" marker-end="url(#m59c)"/>
+  <text x="104" y="86" font-size="13" text-anchor="end" style="fill:var(--muted)">copied then</text>
+  <text x="296" y="86" font-size="13" style="fill:var(--muted)">copied now</text>
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="6" y="120" width="186" height="110" rx="8"/><rect x="208" y="120" width="186" height="110" rx="8"/></g>
+  <g text-anchor="middle" font-size="14" style="fill:var(--fg)">
+    <text x="99" y="142" font-weight="700">Render 1</text><text x="99" y="166">const count = 0</text><text x="99" y="192">its handler</text><text x="99" y="212">sees 0 for ever</text>
+    <text x="301" y="142" font-weight="700">Render 2</text><text x="301" y="166">const count = 1</text><text x="301" y="192">its handler</text><text x="301" y="212">sees 1</text>
+  </g>
+</svg>
+<figcaption>One stored value, one captured copy per render. The setter changes what is stored, never a copy already made.</figcaption>
+</figure>
+<div class="iv" id="iv-plain-snapshot"><p>No React here. What do the three calls log?</p><pre><code>let stored = 0;                 // React keeps this, outside your function
+
+function render() {             // your component
+  const count = stored;         // a copy for this call only
+  return () =&gt; {                // the handler made by this call
+    stored = count + 1;         // the "setter"
+    console.log(count, stored);
+  };
+}
+
+const first = render();
+first();
+first();
+render()();</code></pre><details><summary>Show the answer</summary><p><code>0 1</code>, <code>0 1</code>, <code>1 2</code>. <code>first</code> captured <code>count = 0</code>, so calling it again computes the same 1. Only a new call of <code>render</code> reads the stored value again. Real React differs in one way: the setter queues the change and React calls your function again by itself.</p></details></div>
 <h2 id="batching"><span class="secno">4. </span>Batching and updater functions</h2>
 <p>React waits until all code in an event handler has run, then processes the queued updates and re-renders <strong>once</strong>. Since React 18, this batching also applies inside <code>setTimeout</code>, promises and native handlers (<a href="https://react.dev/blog/2022/03/08/react-18-upgrade-guide">upgrade guide</a>); before 18 it only happened inside React events. Use <code>flushSync</code> only if you must force the DOM to update immediately.</p>
 <figure>
@@ -157,7 +191,7 @@ setTodos((prev) =&gt; prev.map((t) =&gt; (t.id === id ? { ...t, done: true } : t
 import { useImmer } from 'use-immer';
 const [person, update] = useImmer({ address: { city: 'London' } });
 update((draft) =&gt; { draft.address.city = 'Paris'; });</code></pre>
-<p>Why immutability? React compares references (<code>Object.is</code>) to decide whether anything changed: for the bail-out above, for <code>memo</code>, and for dependency arrays. Reasons listed by react.dev: accurate debugging logs, <code>memo</code> optimisations, and undo/redo (<a href="https://react.dev/learn/updating-objects-in-state">Updating Objects in State</a>). Redux Toolkit uses Immer internally for the same reason (Track B, <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">82</span></a>).</p>
+<p>Why immutability? React compares references (<code>Object.is</code>) to decide whether anything changed: for the bail-out above, for <code>memo</code>, and for dependency arrays. Reasons listed by react.dev: accurate debugging logs, <code>memo</code> optimisations, and undo/redo (<a href="https://react.dev/learn/updating-objects-in-state">Updating Objects in State</a>). Redux Toolkit uses Immer internally for the same reason (Track B, <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">86</span></a>).</p>
 <div class="angular"><p>Signals with <code>.update(v =&gt; ({...v, x: 1}))</code> require the same discipline (default equality is <code>Object.is</code>), and NgRx demands immutable reducers. If you are comfortable with OnPush plus immutable inputs, you already live in this world.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Change one field</td><td><code>p.update(v =&gt; ({ ...v, name }))</code></td><td><code>setP({ ...p, name })</code></td></tr><tr><td>Mutate, then write the same object</td><td>No notification (<code>Object.is</code> by default)</td><td>No re-render (<code>Object.is</code>)</td></tr><tr><td>Custom comparison</td><td><code>signal(v, { equal })</code></td><td>Not an option of <code>useState</code></td></tr></table>
 
@@ -177,8 +211,8 @@ update((draft) =&gt; { draft.address.city = 'Paris'; });</code></pre>
 }</code></pre>
 <ul>
 <li><strong>Lifting state up:</strong> when two components must change together, move the state to their closest common parent and pass it down (<a href="https://react.dev/learn/sharing-state-between-components">react.dev</a>). Each piece of state has one owner: the <em>single source of truth</em>.</li>
-<li><strong>Controlled input:</strong> the input's <code>value</code> comes from state and <code>onChange</code> updates it; React is the source of truth. An <em>uncontrolled</em> input keeps its value in the DOM (read through a ref; <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">55</span></a>). Note that react.dev also uses "controlled/uncontrolled" for any component driven by props vs its own state.</li>
-<li><strong>Derive, don't duplicate:</strong> <code>visible</code> is computed in render. Storing it in state creates two sources of truth that drift (<a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">53</span></a>).</li>
+<li><strong>Controlled input:</strong> the input's <code>value</code> comes from state and <code>onChange</code> updates it; React is the source of truth. An <em>uncontrolled</em> input keeps its value in the DOM (read through a ref; <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">59</span></a>). Note that react.dev also uses "controlled/uncontrolled" for any component driven by props vs its own state.</li>
+<li><strong>Derive, don't duplicate:</strong> <code>visible</code> is computed in render. Storing it in state creates two sources of truth that drift (<a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">57</span></a>).</li>
 </ul>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Bind a text box</td><td><code>[(ngModel)]="query"</code></td><td><code>value={query}</code> + <code>onChange</code></td></tr><tr><td>Child edits parent's value</td><td><code>model()</code> with <code>[(query)]</code></td><td>Pass <code>value</code> and the setter</td></tr><tr><td>Share between siblings</td><td>Parent signal or a service</td><td>State in the common parent (or context, a store)</td></tr></table>
 
@@ -256,14 +290,14 @@ Why can it lose items, and what is the fix?</li>
 </ol>
 <details><summary>Check drills 1 and 2</summary>
 <p>1: queue is replace 1; +1 → 2; replace 10; ×2 → <strong>20</strong>.</p>
-<p>2: <code>items</code> is captured when the handler's render ran, before the <code>await</code>. Two overlapping calls both spread the same stale array and the second overwrites the first. Fix: <code>setItems(prev =&gt; [...prev, item])</code>. This captured-snapshot behaviour returns in <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">56</span></a> (stale closures in effects).</p></details>
+<p>2: <code>items</code> is captured when the handler's render ran, before the <code>await</code>. Two overlapping calls both spread the same stale array and the second overwrites the first. Fix: <code>setItems(prev =&gt; [...prev, item])</code>. This captured-snapshot behaviour returns in <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">60</span></a> (stale closures in effects).</p></details>
 
 <h2 id="next"><span class="secno">9. </span>Read next (primary sources)</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/state-as-a-snapshot">State as a Snapshot</a>, <a href="https://react.dev/learn/queueing-a-series-of-state-updates">Queueing a Series of State Updates</a>, <a href="https://react.dev/learn/updating-objects-in-state">Updating Objects in State</a>.</li>
-<li>Next lesson: <a href="0060-react-render-commit.html">lesson <span data-ln="0060">51</span>: Render and commit, and what triggers a re-render</a>.</li>
+<li>Next lesson: <a href="0060-react-render-commit.html">lesson <span data-ln="0060">55</span>: Render and commit, and what triggers a re-render</a>.</li>
 </ul>
 <p class="note">Questions? Ask me. If the queue simulator did not click, tell me which case surprised you and I will build a variant.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/react-sims.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/react-sims.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

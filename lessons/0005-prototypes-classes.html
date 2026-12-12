@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>4 · Prototypes, classes and objects</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>4 · Prototypes, classes and objects</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 4</span><!--/crumbs--> · no tagged question of its own; the staple behind "how do classes work in JS?" and follow-ups to Q7 and Q8</p>
 <h1>Prototypes, classes and objects</h1>
@@ -98,6 +98,21 @@ Object.keys(child);     // []</code></pre></details>
 
 <div class="angular"><p><strong>Angular DI and prototypes.</strong> An Angular DI token is usually the class constructor itself: a runtime value, which is why TypeScript <code>interface</code>s (erased at compile time) cannot be tokens and you need an <code>InjectionToken</code>. The injector calls <code>new</code> once per injector, so a <code>providedIn: 'root'</code> service is a singleton because of the <em>injector</em>, not because of any prototype trick. Two practical consequences: prefer composing behaviour by <code>inject()</code>-ing services over deep base-component hierarchies (each level ties you to a parent constructor and its dependencies), and remember templates bind to public and <code>protected</code> TypeScript members but cannot reach ES <code>#private</code> ones. React made the same move from class components to function components plus hooks: composition over inheritance (see the <a href="../reference/syllabus.html#react-mental-model">the React lessons</a>).</p></div>
 
+<details class="ask" id="q-b0cfc560"><summary><code>prototype</code>, <code>[[Prototype]]</code>, <code>__proto__</code>: which is which? And where does <code>obj.constructor</code> come from?</summary><table><tr><th>Name</th><th>Who has it, and what it is</th></tr><tr><td><code style="white-space:nowrap">[[Prototype]]</code></td><td>Every object. The hidden fallback link used by property reads.</td></tr><tr><td><code style="white-space:nowrap">__proto__</code></td><td>Objects that inherit from <code>Object.prototype</code>. An old accessor to that same hidden link.</td></tr><tr><td><code style="white-space:nowrap">prototype</code></td><td>Classes and ordinary functions (not arrows or methods). A normal property: the object <code>new</code> will link instances to.</td></tr><tr><td><code style="white-space:nowrap">constructor</code></td><td>That <code>prototype</code> object. A property pointing back to the function.</td></tr></table><p>An instance does not store <code>constructor</code>. It inherits it, so replacing the whole <code>prototype</code> object loses it for new instances:</p><pre><code>function User() {}
+const ann = new User();
+Object.hasOwn(ann, 'constructor');              // false
+Object.hasOwn(User.prototype, 'constructor');   // true
+ann.constructor === User;                       // true: inherited
+User.prototype = { hi() {} };                   // replaced, no constructor
+new User().constructor === Object;              // true: found further up</code></pre></details>
+<figure>
+<svg viewBox="0 0 360 232" role="img" aria-label="A function and its prototype object point to each other, and an instance links to the prototype object" style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+<defs><marker id="ar5-ctor" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="20" y="10" width="140" height="48" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="90" y="39" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">User (function)</text><rect x="200" y="10" width="140" height="48" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/><text x="270" y="39" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">User.prototype</text><rect x="110" y="130" width="140" height="48" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="180" y="159" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">ann (instance)</text><path d="M160,24 H198" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ar5-ctor)"/><path d="M200,46 H162" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ar5-ctor)"/><text x="130" y="76" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">.prototype goes right,</text><text x="130" y="94" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">.constructor comes back</text><path d="M225,130 L265,62" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ar5-ctor)"/><text x="262" y="108" font-size="13" text-anchor="start" font-weight="400" style="fill:var(--muted)">[[Prototype]]</text><text x="180" y="204" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">ann has no own constructor property:</text><text x="180" y="222" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">the read follows the link and finds it</text>
+</svg>
+<figcaption>A new function comes with a <code>prototype</code> object that points back to it.</figcaption>
+</figure>
+
 <h2 id="new"><span class="secno">3. </span><code>new</code> step by step, and <code>Object.create</code></h2>
 <p>Per <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/new">MDN: new</a>, <code>new F(...args)</code>:</p>
 <ol>
@@ -124,7 +139,7 @@ dict.toString;         // undefined</code></pre></details>
 <p class="note">Changing an existing object's prototype with <code>Object.setPrototypeOf</code> works but MDN warns it "disrupts all optimizations that engines have made"; set the prototype at creation time instead (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN</a>).</p>
 
 <div class="plain"><p><code>new</code> is a four-line recipe: make an empty object, give it a fallback, run the function with that object as <code>this</code>, hand the object back (unless the function handed back an object of its own).</p></div>
-<details class="ask" id="q-5683f7a5"><summary>Why does returning an object from a constructor replace the instance? Who would do that?</summary><p>It lets a constructor hand out an existing object, for example a cached or wrapped one. It is surprising to readers, and <code>instanceof</code> may then be false, so prefer a named factory such as <code>static create()</code> or <code>getInstance()</code> (<a href="0055-singleton-and-java-vs-javascript.html#class">lesson <span data-ln="0055">33</span></a>).</p></details>
+<details class="ask" id="q-5683f7a5"><summary>Why does returning an object from a constructor replace the instance? Who would do that?</summary><p>It lets a constructor hand out an existing object, for example a cached or wrapped one. It is surprising to readers, and <code>instanceof</code> may then be false, so prefer a named factory such as <code>static create()</code> or <code>getInstance()</code> (<a href="0055-singleton-and-java-vs-javascript.html#class">lesson <span data-ln="0055">37</span></a>).</p></details>
 <details class="ask" id="q-98ec30e6"><summary>Can you call an arrow function with <code>new</code>?</summary><p>No, <code>TypeError</code>. Arrows have no <code>[[Construct]]</code> ability, no own <code>this</code> and no <code>prototype</code> property. Method shorthand (<code>{ run() {} }</code>) is the same in this respect.</p></details>
 
 <div class="iv" id="q-ef04932f"><p>Find the bug. The second call forgot something. What happens?</p><pre><code>'use strict';
@@ -313,9 +328,9 @@ fake instanceof Money;     // true
   return false;
 }
 // O(depth of chain). instanceOf(5, Number) === false, same as 5 instanceof Number.</code></pre>
-<p>Preferred checks in practice: <code>typeof</code> for primitives, <code>Array.isArray</code>, brand checks for your own classes, and for unions a discriminant field (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>). <code>err instanceof HttpErrorResponse</code> in an Angular interceptor works because both sides share one realm and one copy of the class; it breaks if two copies of a library are bundled.</p>
+<p>Preferred checks in practice: <code>typeof</code> for primitives, <code>Array.isArray</code>, brand checks for your own classes, and for unions a discriminant field (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span></a>). <code>err instanceof HttpErrorResponse</code> in an Angular interceptor works because both sides share one realm and one copy of the class; it breaks if two copies of a library are bundled.</p>
 
-<details class="ask" id="q-be94209f"><summary>Which type check do you reach for?</summary><table><tr><th>Question</th><th>Use</th><th>Trap</th></tr><tr><td>Is it a primitive of a kind?</td><td><code>typeof</code></td><td><code>typeof null === 'object'</code></td></tr><tr><td>Is it an array?</td><td><code>Array.isArray</code></td><td>none across realms</td></tr><tr><td>Was it built from my class?</td><td><code>instanceof</code> or <code>#x in obj</code></td><td>duplicate bundles, other realms</td></tr><tr><td>Does it have the shape I need (API data)?</td><td>a schema or type guard (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>)</td><td>TypeScript types do not exist at run time</td></tr></table></details>
+<details class="ask" id="q-be94209f"><summary>Which type check do you reach for?</summary><table><tr><th>Question</th><th>Use</th><th>Trap</th></tr><tr><td>Is it a primitive of a kind?</td><td><code>typeof</code></td><td><code>typeof null === 'object'</code></td></tr><tr><td>Is it an array?</td><td><code>Array.isArray</code></td><td>none across realms</td></tr><tr><td>Was it built from my class?</td><td><code>instanceof</code> or <code>#x in obj</code></td><td>duplicate bundles, other realms</td></tr><tr><td>Does it have the shape I need (API data)?</td><td>a schema or type guard (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span></a>)</td><td>TypeScript types do not exist at run time</td></tr></table></details>
 
 <div class="iv" id="q-284de8a0"><p>Which of these are <code>true</code>?</p><pre><code>console.log(
   'abc' instanceof String,
@@ -340,7 +355,7 @@ class Report2 {
   constructor(private logger: { log(msg: string): void }) {}
   run() { this.logger.log('run'); }
 }</code></pre></details>
-<p>"Favour composition over inheritance" is the line to say, then show you know when inheritance <em>is</em> right (custom errors, abstract base for a closed set of variants). Ties into SOLID's Liskov and open/closed principles in <a href="0026-solid-and-principles.html">lesson <span data-ln="0026">31</span></a> and the patterns in <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>.</p>
+<p>"Favour composition over inheritance" is the line to say, then show you know when inheritance <em>is</em> right (custom errors, abstract base for a closed set of variants). Ties into SOLID's Liskov and open/closed principles in <a href="0026-solid-and-principles.html">lesson <span data-ln="0026">35</span></a> and the patterns in <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span></a>.</p>
 
 <details class="ask" id="q-4716f80a"><summary>What is the "fragile base class" problem, concretely?</summary><p>A parent changes how its own methods call each other and a child breaks without being touched. Example: the parent's <code>addAll</code> starts calling <code>this.add</code>; a child that counted in both <code>add</code> and <code>addAll</code> now counts twice. With composition the child only sees the collaborator's public methods, not its internal calls.</p></details>
 
@@ -565,7 +580,7 @@ try { c.replace({}); } catch (e) { console.log(e.constructor.name); }</code></pr
 <details><summary>"What is prototype pollution?"</summary>
 <p>A security bug where attacker-controlled keys such as <code>__proto__</code> or <code>constructor.prototype</code> reach a naive deep-merge or path-setter, writing onto <code>Object.prototype</code> and affecting every object in the app. Defences: reject those keys, use <code>Object.create(null)</code> or <code>Map</code> for dictionaries, and validate input. Covered with other front-end attacks in <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>.</p></details>
 <details><summary>"How would you make an object fully immutable?"</summary>
-<p>Recursive <code>Object.freeze</code> with a <code>WeakSet</code> for cycles, or <code>Readonly&lt;T&gt;</code>/<code>readonly</code> at the type level for zero runtime cost (<a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">30</span></a> builds <code>DeepReadonly</code>). In apps, immutability is mostly a discipline enforced by update patterns and tooling: Immer, NgRx's dev-mode freezing (<a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">5</span></a>).</p></details>
+<p>Recursive <code>Object.freeze</code> with a <code>WeakSet</code> for cycles, or <code>Readonly&lt;T&gt;</code>/<code>readonly</code> at the type level for zero runtime cost (<a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">34</span></a> builds <code>DeepReadonly</code>). In apps, immutability is mostly a discipline enforced by update patterns and tooling: Immer, NgRx's dev-mode freezing (<a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">5</span></a>).</p></details>
 <details><summary>"Why does a long prototype chain matter for performance?"</summary>
 <p>Missing-property lookups walk the whole chain, and engines optimise by caching object shapes; mutating prototypes after creation (<code>setPrototypeOf</code>, adding methods at runtime) invalidates those caches. In real apps chains are short and this rarely matters; mention it, do not dwell on it.</p></details>
 
@@ -579,7 +594,7 @@ try { c.replace({}); } catch (e) { console.log(e.constructor.name); }</code></pr
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "draw the chain for a three-level class hierarchy" or "give me five harder prototype puzzles".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>48 · JSX syntax, and render vs compile vs commit</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>52 · JSX syntax, and render vs compile vs commit</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 48</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 52</span><!--/crumbs--></p>
 <h1>Writing JSX fluently, and untangling "render"</h1>
 <p><strong>Today's win:</strong> you can read and write any everyday JSX without hesitation, and you can state, without mixing them up, what happens at <em>compile</em> time, <em>render</em> time and <em>commit</em> time. You mixed these up in part 1's quiz, so we fix that first, then build the syntax from trivial to advanced.</p>
 <p>Companions: <a href="../reference/react-jsx-syntax.html">JSX syntax cheat sheet</a> (print it) and <a href="../reference/react-vocabulary.html">vocabulary</a> (look up "fiber", "hydration" and friends any time).</p>
@@ -35,7 +35,7 @@
 <figcaption>Compile once; render and commit again for each update.</figcaption>
 </figure>
 <div class="angular">
-<p>In Angular, the template compiler is a big deal: it understands your bindings and generates per-component update code, then change detection runs that code. React has no such step. The "compiler" step is a dumb syntax translation, and all the intelligence is at runtime: re-call the function, diff the result. (React Compiler, <a href="0075-react-compiler.html">lesson <span data-ln="0075">66</span></a>, is something different: an optional optimiser that adds memoization. It does not compile JSX bindings.)</p>
+<p>In Angular, the template compiler is a big deal: it understands your bindings and generates per-component update code, then change detection runs that code. React has no such step. The "compiler" step is a dumb syntax translation, and all the intelligence is at runtime: re-call the function, diff the result. (React Compiler, <a href="0075-react-compiler.html">lesson <span data-ln="0075">70</span></a>, is something different: an optional optimiser that adds memoization. It does not compile JSX bindings.)</p>
 </div>
 <p>One sentence to memorise: <strong>JSX compiles at build time; components render at run time; the DOM changes at commit time.</strong> Part 1's quiz Q3 asked what "rendering" means: it is the middle one.</p>
 
@@ -109,7 +109,7 @@ function TodoList({ todos }: { todos: Todo[] }) {
     &lt;/ul&gt;
   );
 }</code></pre>
-<p><code>key</code> goes on the outermost element returned inside the <code>map</code>, and must be stable and unique among siblings. Using the array index is a trap when items can be reordered or removed (<a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">52</span></a>).</p>
+<p><code>key</code> goes on the outermost element returned inside the <code>map</code>, and must be stable and unique among siblings. Using the array index is a trap when items can be reordered or removed (<a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">56</span></a>).</p>
 <div class="angular"><p>This is exactly <code>@for (t of todos; track t.id)</code>. Angular makes <code>track</code> mandatory; React only warns in the console if you forget <code>key</code>. Same purpose: tell the framework which item is which.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Either/or</td><td><code>@if (x) {…} @else {…}</code></td><td>Ternary, or <code>if</code> before <code>return</code></td></tr><tr><td>Many cases</td><td><code>@switch</code> / <code>@case</code></td><td><code>switch</code> or a lookup object, outside JSX</td></tr><tr><td>List</td><td><code>@for (t of todos; track t.id)</code></td><td><code>todos.map(t =&gt; &lt;li key={t.id}&gt;…)</code></td></tr><tr><td>Empty list</td><td><code>@empty {…}</code></td><td><code>todos.length === 0 ? … : …</code></td></tr><tr><td>Name a computed value</td><td><code>@let total = …;</code></td><td><code>const total = …</code></td></tr></table>
 
@@ -144,6 +144,12 @@ function Card({ title, footer, children }: CardProps) {
 <div class="angular"><p><code>children</code> is <code>&lt;ng-content&gt;</code>. Named slots (<code>&lt;ng-content select="[footer]"&gt;</code>) become ordinary props that happen to hold elements (<code>footer={...}</code>). It is more flexible because elements are just values you can pass, store in arrays, or return from functions.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Default slot</td><td><code>&lt;ng-content /&gt;</code></td><td><code>{children}</code></td></tr><tr><td>Named slot</td><td><code>&lt;ng-content select="[footer]" /&gt;</code></td><td>A prop such as <code>footer={…}</code></td></tr><tr><td>Show a slot only sometimes</td><td><code>&lt;ng-template&gt;</code> fragments; do not wrap <code>ng-content</code> in <code>@if</code></td><td><code>{open &amp;&amp; children}</code></td></tr></table>
 
+<details class="ask" id="ask-reactnode"><summary><code>ReactNode</code>, <code>ReactElement</code>, <code>JSX.Element</code>: one thing or three?</summary><p>They are TypeScript types of different widths. They exist only at type-check time.</p>
+<table><tr><th>Type</th><th>Accepts, and typical use</th></tr>
+<tr><td><code style="white-space:nowrap">ReactNode</code></td><td>Anything that can be rendered: elements, strings, numbers, booleans, <code>null</code>, <code>undefined</code>, arrays of these. For <code>children</code> and slot props</td></tr>
+<tr><td><code style="white-space:nowrap">ReactElement</code></td><td>Only an element object, the result of a tag. For a prop that must be one tag</td></tr>
+<tr><td><code style="white-space:nowrap">JSX.Element</code></td><td>What TypeScript says a JSX expression is; a <code>ReactElement</code> with loose type arguments. Mostly seen in inferred return types</td></tr></table>
+<p>So use <code>ReactNode</code> for <code>children</code>: typed as <code>ReactElement</code>, <code>&lt;Card&gt;Hello&lt;/Card&gt;</code> would not compile. More in <a href="0083-react-typescript.html">TypeScript with React</a>.</p></details>
 <h3 id="spread"><span class="tier t2">Intermediate</span>Spreading props, defaults, and the rest pattern</h3>
 <pre><code>type BtnProps = ComponentProps&lt;'button'&gt; &amp; { variant?: 'primary' | 'ghost' };
 
@@ -285,7 +291,7 @@ jsxs('ul', { children: [jsx('li', {}), jsx('li', {})] })
 
 <h2 id="drills"><span class="secno">6. </span>Interview drills</h2>
 <ol>
-<li><em>Whiteboard (3 min):</em> Write a <code>Tabs</code> component that takes <code>tabs: { id: string; label: string; content: ReactNode }[]</code> and renders the buttons plus the active content. Do not use state yet: take <code>activeId</code> and <code>onChange</code> as props. (You are practising JSX, lists, keys, and the controlled-component pattern, which is <a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span></a>'s setup.)</li>
+<li><em>Whiteboard (3 min):</em> Write a <code>Tabs</code> component that takes <code>tabs: { id: string; label: string; content: ReactNode }[]</code> and renders the buttons plus the active content. Do not use state yet: take <code>activeId</code> and <code>onChange</code> as props. (You are practising JSX, lists, keys, and the controlled-component pattern, which is <a href="0059-react-state-batching.html">lesson <span data-ln="0059">54</span></a>'s setup.)</li>
 <li><em>Speak (45 s):</em> "What is the difference between compile time, render time and commit time in React? How does that differ from Angular?"</li>
 <li><em>Spot the bugs:</em> <code>function list(props) { return props.items.map(i =&gt; &lt;li&gt;{i.name}&lt;/li&gt;) }</code> used as <code>&lt;list items={x} /&gt;</code>. (Four problems: the lowercase name makes React treat <code>&lt;list&gt;</code> as a DOM tag, not your component; the <code>&lt;li&gt;</code> elements have no <code>key</code>; <code>props</code> is untyped, which is an implicit <code>any</code> under strict TypeScript; and it returns a bare array of <code>&lt;li&gt;</code>, which is legal but almost certainly wants a <code>&lt;ul&gt;</code> wrapper.)</li>
 </ol>
@@ -314,8 +320,8 @@ function Tabs({ tabs, activeId, onChange }: TabsProps) {
 <li>react.dev: <a href="https://react.dev/learn/conditional-rendering">Conditional Rendering</a> and <a href="https://react.dev/learn/rendering-lists">Rendering Lists</a>.</li>
 <li>Optional deeper: Rodrigo Pombo's <a href="https://pomb.us/build-your-own-react/">Build your own React</a>, Steps 0 and I.</li>
 </ul>
-<p class="note">Stuck on anything, or want a different Angular comparison? Ask your teacher (me). Report your score and which questions you missed; <a href="0058-react-props-purity.html">lesson <span data-ln="0058">49</span></a> (props, purity, Strict Mode) is built from that.</p>
+<p class="note">Stuck on anything, or want a different Angular comparison? Ask your teacher (me). Report your score and which questions you missed; <a href="0058-react-props-purity.html">lesson <span data-ln="0058">53</span></a> (props, purity, Strict Mode) is built from that.</p>
 <nav class="foot"><a href="0056-react-elements.html">← Part 1</a> · <a href="../reference/react-jsx-syntax.html">JSX cheat sheet</a> · <a href="../reference/react-vocabulary.html">Vocabulary</a></nav>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script></body></html>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script></body></html>

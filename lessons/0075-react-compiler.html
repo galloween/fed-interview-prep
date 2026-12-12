@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>66 · The React Compiler</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>70 · The React Compiler</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 66</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 70</span><!--/crumbs--></p>
 <h1>The React Compiler: automatic memoisation and the rules it relies on</h1>
 <p><strong>Today's win:</strong> you can say what the compiler memoises and what it does not, spot the code that breaks it, and plan its adoption in an existing application.</p>
-<p class="muted">Time: about 35 minutes. Primary sources: <a href="https://react.dev/learn/react-compiler/introduction">React Compiler introduction</a> and <a href="https://react.dev/reference/rules">Rules of React</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0074-react-memoisation.html">lesson <span data-ln="0074">65</span></a>.</p>
+<p class="muted">Time: about 35 minutes. Primary sources: <a href="https://react.dev/learn/react-compiler/introduction">React Compiler introduction</a> and <a href="https://react.dev/reference/rules">Rules of React</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0074-react-memoisation.html">lesson <span data-ln="0074">69</span></a>.</p>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
@@ -18,7 +18,7 @@
 </dl>
 
 <div class="plain"><p>In the last lesson you added memoisation by hand and could get it wrong. The compiler reads your component, works out which values depend on which inputs, and writes the caching code itself. It can only do this safely if your component behaves predictably.</p></div>
-<div class="angular"><p>You already work with a compiler: Angular compiles templates into instructions that update only changed bindings. React's compiler does not replace re-rendering with such instructions. Your component still runs when its state changes; the compiler makes it reuse the parts whose inputs did not change. It is also not the AOT step: JSX is turned into element calls separately (<a href="0057-react-jsx.html">lesson <span data-ln="0057">48</span></a>).</p></div>
+<div class="angular"><p>You already work with a compiler: Angular compiles templates into instructions that update only changed bindings. React's compiler does not replace re-rendering with such instructions. Your component still runs when its state changes; the compiler makes it reuse the parts whose inputs did not change. It is also not the AOT step: JSX is turned into element calls separately (<a href="0057-react-jsx.html">lesson <span data-ln="0057">52</span></a>).</p></div>
 
 <h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
 <figure>
@@ -62,13 +62,19 @@ function Invoice({ lines, onPick }: Props) {
 }</code></pre>
 <p>The real output imports <code>c</code> from <code>react/compiler-runtime</code> and keeps values in an array, which is how you can check that it ran; React DevTools also shows a "Memo ✨" badge (<a href="https://react.dev/learn/react-compiler/installation">installation</a>).</p>
 <p>It can also memoise after an early <code>return</code>, which hand-written hooks cannot, because hooks may not follow a return (<a href="https://react.dev/blog/2025/10/07/react-compiler-1">1.0 announcement</a>).</p>
+<details class="ask" id="ask-cache-plain"><summary>What is that <code>$</code> doing, in plain JavaScript?</summary><p><code>$</code> and its methods are made-up shorthand for one thing: an array that React keeps for this component instance. Each cached value has a place in it for the input and the result.</p><pre><code>// cache: the same array on every render of this instance
+if (cache[0] !== lines) {        // input changed?
+  cache[0] = lines;              // remember the input
+  cache[1] = sum(lines);         // and the result
+}
+const total = cache[1];</code></pre><p>The comparison is by reference. After <code>lines.push(x)</code> the array is still the same object, so the old total is returned: the reason for "do not mutate".</p></details>
 <h3 id="not">What it does not do</h3>
 <table>
 <tr><th>Not done</th><th>So you still</th></tr>
 <tr><td>Memoise ordinary functions that are not components or hooks</td><td>Optimise slow utilities yourself</td></tr>
 <tr><td>Share a cache between components</td><td>Cache expensive shared work yourself</td></tr>
 <tr><td>Make a slow calculation faster the first time</td><td>Improve the algorithm, or move it off the main thread</td></tr>
-<tr><td>Render fewer rows of a huge list</td><td>Virtualise (<a href="0076-react-performance.html">lesson <span data-ln="0076">67</span></a>)</td></tr>
+<tr><td>Render fewer rows of a huge list</td><td>Virtualise (<a href="0076-react-performance.html">lesson <span data-ln="0076">71</span></a>)</td></tr>
 <tr><td>Stop consumers of a changed context from rendering</td><td>Design context carefully (<a href="0067-react-context-di.html">context</a>)</td></tr>
 </table>
 <details class="ask" id="q-2e2ab649"><summary>Should I delete my useMemo and useCallback?</summary><p>For new code, rely on the compiler and add them where you need precise control, for example a value an Effect depends on. For existing code, leave them or test carefully before removing: removal can change what the compiler produces (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>).</p></details>
@@ -237,11 +243,11 @@ function C() { n += 1; return &lt;p&gt;{n}&lt;/p&gt;; }</code></pre>
 
 <h2 id="next"><span class="secno">12. </span>What next</h2>
 <ul>
-<li><a href="0076-react-performance.html">Lesson <span data-ln="0076">67</span>: performance</a>: what memoisation cannot solve.</li>
-<li><a href="0077-react-mock-3.html">Mock interview 3</a> covers lessons <span data-ln="0071">62</span> to <span data-ln="0076">67</span>.</li>
+<li><a href="0076-react-performance.html">Lesson <span data-ln="0076">71</span>: performance</a>: what memoisation cannot solve.</li>
+<li><a href="0077-react-mock-3.html">Mock interview 3</a> covers lessons <span data-ln="0071">66</span> to <span data-ln="0076">71</span>.</li>
 <li>Primary source again: <a href="https://react.dev/learn/react-compiler/introduction">introduction</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/predict.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

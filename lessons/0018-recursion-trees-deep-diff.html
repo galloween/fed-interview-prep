@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>23 · Recursion, trees and deep diff</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>27 · Recursion, trees and deep diff</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 23</span><!--/crumbs--> · answers C1 ("compare two nested objects and identify changed properties")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 27</span><!--/crumbs--> · answers C1 ("compare two nested objects and identify changed properties")</p>
 <h1>Recursion, trees and deep diff</h1>
 <p><strong>Today's win:</strong> you can write a deep object diff live, out loud, that reports added, removed and changed paths through nested objects and arrays, treats <code>Date</code>, <code>NaN</code> and <code>-0</code> correctly and survives circular references. On the way you get the recursive toolkit the same round draws from: deep equal, deep clone, flatten, tree from a flat list, DFS/BFS, DOM walking, and when to swap recursion for an explicit stack.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Too_much_recursion">MDN: too much recursion</a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</p>
@@ -177,14 +177,16 @@ Object.getPrototypeOf([]) === Object.prototype;          // false (Array.prototy
 
 <h3><span class="tier t2">Intermediate</span>Deep equal (the boolean cousin of diff)</h3>
 <div class="plain"><p><strong>Deep equal</strong> asks "do these two look the same all the way down?". <code>===</code> only asks "are these the very same object?".</p></div>
-<pre><code>function deepEqual(a: unknown, b: unknown, seen = new WeakMap&lt;object, object&gt;()): boolean {
+<pre><code>function deepEqual(a: unknown, b: unknown, seen = new WeakMap&lt;object, WeakSet&lt;object&gt;&gt;()): boolean {
   if (Object.is(a, b)) return true;                        // same ref, same primitive, NaN
   if (a instanceof Date &amp;&amp; b instanceof Date) return a.getTime() === b.getTime();
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
-  if (seen.get(a) === b) return true;                       // already comparing this pair: cycle
-  seen.set(a, b);
+  let partners = seen.get(a);                               // everything a was already paired with
+  if (partners?.has(b)) return true;                        // already comparing this pair: cycle
+  if (!partners) seen.set(a, (partners = new WeakSet()));
+  partners.add(b);
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
@@ -200,6 +202,11 @@ JSON.stringify(new Date(0)); // '"1970-01-01T00:00:00.000Z"' (a string now)</cod
 <p>Prototypes stop a class instance or <code>Date</code> passing as a plain object with the same keys. The key count stops <code>b</code> having extra keys that the loop over <code>a</code> would never look at.</p></details>
 <details class="ask" id="q-7554511d"><summary>What does this <code>deepEqual</code> get wrong?</summary>
 <code>Map</code> and <code>Set</code> have no own enumerable keys, so two different Maps compare as <strong>equal</strong>. Symbol keys are ignored too. Say the limits out loud, or add the Map and Set branches from the follow-up at the end of the lesson.</details>
+<details class="ask" id="seen-pairs"><summary>Why does <code>seen</code> store a set of partners for each object, not just one?</summary>
+<p>One object can be compared with several others. If only the latest partner were remembered, two loops of different lengths would keep overwriting each other and the recursion would never stop:</p>
+<pre><code>const a: any = {};  a.self = a;                      // loop of length 1
+const b: any = {}, c: any = {}; b.self = c; c.self = b; // loop of length 2
+deepEqual(a, b); // true. With one partner per object: RangeError (stack overflow)</code></pre></details>
 
 <h3><span class="tier t2">Intermediate</span>Build a tree from a flat list (menus, comments, org charts, file trees)</h3>
 <p>APIs and databases return rows with <code>parentId</code>; the UI needs nested children. Naive: for each node, <code>filter</code> the whole list for its children: O(n²). Optimal: index by id in a <code>Map</code> first, then attach each node to its parent in one pass: O(n). Order of rows does not matter because every node exists in the map before any linking.</p>
@@ -219,7 +226,7 @@ function buildTree(rows: readonly Row[]): TreeNode[] {
   return roots;
 }
 // O(n) time, O(n) space. Clarify: what to do with orphans and with cycles (a → b → a)?</code></pre>
-<p>Clarifying questions here: can rows arrive in any order (yes, handled), what happens to orphans (here they become roots; alternatives: drop or throw), can data contain a cycle (then no node in the cycle is reachable from a root: detect with the colouring DFS covered later, in <a href="0019-stacks-queues-graphs.html#cycles">lesson <span data-ln="0019">24</span></a>), and should children be sorted (sort each <code>children</code> array afterwards by an <code>order</code> field).</p>
+<p>Clarifying questions here: can rows arrive in any order (yes, handled), what happens to orphans (here they become roots; alternatives: drop or throw), can data contain a cycle (then no node in the cycle is reachable from a root: detect with the colouring DFS covered later, in <a href="0019-stacks-queues-graphs.html#cycles">lesson <span data-ln="0019">28</span></a>), and should children be sorted (sort each <code>children</code> array afterwards by an <code>order</code> field).</p>
 
 <p>The two passes on three rows, given out of order:</p>
 <table>
@@ -231,7 +238,7 @@ function buildTree(rows: readonly Row[]): TreeNode[] {
 </table>
 
 <h3><span class="tier t2">Intermediate</span>Traverse it: DFS (recursive and iterative), BFS by level, path to a node</h3>
-<div class="plain"><p><strong>DFS</strong> finishes one branch before starting the next (a stack or recursion). <strong>BFS</strong> finishes one level before going deeper (a queue). Both containers are covered later, in <a href="0019-stacks-queues-graphs.html#three">lesson <span data-ln="0019">24</span></a>.</p></div>
+<div class="plain"><p><strong>DFS</strong> finishes one branch before starting the next (a stack or recursion). <strong>BFS</strong> finishes one level before going deeper (a queue). Both containers are covered later, in <a href="0019-stacks-queues-graphs.html#three">lesson <span data-ln="0019">28</span></a>.</p></div>
 <pre><code>function dfsLabels(nodes: readonly TreeNode[]): string[] {
   const out: string[] = [];
   const visit = (n: TreeNode): void =&gt; {
@@ -305,6 +312,15 @@ function findPath(nodes: readonly TreeNode[], id: number): string[] | null {
   for (const key of Reflect.ownKeys(value)) out[key] = deepClone((value as any)[key], seen);
   return out;
 }</code></pre>
+<details class="ask" id="ownkeys"><summary><code>Object.keys</code> or <code>Reflect.ownKeys</code>: what is the difference?</summary>
+<table>
+<tr><th>Kind of key</th><th>keys</th><th>ownKeys</th><th>for…in</th></tr>
+<tr><td>own, string</td><td>yes</td><td>yes</td><td>yes</td></tr>
+<tr><td>symbol</td><td>no</td><td>yes</td><td>no</td></tr>
+<tr><td>hidden (non-enumerable)</td><td>no</td><td>yes</td><td>no</td></tr>
+<tr><td>inherited</td><td>no</td><td>no</td><td>yes</td></tr>
+</table>
+<p>A clone should not silently lose a symbol key, so <code>deepClone</code> uses <code>Reflect.ownKeys</code>. It assigns with <code>out[key] = …</code>, so a hidden property comes out visible in the copy; keeping the flags needs property descriptors (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>).</p></details>
 <p>In production use <a href="https://developer.mozilla.org/en-US/docs/Web/API/structuredClone"><code>structuredClone</code></a> (Baseline since March 2022; handles cycles, <code>Map</code>, <code>Set</code>, <code>Date</code>), and know its limits: functions and DOM nodes throw <code>DataCloneError</code>, and class instances come back as plain objects. The hand-written version above keeps prototypes, which is the point of writing it.</p>
 <details class="ask example"><summary>what structuredClone keeps and drops</summary><pre><code>class Point { x = 1; len() { return this.x; } }
 const c = structuredClone({ p: new Point(), d: new Date(0) });
@@ -450,13 +466,13 @@ diff(before, after);
 // O(n + m) plus the per-item diffs. "Moved" here is naive (any index shift); real list differs
 // (Angular's IterableDiffer, React) compute a minimal set of moves.</code></pre></details>
 <details><summary>"Turn the diff into a patch you can send to the server or apply"</summary>
-<p>Map each change to a JSON Patch operation: added → <code>add</code>, removed → <code>remove</code>, changed → <code>replace</code>, with paths as JSON Pointers (<code>/tags/1</code>, with <code>~</code> and <code>/</code> escaped as <code>~0</code>/<code>~1</code>) (<a href="https://www.rfc-editor.org/rfc/rfc6902">RFC 6902</a>, <a href="https://www.rfc-editor.org/rfc/rfc6901">RFC 6901</a>). Real use: PATCH requests that send only edited fields of a big form, audit logs ("who changed what"), optimistic updates you can roll back. Apply with the <code>set</code>-by-path utility covered later, in <a href="0021-build-it-yourself-utilities.html#get-set">lesson <span data-ln="0021">26</span></a>; for removals of array items, apply in descending index order.</p></details>
+<p>Map each change to a JSON Patch operation: added → <code>add</code>, removed → <code>remove</code>, changed → <code>replace</code>, with paths as JSON Pointers (<code>/tags/1</code>, with <code>~</code> and <code>/</code> escaped as <code>~0</code>/<code>~1</code>) (<a href="https://www.rfc-editor.org/rfc/rfc6902">RFC 6902</a>, <a href="https://www.rfc-editor.org/rfc/rfc6901">RFC 6901</a>). Real use: PATCH requests that send only edited fields of a big form, audit logs ("who changed what"), optimistic updates you can roll back. Apply with the <code>set</code>-by-path utility covered later, in <a href="0021-build-it-yourself-utilities.html#get-set">lesson <span data-ln="0021">30</span></a>; for removals of array items, apply in descending index order.</p></details>
 <details><summary>"The objects can be 50 levels deep, or hostile. Make it safe."</summary>
 <p>Convert the recursion to an explicit stack of <code>[x, y, path]</code> frames (same pattern as <code>flattenIterative</code>), so depth is bounded by heap, not the call stack. Also cap total nodes visited, and never treat <code>__proto__</code> as an ordinary key when <em>applying</em> a patch (prototype pollution, <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p></details>
 <details><summary>"Only report leaf paths, never whole subtrees"</summary>
 <p>When a key exists on one side only and its value is a container, recurse against an empty container of the same type (<code>{}</code> or <code>[]</code>) instead of emitting one change. The output gets longer but is directly usable as a list of form fields.</p></details>
 
-<div class="angular"><p>Diffing is the core of every UI framework, which is why interviewers like C1. Angular's <code>KeyValueDiffers</code> and <code>IterableDiffers</code> are "repositories of diffing strategies" used by <code>NgClass</code>, <code>NgStyle</code> and the old <code>NgFor</code> (<a href="https://angular.dev/api/core/KeyValueDiffers">Angular API</a>); the built-in <code>@for</code> block's <code>track</code> expression is the keyed diff above. Change detection compares template bindings by <em>reference</em>. <code>OnPush</code>, the default since Angular 22, checks a component only when an input reference changes, an event fires in it, or a signal it reads changes; the older behaviour is now called <code>Eager</code> (<a href="https://angular.dev/best-practices/skipping-subtrees">angular.dev</a>). Either way, mutating an object in place gives no new reference, which is why immutable updates matter (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>): a deep diff on every cycle would be O(size of state) each time. React does the same with a virtual tree: its reconciliation compares element types and keys level by level instead of a full tree diff, see the <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">52</span></a> (reconciliation, keys and state identity). Practical Angular uses of a deep diff: "unsaved changes?" guards on reactive forms (compare <code>form.getRawValue()</code> with the loaded model), sending minimal PATCH payloads, and audit trails.</p></div>
+<div class="angular"><p>Diffing is the core of every UI framework, which is why interviewers like C1. Angular's <code>KeyValueDiffers</code> and <code>IterableDiffers</code> are "repositories of diffing strategies" used by <code>NgClass</code>, <code>NgStyle</code> and the old <code>NgFor</code> (<a href="https://angular.dev/api/core/KeyValueDiffers">Angular API</a>); the built-in <code>@for</code> block's <code>track</code> expression is the keyed diff above. Change detection compares template bindings by <em>reference</em>. <code>OnPush</code>, the default since Angular 22, checks a component only when an input reference changes, an event fires in it, or a signal it reads changes; the older behaviour is now called <code>Eager</code> (<a href="https://angular.dev/best-practices/skipping-subtrees">angular.dev</a>). Either way, mutating an object in place gives no new reference, which is why immutable updates matter (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>): a deep diff on every cycle would be O(size of state) each time. React does the same with a virtual tree: its reconciliation compares element types and keys level by level instead of a full tree diff, see the <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">56</span></a> (reconciliation, keys and state identity). Practical Angular uses of a deep diff: "unsaved changes?" guards on reactive forms (compare <code>form.getRawValue()</code> with the loaded model), sending minimal PATCH payloads, and audit trails.</p></div>
 
 <h2 id="iterative"><span class="secno">6. </span>Recursive or iterative?</h2>
 <table>
@@ -554,13 +570,13 @@ console.log(String(dfs(tree)), String(bfs(tree)));</code></pre>
 
 <h2 id="next">What next</h2>
 <ul>
-<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a>; for the framework angle, <a href="https://angular.dev/guide/templates/control-flow">Angular control flow (<code>track</code>)</a> and <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">52</span></a> (reconciliation).</li>
+<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a>; for the framework angle, <a href="https://angular.dev/guide/templates/control-flow">Angular control flow (<code>track</code>)</a> and <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">56</span></a> (reconciliation).</li>
 <li>Practise: LeetCode 104 (max depth), 102 (level order), 100 (same tree), 339 (nested list weight sum); implement <code>unflattenObject</code> (the inverse of <code>flattenObject</code>).</li>
-<li>Previous: <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">22</span>, Big-O and hash maps</a>. Next: <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span>, stacks, queues and graphs</a>. Copy/equality theory: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
+<li>Previous: <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">26</span>, Big-O and hash maps</a>. Next: <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">28</span>, stacks, queues and graphs</a>. Copy/equality theory: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me diff an object with Maps inside" or "time me on C1 again with a twist".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

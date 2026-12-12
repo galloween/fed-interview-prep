@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>2 · What does this name mean?</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>2 · What does this name mean?</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 2</span><!--/crumbs--> · answers question 5 ("Closures and practical uses")</p>
 <h1>What does this name mean? Scope, hoisting and closures</h1>
@@ -30,7 +30,7 @@
 <dt>Temporal dead zone (TDZ)</dt><dd>From the start of the block until the <code>let</code>/<code>const</code>/<code>class</code> declaration runs, any access throws <code>ReferenceError</code>, even <code>typeof</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/let#temporal_dead_zone_tdz">MDN: TDZ</a>).</dd>
 <dt>Closure</dt><dd>"The combination of a function bundled together (enclosed) with references to its surrounding state (the lexical environment)." Closures are created <strong>every time a function is created</strong> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN</a>). Key word: <em>references</em>, not copies.</dd>
 <dt>IIFE / module pattern</dt><dd>A "self-calling" function: an <em>immediately invoked function expression</em>, written and called in one go, <code>(function () { … })()</code>. Calling it creates a fresh private scope that nothing outside can see (<a href="#iife">why that was needed</a>); returning an object of functions from it gives private state with a public API. ES modules made this mostly unnecessary: module scope is already private.</dd>
-<dt>Stale closure</dt><dd>A callback that captured a binding from an <em>earlier</em> run (render, subscription, loop iteration) and keeps reading that old value. The React form is covered in the <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a>.</dd>
+<dt>Stale closure</dt><dd>A callback that captured a binding from an <em>earlier</em> run (render, subscription, loop iteration) and keeps reading that old value. The React form is covered in the <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span></a>.</dd>
 </dl>
 <details class="ask example"><summary>where it is written, not where it is called</summary><pre><code>const who = 'module';
 function say() { return who; }
@@ -90,6 +90,13 @@ b();</code></pre><details><summary>Show the answer</summary><p><code>top</code>,
 <tr><td>Failure</td><td><code>RangeError</code> on overflow (V8 message: "Maximum call stack size exceeded")</td><td><code>ReferenceError</code> for an unresolved name</td></tr>
 </table>
 <details class="ask" id="q-1d096026"><summary>Why does the engine need both a stack and a scope chain? Would one not do?</summary><p>They answer different questions. A function can be passed around and called from anywhere, so "who called me" changes from call to call, while the variables its body names must mean the same thing every time. If lookup followed the callers (<em>dynamic scope</em>), renaming a local in one caller could change what an unrelated function prints, and closures would stop working.</p></details>
+
+<details class="ask" id="q-2dda0b75"><summary>Scope, lexical environment, environment record, <code>[[OuterEnv]]</code>: how many different things is that?</summary><p>Really one idea (a list of names with a link to the surrounding list), seen from different sides.</p><table><tr><th>Word</th><th>What it means</th></tr><tr><td>Scope</td><td>The stretch of <em>source code</em> where a name can be used. You can point at it on screen.</td></tr><tr><td>Environment record</td><td>The list of names and values that exists <em>while the program runs</em>, one for each time a scope is entered.</td></tr><tr><td>Lexical environment</td><td>Everyday and older wording for that record plus its outer link. MDN and most interviewers use it.</td></tr><tr><td><code style="white-space:nowrap">[[OuterEnv]]</code></td><td>The link inside a record to the record written around it.</td></tr><tr><td><code style="white-space:nowrap">[[Environment]]</code></td><td>The link stored on a function object to the record it was created in.</td></tr><tr><td>Execution context</td><td>A <em>different</em> thing: the call stack entry, which points to the current record.</td></tr></table><pre><code>function greeter(name) {   // one scope
+  return () =&gt; name;       // the arrow stores
+}                          // [[Environment]]
+const a = greeter('Ann');  // record 1: Ann
+const b = greeter('Bob');  // record 2: Bob
+console.log(a(), b());     // Ann Bob</code></pre></details>
 
 <h2 id="blocks"><span class="secno">3. </span>Which things are a box: functions, blocks, modules</h2>
 <p>A new box (a new scope) is made by a <strong>function</strong>, by a <strong>block</strong> (a pair of braces around statements), by a <strong>module</strong> (a file that uses <code>import</code> or <code>export</code>) and by the <strong>global</strong> scope around everything. The difference that matters: <code>let</code>, <code>const</code> and <code>class</code> respect every box, while <code>var</code> ignores blocks and goes to the nearest function.</p>
@@ -302,7 +309,7 @@ for (let j = 0; j &lt; 3; j++) {
   setTimeout(() =&gt; console.log('let', j));
 }</code></pre><details><summary>Show the answer</summary><p><code>var 3</code> three times, then <code>let 0</code>, <code>let 1</code>, <code>let 2</code>. There is one <code>i</code> for the whole first loop and it is 3 by the time the timers run; <code>let</code> makes a new <code>j</code> for every turn. Fix: use <code>let</code>.</p></details></div>
 
-<div class="angular"><p><strong>You use closures constantly in Angular, under other names.</strong> Functional guards, resolvers and interceptors are closures over what <code>inject()</code> returned; a guard <em>factory</em> such as <code>hasRole('admin')</code> is partial application. RxJS operators keep per-subscription state in closures (<code>scan</code>'s accumulator, <code>defer</code>'s factory, a custom operator's counter). And the classic Angular leak is a closure: a <code>subscribe</code> callback that references <code>this</code> keeps the destroyed component alive as long as the source lives, which is why you use <code>takeUntilDestroyed()</code>, the <code>async</code> pipe or <code>toSignal</code>. A <code>providedIn: 'root'</code> service is the module pattern with DI: one instance, private state, public methods. In React, closures are even more central, because every render creates new handler functions that close over that render's props and state ("state as a snapshot": <a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span></a>).</p></div>
+<div class="angular"><p><strong>You use closures constantly in Angular, under other names.</strong> Functional guards, resolvers and interceptors are closures over what <code>inject()</code> returned; a guard <em>factory</em> such as <code>hasRole('admin')</code> is partial application. RxJS operators keep per-subscription state in closures (<code>scan</code>'s accumulator, <code>defer</code>'s factory, a custom operator's counter). And the classic Angular leak is a closure: a <code>subscribe</code> callback that references <code>this</code> keeps the destroyed component alive as long as the source lives, which is why you use <code>takeUntilDestroyed()</code>, the <code>async</code> pipe or <code>toSignal</code>. A <code>providedIn: 'root'</code> service is the module pattern with DI: one instance, private state, public methods. In React, closures are even more central, because every render creates new handler functions that close over that render's props and state ("state as a snapshot": <a href="0059-react-state-batching.html">lesson <span data-ln="0059">54</span></a>).</p></div>
 
 <pre><code>// Angular: partial application via a closure-returning factory
 export const hasRole = (role: Role): CanActivateFn =&gt; () =&gt; {
@@ -310,7 +317,7 @@ export const hasRole = (role: Role): CanActivateFn =&gt; () =&gt; {
   return auth.roles().includes(role) || inject(Router).parseUrl('/forbidden');
 };
 // routes: { path: 'admin', canActivate: [hasRole('admin')], … }</code></pre><h2 id="tiers"><span class="secno">6. </span>Closures at work, from trivial to advanced</h2>
-<p class="note">Reminder: the examples use TypeScript. <code>&lt;A extends unknown[], R&gt;</code> only means "any argument list, any result"; generics are covered in <a href="0023-typescript-generics.html">lesson <span data-ln="0023">28</span></a>. <code>fn.apply(this, args)</code> means "call <code>fn</code> with this <code>this</code> and these arguments" (<a href="0004-this-binding.html#tiers">lesson <span data-ln="0004">3</span></a>).</p>
+<p class="note">Reminder: the examples use TypeScript. <code>&lt;A extends unknown[], R&gt;</code> only means "any argument list, any result"; generics are covered in <a href="0023-typescript-generics.html">lesson <span data-ln="0023">32</span></a>. <code>fn.apply(this, args)</code> means "call <code>fn</code> with this <code>this</code> and these arguments" (<a href="0004-this-binding.html#tiers">lesson <span data-ln="0004">3</span></a>).</p>
 <h3><span class="tier t1">Trivial</span>Counter factory: private state</h3>
 <pre><code>function makeCounter(start = 0) {
   let n = start;                       // not reachable from outside
@@ -405,7 +412,7 @@ init(); init();              // logs 'init' once; both calls return 42
 const square = memoize((n: number) =&gt; { console.log('work'); return n * n; });
 square(4);                   // logs 'work', returns 16
 square(4);                   // 16, no log: from the cache</code></pre></details>
-<p>Interview talking points: <code>memoize</code> needs a key strategy (JSON is fine for primitives, wrong for objects with identity, functions or cycles; use a <code>WeakMap</code> keyed by object for those) and a bound (an unbounded cache is a leak: use LRU, <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span></a>). <code>bind</code> also does partial application (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>). The full set, with curry and compose, is in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>.</p>
+<p>Interview talking points: <code>memoize</code> needs a key strategy (JSON is fine for primitives, wrong for objects with identity, functions or cycles; use a <code>WeakMap</code> keyed by object for those) and a bound (an unbounded cache is a leak: use LRU, <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">28</span></a>). <code>bind</code> also does partial application (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>). The full set, with curry and compose, is in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>.</p>
 
 <h3><span class="tier t2">Intermediate</span>Debounce is a closure</h3>
 <pre><code>function debounce&lt;A extends unknown[]&gt;(fn: (...args: A) =&gt; void, ms: number) {
@@ -433,7 +440,7 @@ setInterval(() =&gt; fetchRates(filter), 5_000);
 // Fix 2: read from a mutable holder (React's useRef, a signal, a BehaviorSubject)
 const filter$ = new BehaviorSubject('EUR');
 filter$.pipe(switchMap((f) =&gt; timer(0, 5_000).pipe(switchMap(() =&gt; fetchRates(f))))).subscribe();</code></pre>
-<p>Rule: a closure sees the <em>current</em> value of a binding it shares, but if each run creates a <em>new</em> binding (a new render in React, a new loop iteration with <code>let</code>, a parameter), an old callback is stuck with the old one. React's version (an effect or interval reading old state, fixed by dependencies, functional updates or a ref) is in the <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a> and in the search answer of <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a>.</p>
+<p>Rule: a closure sees the <em>current</em> value of a binding it shares, but if each run creates a <em>new</em> binding (a new render in React, a new loop iteration with <code>let</code>, a parameter), an old callback is stuck with the old one. React's version (an effect or interval reading old state, fixed by dependencies, functional updates or a ref) is in the <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span></a> and in the search answer of <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a>.</p>
 <details class="ask example"><summary>stale and live side by side</summary><pre><code>let currency = 'EUR';
 const stale = ((c) =&gt; () =&gt; c)(currency);   // copied the value
 const live = () =&gt; currency;                // reads the variable
@@ -717,12 +724,12 @@ console.log(globalThis.p === p);</code></pre>
 <ul>
 <li>Read the primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN: Closures</a> (lexical scoping, scope chain, loops, performance), then <a href="https://developer.mozilla.org/en-US/docs/Glossary/Hoisting">MDN: Hoisting</a>.</li>
 <li>Extra practice: <a href="https://javascript.info/closure">javascript.info: Variable scope, closure</a> (has good exercises with lexical-environment diagrams).</li>
-<li>Previous: <a href="0054-execution-context-and-scope.html">lesson <span data-ln="0054">1</span>, what is running?</a>. Next: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Closures applied: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span>, debounce and throttle</a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>, memoize/curry/once</a>. Stale closures in React: <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a> (effects). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
+<li>Previous: <a href="0054-execution-context-and-scope.html">lesson <span data-ln="0054">1</span>, what is running?</a>. Next: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Closures applied: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span>, debounce and throttle</a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span>, memoize/curry/once</a>. Stale closures in React: <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span></a> (effects). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five more hoisting and TDZ puzzles" or "make me implement memoize with a WeakMap and an LRU bound".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>
 

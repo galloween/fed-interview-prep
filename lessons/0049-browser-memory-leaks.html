@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>19 · Browser memory leaks</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>19 · Browser memory leaks</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 19</span><!--/crumbs--> · topic d10 (browser memory leaks)</p>
 <h1>Browser memory leaks</h1>
@@ -142,6 +142,36 @@ const _scoresWeak = new WeakMap&lt;Element, RiskScore&gt;();</code></pre>
 <details class="ask example"><summary>a removed panel is still held</summary><pre><code>let panel = document.querySelector('#panel');
 panel.remove();   // gone from the page, not from memory: "detached"
 panel = null;     // last reference dropped: it can now be collected</code></pre></details>
+<figure>
+<svg viewBox="0 0 400 300" width="100%" style="display:block;max-width:440px;margin:0 auto" role="img" aria-label="A variable holds one table cell. The cell points to its parent row, up to the table, and the table points down to every other node, so the whole removed table stays in memory.">
+<defs><marker id="tc-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="8" y="10" width="130" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="73" y="35" font-size="14" text-anchor="middle" style="fill:var(--fg)">variable cell</text>
+<rect x="240" y="10" width="140" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="310" y="35" font-size="14" text-anchor="middle" style="fill:var(--fg)">&lt;table&gt;</text>
+<rect x="240" y="90" width="140" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="310" y="115" font-size="14" text-anchor="middle" style="fill:var(--fg)">&lt;tbody&gt;</text>
+<rect x="240" y="170" width="140" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="310" y="195" font-size="14" text-anchor="middle" style="fill:var(--fg)">&lt;tr&gt;</text>
+<rect x="100" y="250" width="130" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="165" y="275" font-size="14" text-anchor="middle" style="fill:var(--fg)">&lt;td&gt; (yours)</text>
+<rect x="250" y="250" width="130" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="315" y="275" font-size="14" text-anchor="middle" style="fill:var(--fg)">&lt;td&gt;</text>
+<path d="M73,50L140,249" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#tc-ar)"/>
+<path d="M310,51L310,89" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#tc-ar)"/>
+<path d="M310,131L310,169" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#tc-ar)"/>
+<path d="M280,211L190,249" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#tc-ar)"/>
+<path d="M340,211L340,249" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#tc-ar)"/>
+<path d="M175,249L262,212" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#tc-ar)"/>
+<text x="140" y="120" font-size="13" text-anchor="start" style="fill:var(--muted)">holds one cell</text>
+<text x="196" y="220" font-size="13" text-anchor="end" style="fill:var(--muted)">parent</text>
+</svg>
+<figcaption>Links in a DOM tree run both ways: from any node you can reach all of them.</figcaption>
+</figure>
+<div class="iv" id="q-d8a8f783"><p>The table is removed and <code>table</code> is set to <code>null</code>. What can be freed?</p><pre><code>let table = document.querySelector('table');
+const cell = table.querySelector('td');
+table.remove();
+table = null;</code></pre><details><summary>Show the answer</summary><p>Nothing from the table. <code>cell</code> still reaches its row (<code>parentNode</code>), the row reaches the table, and the table reaches every other cell: <code>cell.closest('table')</code> still returns it. One small reference keeps the whole detached tree.</p></details></div>
 
 <div class="plain"><p>A normal <code>Map</code> says "I need this key, keep it". A <code>WeakMap</code> says "remember this about the key, but only for as long as somebody else needs the key".</p></div>
 <details class="ask" id="q-90cb4fc6"><summary>Why can you not loop over a <code>WeakMap</code>?</summary><p>Its contents depend on when the collector last ran, so listing them would give unpredictable results. If you must iterate, use a strong <code>Set</code> or <code>Map</code> and remove entries yourself (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>).</p></details>
@@ -180,7 +210,7 @@ panel = null;     // last reference dropped: it can now be collected</code></pre
     _tracked.clear();
   }, { once: true });
 }</code></pre>
-<p>Also abort on extension reload or update: old content scripts stay in the page although their extension context is gone (<a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">95</span></a>).</p>
+<p>Also abort on extension reload or update: old content scripts stay in the page although their extension context is gone (<a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">99</span></a>).</p>
 
 <h3 id="weak"><span class="tier t3">Advanced</span><code>WeakRef</code> and <code>FinalizationRegistry</code></h3>
 <details class="ask example"><summary>deref() may come back empty</summary><pre><code>let report = { total: 5 };
@@ -342,7 +372,7 @@ document.addEventListener('pointerover', (e) =&gt; {
 <details><summary>"Why would removing an iframe not free its memory?"</summary>
 <p>The parent still holds a reference to something from the frame (a function, a node, an error object). That keeps its prototype chain and global alive, so the whole realm stays. Snapshots show several window objects.</p></details>
 <details><summary>"How would you catch leaks in CI?"</summary>
-<p>A browser test that repeats a flow, forces GC through the DevTools Protocol and asserts that node, listener or heap counts stay within a tolerance. Keep the tolerance generous to avoid flakiness, and test the teardown directly in unit tests (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">35</span></a>).</p></details>
+<p>A browser test that repeats a flow, forces GC through the DevTools Protocol and asserts that node, listener or heap counts stay within a tolerance. Keep the tolerance generous to avoid flakiness, and test the teardown directly in unit tests (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">39</span></a>).</p></details>
 <details><summary>"Does setting a variable to null free memory?"</summary>
 <p>It removes one reference. The object is freed at some later collection only if no other path reaches it. It helps for large values held by a long-lived scope; in short functions it is noise.</p></details>
 
@@ -354,6 +384,6 @@ document.addEventListener('pointerover', (e) =&gt; {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a leaky snippet and let me find the retainer".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

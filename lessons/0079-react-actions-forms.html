@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>70 · Actions and forms</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>74 · Actions and forms</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 70</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 74</span><!--/crumbs--></p>
 <h1>Actions and forms: pending, errors and optimistic updates</h1>
 <p><strong>Today's win:</strong> you can build a form that shows a pending state, returns validation errors, keeps the user's input and updates optimistically, using React 19's Actions, and say when you would still reach for a form library.</p>
 <p class="muted">Time: about 45 minutes. Primary sources: <a href="https://react.dev/reference/react-dom/components/form">react.dev: form</a>, <a href="https://react.dev/reference/react/useActionState">useActionState</a>, <a href="https://react.dev/reference/react/useOptimistic">useOptimistic</a>.</p>
@@ -10,12 +10,12 @@
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
 <dt>Mutation</dt><dd>An operation that changes data on the server: create, update, delete.</dd>
-<dt>Transition</dt><dd>A state update marked as non-urgent with <code>startTransition</code>, so it can be interrupted and does not freeze the screen (<a href="0073-react-concurrent.html">lesson <span data-ln="0073">64</span></a>).</dd>
+<dt>Transition</dt><dd>A state update marked as non-urgent with <code>startTransition</code>, so it can be interrupted and does not freeze the screen (<a href="0073-react-concurrent.html">lesson <span data-ln="0073">68</span></a>).</dd>
 <dt>Action</dt><dd>A function that runs inside a transition; it may be <code>async</code>. It is a naming convention, not a special type (<a href="https://react.dev/blog/2024/12/05/react-19">React 19</a>).</dd>
 <dt>FormData</dt><dd>The browser's object holding a form's named fields and their values.</dd>
 <dt>Pending state</dt><dd>"The request is in flight": used to disable buttons and show progress.</dd>
 <dt>Optimistic update</dt><dd>Showing the expected result before the server confirms it.</dd>
-<dt>Uncontrolled field</dt><dd>An input whose value lives in the DOM, not in React state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">59</span></a>).<details class="ask example"><summary>Uncontrolled field in code</summary><pre><code>&lt;input name="city" defaultValue="Leeds" /&gt;
+<dt>Uncontrolled field</dt><dd>An input whose value lives in the DOM, not in React state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">63</span></a>).<details class="ask example"><summary>Uncontrolled field in code</summary><pre><code>&lt;input name="city" defaultValue="Leeds" /&gt;
 // read it on submit: formData.get('city')</code></pre></details></dd>
 <dt>Progressive enhancement</dt><dd>The page works with plain HTML first and gets better when JavaScript loads.</dd>
 </dl>
@@ -83,6 +83,8 @@ function save() {
   await save();
   setStep('done');
 });</code></pre><details><summary>Show the answer</summary><p><code>setStep('done')</code>. It runs after an <code>await</code>, outside the synchronous part of the function, so React does not mark it. Wrap it in another <code>startTransition</code> (<a href="https://react.dev/reference/react/useTransition">useTransition</a>).</p></details></div>
+<details class="ask" id="q-2f15a91a"><summary>“Action”, “action prop”, “Server Action”: one thing or several?</summary><p>Several, and interviewers mix them freely.</p><table><tr><th>Name</th><th>What it is</th></tr><tr><td>Action</td><td>A function, often async, that runs inside a transition</td></tr><tr><td><code>&lt;form action&gt;</code></td><td>A prop. Give it a function and React runs it as an Action</td></tr><tr><td>The function given to <code>useActionState</code></td><td>An Action that also receives the previous state</td></tr><tr><td>Server Function</td><td>A function marked <code>'use server'</code>: it runs on the server and the browser can call it</td></tr><tr><td>Server Action</td><td>A Server Function used as an Action (passed to <code>action</code>, or called inside one)</td></tr><tr><td>Action in <code>useReducer</code> or Redux</td><td>Unrelated: a plain object such as <code>{ type: 'add' }</code></td></tr><tr><td>Route <code>action</code> in React Router</td><td>Unrelated to React: the router's function for a form submission</td></tr></table><p>Server Functions are in <a href="0080-react-server-components.html#server-functions">Server Components</a>; the naming follows <a href="https://react.dev/reference/rsc/server-functions">react.dev</a>.</p></details>
+
 <h2 id="form-action"><span class="secno">5. </span>The form action prop</h2>
 <p>Give <code>&lt;form&gt;</code> a function as <code>action</code>. React prevents the reload, runs it in a transition and passes it the <code>FormData</code> (<a href="https://react.dev/reference/react-dom/components/form">react.dev</a>).</p>
 <h3 id="search-action"><span class="tier t1">Trivial</span>One field, one function</h3>
@@ -104,7 +106,7 @@ function save() {
 <li>When the action finishes without throwing, React <strong>resets uncontrolled fields</strong>.</li>
 </ul>
 <details class="ask" id="q-0c4e6cf4"><summary>My fields are emptied although the server returned a validation error. Why?</summary><p>Returning an error is a successful action as far as React is concerned, so it resets the form. Send the submitted values back in the returned state and use them as <code>defaultValue</code> (shown below), use controlled inputs, or handle the submit with <code>onSubmit</code> and <code>preventDefault</code>. <code>requestFormReset</code> from <code>react-dom</code> does the opposite job: it asks for a reset from a custom flow.</p></details>
-<div class="angular"><p>Angular's template-driven and reactive forms keep a model object with validity, dirty and touched flags. React's form action gives you none of that: it is only "collect the fields, run a function, track pending". For rich field-level state see <a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">81</span></a>.</p></div>
+<div class="angular"><p>Angular's template-driven and reactive forms keep a model object with validity, dirty and touched flags. React's form action gives you none of that: it is only "collect the fields, run a function, track pending". For rich field-level state see <a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">85</span></a>.</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular (reactive forms)</th><th>React (form action)</th></tr><tr><td>Handle submit</td><td><code>[formGroup]</code> with <code>(ngSubmit)</code></td><td><code>&lt;form action={fn}&gt;</code></td></tr><tr><td>Read the values</td><td><code>form.getRawValue()</code></td><td><code>formData.get('name')</code></td></tr><tr><td>Validate</td><td><code>Validators</code> on each control</td><td>Native attributes, your action, or a library</td></tr><tr><td>After success</td><td>Call <code>form.reset()</code> yourself</td><td>Uncontrolled fields reset automatically</td></tr></table>
 <div class="iv" id="q-dd4af9b5"><p>The server rejects the name. What is in the input afterwards?</p><pre><code>async function rename(formData) {
@@ -252,8 +254,8 @@ function onClick() {
 <tr><td>Result and errors of a submission</td><td><code>useActionState</code></td></tr>
 <tr><td>Submit button reacting to its form</td><td><code>useFormStatus</code></td></tr>
 <tr><td>Instant feedback</td><td><code>useOptimistic</code></td></tr>
-<tr><td>Validation per field, touched and dirty state, field arrays</td><td>A form library (<a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">81</span></a>)</td></tr>
-<tr><td>Caching and invalidation around mutations</td><td>A query library (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a>)</td></tr>
+<tr><td>Validation per field, touched and dirty state, field arrays</td><td>A form library (<a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">85</span></a>)</td></tr>
+<tr><td>Caching and invalidation around mutations</td><td>A query library (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">83</span></a>)</td></tr>
 </table>
 <p>Client-side checks are a courtesy. The server must validate everything again.</p>
 
@@ -336,10 +338,10 @@ function AddPayee() {
 <h2 id="next"><span class="secno">14. </span>What next</h2>
 <ul>
 <li>Primary sources: <a href="https://react.dev/reference/react-dom/components/form">form</a>, <a href="https://react.dev/reference/react/useActionState">useActionState</a>, <a href="https://react.dev/reference/react/useOptimistic">useOptimistic</a>.</li>
-<li>Previous: <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a>. Next: <a href="0080-react-server-components.html">lesson <span data-ln="0080">71</span></a>, Server Components and SSR.</li>
+<li>Previous: <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">73</span></a>. Next: <a href="0080-react-server-components.html">lesson <span data-ln="0080">75</span></a>, Server Components and SSR.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

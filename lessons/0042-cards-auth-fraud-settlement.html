@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>43 · Card authorisation, fraud and settlement</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>47 · Card authorisation, fraud and settlement</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 43</span><!--/crumbs--> · answers SD4 (card authorisation), BE2 (auth vs settlement), BE3 (fraud gap)</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 47</span><!--/crumbs--> · answers SD4 (card authorisation), BE2 (auth vs settlement), BE3 (fraud gap)</p>
 <h1>Card authorisation in milliseconds, then reconciling what actually settles</h1>
 <p><strong>Today's win:</strong> you can draw the card authorisation path from the terminal to the issuer and back, give the issuer's decision a latency budget with a fallback for every dependency, explain why the amount that clears days later is different from the amount you authorised, design the matching engine that reconciles them, and say precisely where a "two countries in ten minutes" fraud gap comes from and how to close it.</p>
 <p class="muted">Time: about 50 minutes. Primary sources: <a href="https://docs.stripe.com/issuing/purchases/authorizations">Stripe Issuing: authorizations</a> and <a href="https://docs.stripe.com/issuing/purchases/transactions">transactions</a> (issuer side), <a href="https://docs.stripe.com/payments/place-a-hold-on-a-payment-method">Stripe: place a hold</a> (merchant side), <a href="https://developer.paymentology.com/docs/txn-clearing-settlement-reconciliation">Paymentology: clearing, settlement and reconciliation</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
@@ -114,8 +114,15 @@ clearing 34.50 held  0.00  posted 65.50, available 65.50  // tip added</code></p
 
 <div class="angular"><p>A front-end analogy that holds up: an authorisation is like an optimistic UI update with a server reconciliation later. The hold is the optimistic value; clearing is the authoritative server response, which may differ; the matching engine is your reconcile step. The difference from the UI case is that here <em>both</em> sides are money, so the reconcile step writes new ledger entries instead of overwriting the old ones.</p></div>
 
+<details class="ask" id="q-9d00e230"><summary>Authorisation, capture, clearing, presentment, settlement: how many steps?</summary><p>Three steps; the other words are other names or other viewpoints.</p><table>
+<tr><th>Step</th><th>Also called</th><th>What changes</th></tr>
+<tr><td>1. Authorisation</td><td>auth</td><td>a hold appears; no money moves</td></tr>
+<tr><td>2. Clearing</td><td>presentment (the record sent); capture (the merchant asking for it)</td><td>the hold is released and the final amount is posted to your account</td></tr>
+<tr><td>3. Settlement</td><td>n/a</td><td>money moves between the banks, in net totals</td></tr>
+</table><p>So &ldquo;pending&rdquo; in the app is step 1 and &ldquo;completed&rdquo; is step 2; the user never sees step 3.</p></details>
+
 <h2 id="sd4-design"><span class="secno">3. </span>SD4 worked walkthrough: authorising a tap abroad</h2>
-<p class="muted"><strong>Quick reminder:</strong> <em>idempotent</em> (a repeat has no extra effect) and <em>outbox</em> are taught in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">39</span>)</a>; a <em>single writer</em> and conditional updates in <a href="0039-concurrency-consistency.html#fixes">concurrency and consistency (lesson <span data-ln="0039">40</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> <em>idempotent</em> (a repeat has no extra effect) and <em>outbox</em> are taught in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">43</span>)</a>; a <em>single writer</em> and conditional updates in <a href="0039-concurrency-consistency.html#fixes">concurrency and consistency (lesson <span data-ln="0039">44</span>)</a>.</p>
 <h3><span class="secno">3.1 </span>Clarifying questions</h3>
 <ul>
 <li>Are we the issuer with our own processor connection, or behind an issuer processor? (Assume behind a processor that calls our decision API with a deadline.)</li>
@@ -172,10 +179,10 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <ol>
 <li>Dedupe: same network request id → return the stored decision.</li>
 <li>Card status and user controls (frozen, abroad disabled, contactless disabled): pure lookups, decline fast.</li>
-<li>Pick the balance: a matching-currency pocket first, otherwise the default pocket with a conversion at the current rate plus a buffer (<a href="0040-multi-currency-fx.html#sd1">lesson <span data-ln="0040">41</span></a>).</li>
+<li>Pick the balance: a matching-currency pocket first, otherwise the default pocket with a conversion at the current rate plus a buffer (<a href="0040-multi-currency-fx.html#sd1">lesson <span data-ln="0040">45</span></a>).</li>
 <li>Limits: per-transaction, daily, ATM: atomic counters.</li>
 <li>Fraud score with a hard timeout (say 40 ms). On timeout: rules fallback (amount bands, MCC, velocity, geo), not a blind approve.</li>
-<li>Atomic hold: <code>UPDATE balances SET available = available - :amt, version = version + 1 WHERE account_id = :a AND currency = :c AND available &gt;= :amt</code>. One row affected → insert the hold and approve; zero rows → insufficient funds. This closes the BE5 race (<a href="0039-concurrency-consistency.html#be5">lesson <span data-ln="0039">40</span></a>).</li>
+<li>Atomic hold: <code>UPDATE balances SET available = available - :amt, version = version + 1 WHERE account_id = :a AND currency = :c AND available &gt;= :amt</code>. One row affected → insert the hold and approve; zero rows → insufficient funds. This closes the BE5 race (<a href="0039-concurrency-consistency.html#be5">lesson <span data-ln="0039">44</span></a>).</li>
 </ol>
 
 <details class="ask" id="q-3a184510"><summary>Limit counters are incremented before the hold. What if the payment is then declined?</summary><p>Release the increment, or keep the counters and the hold in the same transaction so both happen or neither does. The same applies on reversal and on expiry.</p></details>
@@ -336,7 +343,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 </div></details>
 
 <h2 id="tiers"><span class="secno">5. </span>Code, from trivial to advanced</h2>
-<p class="muted"><strong>Quick reminder:</strong> <code>AbortController</code> cancels work that accepts its <code>signal</code>: <a href="0002-promises-async-await.html#tiers">promises and async/await (lesson <span data-ln="0002">8</span>)</a>; discriminated unions such as a decision type: <a href="0024-discriminated-unions-typed-apis.html#model">typed unions (lesson <span data-ln="0024">29</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> <code>AbortController</code> cancels work that accepts its <code>signal</code>: <a href="0002-promises-async-await.html#tiers">promises and async/await (lesson <span data-ln="0002">8</span>)</a>; discriminated unions such as a decision type: <a href="0024-discriminated-unions-typed-apis.html#model">typed unions (lesson <span data-ln="0024">33</span>)</a>.</p>
 <h3><span class="tier t1">Trivial</span>Types for the decision</h3>
 <pre><code>type DeclineReason = 'card_frozen' | 'control_blocked' | 'insufficient_funds' | 'limit_exceeded' | 'suspected_fraud';
 type AuthDecision =
@@ -480,11 +487,11 @@ console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocke
 <h2 id="next">What next</h2>
 <ul>
 <li>Read: <a href="https://docs.stripe.com/issuing/purchases/authorizations">Stripe Issuing authorizations</a> and <a href="https://docs.stripe.com/issuing/purchases/transactions">transactions</a> (the clearest public description of issuer-side edge cases), then <a href="https://developer.paymentology.com/docs/txn-clearing-settlement-reconciliation">Paymentology on clearing and reconciliation</a>.</li>
-<li>Previous: <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">42</span>, transfers and onboarding</a>. Next: <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">44</span>, scam detection and trading</a>.</li>
+<li>Previous: <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">46</span>, transfers and onboarding</a>. Next: <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">48</span>, scam detection and trading</a>.</li>
 <li>Related: <a href="0039-concurrency-consistency.html#be5">BE5 concurrency</a>, <a href="0040-multi-currency-fx.html#sd1">SD1 balance selection</a>, <a href="0038-backend-primer-money.html#ledger">ledger primer</a>, cheat sheet <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "quiz me on auth vs clearing" or "be the interviewer and push on STIP".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

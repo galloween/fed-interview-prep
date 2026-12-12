@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>40 · Concurrency and consistency: races, half-committed exchanges</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>44 · Concurrency and consistency: races, half-committed exchanges</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 40</span><!--/crumbs--> · answers BE5 (two services approve against the same balance) and BE1 (EUR debit commits, GBP credit times out)</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 44</span><!--/crumbs--> · answers BE5 (two services approve against the same balance) and BE1 (EUR debit commits, GBP credit times out)</p>
 <h1>Concurrency and consistency: races and half-committed exchanges</h1>
 <p><strong>Today's win:</strong> you can explain exactly where a check-then-act race lets a balance go negative and give three fixes with honest trade-offs (row lock, conditional or optimistic update, single writer per account), and you can resolve and then design away a half-committed EUR→GBP exchange (idempotent retry, compensation, reconciliation, one-ledger transaction, saga with outbox). You will also be able to say precisely what the front end shows while the outcome is uncertain.</p>
-<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL: transaction isolation</a> and <a href="https://microservices.io/patterns/data/saga.html">microservices.io: Saga</a>. Prerequisite vocabulary: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL: transaction isolation</a> and <a href="https://microservices.io/patterns/data/saga.html">microservices.io: Saga</a>. Prerequisite vocabulary: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
 
 <div class="plain"><p>Two people share a bank card. Each looks at the balance (100), each thinks "my purchase fits", each pays (80 and 70). Both checks were honest; the account is now 50 short. Nobody lied; they just looked before the other had finished. That is a <strong>race condition</strong>, and every fix is some way of making "look and spend" happen as one indivisible step, or making people take turns.</p></div>
 
@@ -84,7 +84,7 @@ async function pay(amount: number) {
 }
 await Promise.all([pay(80), pay(70)]);
 console.log(balance); // -50</code></pre></details>
-<p class="muted"><strong>Quick reminder:</strong> why <code>await</code> lets other code run: <a href="0001-event-loop.html">the event loop (lesson <span data-ln="0001">7</span>)</a>; transactions and isolation levels: <a href="0038-backend-primer-money.html#acid">the money primer (lesson <span data-ln="0038">39</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> why <code>await</code> lets other code run: <a href="0001-event-loop.html">the event loop (lesson <span data-ln="0001">7</span>)</a>; transactions and isolation levels: <a href="0038-backend-primer-money.html#acid">the money primer (lesson <span data-ln="0038">43</span>)</a>.</p>
 <details class="ask" id="q-dea46d1b"><summary>Would a balance check in the front end help?</summary><p>It helps the user (early message), never correctness: two devices, a stale cache or a hand-written request bypass it. The rule must be enforced where the write happens.</p></details>
 
 <p>Name the gap precisely: <strong>"The decision is made on a snapshot read outside any lock, and the write does not re-check the rule."</strong> Then name the design smell: <strong>two services share write ownership of one balance</strong>. Whatever the fix, one component should own "may this account be debited?".</p>
@@ -96,7 +96,7 @@ console.log(balance); // -50</code></pre></details>
 <tr><td><strong>2a. Conditional update</strong></td><td><code>UPDATE … WHERE id = $1 AND balance &gt;= $amt RETURNING balance</code></td><td>One statement, no explicit lock, fastest; correct at read committed because the <code>WHERE</code> is re-checked against the newly committed row (<a href="https://www.postgresql.org/docs/current/transaction-iso.html">Postgres docs</a>)</td><td>The rule must fit in SQL; with a ledger you still need a balance row (or a per-account sequence) to guard</td></tr>
 <tr><td><strong>2b. Optimistic (version / CAS)</strong></td><td>Read <code>balance, version</code>; <code>UPDATE … WHERE id = $1 AND version = $v</code>; 0 rows ⇒ retry</td><td>No lock waits; works across stores that offer CAS (DynamoDB conditional writes, etc.)</td><td>Under contention, retries pile up (hot accounts); retries must be bounded and jittered; request must be idempotent</td></tr>
 <tr><td><strong>3. Single writer per account</strong></td><td>Route every debit for account X to one serial processor: a partition keyed by account ID, or an in-memory actor</td><td>No locks at all; ordered per account (Kafka guarantees order within a partition and keys map to one partition: <a href="https://kafka.apache.org/42/getting-started/introduction/">Kafka intro</a>); high throughput across accounts</td><td>Request/response latency through a queue; throughput of one hot account is bounded by one consumer; rebalancing, failover and "who owns X right now" need care</td></tr>
-<tr><td>Complement: <strong>holds</strong></td><td>Approve = create a pending hold reducing <em>available</em> balance, using one of the above; settle later</td><td>Matches card authorisations; separates "reserve" from "move"</td><td>Expiring and releasing holds; reconciling final amounts (<a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">43</span></a>)</td></tr>
+<tr><td>Complement: <strong>holds</strong></td><td>Approve = create a pending hold reducing <em>available</em> balance, using one of the above; settle later</td><td>Matches card authorisations; separates "reserve" from "move"</td><td>Expiring and releasing holds; reconciling final amounts (<a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span></a>)</td></tr>
 <tr><td>Also possible: <strong>serializable isolation</strong></td><td>Run at <code>SERIALIZABLE</code>, retry on SQLSTATE 40001</td><td>The database finds the anomaly for you</td><td>Retries under load; every write path must be idempotent; harder to predict performance</td></tr>
 </table>
 <p class="note">Interview framing: "For a ledger with moderate contention I'd use the conditional update or a row lock inside the ledger service's transaction. If one account is extremely hot (a merchant, or an internal fee account), I'd move it to a single-writer partition or split it into sub-accounts. In all cases, only the ledger service decides debits; other services ask it."</p>
@@ -158,7 +158,7 @@ async function approveSafely(db: Db, accountId: string, amountMinor: bigint): Pr
   return _rows.length === 1;          // 0 rows: insufficient funds (or no such account)
 }</code></pre>
 
-<details class="ask" id="q-79ea4d25"><summary>Is the fixed version still safe if the same request is sent twice?</summary><p>No. It prevents overdraft, not duplicates: 80 sent twice with 200 available is charged twice. You also need an idempotency key (<a href="0038-backend-primer-money.html#tiers">lesson <span data-ln="0038">39</span></a>). The two problems are independent.</p></details>
+<details class="ask" id="q-79ea4d25"><summary>Is the fixed version still safe if the same request is sent twice?</summary><p>No. It prevents overdraft, not duplicates: 80 sent twice with 200 available is charged twice. You also need an idempotency key (<a href="0038-backend-primer-money.html#tiers">lesson <span data-ln="0038">43</span></a>). The two problems are independent.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>Row lock with postings, and optimistic retry</h3>
 <pre><code>-- Pessimistic, inside the ledger service. Lock all touched accounts in a fixed order to avoid deadlocks.
@@ -171,14 +171,14 @@ INSERT INTO postings (...) VALUES (...), (...);
 UPDATE balances SET posted_minor = posted_minor - $amount WHERE account_id = $payer;
 UPDATE balances SET posted_minor = posted_minor + $amount WHERE account_id = $payee;
 COMMIT;</code></pre>
-<pre><code>// Optimistic: compare-and-set on a version, bounded jittered retries (backoff idea from lesson <span data-ln="0021">26</span>)
+<pre><code>// Optimistic: compare-and-set on a version, bounded jittered retries (backoff idea from lesson <span data-ln="0021">30</span>)
 async function debitOptimistic(db: Db, accountId: string, amount: bigint, maxAttempts = 5): Promise&lt;'ok' | 'insufficient'&gt; {
   for (let attempt = 1; attempt &lt;= maxAttempts; attempt++) {
     const { balance, version } = await db.one('SELECT balance, version FROM balances WHERE account_id = $1', [accountId]);
     if (balance &lt; amount) return 'insufficient';
     const _updated = await db.result(
       'UPDATE balances SET balance = $2, version = version + 1 WHERE account_id = $1 AND version = $3',
-      [accountId, balance - amount, version]);
+      [accountId, balance - amount, version]);   // a string balance needs BigInt(balance) first
     if (_updated.rowCount === 1) return 'ok';
     await sleep(Math.random() * 10 * 2 ** attempt);           // someone else won; re-read and retry
   }
@@ -186,6 +186,12 @@ async function debitOptimistic(db: Db, accountId: string, amount: bigint, maxAtt
 }</code></pre>
 
 <details class="ask" id="q-72cb9c7a"><summary>Why the random delay in the optimistic retry?</summary><p>Without it the losers retry at the same moment and collide again. Doubling the range and picking a random point spreads them out.</p></details>
+
+<div class="iv" id="q-c8a6c705"><p>The column is <code>bigint</code>, and many drivers hand such values to JavaScript as strings. What does each line of <code>debitOptimistic</code>&rsquo;s arithmetic do then?</p><pre><code>const row = { balance: '100' };            // what the driver returned
+
+console.log(row.balance &lt; 80n);
+try { row.balance - 80n; } catch (e) { console.log(e.name); }
+console.log(BigInt(row.balance) - 80n);</code></pre><details><summary>Show the answer</summary><p><code>false</code>, <code>TypeError</code>, <code>20n</code>. The comparison works by accident, because a string is converted when compared with a <code>bigint</code>; the subtraction throws, because the two types cannot be mixed. Convert at the boundary with <code>BigInt()</code>, or configure the driver&rsquo;s type parser. node-postgres, for example, returns <code>int8</code> as a string by default, since a <code>number</code> could lose precision.</p></details></div>
 
 <h3><span class="tier t3">Advanced</span>Single writer per key, in miniature</h3>
 <p>A front-end-friendly way to show the idea: serialise async work per key by chaining promises (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>). In production the "chain" is a Kafka partition or an actor, not a <code>Map</code> in one process.</p>
@@ -251,7 +257,7 @@ WHERE c.id IS NULL AND x.created_at &lt; now() - interval '5 minutes';</code></p
 <h3><span class="secno">5.2 </span>Design it out</h3>
 <table>
 <tr><th>Option</th><th>Idea</th><th>When</th></tr>
-<tr><td><strong>A. One ledger, one transaction</strong> (best)</td><td>Both currency legs are postings in the same journal entry in the same database: commit both or neither (<a href="0038-backend-primer-money.html#model">the five-posting entry in lesson <span data-ln="0038">39</span></a>)</td><td>Whenever both balances belong to the same institution's ledger, which for an in-app exchange they do. The question's failure is evidence the balances were split across services; merge ownership.</td></tr>
+<tr><td><strong>A. One ledger, one transaction</strong> (best)</td><td>Both currency legs are postings in the same journal entry in the same database: commit both or neither (<a href="0038-backend-primer-money.html#model">the five-posting entry in lesson <span data-ln="0038">43</span></a>)</td><td>Whenever both balances belong to the same institution's ledger, which for an in-app exchange they do. The question's failure is evidence the balances were split across services; merge ownership.</td></tr>
 <tr><td><strong>B. Saga with transactional outbox</strong></td><td>Persist an exchange record with a state machine; each step is a local transaction that also writes the next command to an outbox; a relay delivers commands at least once; participants are idempotent by key; failures trigger compensations</td><td>When a leg genuinely lives elsewhere: an external liquidity provider, a partner bank, another legal entity's ledger</td></tr>
 <tr><td><strong>C. Reserve then commit</strong></td><td>Step 1 places a hold on EUR (available drops, posted unchanged); step 2 credits GBP; step 3 converts the hold into a posted debit, or releases it</td><td>Reduces the user-visible damage: until the end, money is "reserved", not "gone"</td></tr>
 <tr><td><strong>Always</strong></td><td>Idempotency keys per leg; timeouts treated as unknown; reconciliation job and alerts; UI pending state</td><td>Defence in depth; the reconciliation job catches what the design missed</td></tr>
@@ -322,7 +328,7 @@ WHERE c.id IS NULL AND x.created_at &lt; now() - interval '5 minutes';</code></p
 <details class="ask" id="q-80c1a0ff"><summary>What is an "orchestrator"?</summary><p>A coordinator that keeps the to-do list: which step is next, what to do if it fails. Like a wedding planner phoning each supplier. In choreography there is no planner; each supplier reacts to the previous one.</p></details>
 <details class="ask" id="q-508376df"><summary>What if the compensation itself fails?</summary><p>Compensations must be retried until they succeed, so design them so they cannot be refused for business reasons (a refund to an open account). If one is stuck, alert a human; never give up silently.</p></details>
 <details class="ask" id="q-1356a99e"><summary>Why does the API answer 202 instead of 201?</summary><p><code>202 Accepted</code> means "I have recorded your request and will process it", with no claim that it is done. The client then follows the status of the exchange.</p></details>
-<p class="muted"><strong>Quick reminder:</strong> idempotency keys, the outbox and sagas are introduced in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">39</span>)</a>; a state machine is drawn in <a href="0027-design-patterns.html#state">design patterns (lesson <span data-ln="0027">32</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> idempotency keys, the outbox and sagas are introduced in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">43</span>)</a>; a state machine is drawn in <a href="0027-design-patterns.html#state">design patterns (lesson <span data-ln="0027">36</span>)</a>.</p>
 
 <p>Two subtleties worth saying:</p>
 <ul>
@@ -348,19 +354,19 @@ function bannerFor(v: ExchangeView): string {
     case 'unknown':    return 'We are confirming this exchange. You will not be charged twice.';
     case 'failed':     return 'Exchange not completed. No money was moved.';
     case 'reversed':   return `Exchange could not complete. ${fmt(v.refunded)} returned to your balance.`;
-    default: { const _never: never = v; return _never; }                 // exhaustiveness (lesson <span data-ln="0024">29</span>)
+    default: { const _never: never = v; return _never; }                 // exhaustiveness (lesson <span data-ln="0024">33</span>)
   }
 }</code></pre>
 <ul>
 <li><strong>Read one consistent object.</strong> Render the exchange from <code>GET /exchanges/:id</code> (status + both legs), not from two balance reads. Show the GBP amount as "incoming" and the EUR amount as "reserved" while pending.</li>
 <li><strong>Keep the idempotency key across retries and reloads.</strong> Generate it when the user confirms; store it (e.g. sessionStorage) until a final status, so "Try again" after a timeout re-sends the <em>same</em> key (<a href="https://stripe.com/blog/idempotency">Stripe</a>).</li>
-<li><strong>Resolve unknown by asking</strong>: poll the status endpoint with backoff, or subscribe to a push event (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>); stop polling at a final state. RxJS: <code>timer(0, …)</code> + <code>switchMap</code> + <code>takeWhile(s =&gt; !isFinal(s), true)</code>, or <code>retry({ delay })</code> for transport errors (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>).</li>
+<li><strong>Resolve unknown by asking</strong>: poll the status endpoint with backoff, or subscribe to a push event (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>); stop polling at a final state. RxJS: <code>timer(0, …)</code> + <code>switchMap</code> + <code>takeWhile(s =&gt; !isFinal(s), true)</code>, or <code>retry({ delay })</code> for transport errors (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>).</li>
 <li><strong>Never optimistic on completion.</strong> Optimistically show "pending", never "done". Disable the confirm button while submitting; prevent double submit.</li>
 <li><strong>Balances</strong>: show available and pending separately; a pending exchange explains the difference. Announce the final status once in a polite live region (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</li>
-<li>Model the status as a state machine (<a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>) and the view as a discriminated union (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>), so "unknown" cannot be forgotten.</li>
+<li>Model the status as a state machine (<a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span></a>) and the view as a discriminated union (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span></a>), so "unknown" cannot be forgotten.</li>
 </ul>
 
-<div class="angular"><p>In Angular, the exchange flow is a natural fit for a small store (a signal-based service or an NgRx feature with an effect): the effect posts once with the key from the state, maps a timeout to <code>status: 'unknown'</code> instead of an error, then polls with <code>timer</code> + <code>switchMap</code> until a final state. An interceptor can add the <code>Idempotency-Key</code> header from request context. Compare with React: a TanStack Query mutation plus a status query with <code>refetchInterval</code> that stops at a final state (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a>).</p></div>
+<div class="angular"><p>In Angular, the exchange flow is a natural fit for a small store (a signal-based service or an NgRx feature with an effect): the effect posts once with the key from the state, maps a timeout to <code>status: 'unknown'</code> instead of an error, then polls with <code>timer</code> + <code>switchMap</code> until a final state. An interceptor can add the <code>Idempotency-Key</code> header from request context. Compare with React: a TanStack Query mutation plus a status query with <code>refetchInterval</code> that stops at a final state (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">83</span></a>).</p></div>
 
 <figure>
 <svg viewBox="0 0 760 356" width="100%" role="img" aria-label="Front end resolving an unknown outcome: app posts exchange, request times out, app shows confirming, polls status by idempotency key, gets pending then completed.">
@@ -387,7 +393,7 @@ function bannerFor(v: ExchangeView): string {
 <details><summary>Prompt C: what metrics and alerts would have caught BE1 before users noticed?</summary>
 <div class="answer"><p>Count of sagas in a non-final state older than N minutes (by step); timeout rate per downstream call; outbox lag (oldest unsent row); reconciliation breaks per day; ledger invariant checks (per-currency sums, FX position vs treasury trades); front-end RUM: share of exchanges ending in 'unknown', time from submit to completed.</p></div></details>
 
-<details class="ask" id="q-d8555bc9"><summary>Can a conditional update protect a rule that spans two accounts?</summary><p>Not by itself: each statement guards only its own row. Lock both rows (in a fixed order), keep a single combined row to guard, or use Serializable. That is the write-skew case from <a href="0038-backend-primer-money.html#acid">lesson <span data-ln="0038">39</span></a>.</p></details>
+<details class="ask" id="q-d8555bc9"><summary>Can a conditional update protect a rule that spans two accounts?</summary><p>Not by itself: each statement guards only its own row. Lock both rows (in a fixed order), keep a single combined row to guard, or use Serializable. That is the write-skew case from <a href="0038-backend-primer-money.html#acid">lesson <span data-ln="0038">43</span></a>.</p></details>
 
 <h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
 <p class="score" id="score"></p>
@@ -464,11 +470,11 @@ function bannerFor(v: ExchangeView): string {
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary sources again: <a href="https://www.postgresql.org/docs/current/transaction-iso.html">PostgreSQL: transaction isolation</a>, <a href="https://www.postgresql.org/docs/current/explicit-locking.html">PostgreSQL: explicit locking</a>, <a href="https://microservices.io/patterns/data/saga.html">saga</a>, <a href="https://microservices.io/patterns/data/transactional-outbox.html">transactional outbox</a>, <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>.</li>
-<li>Back: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span>, the money primer</a>. Next: <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">41</span>, multi-currency accounts and FX (SD1, SD2)</a>. Related: <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">42</span> (P2P transfers)</a>, <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">43</span> (card holds and settlement)</a>, <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">44</span> (orders with unknown state)</a>.</li>
+<li>Back: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span>, the money primer</a>. Next: <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">45</span>, multi-currency accounts and FX (SD1, SD2)</a>. Related: <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">46</span> (P2P transfers)</a>, <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span> (card holds and settlement)</a>, <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">48</span> (orders with unknown state)</a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "play a back-end interviewer and push me on BE5 until I mention deadlocks".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

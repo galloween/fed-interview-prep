@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>14 · DOM traversal, manipulation and MutationObserver</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>14 · DOM traversal, manipulation and MutationObserver</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 14</span><!--/crumbs--> · topics d1 (traversal and manipulation), d2 (MutationObserver), d9 (detecting added elements)</p>
 <h1>DOM traversal, manipulation and MutationObserver</h1>
 <p><strong>Today's win:</strong> given a page you do not own, you can find elements robustly, change the page without opening an XSS hole, and react to content that appears later, without freezing the page or looping on your own changes.</p>
 <p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver/observe">MDN: MutationObserver.observe()</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals reference</a>.</p>
-<p class="note">Examples are written content-script style (a content script is code a browser extension adds to someone else's page): you did not render the markup, you cannot assume it is stable, and the framework on the page may replace whole subtrees at any time. Where content scripts run is covered later, in <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">95</span></a>.</p>
+<p class="note">Examples are written content-script style (a content script is code a browser extension adds to someone else's page): you did not render the markup, you cannot assume it is stable, and the framework on the page may replace whole subtrees at any time. Where content scripts run is covered later, in <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">99</span></a>.</p>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
@@ -125,6 +125,20 @@ const _rows = Array.from(document.getElementsByTagName('tr'));  // copy a live c
 const live = document.getElementsByClassName('x');
 for (let i = 0; i &lt; live.length; i++) live[i].remove();
 live.length;   // 1: the middle item moved to index 0 and was never visited</code></pre></details>
+<p>Three things that all look like “a list of elements” and are not the same type. All three have <code>length</code>, <code>[i]</code> and <code>for…of</code>; they differ in the rest:</p>
+<table>
+<tr><th>Type, from</th><th>Follows DOM changes?</th><th><code style="white-space:nowrap">forEach</code> / <code style="white-space:nowrap">map</code></th></tr>
+<tr><td><strong>NodeList</strong><br><code style="white-space:nowrap">querySelectorAll</code></td><td>no</td><td>yes / no</td></tr>
+<tr><td><strong>NodeList</strong><br><code style="white-space:nowrap">childNodes</code></td><td>yes</td><td>yes / no</td></tr>
+<tr><td><strong>HTMLCollection</strong><br><code style="white-space:nowrap">children</code>,<br><code style="white-space:nowrap">getElementsBy…</code></td><td>yes</td><td>no / no</td></tr>
+<tr><td><strong>Array</strong><br><code style="white-space:nowrap">Array.from(list)</code></td><td>no</td><td>yes / yes</td></tr>
+</table>
+<details class="ask example"><summary>turning a list into an array</summary><pre><code>const rows = document.querySelectorAll('li');
+typeof rows.map;                                    // "undefined": not an array
+Array.from(rows, (li) =&gt; li.textContent);           // an array of strings</code></pre></details>
+<div class="iv" id="q-7627135f"><p>The box holds one list with one item. How many matches does each line find?</p><pre><code>// &lt;div id="box"&gt;&lt;ul&gt;&lt;li&gt;a&lt;/li&gt;&lt;/ul&gt;&lt;/div&gt;
+box.querySelectorAll('div li').length;
+box.querySelectorAll(':scope &gt; div li').length;</code></pre><details><summary>Show the answer</summary><p><code>1</code>, then <code>0</code>. <code>querySelectorAll</code> only <em>returns</em> descendants of <code>box</code>, but the selector is <em>matched</em> against the whole document, so the <code>div</code> in <code>div li</code> may be <code>box</code> itself. <code>:scope</code> stands for the element you called it on, so the second line asks for a <code>div</code> inside <code>box</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/querySelectorAll">MDN</a>).</p></details></div>
 
 <h3><span class="tier t2">Intermediate</span>Create and insert without parsing strings</h3>
 <div class="plain"><p>Building with <code>createElement</code> gives the browser finished objects. Building with a string makes the browser <em>parse</em> it, and a parser cannot tell your markup from someone else's. <strong>XSS</strong> (cross-site scripting) is attacker text being run as code.</p></div>
@@ -494,7 +508,7 @@ console.log(live.length, snapshot.length, nodes.length);</code></pre>
 <h2 id="next">What next</h2>
 <ul>
 <li>Previous: <a href="0009-dom-events.html"><span data-ln="0009">13</span> · DOM events</a> (d3, d4). Next: <a href="0048-shadow-dom-forms-native-overrides.html"><span data-ln="0048">15</span> · Shadow DOM, forms and native overrides</a>.</li>
-<li>Related: <a href="0010-rendering-pipeline.html"><span data-ln="0010">11</span> · rendering pipeline</a> (what your writes cost), <a href="0018-recursion-trees-deep-diff.html"><span data-ln="0018">23</span> · tree traversal</a>, <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">95</span> · content scripts</a>.</li>
+<li>Related: <a href="0010-rendering-pipeline.html"><span data-ln="0010">11</span> · rendering pipeline</a> (what your writes cost), <a href="0018-recursion-trees-deep-diff.html"><span data-ln="0018">27</span> · tree traversal</a>, <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">99</span> · content scripts</a>.</li>
 <li>Source again: <a href="https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver">MDN: MutationObserver</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me three harder observer-ordering puzzles" or "review my waitForElement".</p>
@@ -520,7 +534,7 @@ console.log(live.length, snapshot.length, nodes.length);</code></pre>
   });
 })();
 </script>
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

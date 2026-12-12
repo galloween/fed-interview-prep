@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>15 · Shadow DOM, form interception and overriding natives</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>15 · Shadow DOM, form interception and overriding natives</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 15</span><!--/crumbs--> · topics d6 (Shadow DOM), d5 (intercepting form submissions), d7 (overriding native functions)</p>
 <h1>Shadow DOM, form interception and overriding natives</h1>
 <p><strong>Today's win:</strong> you can inject UI into a hostile stylesheet, stop a payment form before it leaves and release it again, and wrap a native function without breaking the page that depends on it.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN: Using shadow DOM</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals reference</a>.</p>
-<p class="note">Everything is framed as a content script on a page you do not own. Which JavaScript world you run in decides what works, covered later: see <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">95</span>: content scripts, worlds and iframes</a>.</p>
+<p class="note">Everything is framed as a content script on a page you do not own. Which JavaScript world you run in decides what works, covered later: see <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">99</span>: content scripts, worlds and iframes</a>.</p>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
@@ -161,14 +161,14 @@ el.dispatchEvent(new CustomEvent('payee-confirmed', { bubbles: true, composed: t
 </div>
 
 <h3 id="isolation"><span class="tier t3">Advanced</span>Isolating extension UI: what you get and what you do not</h3>
-<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a separate page inside the page, and a content script's <strong>isolated world</strong> is its own set of JavaScript globals (covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#worlds">lesson <span data-ln="0051">95</span></a>). <strong>CSP</strong> limits what a page may load and run (covered later in <a href="0013-frontend-security.html#csp">lesson <span data-ln="0013">18</span></a>).</p>
+<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a separate page inside the page, and a content script's <strong>isolated world</strong> is its own set of JavaScript globals (covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#worlds">lesson <span data-ln="0051">99</span></a>). <strong>CSP</strong> limits what a page may load and run (covered later in <a href="0013-frontend-security.html#csp">lesson <span data-ln="0013">18</span></a>).</p>
 <table>
 <tr><th></th><th>Shadow root in the page</th><th>Extension-origin <code>&lt;iframe&gt;</code></th></tr>
 <tr><td>CSS isolation</td><td>Selectors yes; host element still styleable by the page</td><td>Full inside the frame</td></tr>
 <tr><td>Page script access</td><td>Closed root hides internals; page can still remove, cover or move the host and watch events</td><td>Cross-origin: page cannot read it</td></tr>
 <tr><td>Cost</td><td>Cheap, sizes naturally</td><td>Messaging, sizing, page CSP interplay</td></tr>
 </table>
-<p>Shadow DOM is <strong>encapsulation, not a security boundary</strong>. A main-world script can patch <code>attachShadow</code> before you to capture closed roots; a closed root created from an isolated world is not affected by that patch. Collect secrets in an extension page, not in an overlay (covered later in <a href="0052-extensions-messaging-permissions-security.html">lesson <span data-ln="0052">96</span></a>).</p>
+<p>Shadow DOM is <strong>encapsulation, not a security boundary</strong>. A main-world script can patch <code>attachShadow</code> before you to capture closed roots; a closed root created from an isolated world is not affected by that patch. Collect secrets in an extension page, not in an overlay (covered later in <a href="0052-extensions-messaging-permissions-security.html">lesson <span data-ln="0052">100</span></a>).</p>
 
 <div class="angular"><p><strong>Angular.</strong> <code>encapsulation: ViewEncapsulation.ShadowDom</code> renders a component into a native shadow root; the default <code>Emulated</code> only rewrites selectors with attributes, so global styles still reach in (<a href="https://angular.dev/api/core/ViewEncapsulation">API</a>; an <code>ExperimentalIsolatedShadowDom</code> value also exists, marked experimental). With <code>ShadowDom</code> the template can also use native <code>&lt;slot&gt;</code> projection, and global page CSS stops matching inside the component. <code>createCustomElement</code> from <code>@angular/elements</code> packages a component as a custom element (<a href="https://angular.dev/guide/elements">guide</a>).</p></div>
 
@@ -230,6 +230,15 @@ form.submit();          // logs nothing and navigates straight away</code></pre>
 <details class="ask example"><summary>what FormData leaves out</summary><pre><code>// &lt;form&gt;&lt;input name="a" value="1"&gt; &lt;input value="2"&gt;
 //       &lt;input name="c" value="3" disabled&gt; &lt;input type="checkbox" name="d"&gt;&lt;/form&gt;
 [...new FormData(form)];   // [["a", "1"]]</code></pre></details>
+<div class="iv" id="q-19f5de4c"><p>The user clicks “Help”. What happens to the form?</p><pre><code>&lt;form&gt;
+  &lt;input name="iban"&gt;
+  &lt;button onclick="showHelp()"&gt;Help&lt;/button&gt;
+&lt;/form&gt;</code></pre><details><summary>Show the answer</summary><p>Help is shown and the form is <strong>also submitted</strong>. A <code>&lt;button&gt;</code> inside a form defaults to <code>type="submit"</code>. Write <code>type="button"</code> for every button that is not meant to submit (<a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/button#type">MDN: button type</a>).</p></details></div>
+<details class="ask example"><summary>two ticked boxes with one name</summary><pre><code>// &lt;input type="checkbox" name="cur" value="EUR" checked&gt;
+// &lt;input type="checkbox" name="cur" value="GBP" checked&gt;
+const data = new FormData(form);
+Object.fromEntries(data);   // { cur: "GBP" }: the first value is lost
+data.getAll('cur');         // ["EUR", "GBP"]</code></pre></details>
 <h3><span class="tier t2">Intermediate</span>Hold, check asynchronously, release</h3>
 <pre><code>const _approved = new WeakSet&lt;HTMLFormElement&gt;();
 
@@ -283,7 +292,7 @@ window.addEventListener('keydown', (e) =&gt; {
 const original = account.show;
 account.show = function (...args) { return Reflect.apply(original, this, args); };
 account.show();   // 7; calling original(...args) instead would lose this</code></pre></details>
-<p>A content script's isolated world has its own <code>window.fetch</code>, <code>XMLHttpRequest.prototype</code> and <code>history</code> wrappers. Patching them changes only <em>your</em> calls. To see the <em>page's</em> calls the patch must run in the <strong>main world</strong> (<code>"world": "MAIN"</code> in the manifest or <code>chrome.scripting</code>) and at <code>document_start</code>, before the page saves its own references (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts">manifest: content_scripts</a>, <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">95</span></a>).</p>
+<p>A content script's isolated world has its own <code>window.fetch</code>, <code>XMLHttpRequest.prototype</code> and <code>history</code> wrappers. Patching them changes only <em>your</em> calls. To see the <em>page's</em> calls the patch must run in the <strong>main world</strong> (<code>"world": "MAIN"</code> in the manifest or <code>chrome.scripting</code>) and at <code>document_start</code>, before the page saves its own references (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts">manifest: content_scripts</a>, <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">99</span></a>).</p>
 
 <div class="plain"><p>A patch is a layer of wrapping paper around the original function: callers think they call <code>fetch</code>, they call your function, and yours calls the real one. A good wrapper is invisible: same input, same output, same errors.</p></div>
 <figure id="wrapper-chain">
@@ -557,12 +566,12 @@ saved();</code></pre>
 <details><summary>"Should a monitoring patch fail open or closed?"</summary>
 <p>Telemetry fails open: swallow your own errors and call the original. A protective control may fail closed for the specific risky action, with a visible message and an override, never for the whole page.</p></details>
 <details><summary>"Can you intercept without patching?"</summary>
-<p>Often: DOM events for user actions, the Navigation API for route changes, <code>PerformanceObserver</code> for resource timing, and extension network APIs such as <code>webRequest</code> (observation in MV3) or <code>declarativeNetRequest</code> (rules) (covered later in <a href="0050-extensions-architecture-mv3.html">lesson <span data-ln="0050">94</span></a>).</p></details>
+<p>Often: DOM events for user actions, the Navigation API for route changes, <code>PerformanceObserver</code> for resource timing, and extension network APIs such as <code>webRequest</code> (observation in MV3) or <code>declarativeNetRequest</code> (rules) (covered later in <a href="0050-extensions-architecture-mv3.html">lesson <span data-ln="0050">98</span></a>).</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Previous: <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> · traversal and MutationObserver</a>. Events refresher: <a href="0009-dom-events.html"><span data-ln="0009">13</span> · DOM events</a>. Next: <a href="0014-accessibility.html"><span data-ln="0014">16</span> · accessibility</a>.</li>
-<li>Extension side, covered later: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">95</span> · worlds and iframes</a>, <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">96</span> · messaging and security</a>.</li>
+<li>Extension side, covered later: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">99</span> · worlds and iframes</a>, <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">100</span> · messaging and security</a>.</li>
 <li>Source again: <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN: Using shadow DOM</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "drill me on shadow event order" or "review my fetch patch".</p>
@@ -580,7 +589,7 @@ saved();</code></pre>
   });
 })();
 </script>
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

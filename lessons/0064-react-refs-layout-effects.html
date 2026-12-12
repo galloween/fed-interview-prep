@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>55 · Refs, the DOM and layout effects</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>59 · Refs, the DOM and layout effects</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 55</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 59</span><!--/crumbs--></p>
 <h1>Refs, DOM access and layout effects</h1>
 <p><strong>Today's win:</strong> you can say what a ref is and when to use one instead of state, reach a DOM node safely, measure it without a flicker, and expose a small imperative API from your own component using the React 19 style (<code>ref</code> as an ordinary prop).</p>
 <p class="muted">Time: about 40 minutes. Primary source: <a href="https://react.dev/learn/manipulating-the-dom-with-refs">react.dev: Manipulating the DOM with Refs</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
@@ -17,7 +17,7 @@
 </dl>
 
 <h2 id="model"><span class="secno">2. </span>The model in one picture: a box React does not watch</h2>
-<p>Two terms first. <strong>Rendering</strong> is React calling your component function to get a description of the screen. <strong>Committing</strong> is React applying the differences to the real page (<a href="0060-react-render-commit.html#three-steps">lesson <span data-ln="0060">51</span></a>).</p>
+<p>Two terms first. <strong>Rendering</strong> is React calling your component function to get a description of the screen. <strong>Committing</strong> is React applying the differences to the real page (<a href="0060-react-render-commit.html#three-steps">lesson <span data-ln="0060">55</span></a>).</p>
 <p><strong>State</strong> is data React watches: setting it asks for a new render. A <strong>ref</strong> is data React only <em>stores</em> for you: writing to it does nothing visible.</p>
 <div class="plain"><p>A ref is a pocket in your component. React gives you the same pocket every time it calls your function. You can put anything in it, and React never looks inside to decide whether to redraw.</p></div>
 <figure>
@@ -88,7 +88,7 @@ return (
   }}&gt;{n}&lt;/button&gt;
 );</code></pre><details><summary>Show the answer</summary><p><code>0, 2, 2, 4</code>. The ref counts every click but asks for no render. The screen changes only when <code>setN</code> is called, on the second and fourth clicks.</p></details></div>
 <h3 id="useref-rules"><span class="tier t2">Intermediate</span>Do not read or write refs while rendering</h3>
-<p>Rendering must be <strong>pure</strong>: the same props, state and context give the same output (<a href="0058-react-props-purity.html#purity">lesson <span data-ln="0058">49</span></a>). A ref is a mutable value React cannot track, so reading it during render can give a different answer each time. Read and write refs in event handlers and effects. The one documented exception is creating an expensive object once (<a href="https://react.dev/reference/react/useRef">useRef</a>):</p>
+<p>Rendering must be <strong>pure</strong>: the same props, state and context give the same output (<a href="0058-react-props-purity.html#purity">lesson <span data-ln="0058">53</span></a>). A ref is a mutable value React cannot track, so reading it during render can give a different answer each time. Read and write refs in event handlers and effects. The one documented exception is creating an expensive object once (<a href="https://react.dev/reference/react/useRef">useRef</a>):</p>
 <pre><code>const player = useRef&lt;VideoPlayer | null&gt;(null);
 if (player.current === null) {
   player.current = new VideoPlayer();   // runs once; safe because the result never changes
@@ -99,6 +99,13 @@ if (player.current === null) {
 <div class="iv" id="q-455c3120"><p>Find the bug. The author wants to show how many times the component has rendered.</p><pre><code>const renders = useRef(0);
 renders.current++;
 return &lt;p&gt;Rendered {renders.current} times&lt;/p&gt;;</code></pre><details><summary>Show the answer</summary><p>The ref is written and read during rendering, which breaks purity. React may call a component without committing the result (Strict Mode does so on purpose, and an interrupted render is thrown away), so the number need not match what reached the screen (<a href="https://react.dev/reference/react/useRef">useRef</a>). To count renders, use the React DevTools Profiler.</p></details></div>
+<details class="ask" id="ask-ref-kinds"><summary><code>useRef</code>, <code>createRef</code>, a plain variable, state: which is which?</summary><p>Underneath, a ref is nothing special: an object that is created once and kept. <code>const [box] = useState({ current: null })</code>, with the setter never used, behaves the same way.</p>
+<table><tr><th>Declared in a component as</th><th>Same after a re-render?</th><th>Changing it renders?</th></tr>
+<tr><td><code>let x = 0</code></td><td>No, created again</td><td>No</td></tr>
+<tr><td><code>createRef()</code></td><td>No, a new object each call</td><td>No</td></tr>
+<tr><td><code>useRef(0)</code></td><td>Yes</td><td>No</td></tr>
+<tr><td><code>useState(0)</code></td><td>Yes (a new value arrives with a new render)</td><td>Yes, through the setter</td></tr></table>
+<p><a href="https://react.dev/reference/react/createRef">createRef</a> belongs to class components, which keep the object in a field. A variable declared outside the component also survives, but every instance shares it.</p></details>
 <h2 id="dom"><span class="secno">4. </span>Reaching the DOM</h2>
 <p>The <strong>DOM</strong> is the browser's tree of objects for the page. Normally you describe it with JSX and let React change it. Some things have no declarative form: focus an input, scroll to a row, play a video, measure a box.</p>
 <h3 id="dom-trivial"><span class="tier t1">Trivial</span>Focus an input</h3>
@@ -256,7 +263,7 @@ function Composer({ ref }: { ref?: Ref&lt;ComposerHandle&gt; }) {
   return &lt;meter max={limit} /&gt;;
 }</code></pre><details><summary>Show the answer</summary><p><code>5</code>. With an empty dependency list the handle is built once, and its <code>read</code> closes over the first <code>limit</code>: a <a href="0065-react-stale-closures-effect-events.html#stale">stale closure</a>. Write <code>[limit]</code>.</p></details></div>
 <h2 id="layout"><span class="secno">6. </span>useLayoutEffect: measure before the user sees</h2>
-<p>An <strong>effect</strong> is code React runs after committing (<a href="0062-react-effects.html#model">lesson <span data-ln="0062">53</span></a>). <code>useEffect</code> usually lets the browser paint first. <code>useLayoutEffect</code> runs <em>before</em> the paint, and any state you set inside it is processed before the paint too (<a href="https://react.dev/reference/react/useLayoutEffect">reference</a>). Use it when the first frame would be wrong.</p>
+<p>An <strong>effect</strong> is code React runs after committing (<a href="0062-react-effects.html#model">lesson <span data-ln="0062">57</span></a>). <code>useEffect</code> usually lets the browser paint first. <code>useLayoutEffect</code> runs <em>before</em> the paint, and any state you set inside it is processed before the paint too (<a href="https://react.dev/reference/react/useLayoutEffect">reference</a>). Use it when the first frame would be wrong.</p>
 <pre><code>function Tooltip({ anchor, children }: { anchor: DOMRect; children: ReactNode }) {
   const ref = useRef&lt;HTMLDivElement&gt;(null);
   const [height, setHeight] = useState(0);          // unknown on the first render
@@ -401,9 +408,9 @@ function onSubmit(event: SubmitEvent&lt;HTMLFormElement&gt;) {
 <h2 id="next"><span class="secno">12. </span>What next</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/referencing-values-with-refs">Referencing Values with Refs</a>, <a href="https://react.dev/learn/manipulating-the-dom-with-refs">Manipulating the DOM with Refs</a>, <a href="https://react.dev/reference/react/useLayoutEffect">useLayoutEffect</a>.</li>
-<li>Previous: <a href="0062-react-effects.html">lesson <span data-ln="0062">53</span>: effects</a>. Next: <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">56</span>: stale closures and Effect Events</a>.</li>
+<li>Previous: <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span>: effects</a>. Next: <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">60</span>: stale closures and Effect Events</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, including "why" questions about anything that still feels like magic.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/predict.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

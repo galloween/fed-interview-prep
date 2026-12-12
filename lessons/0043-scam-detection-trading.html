@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>44 · Scam detection and in-app trading</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>48 · Scam detection and in-app trading</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 44</span><!--/crumbs--> · answers SD5 (APP scam detection) and SD6 (stocks and crypto trading)</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 48</span><!--/crumbs--> · answers SD5 (APP scam detection) and SD6 (stocks and crypto trading)</p>
 <h1>Stopping scams before money leaves, and orders that survive an exchange outage</h1>
 <p><strong>Today's win:</strong> you can design a scam-intervention system with a graded friction ladder (and explain why blocking everything is the wrong answer, in money terms), and you can design an order pipeline to external brokers and exchanges with an explicit order state machine, including the state most candidates forget: <em>unknown</em>.</p>
 <p class="muted">Time: about 50 minutes. Primary sources: <a href="https://www.psr.org.uk/our-work/app-scams/">Payment Systems Regulator: APP scams</a> and its <a href="https://www.psr.org.uk/media/x4tji2en/psr-app-scams-psp-information-sheet-v3.pdf">PSP information sheet</a>; <a href="https://www.onixs.biz/fix-dictionary/4.4/tagNum_39.html">FIX 4.4 OrdStatus (tag 39)</a>; <a href="https://docs.alpaca.markets/docs/orders-at-alpaca">Alpaca: orders</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
-<p class="note">As in lessons <span data-ln="0041">42</span>–<span data-ln="0042">43</span>: this is a reasonable design, not any firm's internals. Regulatory facts are dated and linked; check them again before an interview, because this area is moving (see the PSR note below).</p>
+<p class="note">As in lessons <span data-ln="0041">46</span>–<span data-ln="0042">47</span>: this is a reasonable design, not any firm's internals. Regulatory facts are dated and linked; check them again before an interview, because this area is moving (see the PSR note below).</p>
 
 <div class="plain"><p><strong>Scams:</strong> a good bank teller who notices you are about to hand your savings to "someone from the police" on the phone does not lock your account; they ask a question, slow things down, or fetch a colleague, more firmly the more worrying it looks. <strong>Trading:</strong> you give an order to a broker by phone and the line drops. You do not phone a second order in; you ask "did you get order number 12?". Both halves of this lesson are about acting sensibly when you are not sure.</p></div>
 
@@ -34,6 +34,13 @@
 <tr><td>Venue, broker, exchange</td><td>Where orders are executed, and the firm that sends them there</td></tr>
 <tr><td>Fill</td><td>The venue reporting that some or all of your order traded</td></tr>
 </table>
+
+<details class="ask" id="q-190170b9"><summary>What does &ldquo;push&rdquo; mean in &ldquo;authorised push payment&rdquo;?</summary><table>
+<tr><th></th><th>Push</th><th>Pull</th></tr>
+<tr><td>Who starts it</td><td>the payer sends</td><td>the payee collects</td></tr>
+<tr><td>Examples</td><td>bank transfer (Faster Payments)</td><td>card payment, direct debit</td></tr>
+<tr><td>If it was a scam</td><td>hard to get back; hence the reimbursement rules</td><td>the scheme has its own dispute route</td></tr>
+</table></details>
 
 <h2 id="sd5-design"><span class="secno">2. </span>SD5: APP scam detection</h2>
 <h3><span class="secno">2.1 </span>The mental model: expected loss versus friction cost</h3>
@@ -171,7 +178,7 @@ POST /v1/payments  Idempotency-Key  { draftId }              → 201 posted | 20
 
 <h3><span class="secno">2.8 </span>The front-end angle (this is where you shine)</h3>
 <ul>
-<li>Interventions are <strong>UI components driven by the server</strong>: a discriminated union of intervention types (<a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">29</span></a>) that the app renders, so the risk team can ship new copy and questions without an app release.</li>
+<li>Interventions are <strong>UI components driven by the server</strong>: a discriminated union of intervention types (<a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">33</span></a>) that the app renders, so the risk team can ship new copy and questions without an app release.</li>
 <li>Copy and design matter more than the model at the last metre: specific, calm, plain-language warnings; one primary action ("Cancel payment") made visually dominant for high risk; no dark patterns in the other direction either.</li>
 <li>Enforced delays show a clear timeline, a cancel button and support entry point, and push when the hold ends.</li>
 <li>Collect behavioural signals respectfully (privacy notice, no keylogging content, only timings and events), and debounce/batch them to the scoring service (<a href="0007-debounce-throttle.html#q9">lesson <span data-ln="0007">9</span></a>).</li>
@@ -311,7 +318,7 @@ POST /v1/payments  Idempotency-Key  { draftId }              → 201 posted | 20
 </svg>
 <figcaption>The order state machine you'll be asked to draw. Green = success terminal, red = other terminals. <strong>unknown</strong> is the honest state after a timeout: you sent the order but do not know whether the venue has it. It is resolved only by asking the venue (by client order ID), never by guessing. Real venues add more states (pending new, pending cancel, replaced, expired, done for day: see <a href="https://www.onixs.biz/fix-dictionary/4.4/tagNum_39.html">FIX tag 39</a>); map them onto this core.</figcaption>
 </figure>
-<p>This is the state-machine pattern from <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a> with real stakes: transitions are guarded in the database (<code>UPDATE orders SET status = :to WHERE id = :id AND status = ANY(:allowedFrom)</code>), and every execution report from the venue is an event applied idempotently (dedupe by the venue's execution id).</p>
+<p>This is the state-machine pattern from <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span></a> with real stakes: transitions are guarded in the database (<code>UPDATE orders SET status = :to WHERE id = :id AND status = ANY(:allowedFrom)</code>), and every execution report from the venue is an event applied idempotently (dedupe by the venue's execution id).</p>
 
 <details class="ask" id="q-34dd2883"><summary>Where is "pending cancel" on the diagram?</summary><p>The figure shows the core states. The code table in section <span data-sec="tiers">4</span> adds <code>pending_cancel</code>: entered from submitted or partially filled when the user asks to cancel, left as cancelled, filled or partially filled when the venue answers.</p></details>
 <details class="ask" id="q-0fb361dc"><summary>A fill arrives before your own "submitted" update is saved. What then?</summary><p>Messages from the venue and your own writes race. Persist <code>submitted</code> (or "sending") before calling the venue, or let execution ingest accept a fill from <code>new</code>. Likewise a late fill after you recorded "cancelled" must not be thrown away: raise a reconciliation break.</p></details>
@@ -346,7 +353,7 @@ POST /v1/payments  Idempotency-Key  { draftId }              → 201 posted | 20
 </figure>
 <ul>
 <li><strong>Order service</strong>: validates, assigns a <strong>client order ID</strong> (deterministic from the user's idempotency key), reserves cash, persists the order as <code>new</code>, then hands it to the router via an outbox.</li>
-<li><strong>Router and venue adapters</strong>: one adapter per broker or exchange (Adapter pattern, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>) translating to their API or FIX; per-venue circuit breakers and rate limits.</li>
+<li><strong>Router and venue adapters</strong>: one adapter per broker or exchange (Adapter pattern, <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span></a>) translating to their API or FIX; per-venue circuit breakers and rate limits.</li>
 <li><strong>Execution ingest</strong>: consumes execution reports / webhooks / WebSocket streams, applies fills to the order and the ledger (cash → position), emits events.</li>
 <li><strong>Reconciler</strong>: periodically and on every <code>unknown</code>, queries venues for open orders and fills and compares with ours; end-of-day full reconciliation of positions and cash against the venue's statements.</li>
 <li><strong>Market data</strong>: price streams fanned out to clients over WebSocket, with conflation (send the latest price at most N times per second per symbol).</li>
@@ -361,7 +368,7 @@ POST /v1/payments  Idempotency-Key  { draftId }              → 201 posted | 20
 <tr><td>Reconciler</td><td>The clerk who compares your order book with the venue's</td></tr>
 </table>
 <details class="ask" id="q-5a3eb020"><summary>Why go through an outbox instead of calling the venue straight from the request?</summary><p>If the process crashes after saving the order but before calling, nothing would ever send it; if it calls first and crashes before saving, a live order exists that you do not know about. Save first, send from the saved record (<a href="0038-backend-primer-money.html#distributed">outbox</a>).</p></details>
-<p class="muted"><strong>Quick reminder:</strong> the transactional outbox is taught in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">39</span>)</a>; idempotency keys and "timeout is not failure" in <a href="0039-concurrency-consistency.html#be1-walk">concurrency and consistency (lesson <span data-ln="0039">40</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> the transactional outbox is taught in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">43</span>)</a>; idempotency keys and "timeout is not failure" in <a href="0039-concurrency-consistency.html#be1-walk">concurrency and consistency (lesson <span data-ln="0039">44</span>)</a>.</p>
 
 <h3><span class="secno">3.4 </span>Data model and API sketch</h3>
 <pre><code>orders(id, user_id, client_order_id unique, venue, venue_order_id null, symbol, side, type,
@@ -386,7 +393,7 @@ const avg = fills.reduce((n, f) =&gt; n + f.qty * f.cents, 0) / qty;  // 10135</
 <ul>
 <li><strong>Limit orders</strong> cap the price by construction.</li>
 <li><strong>Market orders</strong> can slip; protect retail users by converting to a marketable limit with a collar (e.g. last price ± a tolerance) or by a user-set slippage tolerance, rejecting if exceeded.</li>
-<li><strong>Quoted (RFQ-style) crypto trades</strong>: show a firm quote with an expiry, accept only within its TTL with server-side validation of the quote id (same pattern as FX quotes in <a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">41</span></a>).</li>
+<li><strong>Quoted (RFQ-style) crypto trades</strong>: show a firm quote with an expiry, accept only within its TTL with server-side validation of the quote id (same pattern as FX quotes in <a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">45</span></a>).</li>
 <li><strong>Cash reservation</strong>: reserve <code>qty × limit price</code> plus fees for limit buys; for market buys reserve with a buffer, then release the excess on completion.</li>
 </ul>
 <h4>An outage mid-order: the unknown state</h4>
@@ -435,12 +442,12 @@ const avg = fills.reduce((n, f) =&gt; n + f.qty * f.cents, 0) / qty;  // 10135</
 <li>Price ticks via WebSocket with conflation, rendered with <code>requestAnimationFrame</code> batching (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>), virtualised watchlists (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>), and a staleness indicator when the stream lags.</li>
 <li>Quote countdown for crypto quotes; re-quote on expiry.</li>
 <li>Market-hours messaging for equities; "order will be placed when the market opens".</li>
-<li>Full worked front-end design for a trading dashboard: <a href="0037-frontend-system-design-case.html#fe-case">lesson <span data-ln="0037">38</span></a>.</li>
+<li>Full worked front-end design for a trading dashboard: <a href="0037-frontend-system-design-case.html#fe-case">lesson <span data-ln="0037">42</span></a>.</li>
 </ul>
 
 <h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Order status as a union</h3>
-<p class="muted"><strong>Quick reminder:</strong> a discriminated union and the <code>never</code> exhaustiveness check are taught in <a href="0024-discriminated-unions-typed-apis.html#narrowing">typed unions (lesson <span data-ln="0024">29</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> a discriminated union and the <code>never</code> exhaustiveness check are taught in <a href="0024-discriminated-unions-typed-apis.html#narrowing">typed unions (lesson <span data-ln="0024">33</span>)</a>.</p>
 <pre><code>type OrderStatus =
   | { s: 'new' } | { s: 'submitted' } | { s: 'unknown'; since: string }
   | { s: 'partially_filled'; filledQty: number; avgPrice: number }
@@ -471,7 +478,7 @@ export function canTransition(from: S, to: S): boolean {
     const o = await tx.lockOrder(ex.orderId);                        // SELECT … FOR UPDATE
     const _filled = o.filledQty + ex.qty;
     const _avg = (o.avgPrice * o.filledQty + ex.price * ex.qty) / _filled;
-    const _to = _filled === o.qty ? 'filled' : 'partially_filled';
+    const _to = _filled === o.qty ? 'filled' : 'partially_filled';   // qty must be in integer units, never floats
     if (!canTransition(o.status, _to)) throw new InvariantError(o, _to);
     await tx.updateOrder(o.id, { status: _to, filledQty: _filled, avgPrice: _avg });
     await tx.post(journal.fill(o, ex));                              // cash → position, fees
@@ -484,11 +491,11 @@ async function resolveUnknown(o: Order) {
   const _venueOrder = await adapters[o.venue].findByClientOrderId(o.clientOrderId); // with retries/backoff
   if (_venueOrder) return adoptVenueState(o, _venueOrder);          // replays fills through applyExecution
   if (await adapters[o.venue].isHealthy()) return markRejectedAndRelease(o, 'not_received');
-  // venue still down: stay unknown, cash stays reserved, retry later (lesson <span data-ln="0021">26</span> backoff)
+  // venue still down: stay unknown, cash stays reserved, retry later (lesson <span data-ln="0021">30</span> backoff)
 }</code></pre>
 
 <details class="ask" id="q-25315be6"><summary>In <code>resolveUnknown</code>, what if the healthy check passes but the lookup had itself failed?</summary><p>An error is not "not found". Only an explicit not-found answer may lead to rejection; anything else leaves the order unknown for the next attempt. Make the adapter's return type say which it was.</p></details>
-<details class="ask" id="q-afac9565"><summary>Why lock the order row when applying a fill?</summary><p>Two execution reports processed at once would both read <code>filled_qty = 0</code> and one update would be lost. <code>FOR UPDATE</code> makes them take turns (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">40</span></a>).</p></details>
+<details class="ask" id="q-afac9565"><summary>Why lock the order row when applying a fill?</summary><p>Two execution reports processed at once would both read <code>filled_qty = 0</code> and one update would be lost. <code>FOR UPDATE</code> makes them take turns (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">44</span></a>).</p></details>
 
 <div class="q"><p>4. Your order request to an exchange times out. What should happen next?</p>
 <button>Resend it straight away with a fresh client ID</button>
@@ -503,6 +510,15 @@ async function resolveUnknown(o: Order) {
 <button>rejected, because the request was ambiguous</button>
 <button>filled, because fills always take priority</button>
 <div class="why">The venue is the source of truth for executions. Until it confirms, the cancel is pending; the order can still end filled or partially filled.</div></div>
+
+<div class="iv" id="q-027cabb8"><p>A crypto order for 0.3 fills as 0.1 and then 0.2, and quantities are plain numbers. What happens to <code>applyExecution</code>&rsquo;s status?</p><pre><code>const orderQty = 0.3;
+let filled = 0;
+for (const qty of [0.1, 0.2]) filled += qty;
+
+console.log(filled === orderQty, filled);
+
+const units = 10_000_000n + 20_000_000n;   // same amounts in 1e-8 units
+console.log(units === 30_000_000n);</code></pre><details><summary>Show the answer</summary><p><code>false 0.30000000000000004</code>, then <code>true</code>. <code>_filled === o.qty</code> never matches, so the order stays <code>partially_filled</code> for ever and the unused reservation is not released. Keep quantities as integers in the smallest unit (<code>bigint</code>) or use a decimal library, as for money.</p></details></div>
 
 <h3><span class="secno">4.1 </span>Model answer for SD6</h3>
 <p>Say yours out loud first (5 minutes).</p>
@@ -520,7 +536,7 @@ async function resolveUnknown(o: Order) {
 <details><summary>"Crypto trades 24/7 but your broker for stocks doesn't. Any design impact?"</summary>
 <p>Market-hours awareness per asset class: queue or reject stock orders outside sessions (or route to extended-hours venues), while crypto runs continuously. Maintenance windows differ per venue, so circuit breakers and status messaging are per venue.</p></details>
 <details><summary>"How do you prevent a user selling shares they don't have yet?"</summary>
-<p>Reserve positions for sell orders the same way you reserve cash for buys, with an atomic conditional update on the position (the BE5 pattern from <a href="0039-concurrency-consistency.html#be5">lesson <span data-ln="0039">40</span></a>).</p></details>
+<p>Reserve positions for sell orders the same way you reserve cash for buys, with an atomic conditional update on the position (the BE5 pattern from <a href="0039-concurrency-consistency.html#be5">lesson <span data-ln="0039">44</span></a>).</p></details>
 
 <h2 id="your-turn"><span class="secno">5. </span>Your turn: variants</h2>
 <details><summary>A. SD5 variant: scams via card payments to a crypto exchange.</summary>
@@ -533,11 +549,11 @@ async function resolveUnknown(o: Order) {
 <h2 id="next">What next</h2>
 <ul>
 <li>Read: the <a href="https://www.psr.org.uk/our-work/app-scams/">PSR APP scams page</a> and <a href="https://www.psr.org.uk/media/x4tji2en/psr-app-scams-psp-information-sheet-v3.pdf">information sheet</a>; <a href="https://docs.alpaca.markets/docs/orders-at-alpaca">Alpaca's order docs</a> for a concrete broker lifecycle.</li>
-<li>Previous: <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">43</span>, cards</a>. Next: <a href="0044-behavioural-senior-staff.html">lesson <span data-ln="0044">45</span>, behavioural for Senior and Staff</a>.</li>
-<li>Related: <a href="0027-design-patterns.html">state machines and adapters (lesson <span data-ln="0027">32</span>)</a>, <a href="0021-build-it-yourself-utilities.html">retry with backoff (lesson <span data-ln="0021">26</span>)</a>, <a href="../reference/system-design.html">system design reference</a>.</li>
+<li>Previous: <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span>, cards</a>. Next: <a href="0044-behavioural-senior-staff.html">lesson <span data-ln="0044">49</span>, behavioural for Senior and Staff</a>.</li>
+<li>Related: <a href="0027-design-patterns.html">state machines and adapters (lesson <span data-ln="0027">36</span>)</a>, <a href="0021-build-it-yourself-utilities.html">retry with backoff (lesson <span data-ln="0021">30</span>)</a>, <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "interview me on SD6 and break the exchange connection halfway" or "critique my scam warning copy".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

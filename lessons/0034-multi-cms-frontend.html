@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>36 · Multi-CMS front end: one content abstraction</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>40 · Multi-CMS front end: one content abstraction</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 36</span><!--/crumbs--> · answers questions 28 and 29</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 40</span><!--/crumbs--> · answers questions 28 and 29</p>
 <h1>Multi-CMS front end: adapters, a content domain model, caching and failure</h1>
 <p><strong>Today's win:</strong> you can design, on a whiteboard and in TypeScript, a React front end that pulls content from several headless CMSs (say Contentful for marketing pages, Strapi for help articles, Sanity for legal copy) behind one typed content model, with an adapter per CMS, layered caching with webhook invalidation, preview mode, and graceful degradation when one CMS is slow or down. This is a system-design question wearing a framework costume; answer it like one.</p>
 <p class="muted">Time: about 40 minutes. Primary sources: <a href="https://refactoring.guru/design-patterns/adapter">Refactoring.Guru: Adapter</a>, <a href="https://martinfowler.com/bliki/CircuitBreaker.html">Martin Fowler: Circuit Breaker</a>, and the CMS docs cited inline (<a href="https://www.contentful.com/developers/docs/references/content-preview-api/">Contentful</a>, <a href="https://docs.strapi.io/cms/api/rest">Strapi 5</a>, <a href="https://www.sanity.io/docs/content-lake/api-cdn">Sanity</a>). Cheat sheet: <a href="../reference/react-redux-graphql.html#cms">CMS abstraction checklist</a>.</p>
@@ -13,7 +13,7 @@
 <dt>Headless CMS</dt><dd>A content repository with an editing UI and a delivery API (REST, GraphQL, or a query language like Sanity's GROQ), but no presentation layer. The front end owns rendering.</dd>
 <dt>Content model</dt><dd>The CMS's schema: content types (Page, Article, Banner), fields, references, locales. Every CMS spells it differently: Contentful wraps fields in <code>fields</code> and links in <code>sys</code>; Strapi 5 returns a flattened <code>data</code> with a <code>documentId</code> (<a href="https://docs.strapi.io/cms/api/rest">Strapi REST</a>); Sanity documents have <code>_id</code>, <code>_type</code> and Portable Text.</dd>
 <dt>Domain model <span class="d">(content model you own)</span></dt><dd>Your own TypeScript types for content (<code>Page</code>, <code>Block</code>, <code>RichText</code>, <code>Image</code>), independent of any vendor. The UI only ever sees these.</dd>
-<dt>Adapter / anti-corruption layer</dt><dd>One module per CMS that translates its API and shapes into the domain model, so vendor concepts never leak into components (<a href="https://refactoring.guru/design-patterns/adapter">Adapter pattern</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>). DDD calls the boundary an anti-corruption layer.</dd>
+<dt>Adapter / anti-corruption layer</dt><dd>One module per CMS that translates its API and shapes into the domain model, so vendor concepts never leak into components (<a href="https://refactoring.guru/design-patterns/adapter">Adapter pattern</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span></a>). DDD calls the boundary an anti-corruption layer.</dd>
 <dt>Delivery vs preview API</dt><dd>Published content from a cached CDN host (Contentful <code>cdn.contentful.com</code>) versus drafts from a separate host with a separate token (<code>preview.contentful.com</code>, 14 requests/second default limit) (<a href="https://www.contentful.com/developers/docs/references/content-preview-api/">Contentful: Preview API</a>).</dd>
 <dt>Webhook</dt><dd>An HTTP callback the CMS fires on publish, unpublish or delete, used to purge caches or trigger rebuilds. Contentful retries on 429/5xx up to 2 more times and sends an <code>X-Contentful-Idempotency-Key</code> for deduplication (<a href="https://www.contentful.com/developers/docs/webhooks/overview/">Contentful: webhooks</a>).</dd>
 <dt>ISR / SWR / stale-if-error</dt><dd>Incremental static regeneration (serve a pre-built page, rebuild it in the background on a timer or on demand); stale-while-revalidate (serve cached, refresh behind); stale-if-error (serve cached if the origin fails). The last two are also <code>Cache-Control</code> extensions (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cache-Control">MDN: Cache-Control</a>, <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>).</dd>
@@ -86,11 +86,11 @@
 <tr><td>purge</td><td>delete a cached copy now</td></tr>
 <tr><td>SSG / ISR</td><td>build pages ahead / rebuild them in the background</td></tr>
 </table>
-<p>Why the abstraction is worth it: the business will add, migrate or drop a CMS (licence costs, acquisitions, a market that uses a different vendor), and each vendor has different shapes, rich-text formats, image APIs, locales, rate limits and preview mechanics. Without a boundary, every component learns every vendor. With one, swapping a CMS is one new adapter plus a routing change, and components, tests and Storybook stories stay untouched (Dependency Inversion and Open/Closed from <a href="0026-solid-and-principles.html#solid">lesson <span data-ln="0026">31</span></a>).</p>
+<p>Why the abstraction is worth it: the business will add, migrate or drop a CMS (licence costs, acquisitions, a market that uses a different vendor), and each vendor has different shapes, rich-text formats, image APIs, locales, rate limits and preview mechanics. Without a boundary, every component learns every vendor. With one, swapping a CMS is one new adapter plus a routing change, and components, tests and Storybook stories stay untouched (Dependency Inversion and Open/Closed from <a href="0026-solid-and-principles.html#solid">lesson <span data-ln="0026">35</span></a>).</p>
 
 <h2 id="domain"><span class="secno">3. </span>Domain model and adapters (Q28)</h2>
 <h3><span class="tier t1">Trivial</span>The types the UI is allowed to know</h3>
-<p class="muted"><strong>Quick reminder:</strong> a <em>discriminated union</em> is a union of object types told apart by one literal field (here <code>type</code>), so that <code>switch</code> narrows it: <a href="0024-discriminated-unions-typed-apis.html#narrowing">narrowing (lesson <span data-ln="0024">29</span>)</a>. The Adapter pattern itself: <a href="0027-design-patterns.html#adapter">design patterns (lesson <span data-ln="0027">32</span>)</a>.</p>
+<p class="muted"><strong>Quick reminder:</strong> a <em>discriminated union</em> is a union of object types told apart by one literal field (here <code>type</code>), so that <code>switch</code> narrows it: <a href="0024-discriminated-unions-typed-apis.html#narrowing">narrowing (lesson <span data-ln="0024">33</span>)</a>. The Adapter pattern itself: <a href="0027-design-patterns.html#adapter">design patterns (lesson <span data-ln="0027">36</span>)</a>.</p>
 <pre><code>// content/model.ts : vendor-neutral, owned by the front-end team
 export type Locale = 'en-GB' | 'de-DE' | 'fr-FR';
 
@@ -105,7 +105,7 @@ export type RichNode =
   | { kind: 'link'; href: string; children: RichNode[] }
   | { kind: 'list'; ordered: boolean; items: RichNode[][] };
 
-// Page = ordered blocks; a discriminated union (lesson <span data-ln="0024">29</span>) keeps rendering exhaustive
+// Page = ordered blocks; a discriminated union (lesson <span data-ln="0024">33</span>) keeps rendering exhaustive
 export type Block =
   | { type: 'hero'; id: string; title: string; body: RichNode[]; image?: Image; cta?: Link }
   | { type: 'richText'; id: string; body: RichNode[] }
@@ -188,7 +188,7 @@ function toPage(p: z.infer&lt;typeof StrapiPage&gt;, locale: Locale): Page {
     }),
   };
 }</code></pre>
-<p>The Contentful adapter does the same from its GraphQL API or SDK (<code>fields</code>, <code>sys.id</code>, Rich Text JSON nodes such as <code>paragraph</code> and <code>heading-2</code>), the Sanity adapter from a GROQ query (Portable Text blocks with <code>_type</code> and <code>marks</code>). Validation with Zod at the boundary (<a href="0024-discriminated-unions-typed-apis.html#q22">lesson <span data-ln="0024">29</span></a>) turns "an editor deleted a required field" into a typed, logged adapter error instead of a <code>TypeError</code> deep in a component. Unknown block types are dropped and logged, never rendered blindly.</p>
+<p>The Contentful adapter does the same from its GraphQL API or SDK (<code>fields</code>, <code>sys.id</code>, Rich Text JSON nodes such as <code>paragraph</code> and <code>heading-2</code>), the Sanity adapter from a GROQ query (Portable Text blocks with <code>_type</code> and <code>marks</code>). Validation with Zod at the boundary (<a href="0024-discriminated-unions-typed-apis.html#q22">lesson <span data-ln="0024">33</span></a>) turns "an editor deleted a required field" into a typed, logged adapter error instead of a <code>TypeError</code> deep in a component. Unknown block types are dropped and logged, never rendered blindly.</p>
 
 <details class="ask" id="q-865e195b"><summary>Why <code>parse</code> with Zod if TypeScript already has types?</summary><p>TypeScript types disappear at run time and say nothing about what the network sends. <code>parse</code> checks the actual value and throws with the path of the bad field.</p></details>
 <details class="ask" id="q-3b186346"><summary>Why not validate the blocks as part of <code>StrapiPage</code> with <code>z.array(StrapiBlock)</code>?</summary><p>Because then one bad block fails the whole <code>StrapiPage.parse</code>, and an editor adding a new block type would take the page down. So the page schema accepts <code>unknown</code> blocks and each one is <code>safeParse</code>d separately: good blocks render, bad ones are dropped and logged. The page-level fields (title, slug) stay strict.</p></details>
@@ -219,18 +219,18 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
     );
   });
 }</code></pre>
-<p>The mapped type makes adding a <code>Block</code> variant without a renderer a compile error (<a href="0025-utility-mapped-conditional-types.html#q24">lesson <span data-ln="0025">30</span></a>). Each component gets a Storybook story fed with domain-model fixtures, so the design system is tested without any CMS (<a href="0029-testing-strategy-storybook.html#q16">lesson <span data-ln="0029">35</span></a>).</p>
+<p>The mapped type makes adding a <code>Block</code> variant without a renderer a compile error (<a href="0025-utility-mapped-conditional-types.html#q24">lesson <span data-ln="0025">34</span></a>). Each component gets a Storybook story fed with domain-model fixtures, so the design system is tested without any CMS (<a href="0029-testing-strategy-storybook.html#q16">lesson <span data-ln="0029">39</span></a>).</p>
 
 <details class="ask" id="q-8d85c7f5"><summary>What does an error boundary catch, and what not?</summary><p>It catches errors thrown while React renders the components below it, and shows a fallback. It does not catch errors in event handlers or in ordinary async code such as a <code>fetch</code> callback (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev</a>).</p></details>
 <h3>Where do the adapters run?</h3>
 <table>
 <tr><th>Option</th><th>Pros</th><th>Cons</th><th>Choose when</th></tr>
 <tr><td><strong>Server: BFF or SSR/RSC data layer</strong> (Next.js server components, a Node BFF, Angular SSR)</td><td>CMS tokens stay secret; one cache for all users; smaller client bundle; SEO-friendly HTML; easy fan-out and timeouts</td><td>A server to run and monitor</td><td>Default for public, SEO-relevant content</td></tr>
-<tr><td><strong>GraphQL gateway</strong> over the CMSs (stitching/federation, or a custom schema with resolvers per CMS)</td><td>One typed API for web, iOS, Android; clients pick fields; Apollo cache on the client (covered later in <a href="0033-graphql-apollo.html#q25">lesson <span data-ln="0033">83</span></a>)</td><td>More moving parts; cache invalidation spans gateway and clients</td><td>Several client apps need the same content</td></tr>
+<tr><td><strong>GraphQL gateway</strong> over the CMSs (stitching/federation, or a custom schema with resolvers per CMS)</td><td>One typed API for web, iOS, Android; clients pick fields; Apollo cache on the client (covered later in <a href="0033-graphql-apollo.html#q25">lesson <span data-ln="0033">87</span></a>)</td><td>More moving parts; cache invalidation spans gateway and clients</td><td>Several client apps need the same content</td></tr>
 <tr><td><strong>Build time</strong> (SSG): adapters run in the build</td><td>Fastest, cheapest pages; CMS outage does not affect live site</td><td>Rebuild latency; huge sites need ISR/on-demand revalidation</td><td>Mostly static marketing/legal pages</td></tr>
 <tr><td><strong>Client-side adapters</strong> in the SPA</td><td>Simple; no server</td><td>Tokens exposed (read-only, but still); N vendor SDKs in the bundle; each user hits the CMS; poor SEO</td><td>Internal tools, prototypes, logged-in-only areas</td></tr>
 </table>
-<div class="angular"><p>In Angular the same design maps neatly onto DI: define an <code>InjectionToken&lt;ContentSource[]&gt;</code> and register each adapter with <code>multi: true</code> providers, so adding a CMS is one provider line; a <code>ContentService</code> facade routes and aggregates. With Angular SSR, <code>HttpClient</code> responses fetched on the server are transferred to the client through the HTTP transfer cache (<code>withHttpTransferCacheOptions</code> on <code>provideClientHydration</code>; <a href="https://angular.dev/api/platform-browser/withHttpTransferCacheOptions">Angular API</a>), which avoids double fetching on hydration; an <code>HttpInterceptor</code> is the natural home for timeouts, retries and auth headers per CMS host. In React you get the same separation with plain modules and a context or server-side data layer, and TanStack Query on the client (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>).</p></div>
+<div class="angular"><p>In Angular the same design maps neatly onto DI: define an <code>InjectionToken&lt;ContentSource[]&gt;</code> and register each adapter with <code>multi: true</code> providers, so adding a CMS is one provider line; a <code>ContentService</code> facade routes and aggregates. With Angular SSR, <code>HttpClient</code> responses fetched on the server are transferred to the client through the HTTP transfer cache (<code>withHttpTransferCacheOptions</code> on <code>provideClientHydration</code>; <a href="https://angular.dev/api/platform-browser/withHttpTransferCacheOptions">Angular API</a>), which avoids double fetching on hydration; an <code>HttpInterceptor</code> is the natural home for timeouts, retries and auth headers per CMS host. In React you get the same separation with plain modules and a context or server-side data layer, and TanStack Query on the client (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">83</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>).</p></div>
 
 <h2 id="caching"><span class="secno">4. </span>Caching layers and invalidation (Q29)</h2>
 <div class="plain"><p>Caching keeps a copy closer to the reader so the CMS is asked less often. The hard part is knowing when the copy is out of date: either wait a set time (TTL) or be told (webhook).</p></div>
@@ -268,6 +268,10 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
 </figure>
 <details class="ask" id="q-391a5153"><summary>Why reply before doing the purge?</summary><p>The CMS waits only a limited time and treats a slow reply as a failure, then retries. Accept, queue, reply; the queue gives you your own retries.</p></details>
 <details class="ask" id="q-8d5a355f"><summary>What if a webhook is lost?</summary><p>That is why the time-based revalidation stays as a safety net: the worst case is content that is late by one TTL, not stale for ever.</p></details>
+<details class="ask" id="q-99ef27b5"><summary>Surrogate key and cache tag: two things?</summary><p>One thing with two names: a label stored with a cached response so that you can purge by meaning instead of by URL. CDNs use either word.</p><pre><code>// the response for /help/fees is labelled when it is cached
+Surrogate-Key: page:help/fees entry:footer source:strapi
+// an editor changes the footer: one purge removes every page labelled entry:footer</code></pre></details>
+
 <h3><span class="tier t2">Intermediate</span>Webhook → purge</h3>
 <pre><code>// api/webhooks/contentful.ts (server)
 export async function POST(req: Request) {
@@ -364,7 +368,7 @@ export async function loadHome(locale: Locale) {
     legal: legal.status === 'fulfilled' ? legal.value : BUNDLED_LEGAL_FOOTER[locale],   // critical: static fallback
   };
 }</code></pre>
-<p>The breaker above is the minimal version (no half-open trial limit, per instance only). In an interview it is enough to name the three states (closed, open, half-open) and say where state lives; production code would use a library or the service mesh (<a href="https://martinfowler.com/bliki/CircuitBreaker.html">Fowler</a>). The same resilience vocabulary returns in the back-end lessons (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>).</p>
+<p>The breaker above is the minimal version (no half-open trial limit, per instance only). In an interview it is enough to name the three states (closed, open, half-open) and say where state lives; production code would use a library or the service mesh (<a href="https://martinfowler.com/bliki/CircuitBreaker.html">Fowler</a>). The same resilience vocabulary returns in the back-end lessons (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>).</p>
 
 <details class="ask" id="q-8509f69c"><summary>Why <code>Promise.allSettled</code> and not <code>Promise.all</code>?</summary><code>all</code> rejects as soon as one call fails and you lose the results that succeeded. <code>allSettled</code> waits for every call and reports each outcome, so you can decide per section (<a href="0002-promises-async-await.html#combinators">lesson <span data-ln="0002">8</span></a>).</details>
 <details class="ask example"><summary>one source down, the page still renders</summary><pre><code>const results = await Promise.allSettled([
@@ -378,6 +382,57 @@ console.log(results.map((r) =&gt; r.status)); // ['fulfilled', 'rejected']
 // open:      after 5 failures, fail at once for 30 s (serve stale)
 // half-open: after 30 s let one call through
 //            success -&gt; closed, failure -&gt; open again</code></pre></details>
+<figure>
+<svg viewBox="0 0 400 250" width="100%" style="max-width:460px;display:block;margin:0 auto" role="img" aria-label="Without request sharing, three requests that miss the cache make three calls to the CMS. With request sharing they wait on one promise and make one call.">
+<defs><marker id="g34st-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="10" y="18" text-anchor="start" font-size="13" font-weight="700" style="fill:var(--fg)">Entry just expired, three requests arrive</text>
+<rect x="10" y="36" width="90" height="28" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="55" y="54.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">request 1</text>
+<rect x="10" y="72" width="90" height="28" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="55" y="90.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">request 2</text>
+<rect x="10" y="108" width="90" height="28" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="55" y="126.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">request 3</text>
+<rect x="290" y="62" width="100" height="48" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="340" y="82.5" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">CMS</text>
+<text x="340" y="98.5" text-anchor="middle" font-size="13" style="fill:var(--muted)">3 calls</text>
+<path d="M100,50 L286,72" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g34st-arr)"/>
+<path d="M100,86 L286,86" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g34st-arr)"/>
+<path d="M100,122 L286,100" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g34st-arr)"/>
+<rect x="10" y="156" width="90" height="24" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="55" y="172.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">request 1</text>
+<rect x="10" y="188" width="90" height="24" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="55" y="204.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">request 2</text>
+<rect x="10" y="220" width="90" height="24" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="55" y="236.5" text-anchor="middle" font-size="13" style="fill:var(--fg)">request 3</text>
+<rect x="150" y="172" width="100" height="56" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="200" y="196.5" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">one shared</text>
+<text x="200" y="212.5" text-anchor="middle" font-size="13" style="fill:var(--muted)">promise</text>
+<rect x="290" y="176" width="100" height="48" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="340" y="196.5" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">CMS</text>
+<text x="340" y="212.5" text-anchor="middle" font-size="13" style="fill:var(--muted)">1 call</text>
+<path d="M100,168 L146,185" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g34st-arr)"/>
+<path d="M100,200 L146,200" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g34st-arr)"/>
+<path d="M100,232 L146,215" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g34st-arr)"/>
+<path d="M250,200 L286,200" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g34st-arr)"/>
+</svg>
+<figcaption>Top: a cache stampede. Bottom: request coalescing.</figcaption>
+</figure>
+<div class="iv" id="q-36d04ffa"><p>A popular page&rsquo;s cache entry expires. What do the two lines log, and which one is <code>ResilientSource</code>?</p><pre><code>let calls = 0;
+const load = () =&gt; new Promise((r) =&gt; setTimeout(() =&gt; r(++calls), 10));
+
+const inFlight = new Map();
+const once = (key) =&gt; {
+  if (!inFlight.has(key)) {
+    inFlight.set(key, load().finally(() =&gt; inFlight.delete(key)));
+  }
+  return inFlight.get(key);
+};
+
+await Promise.all([load(), load(), load()]);
+console.log(calls);
+await Promise.all([once('a'), once('a'), once('a')]);
+console.log(calls);</code></pre><details><summary>Show the answer</summary><p><code>3</code>, then <code>4</code>. Plain calls each reach the source; the shared promise makes the three callers cost one call. <code>ResilientSource</code> behaves like the first: everything that misses while the entry is expired calls the CMS. That is a <strong>cache stampede</strong> (or thundering herd); storing the pending promise per key fixes it on one server (the same idea as <a href="0055-singleton-and-java-vs-javascript.html#async">caching a promise</a>).</p></details></div>
+
 <h2 id="preview"><span class="secno">6. </span>Preview mode and editors</h2>
 <ul>
 <li>Editors open a preview URL; the server validates a secret, sets a signed, HttpOnly preview cookie, and redirects to the page (Next.js "draft mode" does exactly this: <a href="https://nextjs.org/docs/app/api-reference/functions/draft-mode">Next.js: draftMode</a>).</li>
@@ -440,22 +495,22 @@ console.log(results.map((r) =&gt; r.status)); // ['fulfilled', 'rejected']
 <details><summary>"How do you migrate from one CMS to another without a big bang?"</summary>
 <p>Write the new adapter, then flip ownership in the router per content type or path prefix (strangler fig), with a feature flag and side-by-side comparison of mapped domain objects in CI. Because the UI only knows the domain model, components do not change. Redirects and slugs need a mapping table.</p></details>
 <details><summary>"Why not let every CMS expose GraphQL and stitch them on the client?"</summary>
-<p>You would still leak vendor schemas into components and queries, ship credentials and several clients to the browser, and lose shared caching. A server-side gateway with your own schema (resolvers calling adapters) gives the GraphQL benefits without the leakage (<a href="0033-graphql-apollo.html#q25">lesson <span data-ln="0033">83</span></a>).</p></details>
+<p>You would still leak vendor schemas into components and queries, ship credentials and several clients to the browser, and lose shared caching. A server-side gateway with your own schema (resolvers calling adapters) gives the GraphQL benefits without the leakage (<a href="0033-graphql-apollo.html#q25">lesson <span data-ln="0033">87</span></a>).</p></details>
 <details><summary>"How do you handle localisation when CMSs model locales differently?"</summary>
 <p>Normalise in the adapter: one <code>Locale</code> type, a fallback chain (e.g. <code>de-AT → de-DE → en-GB</code>) applied consistently, and the locale in every cache key. Some vendors localise per field, others per document; the domain model hides that.</p></details>
 <details><summary>"How do you test this?"</summary>
-<p>Adapters: contract tests with recorded vendor responses (fixtures) asserting the mapped domain object, plus a nightly test against a real sandbox space to catch API changes. UI: Storybook stories and component tests from domain fixtures. Resilience: unit-test the breaker and stale-serving paths with fake timers; MSW to simulate timeouts and 429s (<a href="0029-testing-strategy-storybook.html#q16">lesson <span data-ln="0029">35</span></a>).</p></details>
+<p>Adapters: contract tests with recorded vendor responses (fixtures) asserting the mapped domain object, plus a nightly test against a real sandbox space to catch API changes. UI: Storybook stories and component tests from domain fixtures. Resilience: unit-test the breaker and stale-serving paths with fake timers; MSW to simulate timeouts and 429s (<a href="0029-testing-strategy-storybook.html#q16">lesson <span data-ln="0029">39</span></a>).</p></details>
 <details><summary>"Isn't this over-engineering for two CMSs?"</summary>
-<p>The domain model and adapters are cheap and pay off on day one (testability, typed components, Storybook without a CMS). Circuit breakers, Redis and dependency indexes are scale features: start with timeouts, stale-if-error at the CDN and time-based revalidation, add the rest when traffic or editor expectations demand it. Saying that trade-off out loud is the Staff-level part of the answer (<a href="0028-frontend-architecture-at-scale.html#arch">lesson <span data-ln="0028">34</span></a>).</p></details>
+<p>The domain model and adapters are cheap and pay off on day one (testability, typed components, Storybook without a CMS). Circuit breakers, Redis and dependency indexes are scale features: start with timeouts, stale-if-error at the CDN and time-based revalidation, add the rest when traffic or editor expectations demand it. Saying that trade-off out loud is the Staff-level part of the answer (<a href="0028-frontend-architecture-at-scale.html#arch">lesson <span data-ln="0028">38</span></a>).</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary sources: <a href="https://refactoring.guru/design-patterns/adapter">Adapter pattern</a>, <a href="https://martinfowler.com/bliki/CircuitBreaker.html">Circuit Breaker</a>, and the vendor docs: <a href="https://www.contentful.com/developers/docs/references/content-preview-api/">Contentful Preview API</a>, <a href="https://www.contentful.com/developers/docs/webhooks/overview/">Contentful webhooks</a>, <a href="https://docs.strapi.io/cms/api/rest">Strapi 5 REST</a>, <a href="https://www.sanity.io/docs/content-lake/api-cdn">Sanity API CDN</a>.</li>
-<li>Related: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (HTTP caching)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span> (typed APIs, Zod)</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span> (Adapter, Facade, Strategy)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">34</span> (rendering strategies, architecture)</a>, <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">83</span> (GraphQL gateway)</a>.</li>
-<li>Previous: <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">35</span>, testing strategy</a>. Next: <a href="0036-system-design-method.html">lesson <span data-ln="0036">37</span>, the system-design method</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html#cms">CMS abstraction checklist</a>.</li>
+<li>Related: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (HTTP caching)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span> (typed APIs, Zod)</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span> (Adapter, Facade, Strategy)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span> (rendering strategies, architecture)</a>, <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">87</span> (GraphQL gateway)</a>.</li>
+<li>Previous: <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">39</span>, testing strategy</a>. Next: <a href="0036-system-design-method.html">lesson <span data-ln="0036">41</span>, the system-design method</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html#cms">CMS abstraction checklist</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "write the Contentful adapter for this domain model" or "grill me on the multi-CMS design for ten minutes".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

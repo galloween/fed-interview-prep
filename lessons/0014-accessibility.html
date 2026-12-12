@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>16 · Accessibility: semantics, ARIA, focus, WCAG 2.2</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>16 · Accessibility: semantics, ARIA, focus, WCAG 2.2</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 16</span><!--/crumbs--> · supports Q15 (accessible form errors) and Q16 (Storybook a11y testing)</p>
 <h1>Accessibility: semantics first, then ARIA, focus and WCAG 2.2</h1>
@@ -77,6 +77,9 @@
   &lt;label&gt;&lt;input type="radio" name="d"&gt; Express&lt;/label&gt;
 &lt;/fieldset&gt;
 &lt;!-- announced like: "Delivery, group, Standard, radio button, checked, 1 of 2" --&gt;</code></pre></details>
+<details class="ask" id="q-d59c3c78"><summary>Can I name any element with <code>aria-label</code>?</summary><p>No. On a plain <code>div</code> or <code>span</code> (role <em>generic</em>) a name is not allowed and screen readers may ignore it. Give the element a role that can be named (<code>role="group"</code>, <code>&lt;section&gt;</code>, a real control), or put the words in the text (<a href="https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-label">MDN: aria-label</a>).</p>
+<pre><code>&lt;div aria-label="Balance"&gt;£20&lt;/div&gt;                &lt;!-- label may be ignored --&gt;
+&lt;div role="group" aria-label="Balance"&gt;£20&lt;/div&gt;   &lt;!-- a named group --&gt;</code></pre></details>
 <table>
 <tr><th>Instead of</th><th>Use</th><th>What you get free</th></tr>
 <tr><td><code>&lt;div (click)&gt;</code></td><td><code>&lt;button type="button"&gt;</code></td><td>Role, focusable, Enter and Space activate, disabled state, form semantics</td></tr>
@@ -163,7 +166,7 @@ heading.focus();         // the screen reader reads the heading</code></pre></de
 <li><code>FocusMonitor</code> reports the focus origin (<code>'keyboard' | 'mouse' | 'touch' | 'program'</code>) and adds <code>.cdk-keyboard-focused</code> classes; <code>cdk-visually-hidden</code> hides text visually but keeps it for AT; the <code>high-contrast</code> mixin targets <code>forced-colors</code>.</li>
 <li>Routing: Angular's default <code>TitleStrategy</code> sets <code>document.title</code> from the <code>title</code> of the deepest route in the primary outlet (<a href="https://angular.dev/api/router/TitleStrategy">Angular: TitleStrategy</a>); you still add focus-to-heading on <code>NavigationEnd</code>.</li>
 </ul>
-<p>React has no built-in equivalent; teams use Radix, React Aria or Headless UI for the same primitives (<a href="../reference/syllabus.html#react-mental-model">the React lessons</a>, <a href="0082-react-testing.html">lesson <span data-ln="0082">73</span></a> covers role-based queries in RTL).</p></div>
+<p>React has no built-in equivalent; teams use Radix, React Aria or Headless UI for the same primitives (<a href="../reference/syllabus.html#react-mental-model">the React lessons</a>, <a href="0082-react-testing.html">lesson <span data-ln="0082">77</span></a> covers role-based queries in RTL).</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Accessible dialog</td><td>CDK <code>Dialog</code> or <code>MatDialog</code></td><td>Native <code>&lt;dialog&gt;</code>, or Radix, React Aria, Headless UI</td></tr><tr><td>Trap focus</td><td><code>cdkTrapFocus</code></td><td>Part of those libraries' dialogs</td></tr><tr><td>Announce a message</td><td><code>LiveAnnouncer</code></td><td>Your own <code>aria-live</code> region, or a library's</td></tr><tr><td>Unique id for label links</td><td>Your own counter or id service</td><td><code>useId()</code></td></tr></table>
 
@@ -190,6 +193,16 @@ heading.focus();         // the screen reader reads the heading</code></pre></de
 <details class="ask" id="q-f019b3a1"><summary>Why must a live region exist before the message?</summary><p>Assistive technology watches existing regions for <em>changes</em>. A new element that arrives with its text already inside is often not a change it was watching. <code>role="alert"</code> is sometimes announced anyway, but support is inconsistent, so render an empty container first and fill it (<a href="https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Guides/Live_regions">MDN: live regions</a>).</p></details>
 <details class="ask" id="q-0c8ee9af"><summary><code>aria-describedby</code> or a live region for field errors?</summary><p><code>aria-describedby</code> is read when the field gets focus: right for errors found on submit, because you move focus to the field or summary. A live region speaks without focus moving: right for results that appear while the user stays put ("Saved", "3 results"). Using both for every field makes errors read twice.</p></details>
 <details class="ask" id="q-75926af9"><summary>Should the submit button be disabled until the form is valid?</summary><p>Usually not: a disabled button is skipped by Tab and explains nothing. Keep it enabled, validate on submit and point to what is wrong.</p></details>
+<p><code>disabled</code> and <code>aria-disabled</code> sound like one thing and are two:</p>
+<table>
+<tr><th></th><th><code style="white-space:nowrap">disabled</code></th><th><code style="white-space:nowrap">aria-disabled</code></th></tr>
+<tr><td>Announced as unavailable</td><td>yes</td><td>yes</td></tr>
+<tr><td>Reachable with Tab</td><td>no</td><td>yes</td></tr>
+<tr><td>Click handlers run</td><td>no</td><td><strong>yes</strong>: you must ignore the click yourself</td></tr>
+<tr><td>Looks disabled</td><td>browser default style</td><td>only if you style it</td></tr>
+</table>
+<div class="iv" id="q-f3126879"><p>Which of these two buttons logs on click?</p><pre><code>&lt;button disabled onclick="console.log('a')"&gt;Pay&lt;/button&gt;
+&lt;button aria-disabled="true" onclick="console.log('b')"&gt;Pay&lt;/button&gt;</code></pre><details><summary>Show the answer</summary><p>Only the second: <code>b</code>. ARIA changes what assistive technology is told, never what the element does. Use <code>aria-disabled</code> when users should still find the button and learn why it is unavailable (<a href="https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-disabled">MDN: aria-disabled</a>).</p></details></div>
 
 <h2 id="contrast"><span class="secno">6. </span>Colour, contrast, motion, targets</h2>
 <p class="note"><strong>Reminder:</strong> zoom and narrow screens are handled with responsive CSS (<a href="0015-css-layout.html#responsive">lesson <span data-ln="0015">12</span></a>).</p>
@@ -213,7 +226,7 @@ heading.focus();         // the screen reader reads the heading</code></pre></de
 
 <h2 id="testing"><span class="secno">7. </span>Testing</h2>
 <ul>
-<li><strong>Automated</strong> (axe-core in CI, Lighthouse, Storybook a11y addon, <code>@axe-core/playwright</code>) catches a subset: missing names, contrast, invalid ARIA. It cannot tell if focus order makes sense or if an announcement is useful. Testing strategy: <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">35</span></a>.</li>
+<li><strong>Automated</strong> (axe-core in CI, Lighthouse, Storybook a11y addon, <code>@axe-core/playwright</code>) catches a subset: missing names, contrast, invalid ARIA. It cannot tell if focus order makes sense or if an announcement is useful. Testing strategy: <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">39</span></a>.</li>
 <li><strong>Role-based queries</strong> in unit tests (<code>getByRole('button', { name: 'Save' })</code> in Testing Library, <code>getByRole</code> in Playwright) double as a11y checks: if you cannot find it by role and name, neither can a screen reader. Angular has <code>@testing-library/angular</code> and CDK component harnesses.</li>
 <li><strong>Manual</strong>: unplug the mouse and do the main journey; zoom to 200% and 400%; check the DevTools accessibility tree; run a screen reader (VoiceOver on macOS/iOS, NVDA on Windows, TalkBack on Android).</li>
 </ul>
@@ -383,6 +396,6 @@ export class ResultsComponent {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "audit this component's markup" or "quiz me on the APG combobox keyboard table".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

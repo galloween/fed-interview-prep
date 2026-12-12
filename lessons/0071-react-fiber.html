@@ -1,17 +1,17 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>62 · Fiber and the work loop</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>66 · Fiber and the work loop</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 62</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 66</span><!--/crumbs--></p>
 <h1>Fiber: how React renders, pauses and commits</h1>
 <p><strong>Today's win:</strong> you can explain, with a picture, what a Fiber is, how the work loop walks the tree, why React keeps two versions of it, and why rendering can be paused but committing cannot.</p>
-<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/render-and-commit">react.dev: Render and Commit</a> and the React source (<a href="https://github.com/facebook/react/tree/main/packages/react-reconciler/src">react-reconciler</a>). Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0060-react-render-commit.html">lesson <span data-ln="0060">51</span></a> and <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">52</span></a>.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/render-and-commit">react.dev: Render and Commit</a> and the React source (<a href="https://github.com/facebook/react/tree/main/packages/react-reconciler/src">react-reconciler</a>). Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0060-react-render-commit.html">lesson <span data-ln="0060">55</span></a> and <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">56</span></a>.</p>
 
 <div class="note"><p><strong>Public behaviour versus implementation detail.</strong> React documents that there is a render step and a commit step, that rendering must be pure, and that state belongs to a position in the tree. The word "Fiber", its field names and the functions below are <em>internals</em>: they come from reading the source and can change in any release. Use them to explain behaviour, never to write code that depends on them. In an interview, say which of the two you are talking about.</p></div>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
-<dt>Element</dt><dd>The small immutable object JSX creates: <code>{ type, props, key }</code>. A description, recreated on every render (<a href="0056-react-elements.html">lesson <span data-ln="0056">47</span></a>).</dd>
+<dt>Element</dt><dd>The small immutable object JSX creates: <code>{ type, props, key }</code>. A description, recreated on every render (<a href="0056-react-elements.html">lesson <span data-ln="0056">51</span></a>).</dd>
 <dt>Fiber <span class="d">(internal)</span></dt><dd>React's long-lived record for one item in the tree: a component, a DOM node, a fragment. It holds state and pending work, and survives between renders (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactInternalTypes.js">source: the <code>Fiber</code> type</a>).</dd>
 <dt>Reconciliation</dt><dd>Comparing the new elements with the existing tree to decide what to keep, create, update or delete (<a href="https://react.dev/learn/preserving-and-resetting-state">Preserving and resetting state</a>).</dd>
 <dt>Work loop <span class="d">(internal)</span></dt><dd>A <code>while</code> loop that processes one Fiber at a time until no work is left, or until it is asked to give the thread back.</dd>
@@ -42,7 +42,7 @@ function step(deadline) {
 <tr><td>Identity</td><td><code>tag</code>, <code>type</code>, <code>key</code></td><td>What kind of thing this is, which component or HTML tag, and its sibling identity</td></tr>
 <tr><td>Real object</td><td><code>stateNode</code></td><td>For a <code>div</code>, the DOM node itself</td></tr>
 <tr><td>Tree links</td><td><code>child</code>, <code>sibling</code>, <code>return</code></td><td>First child, next sibling, parent</td></tr>
-<tr><td>Inputs and memory</td><td><code>pendingProps</code>, <code>memoizedProps</code>, <code>memoizedState</code></td><td>Props coming in, props used last time, state (hooks live here: <a href="0072-react-hooks-internals.html">lesson <span data-ln="0072">63</span></a>)</td></tr>
+<tr><td>Inputs and memory</td><td><code>pendingProps</code>, <code>memoizedProps</code>, <code>memoizedState</code></td><td>Props coming in, props used last time, state (hooks live here: <a href="0072-react-hooks-internals.html">lesson <span data-ln="0072">67</span></a>)</td></tr>
 <tr><td>Pending work</td><td><code>lanes</code>, <code>childLanes</code></td><td>Priority marks for this node and for anything below it (<a href="0073-react-concurrent.html#lanes">lanes</a>)</td></tr>
 <tr><td>To-do for commit</td><td><code>flags</code>, <code>subtreeFlags</code>, <code>deletions</code></td><td>Insert, update, delete, run an Effect</td></tr>
 <tr><td>Twin</td><td><code>alternate</code></td><td>The matching Fiber in the other tree</td></tr>
@@ -109,7 +109,7 @@ function performUnitOfWork(fiber) {
     &lt;/section&gt;
   );
 }</code></pre>
-<p>That is why passing content as <code>children</code> saves renders (<a href="0060-react-render-commit.html#children-trick">lesson <span data-ln="0060">51</span></a>), and why <code>memo</code> exists: it relaxes "same props object" to "each prop is equal" (<a href="0074-react-memoisation.html">lesson <span data-ln="0074">65</span></a>).</p>
+<p>That is why passing content as <code>children</code> saves renders (<a href="0060-react-render-commit.html#children-trick">lesson <span data-ln="0060">55</span></a>), and why <code>memo</code> exists: it relaxes "same props object" to "each prop is equal" (<a href="0074-react-memoisation.html">lesson <span data-ln="0074">69</span></a>).</p>
 <details class="ask" id="q-c6f68813"><summary>Why is <code>&lt;Footer /&gt;</code> re-rendered when its props are visibly empty?</summary><p>Each evaluation of <code>&lt;Footer /&gt;</code> creates a new element with a new <code>{}</code> props object. The default check is identity of the props object, not equality of its contents. Without <code>memo</code> or the compiler, React therefore calls <code>Footer</code> again.</p></details>
 
 <div class="iv" id="q-b4c8478f"><p>The panel is clicked once. Which names are logged by the update? Assume no compiler.</p><pre><code>function Panel({ children }) {
@@ -178,7 +178,7 @@ console.log(document.querySelector('h1')?.textContent);</code></pre><details><su
 </figure>
 <p>See <a href="0062-react-effects.html">Effects</a> and <a href="0064-react-refs-layout-effects.html">refs and layout Effects</a> for what you do in steps 4 and 5.</p>
 <details class="ask" id="q-1e264ef7"><summary>Why can commit not be interrupted?</summary><p>Because it changes the live DOM. Stopping halfway would show a screen where some nodes are new and others old, for example an updated total above a stale list.</p></details>
-<details class="ask" id="q-fc747cf9"><summary>Is rendering always done in small slices?</summary><p>No. In the current source, synchronous, input and default priority updates are rendered without yielding; time slicing applies to lower-priority work such as Transitions. This is internal and configurable, so answer at the behaviour level: React <em>can</em> interrupt a Transition render; do not assume it interrupts an ordinary <code>setState</code>. See <a href="0073-react-concurrent.html">lesson <span data-ln="0073">64</span></a>.</p></details>
+<details class="ask" id="q-fc747cf9"><summary>Is rendering always done in small slices?</summary><p>No. In the current source, synchronous, input and default priority updates are rendered without yielding; time slicing applies to lower-priority work such as Transitions. This is internal and configurable, so answer at the behaviour level: React <em>can</em> interrupt a Transition render; do not assume it interrupts an ordinary <code>setState</code>. See <a href="0073-react-concurrent.html">lesson <span data-ln="0073">68</span></a>.</p></details>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Work out what changed</td><td>Change detection runs template functions</td><td>Render phase: components are called, the tree is reconciled</td></tr><tr><td>Write to the DOM</td><td>In the same change detection pass</td><td>A separate commit phase</td></tr><tr><td>Run code after the DOM is written</td><td><code>afterNextRender()</code>, <code>afterEveryRender()</code></td><td><code>useLayoutEffect</code>, <code>useEffect</code></td></tr><tr><td>Abandon half-done work</td><td>Not possible: a pass runs to the end</td><td>Possible in the render phase, never in commit</td></tr></table>
 <div class="iv" id="q-e90fc692"><p>Production, first mount. In what order are the six lines logged?</p><pre><code>function Parent() {
@@ -315,10 +315,10 @@ function Sibling() {
 
 <h2 id="next"><span class="secno">14. </span>What next</h2>
 <ul>
-<li><a href="0072-react-hooks-internals.html">Lesson <span data-ln="0072">63</span>: how hooks are stored</a> on the Fiber, and why call order matters.</li>
+<li><a href="0072-react-hooks-internals.html">Lesson <span data-ln="0072">67</span>: how hooks are stored</a> on the Fiber, and why call order matters.</li>
 <li>Re-read <a href="https://react.dev/learn/render-and-commit">Render and Commit</a> and <a href="https://react.dev/learn/preserving-and-resetting-state">Preserving and Resetting State</a>: the public version of this lesson.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/predict.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>17 · Networking, caching and storage</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>17 · Networking, caching and storage</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 17</span><!--/crumbs--> · answers "explain CORS", "how does HTTP caching work?", "where do you store data in the browser?"</p>
 <h1>Networking, HTTP caching and browser storage</h1>
@@ -137,6 +137,7 @@
 </table>
 <details class="ask" id="q-8fed61c0"><summary>What is the difference between a normal reload and a hard reload?</summary><p>A normal reload revalidates the page (<code>Cache-Control: max-age=0</code> with <code>If-None-Match</code>/<code>If-Modified-Since</code>), so a 304 is possible. A force reload sends <code>Cache-Control: no-cache</code> without those validators, asking for a full copy (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching">MDN</a>; Safari differs).</p></details>
 <details class="ask" id="q-0c758f94"><summary>ETag or Last-Modified?</summary><p><code>ETag</code> compares content identity; <code>Last-Modified</code> compares a timestamp with one-second precision that can change although the bytes did not (a rebuild) or the reverse. Prefer ETag. With several servers, make sure each computes the same ETag for the same file, or revalidation keeps failing.</p></details>
+<details class="ask" id="q-73384df6"><summary>DevTools shows <code>304</code>, but <code>res.status</code> is <code>200</code>. Which is right?</summary><p>Both. The <code>304</code> is what crossed the network, between the HTTP cache and the server. The cache then hands your code the stored response, status <code>200</code> and body included. You see a <code>304</code> in JavaScript only if you send <code>If-None-Match</code> yourself (<a href="https://fetch.spec.whatwg.org/#http-network-or-cache-fetch">Fetch: HTTP-network-or-cache fetch</a>).</p></details>
 <details class="ask" id="q-b54bd216"><summary>I set <code>max-age=1 year</code> on <code>app.js</code> by mistake. How do I take it back?</summary><p>You cannot reach into browsers that already stored it: they will not ask again until it expires. Change the URL (rename the file or add a version) in HTML that <em>is</em> revalidated. A CDN purge clears only the CDN, not users' browsers. That is why long lifetimes are only for hashed names.</p></details>
 <details class="ask" id="q-87a6d9bc"><summary>Can a CDN serve my balance to another user?</summary><p>It can if you allow shared caching of a personalised response: <code>public</code> or <code>s-maxage</code> on <code>/api/me/…</code> with a cache key that is just the URL. Send <code>private</code> (or <code>no-store</code>) on anything that depends on who is asking.</p></details>
 
@@ -146,6 +147,12 @@ const res = await fetch('https://api.bank.com/me', { credentials: 'include' });
 // readable only if the reply has both:
 //   Access-Control-Allow-Origin: https://app.bank.com
 //   Access-Control-Allow-Credentials: true</code></pre></details>
+<div class="iv" id="q-8b900b71"><p>The server answers <code>500</code> with a JSON body. What is logged?</p><pre><code>try {
+  const res = await fetch('/api/transfers');
+  console.log('then', res.status, res.ok);
+} catch {
+  console.log('catch');
+}</code></pre><details><summary>Show the answer</summary><p><code>then 500 false</code>. <code>fetch</code> rejects only when no usable response arrives: network failure, a CORS block, or an abort. A 404 or 500 is a response, so check <code>res.ok</code> yourself (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch">MDN: fetch</a>). Angular’s <code>HttpClient</code> does error on them.</p></details></div>
 <div class="plain"><p><strong>CORS</strong> is the server saying "pages from <em>that</em> origin may read my answer". The browser is the one enforcing it. A <strong>preflight</strong> is the browser asking permission first, with an empty <code>OPTIONS</code> request, before sending something a plain HTML form could never send.</p></div>
 <figure>
 <div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 290" width="100%" role="img" aria-label="CORS preflight sequence: the browser at app.bank.com sends OPTIONS with Origin and Access-Control-Request-Method and Headers to api.other.com; the server answers 204 with Access-Control-Allow-Origin, Methods, Headers and Max-Age; then the browser sends the actual PUT, and the response must again include Access-Control-Allow-Origin for JavaScript to read it.">
@@ -229,7 +236,7 @@ document.cookie;   // "theme=dark": sid is hidden from script, but still sent wi
 <tr><th>Storage</th><th>API</th><th>Scope / lifetime</th><th>Size (approx.)</th><th>Workers?</th><th>Use for</th></tr>
 <tr><td>Cookies</td><td>Sync string (<code>document.cookie</code>), headers</td><td>Domain/path; expiry</td><td>~4 KB each</td><td>No (except Cookie Store API)</td><td>Session ids the server must see</td></tr>
 <tr><td><code>localStorage</code></td><td><strong>Synchronous</strong>, strings only</td><td>Origin; until cleared</td><td>5 MiB per origin</td><td>No</td><td>Small prefs: theme, dismissed banners</td></tr>
-<tr><td><code>sessionStorage</code></td><td>Synchronous, strings</td><td>Origin + <em>tab</em>; survives reload, not tab close</td><td>5 MiB</td><td>No</td><td>Per-tab drafts, wizard state (lesson <span data-ln="0031">91</span>)</td></tr>
+<tr><td><code>sessionStorage</code></td><td>Synchronous, strings</td><td>Origin + <em>tab</em>; survives reload, not tab close</td><td>5 MiB</td><td>No</td><td>Per-tab drafts, wizard state (lesson <span data-ln="0031">95</span>)</td></tr>
 <tr><td>IndexedDB</td><td>Async, transactional, structured clone (objects, Blobs)</td><td>Origin; best-effort or persistent</td><td>Large: share of disk (Chrome up to 60%)</td><td>Yes</td><td>Offline data, large caches, queues of pending actions</td></tr>
 <tr><td>Cache API</td><td>Async, Request → Response pairs</td><td>Origin</td><td>Shares the IndexedDB quota</td><td>Yes (SW)</td><td>Offline app shell, runtime caching in a service worker</td></tr>
 <tr><td>OPFS</td><td>Async (sync access handles in workers)</td><td>Origin, private</td><td>Shares quota</td><td>Yes</td><td>File-like workloads, SQLite in WASM</td></tr>
@@ -313,7 +320,7 @@ request.onsuccess = () =&gt; {
 </svg>
 <figcaption>Time runs left to right. Notice how long each blue dot (news) waits before an arrow carries it to the client, and how many requests it takes.</figcaption>
 </figure>
-<p>SSE connection limit and reconnect behaviour from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events">MDN: Using SSE</a>. WebSockets are not covered by CORS: the server must check the <code>Origin</code> header itself or risk cross-site WebSocket hijacking (lesson <span data-ln="0013">18</span>). System-design use of these is in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">38</span></a>.</p>
+<p>SSE connection limit and reconnect behaviour from <a href="https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events">MDN: Using SSE</a>. WebSockets are not covered by CORS: the server must check the <code>Origin</code> header itself or risk cross-site WebSocket hijacking (lesson <span data-ln="0013">18</span>). System-design use of these is in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span></a>.</p>
 
 <details class="ask example"><summary>server-sent events</summary><pre><code>const events = new EventSource('/api/notifications');
 events.onmessage = (e) =&gt; console.log(e.data);
@@ -336,9 +343,9 @@ POST /graphql  { user(id: 1) { name cards { last4 } } }   (GraphQL: one)</code><
 <tr><td>Errors</td><td>HTTP status codes</td><td>Often 200 with an <code>errors</code> array and partial data</td></tr>
 <tr><td>Typing</td><td>OpenAPI + codegen</td><td>Schema is the contract; codegen</td></tr>
 </table>
-<p>Depth in <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">83</span> (GraphQL and Apollo)</a>.</p>
+<p>Depth in <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">87</span> (GraphQL and Apollo)</a>.</p>
 
-<details class="ask" id="q-f65eaad0"><summary>Why does GraphQL not get HTTP caching for free?</summary><p>HTTP caches key on method and URL and do not reuse ordinary <code>POST</code> responses. GraphQL typically POSTs every query to one URL, so to them every request looks alike. Sending queries as <code>GET</code> with a persisted query id restores cacheability (<a href="0033-graphql-apollo.html">lesson <span data-ln="0033">83</span></a>).</p></details>
+<details class="ask" id="q-f65eaad0"><summary>Why does GraphQL not get HTTP caching for free?</summary><p>HTTP caches key on method and URL and do not reuse ordinary <code>POST</code> responses. GraphQL typically POSTs every query to one URL, so to them every request looks alike. Sending queries as <code>GET</code> with a persisted query id restores cacheability (<a href="0033-graphql-apollo.html">lesson <span data-ln="0033">87</span></a>).</p></details>
 
 <h2 id="tiers"><span class="secno">9. </span>Code, from trivial to advanced</h2>
 <p class="note"><strong>Reminder:</strong> a <strong>service worker</strong> is a script that sits between your page and the network. <code>Cache-Control</code> directives are explained in the caching section above.</p>
@@ -450,7 +457,7 @@ self.addEventListener('fetch', (event: FetchEvent) =&gt; {
   open();
   signal.addEventListener('abort', () =&gt; ws.close(), { once: true });  // lesson <span data-ln="0009">13</span>'s hygiene
 }</code></pre>
-<p>Jitter prevents every client reconnecting at the same instant after an outage (thundering herd). Real systems add heartbeats to detect dead connections, re-sync a snapshot after reconnect (messages were missed), and auth via a short-lived token in the first message or a cookie, since browsers cannot set custom headers on a WebSocket handshake. Retry with backoff is also implemented in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>.</p>
+<p>Jitter prevents every client reconnecting at the same instant after an outage (thundering herd). Real systems add heartbeats to detect dead connections, re-sync a snapshot after reconnect (messages were missed), and auth via a short-lived token in the first message or a cookie, since browsers cannot set custom headers on a WebSocket handshake. Retry with backoff is also implemented in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>.</p>
 
 <div class="angular"><p><strong>Angular ↔ HTTP.</strong> Functional interceptors (<code>HttpInterceptorFn</code>, registered with <code>provideHttpClient(withInterceptors([...]))</code>) run in order, can call <code>inject()</code>, must <code>req.clone()</code> to change a request, and can short-circuit with a cached response; per-request flags travel in <code>HttpContext</code> via <code>HttpContextToken</code> (<a href="https://angular.dev/guide/http/interceptors">Angular: interceptors</a>). With SSR, <code>provideClientHydration()</code> enables the <strong>HTTP transfer cache</strong>: GET/HEAD responses fetched on the server are serialised into the HTML and reused during hydration, so the browser does not refetch them; requests with <code>Authorization</code> or cookies and responses with <code>no-store</code>/<code>private</code> are excluded by default, tunable with <code>withHttpTransferCacheOptions</code> (<a href="https://angular.dev/guide/ssr">Angular: SSR</a>). <code>HttpClient</code> also has built-in XSRF support (reads the <code>XSRF-TOKEN</code> cookie, sends <code>X-XSRF-TOKEN</code> on mutating same-origin requests; lesson <span data-ln="0013">18</span>). <code>@angular/service-worker</code> configures caching declaratively in <code>ngsw-config.json</code>: <code>assetGroups</code> for the app shell and <code>dataGroups</code> with <code>performance</code> (cache first) or <code>freshness</code> (network first) strategies (<a href="https://angular.dev/ecosystem/service-workers/config#datagroups">Angular: service worker config</a>). RxJS gives you <code>retry({ count, delay })</code>, <code>shareReplay</code> for in-memory caching, and <code>webSocket()</code> from <code>rxjs/webSocket</code>.</p></div>
 <pre><code>export const CACHE_TTL = new HttpContextToken&lt;number&gt;(() =&gt; 0);       // 0 = do not cache
@@ -472,7 +479,7 @@ this.http.get&lt;Rates&gt;('/api/rates', { context: new HttpContext().set(CACHE_
 
 // app.config.ts
 provideHttpClient(withFetch(), withInterceptors([authInterceptor, cacheInterceptor]));</code></pre>
-<p>This is the "in-memory cache with TTL" an interviewer may ask you to sketch. Add request de-duplication (share an in-flight observable per key) and invalidation after mutations, and you have reinvented the core of TanStack Query / RTK Query (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">82</span></a>) and Apollo's cache (<a href="0033-graphql-apollo.html">lesson <span data-ln="0033">83</span></a>).</p>
+<p>This is the "in-memory cache with TTL" an interviewer may ask you to sketch. Add request de-duplication (share an in-flight observable per key) and invalidation after mutations, and you have reinvented the core of TanStack Query / RTK Query (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">86</span></a>) and Apollo's cache (<a href="0033-graphql-apollo.html">lesson <span data-ln="0033">87</span></a>).</p>
 
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>HTTP client</td><td><code>HttpClient</code></td><td>None built in: <code>fetch</code> or a library</td></tr><tr><td>Auth header, retry, logging</td><td>Interceptors</td><td>Your own <code>fetch</code> wrapper or the library's hooks</td></tr><tr><td>Cancel a request</td><td>Unsubscribe</td><td><code>AbortController</code></td></tr><tr><td>XSRF header</td><td>Built into <code>HttpClient</code></td><td>Add it in the wrapper</td></tr></table>
@@ -580,20 +587,20 @@ console.log(localStorage.getItem('missing'));</code></pre>
 <details><summary>"What is <code>Vary</code> and how can it break caching?"</summary>
 <p>It adds request headers to the cache key. <code>Vary: Accept-Encoding</code> is normal; <code>Vary: Origin</code> is required when echoing CORS origins; <code>Vary: User-Agent</code> or <code>Cookie</code> fragments the cache until it is useless. Forgetting <code>Vary: Origin</code> lets a CDN serve one origin's CORS headers to another.</p></details>
 <details><summary>"Is localStorage really that bad?"</summary>
-<p>It is synchronous on the main thread (large reads block, hurting INP), string-only, ~5 MiB, not available in workers, and fully exposed to XSS. For a theme flag it is perfect. For tokens, large datasets or anything written frequently, no. Persisting app state (Redux Persist defaults to localStorage on web) is discussed in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">82</span></a>.</p></details>
+<p>It is synchronous on the main thread (large reads block, hurting INP), string-only, ~5 MiB, not available in workers, and fully exposed to XSS. For a theme flag it is perfect. For tokens, large datasets or anything written frequently, no. Persisting app state (Redux Persist defaults to localStorage on web) is discussed in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">86</span></a>.</p></details>
 <details><summary>"How does a CDN know when to drop content?"</summary>
-<p>By the same headers (<code>s-maxage</code>, <code>max-age</code>, <code>stale-while-revalidate</code>), plus explicit purges via the CDN's API on deploy or content change (often triggered by a CMS webhook, which is the pattern in <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">36</span></a>), and surrogate keys/cache tags to purge groups of URLs at once.</p></details>
+<p>By the same headers (<code>s-maxage</code>, <code>max-age</code>, <code>stale-while-revalidate</code>), plus explicit purges via the CDN's API on deploy or content change (often triggered by a CMS webhook, which is the pattern in <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">40</span></a>), and surrogate keys/cache tags to purge groups of URLs at once.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching">MDN: HTTP caching</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">MDN: CORS</a>, both worth a full read once.</li>
 <li>Hands-on: open DevTools Network, reload a site you know twice (normal and hard reload) and read the <em>Size</em> column ("memory cache", "disk cache", "(ServiceWorker)", 304s); then trigger a CORS error deliberately and read the preflight in the Network panel.</li>
-<li>Related: <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span> (TTFB, LCP)</a>, <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span> (cookies, CSRF, token storage, CORS misconceptions)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">34</span> (rendering strategies and CDNs)</a>, <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">83</span> (GraphQL)</a>, <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">38</span> (real-time dashboard design)</a>.</li>
+<li>Related: <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span> (TTFB, LCP)</a>, <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span> (cookies, CSRF, token storage, CORS misconceptions)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span> (rendering strategies and CDNs)</a>, <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">87</span> (GraphQL)</a>, <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span> (real-time dashboard design)</a>.</li>
 <li>Next lesson: <a href="0013-frontend-security.html"><span data-ln="0013">18</span> · Front-end security</a>. Part cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five Cache-Control scenarios to solve" or "mock-interview me on CORS with follow-ups".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>18 · Front-end security: XSS, CSP, CSRF, tokens</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>18 · Front-end security: XSS, CSP, CSRF, tokens</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 18</span><!--/crumbs--> · security round staple (no tagged question; asked in every fintech loop)</p>
 <h1>Front-end security: XSS, CSP, CSRF and where tokens live</h1>
@@ -192,9 +192,19 @@ fetch('/api/me', { headers: { Authorization: `Bearer ${token}` } });
 fetch('/api/me');</code></pre></details>
 <details class="ask" id="q-2fc4eb3e"><summary>What do <code>HttpOnly</code>, <code>Secure</code> and <code>SameSite</code> each protect against?</summary><p><code>HttpOnly</code>: script reading the value (XSS theft). <code>Secure</code>: sending it over unencrypted HTTP (network sniffing). <code>SameSite</code>: sending it on requests started by another site (CSRF). None of the three stops XSS from <em>using</em> the session.</p></details>
 <details class="ask" id="q-26e901d0"><summary>The access token lives in memory. What happens on page reload or in a second tab?</summary><p>It is gone, so the app silently asks the refresh endpoint (which receives the <code>HttpOnly</code> cookie) for a new one. With refresh-token rotation, two tabs refreshing at once can invalidate each other: coordinate them (Web Locks, <code>BroadcastChannel</code>) or let the BFF handle it.</p></details>
+<p>Four words that get mixed up when tokens come up:</p>
+<table>
+<tr><th></th><th>Can anyone read the content?</th><th>Needs a key?</th><th>Used for</th></tr>
+<tr><td><strong>Encoded</strong> (Base64)</td><td>yes</td><td>no</td><td>carrying bytes as text</td></tr>
+<tr><td><strong>Signed</strong> (usual JWT)</td><td>yes</td><td>to create the signature</td><td>detecting changes</td></tr>
+<tr><td><strong>Encrypted</strong></td><td>no</td><td>yes</td><td>keeping content secret</td></tr>
+<tr><td><strong>Hashed</strong></td><td>cannot be reversed</td><td>no</td><td>fingerprints (SRI)</td></tr>
+</table>
+<div class="iv" id="q-9607170b"><p>A JWT is a long unreadable string. What does this log?</p><pre><code>// token = header.payload.signature, issued by your server
+console.log(JSON.parse(atob(token.split('.')[1])));</code></pre><details><summary>Show the answer</summary><p>The claims in plain sight, for example <code>{ sub: "42", role: "admin" }</code>. A normal JWT is encoded and signed, not encrypted: anyone holding it can read it, and the signature only lets the server notice changes. Put no secrets in it. (Real tokens use the URL-safe Base64 alphabet, so a robust decoder converts <code>-</code> and <code>_</code> first.) <a href="https://www.rfc-editor.org/rfc/rfc7519">RFC 7519: JWT</a>.</p></details></div>
 
 <h2 id="other"><span class="secno">7. </span>Clickjacking, CORS myths, supply chain, secrets</h2>
-<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a page shown inside another page (messaging and isolation: covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#iframes">lesson <span data-ln="0051">95</span></a>).</p>
+<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a page shown inside another page (messaging and isolation: covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#iframes">lesson <span data-ln="0051">99</span></a>).</p>
 <ul>
 <li><strong>Clickjacking</strong>: send <code>Content-Security-Policy: frame-ancestors 'none'</code> (or <code>'self'</code>). <code>X-Frame-Options: DENY</code> is obsolete and ignored when <code>frame-ancestors</code> is present; send both only for very old browsers.</li>
 <li><strong>CORS is not a security feature for your server.</strong> It relaxes the SOP for <em>reading</em> responses in the browser. The server still receives the request (for simple requests the browser sends it and just hides the response), curl ignores CORS entirely, and <code>Access-Control-Allow-Origin: *</code> with credentials is refused by browsers. Reflecting any <code>Origin</code> back with <code>Allow-Credentials: true</code> is a real vulnerability: any site can read your users' data (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">MDN: CORS</a>). Mechanics in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</li>
@@ -210,6 +220,11 @@ fetch('/api/me');</code></pre></details>
   if (e.origin !== 'https://pay.bank.com') return;   // any page holding a reference can post
   handle(e.data);
 });</code></pre></details>
+<div class="iv" id="q-4407bf4e"><p>Which of these origins get past the check?</p><pre><code>if (!e.origin.endsWith('bank.com')) return;
+
+// https://pay.bank.com
+// https://evilbank.com
+// https://bank.com.evil.io</code></pre><details><summary>Show the answer</summary><p>The first two. <code>evilbank.com</code> also ends with <code>bank.com</code>, and anyone can register it. (<code>includes</code> is worse: it lets all three through.) Compare the whole origin with <code>===</code>, or look it up in a set of allowed origins.</p></details></div>
 <h3 id="clickjack-trace">Attack trace: clickjacking</h3>
 <table>
 <tr><th>#</th><th>What happens</th></tr>
@@ -227,7 +242,7 @@ fetch('/api/me');</code></pre></details>
 <li><strong>Session timeouts</strong>: an <em>idle</em> timeout and an <em>absolute</em> timeout, enforced server-side (the client timer is only UX). Warn before expiry with a dialog announced to screen readers (<a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span></a>), sync across tabs (<code>BroadcastChannel</code> or the <code>storage</code> event), and clear in-memory state and caches on logout. OWASP suggests shorter idle timeouts for high-value apps (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html">OWASP Session Management</a>).</li>
 <li><strong>Step-up authentication</strong>: re-authenticate (biometric, passkey/WebAuthn, OTP) before sensitive actions: new payee, large transfer, changing phone or email, revealing card number. Model it in the UI as a state ("pending step-up") and in the API as a short-lived elevated token bound to that action. In the EU this overlaps with PSD2 strong customer authentication.</li>
 <li><strong>Sensitive data on screen</strong>: mask by default, reveal on demand, <code>autocomplete="off"</code>/<code>one-time-code</code> where appropriate, never log PANs or tokens to analytics or error trackers (scrub breadcrumbs), and send <code>Cache-Control: no-store</code> on pages with account data.</li>
-<li><strong>Idempotency</strong> on payment submits (a client-generated key) is both a correctness and an anti-double-charge concern; see <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>.</li>
+<li><strong>Idempotency</strong> on payment submits (a client-generated key) is both a correctness and an anti-double-charge concern; see <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>.</li>
 </ul>
 
 <details class="ask" id="q-7c64aa3a"><summary>Is a client-side session timeout or a hidden button a security control?</summary><p>No. The user controls the browser: they can edit the code, stop the timer, or call the API directly. Route guards, disabled buttons and timers are user experience; the server must enforce every permission and expiry.</p></details>
@@ -374,11 +389,11 @@ fetch(api + '/e', { method: 'DELETE' });                                // 5</co
 <li>Primary sources: <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html">OWASP XSS</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html">OWASP CSP</a>, <a href="https://angular.dev/best-practices/security">Angular: Security</a>.</li>
 <li>Extra: <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS">MDN: XSS</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API">MDN: Trusted Types</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie">MDN: Set-Cookie</a>.</li>
 <li>Previous: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span>, networking and storage</a> (CORS mechanics, cookies, storage). Next: <a href="0049-browser-memory-leaks.html">lesson <span data-ln="0049">19</span>, memory leaks</a>. Mock: <a href="0016-mock-2-browser.html">mock 2</a>. Cheat sheet: <a href="../reference/browser-platform.html#security">browser and platform</a>.</li>
-<li>Later: idempotency and payment safety in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>; security in a system-design answer in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">38</span></a>.</li>
+<li>Later: idempotency and payment safety in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>; security in a system-design answer in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span></a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "red-team my token storage design" or "give me five CSP bypass scenarios to explain".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

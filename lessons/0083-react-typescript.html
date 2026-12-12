@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>74 · TypeScript with React</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>78 · TypeScript with React</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 74</span><!--/crumbs--></p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 78</span><!--/crumbs--></p>
 <h1>TypeScript with React: props, events, refs, generics and polymorphism</h1>
 <p><strong>Today's win:</strong> you can type any component a reviewer throws at you, including a generic list and a button that may render as a link, and you know which types React gives you so that you do not invent your own.</p>
 <p class="muted">Time: about 40 minutes. Primary source: <a href="https://react.dev/learn/typescript">react.dev: Using TypeScript</a>. Type-system background: <a href="0023-typescript-generics.html">generics</a>, <a href="0024-discriminated-unions-typed-apis.html">discriminated unions</a>, <a href="0025-utility-mapped-conditional-types.html">utility types</a>. Cheat sheet: <a href="../reference/react-jsx-syntax.html">JSX syntax</a>.</p>
@@ -70,6 +70,11 @@ function Price({ amount, currency = 'GBP' }: PriceProps) {
 &lt;Price /&gt;
 &lt;Price currency={undefined} /&gt;
 &lt;Price currency={null} /&gt;</code></pre><details><summary>Show the answer</summary><p><code>GBP</code>, <code>GBP</code>, <code>null</code>. A default applies only when the value is <code>undefined</code>. With the lesson's type, the third line would also be a compile error.</p></details></div>
+<details class="ask" id="q-28875dfd"><summary><code>ReactNode</code>, <code>ReactElement</code>, <code>JSX.Element</code>, <code>ElementType</code>: what is the difference?</summary><table><tr><th>Type</th><th>Means</th><th>Example value</th></tr><tr><td><code>ReactNode</code></td><td>Anything that can be rendered</td><td><code>'Hi'</code>, <code>5</code>, <code>null</code>, <code>&lt;b/&gt;</code>, an array of these</td></tr><tr><td><code>ReactElement</code></td><td>One object made by JSX</td><td><code>&lt;Price amount={5} /&gt;</code></td></tr><tr><td><code>React.JSX.Element</code></td><td>What TypeScript says a JSX expression is; in practice the same as <code>ReactElement</code></td><td><code>&lt;b/&gt;</code></td></tr><tr><td><code>ComponentType&lt;P&gt;</code></td><td>A component itself, not yet used</td><td><code>Price</code></td></tr><tr><td><code>ElementType</code></td><td>Anything allowed as a tag</td><td><code>'a'</code> or <code>Price</code></td></tr></table><pre><code>const node: React.ReactNode = 'Total';        // fine
+const el: React.ReactElement = 'Total';       // error: a string is not an element
+const Comp: React.ComponentType&lt;PriceProps&gt; = Price;   // the function
+const made: React.ReactElement = &lt;Price amount={5} /&gt;; // the result of using it</code></pre><p>Rule of thumb: accept <code>ReactNode</code> for content, <code>ComponentType</code> or <code>ElementType</code> when the caller hands you a component to render yourself.</p></details>
+
 <h2 id="events"><span class="secno">4. </span>Events</h2>
 <p>Inline handlers are inferred from context; nothing to write. When you move the handler out, annotate the event (<a href="https://react.dev/learn/typescript">DOM events</a>).</p>
 <pre><code>// inferred
@@ -106,7 +111,7 @@ const [tags, setTags] = useState&lt;string[]&gt;([]);             // needed: [] 
 const inputRef = useRef&lt;HTMLInputElement&gt;(null);            // RefObject&lt;HTMLInputElement | null&gt;
 const timerRef = useRef&lt;number | undefined&gt;(undefined);     // a mutable box, not a DOM node
 inputRef.current?.focus();                                  // always may be null</code></pre>
-<p>Since React 19's types, <code>useRef</code> requires an argument and every ref object is mutable: <code>useRef&lt;T&gt;(null)</code> returns <code>RefObject&lt;T | null&gt;</code>, and <code>MutableRefObject</code> is deprecated (<a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">upgrade guide</a>). Refs themselves are in <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">55</span></a>.</p>
+<p>Since React 19's types, <code>useRef</code> requires an argument and every ref object is mutable: <code>useRef&lt;T&gt;(null)</code> returns <code>RefObject&lt;T | null&gt;</code>, and <code>MutableRefObject</code> is deprecated (<a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">upgrade guide</a>). Refs themselves are in <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">59</span></a>.</p>
 <p>For <code>useReducer</code>, type the actions as a union and annotate the reducer's parameters; let the hook infer. Passing <code>React.Reducer&lt;S, A&gt;</code> as a type argument is the old style (<a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">changes</a>).</p>
 <pre><code>type Action = { type: 'add'; item: Item } | { type: 'clear' };
 
@@ -247,7 +252,7 @@ function Text&lt;C extends React.ElementType = 'span'&gt;({ as, tone, ...rest }:
 &lt;Text href="/fees"&gt;Fees&lt;/Text&gt;;             // error: span has no href
 &lt;Text as={Link} to="/fees"&gt;Fees&lt;/Text&gt;;     // Link's own props are checked</code></pre>
 <p>How it reads: <code>C</code> is inferred from <code>as</code>; <code>ComponentPropsWithRef&lt;C&gt;</code> looks up that element's or component's props; <code>Omit</code> avoids clashes with your own. Inside the body TypeScript cannot reason about an unknown <code>C</code>, hence the deliberate widening to <code>ElementType</code>.</p>
-<details class="ask" id="q-fb405b20"><summary>What are the costs of polymorphic components?</summary><p>Error messages become long, type checking gets slower when used widely, and it is easy to render a non-interactive element that behaves like a button. Alternatives: separate <code>Button</code> and <code>LinkButton</code> sharing a class-name helper, or the "as child" composition used by headless libraries (<a href="0091-react-ui-libraries.html">lesson <span data-ln="0091">84</span></a>).</p></details>
+<details class="ask" id="q-fb405b20"><summary>What are the costs of polymorphic components?</summary><p>Error messages become long, type checking gets slower when used widely, and it is easy to render a non-interactive element that behaves like a button. Alternatives: separate <code>Button</code> and <code>LinkButton</code> sharing a class-name helper, or the "as child" composition used by headless libraries (<a href="0091-react-ui-libraries.html">lesson <span data-ln="0091">88</span></a>).</p></details>
 
 <h2 id="boundaries"><span class="secno">10. </span>Types stop at the network</h2>
 <p><code>const user = (await res.json()) as User</code> checks nothing: <code>json()</code> gives <code>any</code> and the assertion is your word against the server's. Validate at the boundary and derive the type from the schema (<a href="0024-discriminated-unions-typed-apis.html">typed API responses</a>):</p>
@@ -339,9 +344,9 @@ function Select&lt;T&gt;(props: SelectProps&lt;T&gt;) {
 <h2 id="next"><span class="secno">15. </span>What next</h2>
 <ul>
 <li><a href="https://react.dev/learn/typescript">Using TypeScript</a>, <a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">React 19 upgrade guide</a>.</li>
-<li>Next: <a href="0084-react-architecture.html">lesson <span data-ln="0084">75</span>: architecture, errors and accessibility</a>.</li>
+<li>Next: <a href="0084-react-architecture.html">lesson <span data-ln="0084">79</span>: architecture, errors and accessibility</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask follow-up questions in the chat; a type error message you cannot read is a good one to bring.</p>
 </main>
-<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script><script src="../assets/predict.js?v=529fd0af"></script><script src="../assets/nav.js?v=529fd0af"></script>
 </body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>12 · CSS layout: Flexbox, Grid, subgrid, responsive</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script>
+<title>12 · CSS layout: Flexbox, Grid, subgrid, responsive</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script>
 <style>
 /* Demo-only styles, scoped under .demo */
 .demo{font:.9rem/1.4 system-ui,sans-serif;border:1px dashed var(--rule);border-radius:8px;padding:1rem;margin:1rem 0}
@@ -297,7 +297,7 @@ export class FieldComponent {
   hint = input&lt;string&gt;();
   error = input&lt;string | null&gt;(null);
 }</code></pre>
-<p>Notes for the interview: (1) the <strong>host element</strong> must be the grid item, which is why <code>:host</code> carries <code>grid-template-columns: subgrid</code>; a wrapper div inside the template would add a level and break the chain. (2) With the default emulated encapsulation, projected <code>&lt;input&gt;</code> elements belong to the <em>parent's</em> styles, so either place them from the parent stylesheet (<code>app-field &gt; input { grid-column: 2 }</code>) or use <code>ViewEncapsulation.None</code> for this layout primitive. (<code>::slotted</code> only applies with <code>ViewEncapsulation.ShadowDom</code>.) (3) The input still needs <code>aria-describedby</code> and <code>aria-invalid</code> wired up (covered later in <a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span></a>). React version of the dynamic form (React Hook Form + Zod, field arrays): <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">91</span></a>.</p>
+<p>Notes for the interview: (1) the <strong>host element</strong> must be the grid item, which is why <code>:host</code> carries <code>grid-template-columns: subgrid</code>; a wrapper div inside the template would add a level and break the chain. (2) With the default emulated encapsulation, projected <code>&lt;input&gt;</code> elements belong to the <em>parent's</em> styles, so either place them from the parent stylesheet (<code>app-field &gt; input { grid-column: 2 }</code>) or use <code>ViewEncapsulation.None</code> for this layout primitive. (<code>::slotted</code> only applies with <code>ViewEncapsulation.ShadowDom</code>.) (3) The input still needs <code>aria-describedby</code> and <code>aria-invalid</code> wired up (covered later in <a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span></a>). React version of the dynamic form (React Hook Form + Zod, field arrays): <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span></a>.</p>
 
 <details class="ask" id="q-f1301c92"><summary>What if the browser or design needs more than two nesting levels aligned?</summary><p>Each level in between must also be a grid with <code>subgrid</code> on the axis you want to pass through, or be removed from layout. One ordinary block in the chain breaks alignment.</p></details>
 <details class="ask" id="q-89feb560"><summary>Where do the label column width and the error go if a label is extremely long?</summary><p><code>max-content</code> would widen the column for every row and squeeze the inputs. Cap it, for example <code>grid-template-columns: fit-content(40%) minmax(0, 1fr)</code>, so long translations wrap.</p></details>
@@ -332,9 +332,42 @@ export class FieldComponent {
 <details class="ask example"><summary>scoring three selectors (IDs, classes, elements)</summary><pre><code>#pay .btn          { }   /* (1,1,0): beats both below */
 .form .btn.primary { }   /* (0,3,0): beats the last */
 button:hover       { }   /* (0,1,1) */</code></pre></details>
-<details class="ask" id="q-007efd86"><summary>What else creates a stacking context that people miss?</summary><p><code>container-type: size</code> or <code>inline-size</code>, <code>contain: layout</code> or <code>paint</code>, and <code>will-change</code> naming a property that would create one (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Positioned_layout/Stacking_context">MDN: stacking context</a>). So adding a container query to a card can change how its dropdown stacks.</p></details>
+<details class="ask" id="q-007efd86"><summary>What else creates a stacking context that people miss?</summary><p><code>container-type: size</code> or <code>inline-size</code>, <code>contain: layout</code> or <code>paint</code>, and <code>will-change</code> naming a property that would create one (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Positioned_layout/Stacking_context">MDN: stacking context</a>). So adding a container query to a card can change how its dropdown stacks. Browsers are changing this for <code>container-type</code>: headless Chrome 158 no longer creates a stacking context for it (<a href="0100-css-boxes-positioning-stacking.html">lesson <span data-ln="0100">23</span></a>), so test in the browsers you support.</p></details>
 <details class="ask" id="q-f5afa759"><summary>What is <code>box-sizing: border-box</code> in numbers?</summary><p><code>width: 200px; padding: 16px; border: 2px</code> renders 236 px wide with the default <code>content-box</code>, and exactly 200 px with <code>border-box</code>.</p></details>
 <details class="ask" id="q-d477f444"><summary>How do margins collapse?</summary><p>In normal block flow, two touching vertical margins become one of the larger size: 24 px below a paragraph plus 16 px above the next gives a 24 px gap. <code>gap</code> in flex and grid never collapses.</p></details>
+<p><strong>Positioned boxes</strong> are placed against one particular box, their <em>containing block</em>. Which box that is depends on the <code>position</code> value:</p>
+<table>
+<tr><th><code style="white-space:nowrap">position</code></th><th>Keeps its space in the flow?</th><th><code style="white-space:nowrap">top</code> / <code style="white-space:nowrap">left</code> are measured from</th></tr>
+<tr><td><code style="white-space:nowrap">relative</code></td><td>yes</td><td>where the box would have been</td></tr>
+<tr><td><code style="white-space:nowrap">absolute</code></td><td>no</td><td>the nearest positioned ancestor (else the page’s initial box)</td></tr>
+<tr><td><code style="white-space:nowrap">fixed</code></td><td>no</td><td>the window, unless an ancestor has a <code style="white-space:nowrap">transform</code> or <code style="white-space:nowrap">filter</code></td></tr>
+<tr><td><code style="white-space:nowrap">sticky</code></td><td>yes</td><td>the edge of the nearest scrolling ancestor, once scrolled that far; never leaves its parent</td></tr>
+</table>
+<figure>
+<svg viewBox="0 0 400 312" width="100%" style="display:block;max-width:440px;margin:0 auto" role="img" aria-label="Top: a fixed element sits in the top left corner of the window. Bottom: when its parent has a transform, the same element sits in the top left corner of the parent.">
+<text x="8" y="18" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">Usually: fixed is placed against the window</text>
+<rect x="8" y="28" width="384" height="110" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="384" y="128" font-size="13" text-anchor="end" style="fill:var(--muted)">window</text>
+<rect x="8" y="28" width="96" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="56" y="48" font-size="13" text-anchor="middle" style="fill:var(--fg)">top: 0</text>
+<rect x="150" y="62" width="220" height="54" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="260" y="94" font-size="13" text-anchor="middle" style="fill:var(--muted)">parent</text>
+<text x="8" y="172" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">Parent has a transform: placed against the parent</text>
+<rect x="8" y="182" width="384" height="120" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="384" y="292" font-size="13" text-anchor="end" style="fill:var(--muted)">window</text>
+<rect x="150" y="212" width="220" height="62" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="300" y="250" font-size="13" text-anchor="middle" style="fill:var(--muted)">parent</text>
+<rect x="150" y="212" width="96" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="198" y="232" font-size="13" text-anchor="middle" style="fill:var(--fg)">top: 0</text>
+</svg>
+<figcaption>The accent box is the same <code>position: fixed; top: 0; left: 0</code> element both times.</figcaption>
+</figure>
+<div class="iv" id="q-bde2c93b"><p>The dialog is meant to cover the window. Where does it end up?</p><pre><code>.card    { transform: translateY(0); width: 300px; margin: 100px; }
+.overlay { position: fixed; inset: 0; }   /* a child of .card */</code></pre><details><summary>Show the answer</summary><p>It covers only the card. Any <code>transform</code>, even one that moves nothing, makes the ancestor the containing block for its <code>fixed</code> descendants. Render the overlay outside the card, or use <code>&lt;dialog&gt;</code> with <code>showModal()</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Containing_block">MDN: containing block</a>).</p></details></div>
+<details class="ask example"><summary>height: 100% that does nothing</summary><pre><code>.wrapper { }                 /* height comes from its content */
+.child   { height: 100%; }   /* ignored: 100% of an unknown height */
+
+.wrapper { height: 200px; }  /* now the child is 200px */</code></pre></details>
 
 <div class="predict" data-answer="red blue green green red" data-placeholder="Type the resulting colour of each element, in order">
 <p style="font:.9rem system-ui,sans-serif">The element is <code>&lt;p id="x" class="a b"&gt;</code>. Each numbered block is a separate stylesheet. Type the resulting colour for each, in order.</p>
@@ -362,7 +395,7 @@ button:hover       { }   /* (0,1,1) */</code></pre></details>
 <tr><td>CSS-in-JS (styled-components, Emotion)</td><td>Runtime or build-time generated classes</td><td>Co-location, dynamic props</td><td>Runtime cost, SSR complexity; trend is toward zero-runtime options</td></tr>
 <tr><td>Angular component styles</td><td>Compiler-added attributes (emulated encapsulation)</td><td>Scoping built in, no naming scheme needed</td><td>Overriding child component styles is awkward by design</td></tr>
 </table>
-<p>Whatever you choose, the scalable pieces are the same: <strong>design tokens as CSS custom properties</strong> (colour, spacing, radius), <strong>cascade layers</strong> to order reset / base / components / utilities, and layout primitives (stack, cluster, sidebar, grid) reused everywhere. Design systems at scale: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">34</span></a>.</p>
+<p>Whatever you choose, the scalable pieces are the same: <strong>design tokens as CSS custom properties</strong> (colour, spacing, radius), <strong>cascade layers</strong> to order reset / base / components / utilities, and layout primitives (stack, cluster, sidebar, grid) reused everywhere. Design systems at scale: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span></a>.</p>
 <div class="angular"><p><strong>Angular ↔ CSS scoping.</strong> <code>ViewEncapsulation.Emulated</code> (default) rewrites component selectors with generated attributes (<code>_ngcontent-…</code> on elements, <code>_nghost-…</code> on the host), so styles stay local without Shadow DOM. <code>ShadowDom</code> uses real shadow roots (true isolation, <code>::slotted</code>, <code>::part</code>; global styles do not get in). <code>None</code> makes the component's styles global. <code>:host</code> styles the component element itself (e.g. <code>:host { display: block; }</code>, since custom elements default to <code>inline</code>), <code>:host(.compact)</code> reacts to a class on the host, <code>:host-context(.dark)</code> to an ancestor. <code>::ng-deep</code> pierces encapsulation but Angular strongly discourages new use; theme children through CSS custom properties instead, which inherit through any encapsulation (<a href="https://angular.dev/guide/components/styling">Angular: Styling components</a>). React has no built-in scoping: CSS Modules or a styling library fill that gap.</p></div>
 
 <details class="ask" id="q-dc0d51cd"><summary>What problem do all CSS architectures solve?</summary><p>CSS names are global and the winner depends on specificity and order, so in a large codebase a change in one place breaks another. BEM solves it by naming discipline, CSS Modules and Angular encapsulation by scoping, utilities by not writing new selectors at all.</p></details>
@@ -440,11 +473,11 @@ button:hover       { }   /* (0,1,1) */</code></pre></details>
 <ul>
 <li>Primary sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Subgrid">MDN: Subgrid</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_size_and_style_queries">MDN: container queries</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@layer">MDN: @layer</a>, <a href="https://angular.dev/guide/components/styling">Angular: Styling components</a>.</li>
 <li>Extra: <a href="https://web.dev/learn/css">web.dev: Learn CSS</a> (Flexbox, Grid, layout chapters), <a href="https://css-tricks.com/snippets/css/complete-guide-grid/">CSS-Tricks: A complete guide to Grid</a>.</li>
-<li>Previous: <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span>, the rendering pipeline</a>. Next: <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span>, DOM events</a>. React-side forms (Q12, Q15 bridge): <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">91</span></a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform</a>.</li>
+<li>Previous: <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span>, the rendering pipeline</a>. Next: <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span>, DOM events</a>. React-side forms (Q12, Q15 bridge): <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span></a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a layout to build in 10 minutes" or "review my subgrid CSS".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

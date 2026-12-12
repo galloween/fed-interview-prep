@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>8 · Promises and async/await</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>8 · Promises and async/await</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 8</span><!--/crumbs--> · answers question 6 ("Promise.all, async/await, promise handling")</p>
 <h1>Promises and async/await: chaining, combinators, errors, cancellation</h1>
@@ -114,6 +114,23 @@ const show = (name) =&gt; (v) =&gt; console.log(name, v);
 fail().catch(() =&gt; 'cached').then(show('A'), show('A failed'));
 fail().catch((e) =&gt; { throw e; }).then(show('B'), show('B failed'));
 fail().catch((e) =&gt; { console.log('log', e); }).then(show('C'), show('C failed'));</code></pre><details><summary>Show the answer</summary><p><code>log down, A cached, B failed down, C undefined</code>. A <code>catch</code> that returns recovers the chain, and one that throws keeps it rejected. C is the trap: logging without rethrowing turns the failure into a success with <code>undefined</code>.</p></details></div>
+<details class="ask" id="q-806520c0"><summary>"<code>async</code>/<code>await</code> is sugar over promises": show me the function without it.</summary><p>Each <code>await</code> cuts the function in two: what follows becomes a <code>then</code> callback, and a <code>catch</code> block becomes a <code>catch</code> call. These two behave alike (the exact number of microtask turns can differ):</p><pre><code>async function load(id) {
+  try {
+    const user = await getUser(id);
+    return user.name;
+  } catch {
+    return 'unknown';
+  }
+}
+
+function loadWithThen(id) {
+  return new Promise((resolve) =&gt; resolve(getUser(id)))  // a synchronous throw becomes a rejection
+    .then((user) =&gt; user.name)                           // the code after await
+    .catch(() =&gt; 'unknown');                             // the catch block
+}</code></pre></details>
+<p>Four words for a promise's condition, easy to mix up:</p>
+<table><tr><th>Word</th><th>Meaning</th><th>Can it still change?</th></tr><tr><td>pending</td><td>No result yet</td><td>Yes</td></tr><tr><td>fulfilled</td><td>Succeeded, has a value</td><td>No</td></tr><tr><td>rejected</td><td>Failed, has a reason</td><td>No</td></tr><tr><td>resolved</td><td>Its fate is decided: it is settled, or it is following another promise</td><td>Yes, if it is following a pending one</td></tr></table>
+
 <h3 id="combinators">The combinators</h3>
 <details class="ask example"><summary>one input set, four answers</summary><pre><code>const ok = Promise.resolve('ok');
 const ko = Promise.reject('ko');
@@ -248,7 +265,7 @@ async function two() {
   took('two', t);
 }
 one(); two();</code></pre><details><summary>Show the answer</summary><p><code>two 200</code>, then <code>one 300</code>. <code>await</code> in <code>one</code> delays the <em>start</em> of the second request, so the times add up. <code>two</code> starts both before waiting, so it costs the longer one. (If <code>b</code> could fail, use <code>Promise.all</code>: see the intermediate tier below.)</p></details></div>
-<div class="angular"><p><strong>Promises vs RxJS Observables</strong>, the comparison every Angular candidate gets. A promise is <strong>eager</strong> (the work starts when you create it), <strong>single-value</strong>, <strong>not cancellable</strong>, and always asynchronous. An Observable is <strong>lazy</strong> (nothing happens until <code>subscribe</code>; <code>HttpClient</code> requests are cold, so two subscriptions send two requests), <strong>multi-value</strong>, <strong>cancellable</strong> by unsubscribing (which for <code>HttpClient</code> aborts the XHR/fetch), and may emit synchronously. The combinator map: <code>Promise.all</code> ≈ <code>forkJoin</code>, <code>race</code> ≈ <code>race</code>, sequential <code>await</code>s ≈ <code>concatMap</code>, "cancel previous" ≈ <code>switchMap</code>, retry ≈ <code>retry({ count, delay })</code>. Bridge with <code>firstValueFrom</code>/<code>lastValueFrom</code> (not the deprecated <code>toPromise</code>) and <code>from(promise)</code>. Rule of thumb: in Angular, keep streams as Observables (async pipe, <code>toSignal</code>) and use <code>async/await</code> for one-shot imperative flows such as a guard or a submit handler. React has no built-in stream type: there the async story is promises plus effects with cleanup (<a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a> (effects and race conditions)) or TanStack Query (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a> and <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a>, see the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>).</p></div>
+<div class="angular"><p><strong>Promises vs RxJS Observables</strong>, the comparison every Angular candidate gets. A promise is <strong>eager</strong> (the work starts when you create it), <strong>single-value</strong>, <strong>not cancellable</strong>, and always asynchronous. An Observable is <strong>lazy</strong> (nothing happens until <code>subscribe</code>; <code>HttpClient</code> requests are cold, so two subscriptions send two requests), <strong>multi-value</strong>, <strong>cancellable</strong> by unsubscribing (which for <code>HttpClient</code> aborts the XHR/fetch), and may emit synchronously. The combinator map: <code>Promise.all</code> ≈ <code>forkJoin</code>, <code>race</code> ≈ <code>race</code>, sequential <code>await</code>s ≈ <code>concatMap</code>, "cancel previous" ≈ <code>switchMap</code>, retry ≈ <code>retry({ count, delay })</code>. Bridge with <code>firstValueFrom</code>/<code>lastValueFrom</code> (not the deprecated <code>toPromise</code>) and <code>from(promise)</code>. Rule of thumb: in Angular, keep streams as Observables (async pipe, <code>toSignal</code>) and use <code>async/await</code> for one-shot imperative flows such as a guard or a submit handler. React has no built-in stream type: there the async story is promises plus effects with cleanup (<a href="0062-react-effects.html">lesson <span data-ln="0062">57</span></a> (effects and race conditions)) or TanStack Query (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">73</span></a> and <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">83</span></a>, see the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>).</p></div>
 
 <h2 id="tiers"><span class="secno">3. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Chain, propagate, recover</h3>
@@ -312,7 +329,7 @@ async function saveAll(ids) {
 }
 saveAll([1, 2]);</code></pre><details><summary>Show the answer</summary><p><code>all saved, saved 1, saved 2</code>. <code>map</code> returns an array, and awaiting an array (not a promise) just gives the array back at once. Write <code>await Promise.all(ids.map(save))</code>.</p></details></div>
 <h3><span class="tier t2">Intermediate</span><code>promisify</code> a callback API</h3>
-<p class="note">Reminder: a <em>Node-style callback</em> takes the error first: <code>(err, value)</code>. The <code>&lt;T&gt;</code> parts are TypeScript generics (<a href="0023-typescript-generics.html">lesson <span data-ln="0023">28</span></a>).</p>
+<p class="note">Reminder: a <em>Node-style callback</em> takes the error first: <code>(err, value)</code>. The <code>&lt;T&gt;</code> parts are TypeScript generics (<a href="0023-typescript-generics.html">lesson <span data-ln="0023">32</span></a>).</p>
 <pre><code>type NodeCallback&lt;T&gt; = (err: unknown, value?: T) =&gt; void;
 
 function promisify&lt;A extends unknown[], T&gt;(
@@ -355,7 +372,7 @@ async function b() {
     });
   });
 }</code></pre>
-<p>The checklist interviewers grade: input order preserved, counter instead of <code>results.length</code> (sparse arrays lie), empty input, non-promise values, fail-fast. Variants (<code>allSettled</code>, <code>race</code>, <code>any</code>) are drilled in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>, build-it-yourself utilities</a>. Time O(n), space O(n).</p>
+<p>The checklist interviewers grade: input order preserved, counter instead of <code>results.length</code> (sparse arrays lie), empty input, non-promise values, fail-fast. Variants (<code>allSettled</code>, <code>race</code>, <code>any</code>) are drilled in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span>, build-it-yourself utilities</a>. Time O(n), space O(n).</p>
 
 <div class="iv" id="q-84b2e62e"><p>Find the bug in this home-made <code>Promise.all</code>. What is printed?</p><pre><code>function all(promises) {
   return new Promise((resolve, reject) =&gt; {
@@ -397,11 +414,11 @@ function sleep(ms: number, signal?: AbortSignal): Promise&lt;void&gt; {
     }, { once: true });
   });
 }</code></pre>
-<p>Facts to quote: a fetch aborted by <code>abort()</code> rejects with a <code>DOMException</code> named <code>AbortError</code>; one aborted by <code>AbortSignal.timeout()</code> rejects with <code>TimeoutError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal">MDN: AbortSignal</a>). <code>AbortSignal.any</code> (combine signals) and <code>AbortSignal.timeout</code> are modern additions, so check your browser targets. <code>Promise.race([work, timeout])</code> is the pre-<code>AbortSignal</code> idiom: it rejects on time but leaves the request running. The search-box version of this (abort the previous request on every keystroke) is <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span>, question 10</a>; the listener-removal use of <code>signal</code> is in <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>.</p>
+<p>Facts to quote: a fetch aborted by <code>abort()</code> rejects with a <code>DOMException</code> named <code>AbortError</code>; one aborted by <code>AbortSignal.timeout()</code> rejects with <code>TimeoutError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal">MDN: AbortSignal</a>). <code>AbortSignal.any</code> (combine signals) and <code>AbortSignal.timeout</code> are modern additions, so check your browser targets. <code>Promise.race([work, timeout])</code> is the pre-<code>AbortSignal</code> idiom: it rejects on time but leaves the request running. The search-box version of this (abort the previous request on every keystroke) is <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span>, question 10</a>; the listener-removal use of <code>signal</code> is in <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>.</p>
 
 <div class="plain"><p>You cannot take a promise back. You can only ask the thing doing the work to stop, and <code>AbortSignal</code> is the standard way to ask.</p></div>
 <details class="ask" id="q-c4d61521"><summary>Why can't promises be cancelled?</summary><p>A promise is only the result, and it may be shared: several parts of the program can attach handlers to the same one. If one consumer could cancel it, the others would be broken. So cancellation belongs to whoever started the work, through a controller, separate from the result.</p></details>
-<details class="ask" id="q-10165788"><summary>If the request is aborted, was the server's work undone?</summary><p>No. Aborting stops the browser waiting and may close the connection, but the server may already have received and processed the request. For payments you still need an idempotency key and a way to ask for the status (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>).</p></details>
+<details class="ask" id="q-10165788"><summary>If the request is aborted, was the server's work undone?</summary><p>No. Aborting stops the browser waiting and may close the connection, but the server may already have received and processed the request. For payments you still need an idempotency key and a way to ask for the status (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>).</p></details>
 
 <h3><span class="tier t3">Advanced</span>Retry with exponential backoff and jitter</h3>
 <p class="note">Reminder: <em>idempotent</em> means doing it twice has the same effect as once; <em>backoff</em> means waiting longer after each failure; <em>jitter</em> is added randomness.</p>
@@ -421,7 +438,7 @@ async function retry&lt;T&gt;(
     }
   }
 }</code></pre>
-<p>Say the caveats: only retry <em>idempotent</em> or idempotency-keyed operations (a payment POST without a key can charge twice: see <a href="https://stripe.com/blog/idempotency">Stripe on idempotency</a> and <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>), only retry transient errors (network, 429, 503; not 400/401/422), and honour <code>Retry-After</code>.</p>
+<p>Say the caveats: only retry <em>idempotent</em> or idempotency-keyed operations (a payment POST without a key can charge twice: see <a href="https://stripe.com/blog/idempotency">Stripe on idempotency</a> and <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>), only retry transient errors (network, 429, 503; not 400/401/422), and honour <code>Retry-After</code>.</p>
 
 <div class="iv" id="q-8e3d80a0"><p>Find the bug: this should try three times. What is printed?</p><pre><code>async function retry(fn, times) {
   for (let i = 1; i &lt;= times; i++) {
@@ -452,7 +469,7 @@ async function mapLimit&lt;T, R&gt;(
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return results;
 }</code></pre>
-<p><code>Promise.all(items.map(upload))</code> would fire all 500 at once; browsers queue them per origin anyway, but you lose control of memory and server load. Also in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>.</p>
+<p><code>Promise.all(items.map(upload))</code> would fire all 500 at once; browsers queue them per origin anyway, but you lose control of memory and server load. Also in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>.</p>
 
 <h2 id="unhandled"><span class="secno">4. </span>Unhandled rejections</h2>
 <ul>
@@ -609,7 +626,7 @@ Promise.reject('x')
 
 <h3>Follow-ups to rehearse</h3>
 <details><summary>"Implement <code>Promise.all</code>." (live coding)</summary>
-<p>See the advanced tier above. Narrate: wrap each item with <code>Promise.resolve</code>, store by index, count down a counter, resolve at zero, handle empty input, pass <code>reject</code> directly for fail-fast. Then offer <code>allSettled</code> as the variant (store <code>{status, value|reason}</code>, never reject). Full set in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>.</p></details>
+<p>See the advanced tier above. Narrate: wrap each item with <code>Promise.resolve</code>, store by index, count down a counter, resolve at zero, handle empty input, pass <code>reject</code> directly for fail-fast. Then offer <code>allSettled</code> as the variant (store <code>{status, value|reason}</code>, never reject). Full set in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>.</p></details>
 <details><summary>"How would you add a timeout to any promise?"</summary>
 <p>Race it against a timer that rejects, and clear the timer in <code>finally</code> so it does not keep a Node process alive or leak. Then say the limitation: the original work keeps running. If the work is a <code>fetch</code>, prefer <code>AbortSignal.timeout(ms)</code>, which actually aborts and rejects with <code>TimeoutError</code>.</p>
 <pre><code>function withTimeout&lt;T&gt;(p: Promise&lt;T&gt;, ms: number): Promise&lt;T&gt; {
@@ -634,7 +651,7 @@ Promise.resolve().then(f).catch(r); // caught in f</code></pre></details>
 <details><summary>"Difference between <code>.then(f, r)</code> and <code>.then(f).catch(r)</code>?"</summary>
 <p>In the first, <code>r</code> does not catch errors thrown by <code>f</code> (they are siblings). In the second, <code>r</code> catches both the original rejection and anything <code>f</code> throws. The second is usually what you want.</p></details>
 <details><summary>"How do you handle out-of-order responses, for example in a search box?"</summary>
-<p>Either abort the previous request (<code>AbortController</code>), or ignore stale results with a request id / "ignore" flag checked before setting state. In RxJS, <code>switchMap</code> does both. Full answer in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a>; debouncing the input first is <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>.</p></details>
+<p>Either abort the previous request (<code>AbortController</code>), or ignore stale results with a request id / "ignore" flag checked before setting state. In RxJS, <code>switchMap</code> does both. Full answer in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a>; debouncing the input first is <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>.</p></details>
 <details><summary>"Why does your retry need jitter?"</summary>
 <p>If thousands of clients fail at the same moment (an outage), pure exponential backoff makes them retry in synchronised waves that knock the recovering server over again. Randomising the delay spreads the load. Mention idempotency keys for non-idempotent operations.</p></details>
 
@@ -642,11 +659,11 @@ Promise.resolve().then(f).catch(r); // caught in f</code></pre></details>
 <ul>
 <li>Read the primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Using_promises">MDN: Using promises</a> (chaining, error handling, composition, common mistakes) and the <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function">async function reference</a>.</li>
 <li>Extra practice: <a href="https://javascript.info/async">javascript.info: Promises, async/await</a>.</li>
-<li>Previous: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span>, the event loop</a>. Next: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span>, debounce and throttle</a>. Later: <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a> (implement all the combinators), <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a> (cancelling stale search requests). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
+<li>Previous: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span>, the event loop</a>. Next: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span>, debounce and throttle</a>. Later: <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a> (implement all the combinators), <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a> (cancelling stale search requests). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything, or want more puzzles? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five harder promise-ordering puzzles" or "make me implement Promise.any under a timer".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

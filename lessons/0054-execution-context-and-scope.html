@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>1 · What is running?</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>1 · What is running?</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 1</span><!--/crumbs--> · answers question j4 ("Explain execution context and scope")</p>
 <h1>What is running? The call stack and execution contexts</h1>
@@ -124,6 +124,21 @@ it.next();   // { value: 'kept', done: true }: the local survived</code></pre></
 <details class="ask" id="q-571f0db9"><summary>Why does <code>try/catch</code> not catch an error from a call I did not <code>await</code>?</summary><p><code>try/catch</code> only covers what happens while its context is running. An <code>async</code> function returns a promise at once; the failure happens later, after your <code>try</code> block has been left.</p><pre><code>async function fail() { await null; throw new Error('late'); }
 try { fail(); } catch { /* never runs */ }
 try { await fail(); } catch { /* runs: the rejection is re-thrown here */ }</code></pre></details>
+<details class="ask" id="q-04571341"><summary>While an <code>async</code> function waits at <code>await</code>, is it on the call stack or in a queue?</summary><p>Neither. Its context is taken off the stack and kept aside, attached to the promise it is waiting for. Nothing is queued yet. When the promise settles, a small job saying "resume this function" joins the <strong>microtask queue</strong>, and once the stack is empty that job puts the same context back. So the <em>stack</em> holds what is running, a <em>queue</em> holds what is ready and waiting for its turn, and a paused function that is still waiting for its result is in neither.</p><pre><code>async function f() {
+  console.log('A');
+  await new Promise((done) =&gt; setTimeout(done, 10));
+  console.log('C');
+}
+f();                 // A, then f steps off the stack
+console.log('B');    // B: the stack is free while f waits
+// 10 ms later: C</code></pre></details>
+<figure>
+<svg viewBox="0 0 360 334" role="img" aria-label="An async function moves from the call stack to a paused state, then to the microtask queue, then back to the stack" style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+<defs><marker id="ec-await" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="60" y="10" width="240" height="52" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/><text x="180" y="32" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Call stack</text><text x="180" y="51" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">only code that is running now</text><rect x="60" y="128" width="240" height="52" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="180" y="150" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Set aside (on the heap)</text><text x="180" y="169" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">f, paused at its await</text><rect x="60" y="246" width="240" height="52" rx="10" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="180" y="268" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Microtask queue</text><text x="180" y="287" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">"resume f", waiting its turn</text><path d="M180,62 V126" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ec-await)"/><text x="192" y="99" font-size="13" text-anchor="start" font-weight="400" style="fill:var(--muted)">1. f reaches await</text><path d="M180,180 V244" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ec-await)"/><text x="192" y="217" font-size="13" text-anchor="start" font-weight="400" style="fill:var(--muted)">2. the result arrives</text><path d="M60,272 H30 V36 H58" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ec-await)"/><text x="180" y="324" font-size="13" text-anchor="middle" font-weight="400" style="fill:var(--muted)">3. when the stack is empty, f goes back on it</text>
+</svg>
+<figcaption>The three places a paused <code>async</code> function passes through. The queue gets an entry only once there is a result.</figcaption>
+</figure>
 <div class="iv" id="q-bacbcb2d"><p>What is printed?</p><pre><code>function* steps() {
   console.log('A');
   yield 1;
@@ -168,14 +183,14 @@ Object.prototype.toString.call(list);         // '[object Array]'
 <tr><th>Check</th><th>Across realms</th><th>Use</th></tr>
 <tr><td><code>x instanceof Array</code></td><td>false negative</td><td><code>Array.isArray(x)</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/isArray">MDN</a>)</td></tr>
 <tr><td><code>x instanceof Error</code></td><td>false negative</td><td><code>Error.isError(x)</code> where available (not yet Baseline; check <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/isError">browser support</a>)</td></tr>
-<tr><td><code>x instanceof MyClass</code></td><td>false: the other side loaded its own copy</td><td>Discriminant field, structural guard (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>)</td></tr>
+<tr><td><code>x instanceof MyClass</code></td><td>false: the other side loaded its own copy</td><td>Discriminant field, structural guard (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span></a>)</td></tr>
 <tr><td><code>Symbol('k')</code> as a shared key</td><td>never equal</td><td><code>Symbol.for('k')</code>, one registry across realms of the same agent (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Symbol/for">MDN</a>)</td></tr>
 </table>
 <div class="plain"><p>A <strong>realm</strong> is a whole separate copy of JavaScript's standard toolbox. Two realms each have "an <code>Array</code>", but they are two different objects, so asking "were you made by <em>my</em> Array?" says no even though it is plainly an array.</p></div>
 <details class="ask" id="q-e91d7d81"><summary>When would an ordinary app ever meet a second realm?</summary><p>Embedded iframes (payment widgets, previews), test runners that evaluate code in a <code>vm</code> context or a simulated DOM, browser extensions, and micro-frontends loaded in frames. If a check works in the app but fails in tests, a second realm or a second copy of a library is a good first suspect.</p></details>
 
 <p>The same failure appears with no iframe at all when a bundle contains two copies of a library: two constructors, two prototypes. The prototype walk itself is in <a href="0005-prototypes-classes.html#instanceof">lesson <span data-ln="0005">4</span></a>.</p>
-<p class="note"><strong>Isolated worlds are a related but different thing.</strong> A browser extension's content script shares the page's DOM but has a separate JavaScript environment, so page variables and prototype patches are not visible to it. See <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">95</span>: content scripts, worlds and iframes</a>.</p><div class="iv" id="q-185582c8"><p>What do the three checks print? (A Node ES module: <code>node:vm</code> creates a second realm, much as an iframe does in a browser.)</p><pre><code>import vm from 'node:vm';
+<p class="note"><strong>Isolated worlds are a related but different thing.</strong> A browser extension's content script shares the page's DOM but has a separate JavaScript environment, so page variables and prototype patches are not visible to it. See <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">99</span>: content scripts, worlds and iframes</a>.</p><div class="iv" id="q-185582c8"><p>What do the three checks print? (A Node ES module: <code>node:vm</code> creates a second realm, much as an iframe does in a browser.)</p><pre><code>import vm from 'node:vm';
 const list = vm.runInNewContext('[1, 2]');
 console.log(list instanceof Array);
 console.log(Array.isArray(list));
@@ -262,7 +277,7 @@ console.log(3);</code></pre>
 <details><summary>"LexicalEnvironment versus VariableEnvironment: when do they differ?"</summary>
 <p>Inside a block, <code>catch</code> or <code>for</code> with lexical declarations: LexicalEnvironment points to the inner record, VariableEnvironment stays at the function or global level. Also in functions with default parameter expressions.</p></details>
 <details><summary>"What causes a stack overflow, and how do you avoid it?"</summary>
-<p>Too many nested contexts, usually unbounded recursion. Use iteration with an explicit stack (<a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">23</span></a>). Do not rely on tail calls: the spec requires them in strict mode, but of the major engines only Safari's implements it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#tail_calls">MDN</a>).</p></details>
+<p>Too many nested contexts, usually unbounded recursion. Use iteration with an explicit stack (<a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a>). Do not rely on tail calls: the spec requires them in strict mode, but of the major engines only Safari's implements it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#tail_calls">MDN</a>).</p></details>
 <details><summary>"How do you check types of data arriving from another frame?"</summary>
 <p><code>postMessage</code> delivers a structured clone created in the receiving realm, so built-in checks work, but custom class prototypes are lost. Validate the shape at the boundary and check <code>event.origin</code> (<a href="0051-extensions-content-scripts-worlds-iframes.html">iframes</a>).</p></details>
 
@@ -271,11 +286,11 @@ console.log(3);</code></pre>
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: JavaScript execution model</a>.</li>
-<li>Next: <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>, what does this name mean?</a>, then <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Related: <a href="0055-singleton-and-java-vs-javascript.html"><span data-ln="0055">33</span>, singletons across realms</a> and <a href="../reference/javascript-core.html">the cheat sheet</a>.</li>
+<li>Next: <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>, what does this name mean?</a>, then <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Related: <a href="0055-singleton-and-java-vs-javascript.html"><span data-ln="0055">37</span>, singletons across realms</a> and <a href="../reference/javascript-core.html">the cheat sheet</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me trace the call stack for this snippet".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

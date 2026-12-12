@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>82 · Redux Toolkit: architecture, selectors, async, persistence</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>86 · Redux Toolkit: architecture, selectors, async, persistence</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 82</span><!--/crumbs--> · answers questions 17, 18, 19 and 20</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 86</span><!--/crumbs--> · answers questions 17, 18, 19 and 20</p>
 <h1>Redux Toolkit: architecture, selectors, async and persistence</h1>
 <p><strong>Today's win:</strong> you can sketch a Redux Toolkit app on a whiteboard (store, slices, entity adapter, listener middleware, RTK Query), explain exactly why a component re-renders and how memoised selectors stop it, choose between thunks and RTK Query for an API call, and describe what Redux Persist does step by step, including what you must <em>never</em> persist in a fintech app. You map every piece to NgRx as you go, which is the fastest way for an Angular developer to sound fluent.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://redux.js.org/tutorials/essentials/part-1-overview-concepts">Redux Essentials tutorial</a> (official, RTK-first). Current versions checked on 2026-12-06: <code>@reduxjs/toolkit</code> 2.16, Reselect 5.3, <code>redux-persist</code> 6.0.0 stable with 7.0.0 in beta. Note that the RTK and React Redux docs now live under <a href="https://redux.js.org/toolkit/">redux.js.org/toolkit</a> (the old redux-toolkit.js.org links redirect there). Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL cheat sheet</a>.</p>
@@ -36,6 +36,14 @@ const store = configureStore({ reducer, preloadedState: { prefs: saved } });</co
 <tr><td>middleware</td><td>the desk every slip passes first</td><td>thunk, listener, RTK Query</td></tr>
 <tr><td>slice</td><td>one chapter of the book</td><td><code>fxSlice</code></td></tr>
 </table>
+<details class="ask" id="q-219dc5c7"><summary>Redux, Redux Toolkit, RTK, RTK Query, React Redux: how many things is that?</summary><table><tr><th>Name</th><th>What it is</th><th>Package</th></tr><tr><td>Redux</td><td>The small core: one store, actions, reducers</td><td><code>redux</code></td></tr><tr><td>Redux Toolkit, “RTK”</td><td>The official way to write Redux; includes the core</td><td><code>@reduxjs/toolkit</code></td></tr><tr><td>RTK Query</td><td>The server-data part inside Redux Toolkit</td><td><code>@reduxjs/toolkit/query</code></td></tr><tr><td>React Redux</td><td>The bridge to React components</td><td><code>react-redux</code></td></tr></table><figure>
+<svg viewBox="0 0 400 258" width="100%" style="max-width:520px" role="img" aria-label="React Redux sits on top and talks to Redux Toolkit. Redux Toolkit contains RTK Query and helpers such as createSlice, both built on the Redux core.">
+<defs><marker id="fs32" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="20" y="8" width="360" height="50" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="200" y="29" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">React Redux</text><text x="200" y="47" font-size="13" text-anchor="middle" style="fill:var(--muted)">&lt;Provider&gt;, useSelector, useDispatch</text><path d="M200,58V80" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#fs32)"/><text x="212" y="74" font-size="13" text-anchor="start" style="fill:var(--muted)">talks to</text><rect x="20" y="82" width="360" height="168" rx="10" style="fill:none;stroke:var(--fg)" stroke-width="1.5"/><text x="200" y="103" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Redux Toolkit (RTK)</text><rect x="36" y="114" width="160" height="52" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="116" y="136" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">RTK Query</text><text x="116" y="154" font-size="13" text-anchor="middle" style="fill:var(--muted)">fetching + cache</text><rect x="204" y="114" width="160" height="52" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="284" y="136" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">createSlice</text><text x="284" y="154" font-size="13" text-anchor="middle" style="fill:var(--muted)">and friends</text><rect x="36" y="180" width="328" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="200" y="205" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Redux core</text><text x="200" y="223" font-size="13" text-anchor="middle" style="fill:var(--muted)">store, dispatch, reducers, middleware</text>
+</svg>
+<figcaption>RTK and Redux Toolkit are two names for one thing.</figcaption>
+</figure></details>
+
 <h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
 <figure>
 <svg viewBox="0 0 760 300" width="100%" role="img" aria-label="Redux data flow: the UI dispatches an action, it passes through middleware (thunks, listeners, RTK Query), the root reducer computes the next state, the store saves it and notifies subscribers, selectors derive data, and the UI re-renders only if the selected value changed.">
@@ -149,7 +157,7 @@ export const fxSlice = createSlice({
       [state.base, state.quote] = [state.quote, state.base];
     },
     amountEntered(state, action: PayloadAction&lt;number&gt;) {
-      state.amountMinor = action.payload;    // integer minor units, never floats (lesson <span data-ln="0038">39</span>)
+      state.amountMinor = action.payload;    // integer minor units, never floats (lesson <span data-ln="0038">43</span>)
     },
   },
   selectors: {
@@ -171,6 +179,19 @@ export const useAppSelector = useSelector.withTypes&lt;RootState&gt;();</code></
 
 <details class="ask" id="q-b9ff2a8e"><summary>What is <code>withTypes</code> for?</summary><p>It makes copies of <code>useDispatch</code> and <code>useSelector</code> that already know your <code>RootState</code> and <code>AppDispatch</code> types, so components do not repeat the annotations and <code>dispatch</code> accepts thunks.</p></details>
 <details class="ask" id="q-623ea137"><summary>Why <code>&lt;Provider store&gt;</code>: is this context again?</summary><p>Yes, but it passes only the store <em>reference</em>, which never changes, so context never triggers re-renders. Updates reach components through their own subscriptions (<a href="0046-react-trade-offs.html#r5-q">R5</a>).</p></details>
+<details class="ask example"><summary>What does <code>createSlice</code> give me, written by hand?</summary><pre><code>// the action creator it generates
+const amountEntered = (payload) =&gt; ({ type: 'fx/amountEntered', payload });
+amountEntered.type = 'fx/amountEntered';
+amountEntered(500);      // { type: 'fx/amountEntered', payload: 500 }: nothing has happened yet
+
+// the reducer it generates
+function fxReducer(state = initialState, action) {
+  switch (action.type) {
+    case amountEntered.type: return { ...state, amountMinor: action.payload };
+    default: return state;
+  }
+}</code></pre><p><code>amountEntered</code> the reducer function you wrote and <code>amountEntered</code> the action creator you export share a name but are two different functions.</p></details>
+
 <h3><span class="tier t2">Intermediate</span>Entity adapter for normalised collections</h3>
 <div class="plain"><p><strong>Normalised</strong> means: keep each item once, in a dictionary by id, and keep the order as a list of ids. Updating one account then touches one entry, not a whole array, and nobody holds a second copy that can go out of date.</p></div>
 <details class="ask example"><summary>the normalised shape</summary><pre><code>const accounts = {
@@ -235,7 +256,7 @@ configureStore({
   reducer,
   middleware: (gDM) =&gt; gDM().prepend(listener.middleware),
 });</code></pre>
-<p>This is the Redux version of the search question (<a href="0030-react-answers-1.html#q10">Q10 in lesson <span data-ln="0030">90</span></a>) and of an NgRx effect with <code>debounceTime</code> + <code>switchMap</code>. The <code>api.signal</code> is aborted when the listener is cancelled, which also aborts the <code>fetch</code>.</p>
+<p>This is the Redux version of the search question (<a href="0030-react-answers-1.html#q10">Q10 in lesson <span data-ln="0030">94</span></a>) and of an NgRx effect with <code>debounceTime</code> + <code>switchMap</code>. The <code>api.signal</code> is aborted when the listener is cancelled, which also aborts the <code>fetch</code>.</p>
 <p class="muted">Reminder: <strong>debounce</strong> runs once after the calls stop (<a href="0007-debounce-throttle.html#model">lesson <span data-ln="0007">9</span></a>).</p>
 
 <details class="ask" id="q-177cb962"><summary>What is "middleware", concretely?</summary><p>A function in the path of every <code>dispatch</code>. It can look at the action, pass it on with <code>next(action)</code>, stop it, or dispatch others. A thunk works because the thunk middleware sees "this is a function, not an object" and calls it. The Angular neighbour is an HTTP interceptor chain, but for actions.</p></details>
@@ -247,7 +268,7 @@ configureStore({
 };</code></pre></details>
 <details class="ask" id="q-605362c0"><summary>Listener middleware or a <code>useEffect</code> that dispatches?</summary><p>An Effect runs only while its component is mounted and reacts to renders. A listener reacts to actions, wherever the screen is, and can cancel or wait. Put workflow rules in listeners; keep Effects for connecting a component to the outside.</p></details>
 <h2 id="selectors"><span class="secno">4. </span>Selectors and re-renders (Q17)</h2>
-<p>The rule everything follows: <strong>after every dispatched action, <code>useSelector</code> re-runs its selector and forces a re-render only if the result is not <code>===</code> the previous result</strong> (<a href="https://redux.js.org/react-redux/api/hooks">React Redux: useSelector</a>). React Redux 8+ subscribes through React's <code>useSyncExternalStore</code>, which is what makes it tear-free under concurrent rendering (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>). Three consequences:</p>
+<p>The rule everything follows: <strong>after every dispatched action, <code>useSelector</code> re-runs its selector and forces a re-render only if the result is not <code>===</code> the previous result</strong> (<a href="https://redux.js.org/react-redux/api/hooks">React Redux: useSelector</a>). React Redux 8+ subscribes through React's <code>useSyncExternalStore</code>, which is what makes it tear-free under concurrent rendering (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">64</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>). Three consequences:</p>
 <p class="muted">Reminder: <code>===</code> on objects asks "same object?", not "same contents?" (<a href="0006-copying-equality-immutability.html#equality">lesson <span data-ln="0006">5</span></a>).</p>
 <div class="plain"><p>After any action, every <code>useSelector</code> asks its question again. If the answer is <em>the very same value or object</em> as before, the component is left alone. A new array with the same items is not the same object, so it counts as a change.</p></div>
 <figure>
@@ -314,7 +335,7 @@ useAppSelector((s) =&gt; selectFiltered(s, { currency: 'EUR', minMinor: 0 }));  
 
 // 3. Mutating state outside reducers keeps the same reference, so NOTHING re-renders
 // (configureStore's immutability check throws in development)</code></pre>
-<p>Beyond selectors, the usual render fixes still apply: <code>React.memo</code> on list rows with stable props, passing ids instead of objects to children, keeping fast-changing state (a live price tick) out of high-level components. See <a href="0030-react-answers-1.html#q11">Q11 in lesson <span data-ln="0030">90</span></a> and <a href="0060-react-render-commit.html">lesson <span data-ln="0060">51</span></a> (re-renders, memo).</p>
+<p>Beyond selectors, the usual render fixes still apply: <code>React.memo</code> on list rows with stable props, passing ids instead of objects to children, keeping fast-changing state (a live price tick) out of high-level components. See <a href="0030-react-answers-1.html#q11">Q11 in lesson <span data-ln="0030">94</span></a> and <a href="0060-react-render-commit.html">lesson <span data-ln="0060">55</span></a> (re-renders, memo).</p>
 
 <h3>Predict: does the component re-render?</h3>
 <p>For each dispatch, answer <code>yes</code> or <code>no</code> for the component below, in order.</p>
@@ -342,7 +363,17 @@ dispatch(pairSwapped());         // 4</code></pre>
 </table>
 <details class="ask" id="q-46acd231"><summary>A late response for the old argument arrives after the new one. Is the screen wrong?</summary><p>No: each argument value has its own cache entry, and your component reads the entry for the current argument. One detail: during the switch <code>data</code> can still be the previous argument's result, while <code>currentData</code> is only ever the current one (<a href="https://redux.js.org/toolkit/rtk-query/api/created-api/hooks#usequery-signature">RTK Query hooks</a>). <code>isLoading</code> means "first load, nothing to show yet"; <code>isFetching</code> means "a request is running", possibly with old data on screen.</p></details>
 <details class="ask" id="q-502b0cf0"><summary>Why not fetch in <code>useEffect</code> and dispatch the result?</summary><p>You would rebuild by hand: loading and error flags, de-duplication when two components ask at once, caching, expiry, refetch after a mutation, and protection against out-of-order responses.</p></details>
-<p>RTK Query and TanStack Query (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>) solve the same problem; choose RTK Query when the app is already on Redux and you want the cache visible in DevTools and in the same store as client state.</p>
+<p>RTK Query and TanStack Query (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">83</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>) solve the same problem; choose RTK Query when the app is already on Redux and you want the cache visible in DevTools and in the same store as client state.</p>
+<details class="ask" id="q-db92107b"><summary>What is a thunk?</summary><p>A function you dispatch instead of an object, so that it can do something later. The word means “work wrapped up to run afterwards”. The whole middleware that makes it possible is about this:</p><pre><code>const thunk = (store) =&gt; (next) =&gt; (action) =&gt;
+  typeof action === 'function'
+    ? action(store.dispatch, store.getState)   // run it
+    : next(action);                            // an ordinary object: pass it on
+
+const loadRates = () =&gt; async (dispatch, getState) =&gt; {
+  const res = await fetch('/api/rates?base=' + getState().fx.base);
+  dispatch(ratesLoaded(await res.json()));
+};
+dispatch(loadRates());</code></pre><p><code>loadRates</code> is the thunk creator, what it returns is the thunk. <code>createAsyncThunk</code> writes this for you and dispatches the three progress actions.</p></details>
 
 <h3><span class="tier t1">Trivial</span><code>createAsyncThunk</code> with cancellation and skip-if-loaded</h3>
 <pre><code>export const fetchAccounts = createAsyncThunk(
@@ -433,7 +464,7 @@ setupListeners(store.dispatch);   // required for refetchOnFocus / refetchOnReco
     }
   },
 }),</code></pre>
-<p>Pattern from <a href="https://redux.js.org/toolkit/rtk-query/usage/manual-cache-updates">RTK Query: manual cache updates</a>, which also recommends <code>undo({ ifUnchanged: true })</code> when mutations overlap. In a bank, be selective: optimistic for a nickname, <strong>pessimistic</strong> (wait for the server, show "pending") for anything that moves money (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">40</span></a>).</p>
+<p>Pattern from <a href="https://redux.js.org/toolkit/rtk-query/usage/manual-cache-updates">RTK Query: manual cache updates</a>, which also recommends <code>undo({ ifUnchanged: true })</code> when mutations overlap. In a bank, be selective: optimistic for a nickname, <strong>pessimistic</strong> (wait for the server, show "pending") for anything that moves money (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span></a>).</p>
 
 <details class="ask" id="q-e6253290"><summary>Pessimistic or optimistic: how do you decide?</summary><p>Ask what a wrong screen costs. A nickname shown early and reverted is harmless; a balance or "sent" shown early is not. Side-by-side tools: <a href="0046-react-trade-offs.html#r6-q">R6: rollback</a>.</p></details>
 <h2 id="persist"><span class="secno">6. </span>Redux Persist (Q20)</h2>
@@ -472,7 +503,7 @@ import storage from 'redux-persist/lib/storage';          // localStorage (v6 do
 
 const rootReducer = combineReducers({
   prefs: prefsSlice.reducer,          // theme, language, last-used currency pair: safe to persist
-  draftTransfer: draftSlice.reducer,  // form draft, so a reload does not lose input (Q12, lesson <span data-ln="0031">91</span>)
+  draftTransfer: draftSlice.reducer,  // form draft, so a reload does not lose input (Q12, lesson <span data-ln="0031">95</span>)
   session: sessionSlice.reducer,      // tokens, user PII: do NOT persist
   [bankApi.reducerPath]: bankApi.reducer,
 });
@@ -580,28 +611,28 @@ export const persistor = persistStore(store);
 
 <h3>Follow-ups to rehearse</h3>
 <details><summary>"Why not just use Context instead of Redux?"</summary>
-<p>Context is dependency injection, not a state manager: every consumer re-renders when the value changes, and there is no selector-level subscription, middleware, DevTools or time travel. It is perfect for rarely-changing values (theme, locale, the current user). Redux, Zustand or Jotai give fine-grained subscriptions for frequently changing shared state. See <a href="0030-react-answers-1.html#q11">lesson <span data-ln="0030">90</span>, Q11</a> and <a href="0067-react-context-di.html">lesson <span data-ln="0067">58</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>.</p></details>
+<p>Context is dependency injection, not a state manager: every consumer re-renders when the value changes, and there is no selector-level subscription, middleware, DevTools or time travel. It is perfect for rarely-changing values (theme, locale, the current user). Redux, Zustand or Jotai give fine-grained subscriptions for frequently changing shared state. See <a href="0030-react-answers-1.html#q11">lesson <span data-ln="0030">94</span>, Q11</a> and <a href="0067-react-context-di.html">lesson <span data-ln="0067">62</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>.</p></details>
 <details><summary>"Can you put non-serialisable things like Dates or class instances in the store?"</summary>
 <p>You should not: it breaks DevTools, persistence and time travel, and the serialisability middleware warns. Store ISO strings or epoch numbers and convert in selectors. The RTK docs allow rare, deliberate exceptions via <code>ignoredActions</code>/<code>ignoredPaths</code>.</p></details>
 <details><summary>"How does Immer work, and what is the gotcha?"</summary>
 <p>Immer gives the reducer a Proxy draft; it records writes and produces a new object only along changed paths (structural sharing), then freezes the result in development. The gotcha: either mutate the draft <em>or</em> return a new value, never both; and you cannot reassign <code>state = …</code> to replace it, you must <code>return</code> the replacement (<a href="https://immerjs.github.io/immer/return">Immer: returning data</a>).</p></details>
 <details><summary>"When would you not use Redux at all?"</summary>
-<p>When nearly all shared state is server data (TanStack Query or Apollo covers it) and the rest is local or URL state (<a href="0031-react-answers-2-state-across-navigation.html#q12">lesson <span data-ln="0031">91</span>, Q12</a>). Redux earns its keep with complex client-side workflows, many writers to the same state, a need for auditability or undo, or a big team that benefits from enforced patterns.</p></details>
+<p>When nearly all shared state is server data (TanStack Query or Apollo covers it) and the rest is local or URL state (<a href="0031-react-answers-2-state-across-navigation.html#q12">lesson <span data-ln="0031">95</span>, Q12</a>). Redux earns its keep with complex client-side workflows, many writers to the same state, a need for auditability or undo, or a big team that benefits from enforced patterns.</p></details>
 <details><summary>"How do you test a slice, a selector and an RTK Query endpoint?"</summary>
-<p>Reducers and selectors are pure: call them with a state and an action and assert. For components and RTK Query, render with a real store and mock the network with MSW, asserting on what the user sees; the Redux docs recommend integration tests over mocking the store (<a href="https://redux.js.org/usage/writing-tests">Redux: writing tests</a>, <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">35</span></a>).</p></details>
+<p>Reducers and selectors are pure: call them with a state and an action and assert. For components and RTK Query, render with a real store and mock the network with MSW, asserting on what the user sees; the Redux docs recommend integration tests over mocking the store (<a href="https://redux.js.org/usage/writing-tests">Redux: writing tests</a>, <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">39</span></a>).</p></details>
 <details><summary>"Thunks vs sagas vs observables?"</summary>
 <p>Sagas (generators) and redux-observable (RxJS) are powerful for complex orchestration but add a paradigm. The Redux team now recommends thunks for simple async, the listener middleware for reactive logic, and RTK Query for fetching; most apps never need sagas. Angular developers will find redux-observable familiar, but the listener middleware covers the common <code>takeLatest</code>/debounce cases.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary source: <a href="https://redux.js.org/tutorials/essentials/part-1-overview-concepts">Redux Essentials</a>, especially parts on performance and normalisation, and RTK Query. Then <a href="https://redux.js.org/style-guide/">the Redux style guide</a>.</li>
-<li>React depth: <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">82</span></a> (Redux Toolkit) and <a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span></a> (<code>useSyncExternalStore</code>, tearing) in the <a href="../reference/syllabus.html#react-mental-model">React syllabus</a>.</li>
-<li>Related here: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span> (immutability)</a>, <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (storage and caching)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span> (typed API responses)</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span> (Observer, Command, Mediator)</a>, <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">91</span> (state across navigation)</a>.</li>
+<li>React depth: <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">86</span></a> (Redux Toolkit) and <a href="0069-react-external-stores.html">lesson <span data-ln="0069">64</span></a> (<code>useSyncExternalStore</code>, tearing) in the <a href="../reference/syllabus.html#react-mental-model">React syllabus</a>.</li>
+<li>Related here: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span> (immutability)</a>, <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (storage and caching)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span> (typed API responses)</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span> (Observer, Command, Mediator)</a>, <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span> (state across navigation)</a>.</li>
 <li>Next lesson: <a href="0033-graphql-apollo.html">GraphQL and Apollo Client</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "quiz me on RTK Query tags" or "convert this NgRx effect to a listener".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

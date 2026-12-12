@@ -32,6 +32,12 @@
       { t: 'Web performance and Core Web Vitals', p: 'lessons/0011-web-performance.html' },
       { t: 'Mock interview 2: browser', p: 'lessons/0016-mock-2-browser.html' },
     ]},
+    { group: 'Modern CSS', seq: true, items: [
+      { t: 'The cascade, specificity and layers', p: 'lessons/0099-css-cascade.html' },
+      { t: 'Boxes, positioning and stacking', p: 'lessons/0100-css-boxes-positioning-stacking.html' },
+      { t: 'Responsive layout and theming', p: 'lessons/0101-css-responsive-theming.html' },
+      { t: 'Motion and rendering', p: 'lessons/0102-css-motion-rendering.html' },
+    ]},
     { group: 'Part 3 · Algorithms', seq: true, items: [
       { t: 'Big-O, arrays and hash maps', p: 'lessons/0017-big-o-arrays-hashmaps.html' },
       { t: 'Recursion, trees and deep diff', p: 'lessons/0018-recursion-trees-deep-diff.html' },
@@ -438,7 +444,7 @@
 // Tooltips: load the glossary files, then tips.js (order preserved with async = false).
 (function () {
   const base = new URL('./', document.currentScript.src).href;
-  const files = ['js-core', 'js-objects', 'dom', 'platform', 'extensions', 'algorithms', 'ts-arch', 'react', 'react-a', 'react-b', 'react-c', 'react-d', 'react-e', 'react-f', 'systems'].map((n) => 'glossary/' + n + '.js');
+  const files = ['js-core', 'js-objects', 'dom', 'css', 'platform', 'extensions', 'algorithms', 'ts-arch', 'react', 'react-a', 'react-b', 'react-c', 'react-d', 'react-e', 'react-f', 'systems'].map((n) => 'glossary/' + n + '.js');
   window.GLOSSARY = window.GLOSSARY || [];
   window.addEventListener('DOMContentLoaded', () => {
     [...files, 'tips.js'].forEach((f, i, all) => {

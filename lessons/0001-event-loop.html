@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>7 · The event loop: tasks, microtasks, rendering</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>7 · The event loop: tasks, microtasks, rendering</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 7</span><!--/crumbs--> · answers question 4 ("Explain Event Loop, Microtasks, and Macrotasks")</p>
 <h1>The event loop: tasks, microtasks and rendering</h1>
@@ -26,6 +26,8 @@ p.then((v) =&gt; console.log('then', v));   // queued, runs after the current co
 console.log('now');
 // now, then 5, await 5</code></pre></details>
 
+<details class="ask" id="q-588af5d6"><summary>Job, task, macrotask, microtask, callback, continuation: which of these are the same thing?</summary><table><tr><th>Word</th><th>What it is</th></tr><tr><td>Callback</td><td>Just a function you hand over. It is not a queue entry until something queues a call to it.</td></tr><tr><td>Task</td><td>A queue entry of which the loop takes one per turn: the script, a timer, a click.</td></tr><tr><td>Macrotask</td><td>The same as a task. An informal name, to contrast with microtask.</td></tr><tr><td>Microtask</td><td>A queue entry that runs as soon as the stack is empty, before the next task.</td></tr><tr><td>Job</td><td>The JavaScript specification's word for a queued piece of work; a promise job is what browsers run as a microtask. Loosely, "any piece of work".</td></tr><tr><td>Continuation</td><td>The rest of a function after an <code>await</code>. It is resumed by a microtask.</td></tr></table><p>None of these is the call stack: that is where the code of any of them sits <em>while it runs</em>.</p></details>
+
 <h2 id="memory"><span class="secno">2. </span>Stack, queue, heap: the three places to picture</h2>
 <div class="plain"><p>A <strong>stack</strong> is a pile of plates: you add on top and take from the top, so the last one in is the first one out (<strong>LIFO</strong>). A <strong>queue</strong> is a line at a counter: first in, first out (<strong>FIFO</strong>). The <strong data-tip="memory heap">heap</strong> is a big storeroom with no order at all: objects are put wherever there is room, and you find them by following a reference.</p></div>
 <table>
@@ -34,7 +36,7 @@ console.log('now');
 <tr><td><strong>Queues</strong> (task queues, microtask queue)</td><td>FIFO <em>within one queue</em></td><td>Callbacks waiting for the stack to be empty</td><td>The host and your code add; the event loop removes</td></tr>
 <tr><td><strong>Memory heap</strong></td><td>none</td><td>Objects, arrays, functions, closed-over variables</td><td>Creating a value allocates; the <a href="0049-browser-memory-leaks.html#model">garbage collector</a> frees what nothing can reach</td></tr>
 </table>
-<p class="note">Two different things are called "heap". The <em>memory heap</em> above is just a region of memory (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: execution model</a>). The <em>heap data structure</em> (binary heap, used for a priority queue) is a tree that keeps the smallest or largest item on top: see <a href="0019-stacks-queues-graphs.html#heap">lesson <span data-ln="0019">24</span></a>. Sharing a name is the only link.</p>
+<p class="note">Two different things are called "heap". The <em>memory heap</em> above is just a region of memory (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: execution model</a>). The <em>heap data structure</em> (binary heap, used for a priority queue) is a tree that keeps the smallest or largest item on top: see <a href="0019-stacks-queues-graphs.html#heap">lesson <span data-ln="0019">28</span></a>. Sharing a name is the only link.</p>
 
 <figure>
 <svg viewBox="0 0 400 540" role="img" aria-label="Four areas side by side. Call stack: frames piled up, newest on top. Memory heap: objects in no order, referenced from frames. Queues: a microtask queue and task queues, first in first out. Host: timers, network and DOM events that push callbacks into the queues. The event loop moves a callback from a queue to the stack only when the stack is empty." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
@@ -179,7 +181,7 @@ Promise.resolve().then(log('C: called')());
 queueMicrotask(log('D: passed'));
 console.log('E: end');</code></pre><details><summary>Show the answer</summary><p><code>C, E, B, D, A</code>. <code>log('B')</code> only builds a function. <code>log('C')()</code> calls it at once, during the script, and <code>then</code> receives <code>undefined</code>, which it ignores. The same slip with a timer, <code>setTimeout(fn(), 0)</code>, also runs <code>fn</code> at once; Node then throws a <code>TypeError</code> if <code>fn</code> returned no function, while browsers accept it silently.</p></details></div>
 <p class="note">Reminder: <em>change detection</em> is Angular's pass that updates the DOM to match component data; <em>patching</em> means replacing a built-in function with a wrapper.</p>
-<div class="angular"><p>You already depend on this every day. zone.js patches <code>setTimeout</code>, <code>addEventListener</code>, <code>Promise</code> and friends so Angular knows when a task starts and ends; <code>NgZone.onMicrotaskEmpty</code> fires when the microtask queue drains after a task, and that is when zone-based Angular runs change detection. Zoneless Angular (signals plus explicit scheduling) removes the patching but still schedules its change detection through the same task/microtask machinery. In React the equivalent question is "when does React flush updates?", which the <a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span></a> (batching) covers.</p></div>
+<div class="angular"><p>You already depend on this every day. zone.js patches <code>setTimeout</code>, <code>addEventListener</code>, <code>Promise</code> and friends so Angular knows when a task starts and ends; <code>NgZone.onMicrotaskEmpty</code> fires when the microtask queue drains after a task, and that is when zone-based Angular runs change detection. Zoneless Angular (signals plus explicit scheduling) removes the patching but still schedules its change detection through the same task/microtask machinery. In React the equivalent question is "when does React flush updates?", which the <a href="0059-react-state-batching.html">lesson <span data-ln="0059">54</span></a> (batching) covers.</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>What schedules an update</td><td>A signal read by the template changes, a template or host listener fires, <code>markForCheck()</code>; with zone.js also timers and XHR</td><td>A state setter, reducer dispatch or subscribed store change</td></tr><tr><td>Batching</td><td>Notifications are coalesced into a later change-detection run</td><td>Updates are batched, also in timers and promises (React 18+)</td></tr><tr><td>Force the DOM up to date now</td><td><code>ChangeDetectorRef.detectChanges()</code></td><td><code>flushSync()</code></td></tr></table>
 <p>The bite: in both, reading the DOM on the line after an update shows the old value.</p>
@@ -792,8 +794,8 @@ window.LOOP_SCENARIOS = {
   },
 };
 </script>
-<script src="../assets/loop-sim.js?v=615b06d1"></script>
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/loop-sim.js?v=529fd0af"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>11 · The rendering pipeline</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
+<title>11 · The rendering pipeline</title><link rel="stylesheet" href="../assets/style.css?v=529fd0af"><script src="../assets/theme.js?v=529fd0af"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 11</span><!--/crumbs--> · supports "what happens when you type a URL", "reflow vs repaint", "why is my animation janky"</p>
 <h1>The rendering pipeline: from bytes to pixels</h1>
@@ -176,6 +176,12 @@ b.getClientRects().length;   // 1: has a box and takes space, but is not drawn</
 <tr><td>Spreads to neighbours?</td><td>Often: one box pushes others</td><td>No geometry moves</td><td>No</td></tr>
 <tr><td>Runs where</td><td>Main thread</td><td>Recorded on the main thread; rastering may be elsewhere</td><td>Compositor thread</td></tr>
 </table>
+<details class="ask" id="q-c7c8979a"><summary>I add an element, then change its <code>transform</code> straight away. Why is there no transition?</summary><p>A transition runs from the last style the browser calculated to the new one. A new element has no calculated style yet, and two writes in the same task leave only the final value. Force one style calculation between them, or declare the starting value in CSS with <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@starting-style">@starting-style</a>.</p>
+<pre><code>// CSS: .drawer { transition: transform 300ms; }
+drawer.style.transform = 'translateX(-100%)';
+document.body.append(drawer);
+drawer.offsetWidth;                          // without this line: it just appears
+drawer.style.transform = 'translateX(0)';    // with it: it slides in</code></pre></details>
 <details class="ask" id="q-77fbcdc3"><summary>Why are <code>transform</code> and <code>opacity</code> so cheap?</summary><p>They change how an already painted layer is <em>placed or blended</em>, not what is in it and not where other boxes sit. A translated element still occupies its original space in layout, which is exactly why no neighbour has to move.</p></details>
 <details class="ask" id="q-595f7c4d"><summary>What creates a new layer, and why not put everything on one?</summary><p>Browsers decide: typical causes are a 3D transform, <code>will-change: transform</code> or <code>opacity</code>, an active transform/opacity animation, video and canvas. Each layer needs GPU memory (roughly width × height × 4 bytes of pixels, more on high-density screens) and the compositor has more to assemble. Promote only what will move, and check the Layers panel.</p></details>
 <details class="ask" id="q-239d48c3"><summary>You must animate a change of height or position. What do you do?</summary><p>Use <strong>FLIP</strong> (First, Last, Invert, Play): measure the element, apply the final layout once, measure again, offset it back with <code>transform</code>, then animate the transform to zero. One layout instead of one per frame (<a href="https://aerotwist.com/blog/flip-your-animations/">Paul Lewis: FLIP</a>). View transitions and layout-animation libraries build on the same idea.</p></details>
@@ -302,6 +308,32 @@ const _width = box.offsetWidth;
 for (const p of paragraphs) p.style.width = `${_width}px`;</code></pre>
 <p>Example adapted from <a href="https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing">web.dev: Avoid layout thrashing</a>. Reads that force layout include <code>offsetTop/Left/Width/Height</code>, <code>clientWidth/Height</code>, <code>scrollTop</code>, <code>getBoundingClientRect()</code>, <code>getComputedStyle()</code> (for layout-dependent values), <code>innerText</code>, and <code>scrollIntoView()</code> (community list: <a href="https://gist.github.com/paulirish/5d52fb081b3570c81e3a">Paul Irish, "What forces layout/reflow"</a>). DevTools flags these in the Performance panel as <em>Forced reflow</em>.</p>
 
+<figure>
+<svg viewBox="0 0 400 298" width="100%" style="display:block;max-width:440px;margin:0 auto" role="img" aria-label="One task writes red, reads offsetWidth which forces style and layout but no paint, then writes green. Painting happens only after the task, so only green is drawn.">
+<defs><marker id="fl-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="20" y="18" font-size="13" text-anchor="start" font-weight="700" style="fill:var(--muted)">ONE TASK (your script)</text>
+<rect x="20" y="28" width="360" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="32" y="55" font-size="14" text-anchor="start" style="fill:var(--fg)">background = 'red'</text>
+<text x="368" y="55" font-size="13" text-anchor="end" style="fill:var(--muted)">only noted</text>
+<path d="M200,73L200,91" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#fl-ar)"/>
+<rect x="20" y="92" width="360" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="32" y="119" font-size="14" text-anchor="start" style="fill:var(--fg)">read offsetWidth</text>
+<text x="368" y="119" font-size="13" text-anchor="end" style="fill:var(--muted)">style + layout now, no paint</text>
+<path d="M200,137L200,155" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#fl-ar)"/>
+<rect x="20" y="156" width="360" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="32" y="183" font-size="14" text-anchor="start" style="fill:var(--fg)">background = 'green'</text>
+<text x="368" y="183" font-size="13" text-anchor="end" style="fill:var(--muted)">replaces red</text>
+<path d="M200,201L200,219" style="fill:none;stroke:var(--muted)" stroke-width="1.5" marker-end="url(#fl-ar)"/>
+<text x="20" y="234" font-size="13" text-anchor="start" font-weight="700" style="fill:var(--muted)">AFTER THE TASK (rendering step)</text>
+<rect x="20" y="244" width="360" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="200" y="271" font-size="14" text-anchor="middle" style="fill:var(--fg)">style, layout, paint: only green is drawn</text>
+</svg>
+<figcaption>Forced layout is calculation, not drawing. The screen changes only in the rendering step, after your code has finished.</figcaption>
+</figure>
+<div class="iv" id="q-d90e42d1"><p>Does the user see a red flash?</p><pre><code>// box starts white
+box.style.background = 'red';
+box.offsetWidth;                  // forces style + layout
+box.style.background = 'green';</code></pre><details><summary>Show the answer</summary><p>No. It goes from white to green. A forced layout brings the numbers up to date, inside your task; it puts nothing on the screen. Painting waits for the rendering step after the task, and by then the value is green. “Forced reflow” and “render a frame” are two different things (<a href="https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model">HTML: event loop processing model</a>).</p></details></div>
 <p><strong>Worked trace</strong> for three paragraphs. The counts in the last row are Chrome 158's <code>LayoutCount</code> for the two versions (random heights, layout clean at the start).</p>
 <table>
 <tr><th>Step</th><th>Interleaved: layout state</th><th>Batched: layout state</th></tr>
@@ -493,7 +525,7 @@ for (const el of [a, b, c]) {
 <details><summary>"Why can a CSS animation stay smooth while JS is blocked, but a rAF animation can't?"</summary>
 <p>CSS transitions/animations of <code>transform</code>/<code>opacity</code> can be handed to the compositor thread, which does not wait for the main thread. A rAF callback runs on the main thread inside "update the rendering", so a long task delays it. The Web Animations API (<code>el.animate()</code>) gets the compositor path too.</p></details>
 <details><summary>"What happens between pressing Enter on a URL and the first paint?"</summary>
-<p>DNS, TCP and TLS (or QUIC) connection, HTTP request, redirects, server time (together: TTFB); then streaming HTML parse, preload-scanner fetches, render-blocking CSS, script execution, render tree, layout, paint, composite (FCP), then the largest element (LCP). Networking and caching are <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>; the metrics are <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>; SSR and streaming as rendering strategies are <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">34</span></a>.</p></details>
+<p>DNS, TCP and TLS (or QUIC) connection, HTTP request, redirects, server time (together: TTFB); then streaming HTML parse, preload-scanner fetches, render-blocking CSS, script execution, render tree, layout, paint, composite (FCP), then the largest element (LCP). Networking and caching are <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>; the metrics are <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>; SSR and streaming as rendering strategies are <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span></a>.</p></details>
 <details><summary>"How do you find what is causing jank?"</summary>
 <p>Performance panel recording with CPU throttling: look at the frames track for dropped frames, the main-thread flame chart for long tasks, purple Layout and green Paint blocks, and the Forced reflow insight that names the function. Rendering tab: Paint flashing and Layout Shift Regions. In the field, the Long Animation Frames API exposes <code>forcedStyleAndLayoutDuration</code> (<a href="https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing">web.dev</a>).</p></details>
 
@@ -501,12 +533,12 @@ for (const el of [a, b, c]) {
 <ul>
 <li>Primary source again: <a href="https://web.dev/articles/rendering-performance">web.dev: Rendering performance</a> and its sub-articles (style calculations, layout thrashing, paint complexity, compositor-only properties).</li>
 <li>Deep dive (optional, long): <a href="https://developer.chrome.com/blog/inside-browser-part3">Chrome: Inside look at modern web browser, part 3 (renderer process)</a>.</li>
-<li>Related: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (where rendering sits in the loop)</a>, <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span> (events)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">34</span> (SSR, streaming, hydration)</a>.</li>
+<li>Related: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (where rendering sits in the loop)</a>, <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span> (events)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span> (SSR, streaming, hydration)</a>.</li>
 <li>Next lesson: <a href="0015-css-layout.html"><span data-ln="0015">12</span> · CSS layout</a>. Part cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a janky component to diagnose" or "quiz me on which properties trigger layout".</p>
 
-<script src="../assets/quiz.js?v=615b06d1"></script>
-<script src="../assets/predict.js?v=615b06d1"></script>
-<script src="../assets/nav.js?v=615b06d1"></script>
+<script src="../assets/quiz.js?v=529fd0af"></script>
+<script src="../assets/predict.js?v=529fd0af"></script>
+<script src="../assets/nav.js?v=529fd0af"></script>
 </main></body></html>
