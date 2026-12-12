@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>69 · Suspense and data fetching</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>69 · Suspense and data fetching</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 69</span><!--/crumbs--></p>
 <h1>Suspense, use and data fetching: loading states without the flag soup</h1>
@@ -56,7 +56,7 @@ return &lt;h1&gt;{data!.name}&lt;/h1&gt;;</code></pre>
 <figcaption>Loading and failure are declared in the tree, not coded in each component.</figcaption>
 </figure>
 
-<div class="iv"><p><code>Feed</code> suspends. What is on the screen?</p><pre><code>&lt;Suspense fallback={&lt;p&gt;Loading&lt;/p&gt;}&gt;
+<div class="iv" id="q-ced6de37"><p><code>Feed</code> suspends. What is on the screen?</p><pre><code>&lt;Suspense fallback={&lt;p&gt;Loading&lt;/p&gt;}&gt;
   &lt;h1&gt;News&lt;/h1&gt;
   &lt;Feed /&gt;
 &lt;/Suspense&gt;</code></pre><details><summary>Show the answer</summary><p>Only "Loading". A boundary shows either all of its content or its fallback, so the ready heading waits with the feed. Move <code>&lt;h1&gt;</code> above the boundary to show it at once.</p></details></div>
@@ -70,9 +70,9 @@ return &lt;h1&gt;{data!.name}&lt;/h1&gt;;</code></pre>
 <tr><td>Images and fonts, during a <code>&lt;ViewTransition&gt;</code> reveal (<a href="0081-react-new-apis.html#view-transition">more</a>)</td><td></td></tr>
 </table>
 <p>Source: the <a href="https://react.dev/reference/react/Suspense">Suspense reference</a>.</p>
-<details class="ask"><summary>I wrapped my component in Suspense and the fallback never appears. Why?</summary><p>Almost always because the component fetches in an Effect. Suspense cannot see Effects. The component renders successfully with empty data, so nothing suspends. Move the fetch to a source that can suspend, or keep your own loading flag.</p></details>
+<details class="ask" id="q-3ac6c4fd"><summary>I wrapped my component in Suspense and the fallback never appears. Why?</summary><p>Almost always because the component fetches in an Effect. Suspense cannot see Effects. The component renders successfully with empty data, so nothing suspends. Move the fetch to a source that can suspend, or keep your own loading flag.</p></details>
 
-<div class="iv"><p>What does the user see while the request is in flight?</p><pre><code>function Name() {
+<div class="iv" id="q-96a6e37a"><p>What does the user see while the request is in flight?</p><pre><code>function Name() {
   const [name, setName] = useState('');
   useEffect(() =&gt; { fetchName().then(setName); }, []);
   return &lt;h1&gt;{name}&lt;/h1&gt;;
@@ -130,7 +130,7 @@ function Profile({ id }: { id: string }) {
   return &lt;h1&gt;{user.name}&lt;/h1&gt;;
 }</code></pre>
 <p>This shows the principle only. It never expires entries, never retries, and keeps a rejected promise forever. Those are the jobs a library does.</p>
-<details class="ask"><summary>Why not useMemo to keep the promise?</summary><p>A component that suspends before it has ever mounted keeps no state or memoised values; React retries it from scratch (<a href="https://react.dev/reference/react/Suspense">react.dev</a>). The cache has to live somewhere that survives: outside the component, or in a parent above the boundary.</p></details>
+<details class="ask" id="q-602943bf"><summary>Why not useMemo to keep the promise?</summary><p>A component that suspends before it has ever mounted keeps no state or memoised values; React retries it from scratch (<a href="https://react.dev/reference/react/Suspense">react.dev</a>). The cache has to live somewhere that survives: outside the component, or in a parent above the boundary.</p></details>
 <details class="ask example"><summary>use can be conditional</summary><pre><code>function Price({ show, pricePromise }: Props) {
   if (!show) return null;
   const price = use(pricePromise);   // allowed after an early return
@@ -140,7 +140,7 @@ function Profile({ id }: { id: string }) {
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Show a loading state for data</td><td><code>@if (user.isLoading())</code> on a <code>resource()</code></td><td>An ancestor <code>&lt;Suspense fallback&gt;</code></td></tr><tr><td>Read an asynchronous value</td><td><code>async</code> pipe, or <code>user.value()</code></td><td><code>use(promise)</code></td></tr><tr><td>Show a failure</td><td><code>@if (user.error())</code></td><td>An ancestor error boundary</td></tr></table>
 <p>The bite: <code>@defer</code> looks like the nearest twin but waits for code, not for your data; Angular loading states are declared where the data is read, React's above it.</p>
-<div class="iv"><p>Find the bug. The fallback never goes away. Why?</p><pre><code>function Profile({ id }) {
+<div class="iv" id="q-c606c237"><p>Find the bug. The fallback never goes away. Why?</p><pre><code>function Profile({ id }) {
   const promise = useMemo(() =&gt; fetchJson(`/users/${id}`), [id]);
   const user = use(promise);
   return &lt;h1&gt;{user.name}&lt;/h1&gt;;
@@ -164,14 +164,14 @@ function Profile({ id }: { id: string }) {
   &lt;/Suspense&gt;
 &lt;/ErrorBoundary&gt;</code></pre>
 <p>Boundaries do <strong>not</strong> catch errors in event handlers, in <code>setTimeout</code> callbacks, during server rendering, or in the boundary itself. Errors thrown inside a <code>startTransition</code> from <code>useTransition</code> are caught.</p>
-<details class="ask"><summary>How do you offer "Try again"?</summary><p>Reset the boundary (change its <code>key</code> or reset its state) <em>and</em> remove the rejected promise from the cache. Resetting only the boundary reads the same rejected promise and fails again immediately.</p></details>
+<details class="ask" id="q-c674329c"><summary>How do you offer "Try again"?</summary><p>Reset the boundary (change its <code>key</code> or reset its state) <em>and</em> remove the rejected promise from the cache. Resetting only the boundary reads the same rejected promise and fails again immediately.</p></details>
 
-<div class="iv"><p>What is shown while the promise is pending, and what after it rejects?</p><pre><code>&lt;Suspense fallback="wait"&gt;
+<div class="iv" id="q-736ac37a"><p>What is shown while the promise is pending, and what after it rejects?</p><pre><code>&lt;Suspense fallback="wait"&gt;
   &lt;ErrorBoundary fallback="bad"&gt;
     &lt;Profile userPromise={userPromise} /&gt;
   &lt;/ErrorBoundary&gt;
 &lt;/Suspense&gt;</code></pre><details><summary>Show the answer</summary><p>"wait", then "bad". Each kind of boundary handles its own signal: waiting goes to the nearest Suspense boundary above the reader, a rejection to the nearest error boundary. Their order matters only for what each fallback replaces.</p></details></div>
-<div class="iv"><p>Does the error boundary show its fallback when the button is clicked?</p><pre><code>function Retry() {
+<div class="iv" id="q-86072599"><p>Does the error boundary show its fallback when the button is clicked?</p><pre><code>function Retry() {
   return &lt;button onClick={() =&gt; { throw new Error('boom'); }}&gt;Go&lt;/button&gt;;
 }
 &lt;ErrorBoundary fallback={&lt;p&gt;Failed&lt;/p&gt;}&gt;&lt;Retry /&gt;&lt;/ErrorBoundary&gt;</code></pre><details><summary>Show the answer</summary><p>No. The error is thrown in an event handler, not during rendering, so it is only reported as an uncaught error and the button stays. Catch it in the handler and put it in state.</p></details></div>
@@ -207,7 +207,7 @@ const posts = use(postsPromise);</code></pre>
 }</code></pre>
 <p>The click starts the requests; rendering only reads them. Route loaders do the same (<a href="0089-react-routing.html">lesson <span data-ln="0089">80</span></a>).</p>
 
-<div class="iv"><p>Both requests are cached and each takes 100 ms. Roughly when does the post list appear?</p><pre><code>function Parent() {
+<div class="iv" id="q-44899398"><p>Both requests are cached and each takes 100 ms. Roughly when does the post list appear?</p><pre><code>function Parent() {
   const user = use(getUser());
   return &lt;Posts userName={user.name} /&gt;;
 }
@@ -228,7 +228,7 @@ const [id, setId] = useState('1');
 &lt;/div&gt;</code></pre>
 <p>Sometimes you want the fallback: a different user's profile is different content. Give the boundary a <code>key={id}</code> and it starts afresh.</p>
 
-<div class="iv"><p>Spot the difference. A profile is on screen and the next one is not cached. What does the user see after each click?</p><pre><code>const onA = () =&gt; setId('2');
+<div class="iv" id="q-a7757b46"><p>Spot the difference. A profile is on screen and the next one is not cached. What does the user see after each click?</p><pre><code>const onA = () =&gt; setId('2');
 const onB = () =&gt; startTransition(() =&gt; setId('2'));
 
 &lt;Suspense fallback={&lt;Spinner /&gt;}&gt;
@@ -325,7 +325,7 @@ const onB = () =&gt; startTransition(() =&gt; setId('2'));
 <li>Previous: <a href="0077-react-mock-3.html">lesson <span data-ln="0077">68</span></a>. Next: <a href="0079-react-actions-forms.html">lesson <span data-ln="0079">70</span></a>, sending data back.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/predict.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/predict.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

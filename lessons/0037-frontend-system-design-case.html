@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>38 · Front-end system design case: a real-time portfolio dashboard</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>38 · Front-end system design case: a real-time portfolio dashboard</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 38</span><!--/crumbs--> · answers "Design a real-time trading / portfolio dashboard" (front-end system design), plus autocomplete as "your turn"</p>
 <h1>Front-end system design: a real-time portfolio dashboard</h1>
@@ -56,8 +56,8 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <li>Server side (mention, do not design): one push connection per tab; the push tier fans out (see the fan-out estimate in <a href="0036-system-design-method.html#yourturn">lesson <span data-ln="0036">37</span>, prompt C</a>).</li>
 </ul>
 
-<details class="ask"><summary>Why ask about freshness before choosing a transport?</summary><p>It decides the whole design. "A few times a day" means fetch on focus. "Every few seconds" means polling is fine and simplest. "Sub-second" justifies a push connection and everything that comes with it: reconnection, heartbeats, sequence gaps and a stateful server tier.</p></details>
-<details class="ask"><summary>Is 2,000 updates a second really a problem for a browser?</summary><p>Each update that triggers change detection, style and layout costs milliseconds; a frame has about 16.7 ms at 60 Hz. Receiving 2,000 small messages is cheap; rendering 2,000 times is not. So you decouple receiving (store the latest value) from painting (once per frame).</p></details>
+<details class="ask" id="q-6cbf338d"><summary>Why ask about freshness before choosing a transport?</summary><p>It decides the whole design. "A few times a day" means fetch on focus. "Every few seconds" means polling is fine and simplest. "Sub-second" justifies a push connection and everything that comes with it: reconnection, heartbeats, sequence gaps and a stateful server tier.</p></details>
+<details class="ask" id="q-4a638a1c"><summary>Is 2,000 updates a second really a problem for a browser?</summary><p>Each update that triggers change detection, style and layout costs milliseconds; a frame has about 16.7 ms at 60 Hz. Receiving 2,000 small messages is cheap; rendering 2,000 times is not. So you decouple receiving (store the latest value) from painting (once per frame).</p></details>
 
 <h2 id="arch"><span class="secno">4. </span>High-level architecture</h2>
 <figure>
@@ -219,16 +219,16 @@ WSS  /stream
 </svg>
 <figcaption>Snapshot plus delta with numbered updates. Subscribing before fetching matters: the other order leaves a window in which updates are lost and nobody notices.</figcaption>
 </figure>
-<details class="ask"><summary>Why subscribe first and fetch the snapshot second?</summary><p>If you fetch first, an update can happen after the snapshot was taken but before the subscription starts; it is never delivered. Subscribing first and buffering means every change is either inside the snapshot or in the buffer. Sequence numbers let you discard the overlap.</p></details>
+<details class="ask" id="q-6be9ed76"><summary>Why subscribe first and fetch the snapshot second?</summary><p>If you fetch first, an update can happen after the snapshot was taken but before the subscription starts; it is never delivered. Subscribing first and buffering means every change is either inside the snapshot or in the buffer. Sequence numbers let you discard the overlap.</p></details>
 <details class="ask example"><summary>discarding the overlap</summary><pre><code>const snapshotSeq = 102;
 const buffered = [101, 102, 103, 104];         // arrived while fetching
 buffered.filter((seq) =&gt; seq &gt; snapshotSeq);   // [103, 104]</code></pre></details>
-<details class="ask"><summary>What if the server restarts and sequence numbers start again from 1?</summary><p>Plain "greater than" logic would drop everything as old. Send an epoch or stream ID with each message; when it changes, discard local sequence state and re-snapshot.</p></details>
-<details class="ask"><summary>Why add jitter to reconnect backoff?</summary><p>After a gateway restart, thousands of clients disconnect at the same moment. With identical delays they all return together and knock it over again. Random delays spread them out (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>).</p></details>
+<details class="ask" id="q-68535bb5"><summary>What if the server restarts and sequence numbers start again from 1?</summary><p>Plain "greater than" logic would drop everything as old. Send an epoch or stream ID with each message; when it changes, discard local sequence state and re-snapshot.</p></details>
+<details class="ask" id="q-c36c06dc"><summary>Why add jitter to reconnect backoff?</summary><p>After a gateway restart, thousands of clients disconnect at the same moment. With identical delays they all return together and knock it over again. Random delays spread them out (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>).</p></details>
 <details class="ask example"><summary>backoff with jitter</summary><pre><code>const delay = (attempt: number) =&gt;
   Math.random() * Math.min(30_000, 500 * 2 ** attempt);
 // attempt 0: 0-500 ms, attempt 3: 0-4 s, attempt 10: 0-30 s</code></pre></details>
-<details class="ask"><summary>Does the browser slow the sender down if you fall behind?</summary><p>No. The <code>WebSocket</code> interface has no backpressure: messages keep arriving and queue up in memory (<a href="https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API">MDN: WebSockets API</a>). Your defences are subscribing to less, conflating, and asking the server to send less often.</p></details>
+<details class="ask" id="q-2d457505"><summary>Does the browser slow the sender down if you fall behind?</summary><p>No. The <code>WebSocket</code> interface has no backpressure: messages keep arriving and queue up in memory (<a href="https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API">MDN: WebSockets API</a>). Your defences are subscribing to less, conflating, and asking the server to send less often.</p></details>
 
 <h3><span class="secno">9.2 </span>Rendering at frame rate</h3>
 <ul>
@@ -240,13 +240,13 @@ buffered.filter((seq) =&gt; seq &gt; snapshotSeq);   // [103, 104]</code></pre><
 <li>When the tab is hidden, unsubscribe from non-essential topics; on <code>visibilitychange</code> back, resubscribe and re-snapshot.</li>
 </ul>
 
-<details class="ask"><summary>Why does conflation lose data, and when is that unacceptable?</summary><p>Only the latest value survives within a frame. Fine for a price label. Not fine for events that accumulate or each matter: trade fills, chat messages, order status changes, or a candle chart's high and low. Conflate state, never events.</p></details>
+<details class="ask" id="q-cbd12ebd"><summary>Why does conflation lose data, and when is that unacceptable?</summary><p>Only the latest value survives within a frame. Fine for a price label. Not fine for events that accumulate or each matter: trade fills, chat messages, order status changes, or a candle chart's high and low. Conflate state, never events.</p></details>
 <details class="ask example"><summary>three ticks, two rows painted</summary><pre><code>const pending = new Map&lt;string, number&gt;();
 for (const [id, price] of [['AAPL', 101], ['AAPL', 102], ['MSFT', 50]] as const) {
   pending.set(id, price);       // later ticks overwrite earlier ones
 }
 console.log([...pending]); // [['AAPL', 102], ['MSFT', 50]]</code></pre></details>
-<details class="ask"><summary>What happens to <code>requestAnimationFrame</code> in a hidden tab?</summary><p>Browsers pause it, so a buffer flushed only from it stops being applied. Keeping only the latest value per key bounds memory; on return, re-snapshot. Unsubscribing while hidden saves bandwidth and battery.</p></details>
+<details class="ask" id="q-314c4d6b"><summary>What happens to <code>requestAnimationFrame</code> in a hidden tab?</summary><p>Browsers pause it, so a buffer flushed only from it stops being applied. Keeping only the latest value per key bounds memory; on return, re-snapshot. Unsubscribing while hidden saves bandwidth and battery.</p></details>
 
 <h3><span class="secno">9.3 </span>Offline, stale and degraded</h3>
 <table>
@@ -257,7 +257,7 @@ console.log([...pending]); // [['AAPL', 102], ['MSFT', 50]]</code></pre></detail
 <tr><td>Partial failure</td><td>One widget's query fails</td><td>That widget shows an error with retry; the rest keep working (error boundary per widget)</td></tr>
 </table>
 
-<details class="ask"><summary>Why is <code>navigator.onLine</code> not enough?</summary><p><code>false</code> is a good hint that you are offline, but <code>true</code> only means there is some network connection, not that your servers are reachable (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine">MDN: onLine</a>). Trust heartbeats and request results.</p></details>
+<details class="ask" id="q-0a2ec8a1"><summary>Why is <code>navigator.onLine</code> not enough?</summary><p><code>false</code> is a good hint that you are offline, but <code>true</code> only means there is some network connection, not that your servers are reachable (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine">MDN: onLine</a>). Trust heartbeats and request results.</p></details>
 
 <h3><span class="secno">9.4 </span>Placing an order: never optimistic on money</h3>
 <pre><code>idle → validating → submitting → (202) pending/accepted → partially_filled → filled
@@ -279,8 +279,8 @@ console.log([...pending]); // [['AAPL', 102], ['MSFT', 50]]</code></pre></detail
 </svg>
 <figcaption>The client never guesses. It asks, using an ID it chose before sending.</figcaption>
 </figure>
-<details class="ask"><summary>What if the query says "not found"?</summary><p>Either the request never arrived or it has not been stored yet. Retry the POST with the <em>same</em> key and client order ID: if the first one did land, the server returns it instead of creating another.</p></details>
-<details class="ask"><summary>Where do you keep the key if the user reloads the page?</summary><p>In <code>sessionStorage</code> (or IndexedDB) with the intent, until a final status. A key held only in component state is gone after a reload, and the user, seeing nothing, may place the order again.</p></details>
+<details class="ask" id="q-2b5b62f7"><summary>What if the query says "not found"?</summary><p>Either the request never arrived or it has not been stored yet. Retry the POST with the <em>same</em> key and client order ID: if the first one did land, the server returns it instead of creating another.</p></details>
+<details class="ask" id="q-5416893d"><summary>Where do you keep the key if the user reloads the page?</summary><p>In <code>sessionStorage</code> (or IndexedDB) with the intent, until a final status. A key held only in component state is gone after a reload, and the user, seeing nothing, may place the order again.</p></details>
 
 <h3><span class="secno">9.5 </span>Accessibility and i18n</h3>
 <ul>
@@ -374,13 +374,13 @@ export function quotes$(ids: string[]): Observable&lt;ReadonlyMap&lt;string, Quo
 
 <div class="angular"><p>This is home ground for you. In Angular, the stream manager is a root-provided service exposing signals (<code>toSignal(quotes$(ids))</code>) or an NgRx feature fed by an effect; rows are <code>OnPush</code> or signal-based components keyed with <code>track instrument.id</code>; <code>@angular/cdk/scrolling</code>'s <code>cdk-virtual-scroll-viewport</code> is the virtualiser; an HTTP interceptor adds the <code>Idempotency-Key</code>. Run the socket outside the zone (<code>NgZone.runOutsideAngular</code>) in zone-based apps so 2,000 messages a second do not trigger 2,000 change-detection passes, and bring results back once per frame. The React translation: an external store read with <code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span></a>) and memoised rows.</p></div>
 
-<details class="ask"><summary>How would polling, SSE and WebSocket differ on the wire?</summary><table>
+<details class="ask" id="q-8e56cbb2"><summary>How would polling, SSE and WebSocket differ on the wire?</summary><table>
 <tr><th></th><th>Polling</th><th>Server-sent events</th><th>WebSocket</th></tr>
 <tr><td>Direction</td><td>Client asks repeatedly</td><td>Server → client</td><td>Both ways</td></tr>
 <tr><td>Reconnect</td><td>Nothing to do</td><td>Built in</td><td>You write it</td></tr>
 <tr><td>Good for</td><td>Slow-changing data</td><td>Notifications, feeds</td><td>Trading, chat, subscriptions</td></tr>
 </table></details>
-<details class="ask"><summary>Why does a price of "101.20" travel as a string?</summary><p>JSON numbers become IEEE-754 doubles, which cannot represent most decimal fractions exactly and lose integer precision above 2<sup>53</sup>. A string preserves what the server sent; convert with a decimal library or to <code>bigint</code> minor units only for arithmetic (<a href="0038-backend-primer-money.html#money">lesson <span data-ln="0038">39</span></a>).</p></details>
+<details class="ask" id="q-d177910b"><summary>Why does a price of "101.20" travel as a string?</summary><p>JSON numbers become IEEE-754 doubles, which cannot represent most decimal fractions exactly and lose integer precision above 2<sup>53</sup>. A string preserves what the server sent; convert with a decimal library or to <code>bigint</code> minor units only for arithmetic (<a href="0038-backend-primer-money.html#money">lesson <span data-ln="0038">39</span></a>).</p></details>
 <details class="ask example"><summary>what doubles do to decimals</summary><pre><code>console.log(0.1 + 0.2);            // 0.30000000000000004
 console.log(9007199254740993);     // 9007199254740992
 JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></details>
@@ -411,7 +411,7 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <details><summary>Variant C (10 min): a news feed with infinite scroll and "new posts" while reading.</summary>
 <div class="answer"><p>Cursor pagination downwards; new items buffered at the top behind a "5 new posts" pill instead of shifting content (no layout shift, CLS); virtualised list with measured heights; images lazy-loaded with reserved aspect ratio; restore scroll position on back navigation; optimistic like/unlike with rollback (low-stakes, unlike money); IntersectionObserver for loading the next page and impression tracking.</p></div></details>
 
-<details class="ask"><summary>Why must autocomplete ignore or cancel old requests?</summary><p>Responses can arrive out of order: the request for "ap" may return after the one for "app" and overwrite newer results. <code>switchMap</code> or <code>AbortController</code> ensures only the latest query can write. Cancelling the browser request does not guarantee the server stopped working.</p></details>
+<details class="ask" id="q-9a000d32"><summary>Why must autocomplete ignore or cancel old requests?</summary><p>Responses can arrive out of order: the request for "ap" may return after the one for "app" and overwrite newer results. <code>switchMap</code> or <code>AbortController</code> ensures only the latest query can write. Cancelling the browser request does not guarantee the server stopped working.</p></details>
 
 <h2 id="quiz"><span class="secno">13. </span>Concept check</h2>
 <p class="score" id="score"></p>
@@ -477,6 +477,6 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "interview me on the autocomplete case and push on accessibility".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

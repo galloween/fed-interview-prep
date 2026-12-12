@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>65 · memo, useMemo, useCallback</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>65 · memo, useMemo, useCallback</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 65</span><!--/crumbs--></p>
 <h1>memo, useMemo and useCallback: when they help and when they lie</h1>
@@ -19,7 +19,7 @@
 
 <div class="plain"><p>When a parent renders again, React calls its children again, even if nothing about them changed. Memoisation is a note saying "if the inputs are the same as last time, use the previous answer". The note is only useful if the inputs can ever be <em>the same</em>, and in JavaScript a freshly written object or function never is.</p></div>
 
-<div class="iv"><p>What is printed, and which line is the reason <code>memo</code> can fail?</p><pre><code>const a = { x: 1 };
+<div class="iv" id="q-10530976"><p>What is printed, and which line is the reason <code>memo</code> can fail?</p><pre><code>const a = { x: 1 };
 const b = { x: 1 };
 const c = a;
 console.log(a === b, a === c);
@@ -34,11 +34,11 @@ console.log(Object.is(NaN, NaN), NaN === NaN);</code></pre><details><summary>Sho
 <pre><code>// these two are equivalent in effect
 const onSave = useCallback(() =&gt; save(id), [id]);
 const onSave2 = useMemo(() =&gt; () =&gt; save(id), [id]);</code></pre>
-<details class="ask"><summary>Does useCallback stop the function from being created?</summary><p>No. The arrow function in the argument is created on every render as usual. <code>useCallback</code> throws the new one away and hands back the stored one while the dependencies are unchanged. Its value is identity, not saved allocation.</p></details>
+<details class="ask" id="q-6ce78939"><summary>Does useCallback stop the function from being created?</summary><p>No. The arrow function in the argument is created on every render as usual. <code>useCallback</code> throws the new one away and hands back the stored one while the dependencies are unchanged. Its value is identity, not saved allocation.</p></details>
 <p>All three are performance hints. React documents that <code>memo</code> is not a guarantee, and that memo caches can be discarded for specific reasons, so code must still be <strong>correct</strong> without them (<a href="https://react.dev/reference/react/useMemo">useMemo caveats</a>).</p>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Skip an unchanged child</td><td><code>OnPush</code>, the default since v22</td><td><code>memo(Child)</code>, opt in per component</td></tr><tr><td>Cache a derived value</td><td><code>computed()</code>, dependencies tracked for you</td><td><code>useMemo</code>, dependencies listed by hand</td></tr><tr><td>Keep a callback's identity</td><td>A class method is already stable</td><td><code>useCallback</code></td></tr></table>
-<div class="iv"><p>Spot the difference. Which of these three calls <code>save</code> during render?</p><pre><code>const a = useMemo(() =&gt; () =&gt; save(id), [id]);
+<div class="iv" id="q-77e4496a"><p>Spot the difference. Which of these three calls <code>save</code> during render?</p><pre><code>const a = useMemo(() =&gt; () =&gt; save(id), [id]);
 const b = useCallback(() =&gt; save(id), [id]);
 const c = useMemo(() =&gt; save(id), [id]);</code></pre><details><summary>Show the answer</summary><p>Only <code>c</code>. <code>useMemo</code> calls the function you give it and keeps the result. In <code>a</code> that result is another function, which makes <code>a</code> equivalent to <code>b</code>. In <code>c</code> the result is whatever <code>save</code> returns, so saving happens as a side effect of rendering: a bug.</p></details></div>
 <h2 id="model"><span class="secno">3. </span>The model: a chain that breaks at any link</h2>
@@ -77,7 +77,7 @@ const NO_TAGS: string[] = [];
 &lt;Row style={ROW_STYLE} tags={item.tags ?? NO_TAGS} /&gt;
 &lt;Row id={item.id} onSelect={select} /&gt;      // 2. pass primitives and a stable function
 const options = useMemo(() =&gt; ({ currency }), [currency]);   // 3. memoise</code></pre>
-<div class="iv"><p>Production build. What is logged after one click on the button?</p><pre><code>const Row = memo(function Row({ id, tags }) {
+<div class="iv" id="q-7da90de8"><p>Production build. What is logged after one click on the button?</p><pre><code>const Row = memo(function Row({ id, tags }) {
   console.log(id);
   return null;
 });
@@ -95,7 +95,7 @@ function List() {
   &lt;p&gt;Hello&lt;/p&gt;          {/* a new element object each render, so "children" changed */}
 &lt;/MemoCard&gt;</code></pre>
 <p>Elements are objects created at render time (<a href="0056-react-elements.html">lesson <span data-ln="0056">47</span></a>). Accepting <code>children</code> helps when the <em>wrapper's own state</em> changes, not when the component that <em>writes</em> the JSX re-renders.</p>
-<div class="iv"><p>Both cards are memoised. What is logged by one click?</p><pre><code>const Card = memo(function Card({ children }) {
+<div class="iv" id="q-38061318"><p>Both cards are memoised. What is logged by one click?</p><pre><code>const Card = memo(function Card({ children }) {
   console.log('Card', children.props.children);
   return &lt;div&gt;{children}&lt;/div&gt;;
 });
@@ -124,7 +124,7 @@ function Page() {
 // the child keeps the FIRST onSelect, with its old closure: a bug, not an optimisation</code></pre>
 <p>If you pass a second argument to <code>memo</code>, compare every prop, including functions. Avoid deep equality on data of unknown size: the check can cost more than the render (<a href="https://react.dev/reference/react/memo">memo</a>).</p>
 
-<div class="iv"><p>Find the bug. The user types "hi" and presses Save. What is sent?</p><pre><code>const Save = memo(
+<div class="iv" id="q-42256bdb"><p>Find the bug. The user types "hi" and presses Save. What is sent?</p><pre><code>const Save = memo(
   function Save({ label, onSave }) {
     return &lt;button onClick={onSave}&gt;{label}&lt;/button&gt;;
   },
@@ -151,10 +151,10 @@ function Form() {
 <pre><code>console.time('filter');
 const visible = filterTodos(todos, tab);
 console.timeEnd('filter');     // react.dev suggests about 1 ms or more as worth a try</code></pre>
-<details class="ask"><summary>Does useMemo speed up the first render?</summary><p>No. It only skips work on updates. The first render does the calculation and also stores it.</p></details>
-<details class="ask"><summary>Is there harm in memoising everything?</summary><p>react.dev says no significant harm, and some teams do it, but the code is harder to read and one always-new value can silently break the whole chain. With the <a href="0075-react-compiler.html">React Compiler</a> the question largely goes away.</p></details>
+<details class="ask" id="q-c076bb58"><summary>Does useMemo speed up the first render?</summary><p>No. It only skips work on updates. The first render does the calculation and also stores it.</p></details>
+<details class="ask" id="q-e2452197"><summary>Is there harm in memoising everything?</summary><p>react.dev says no significant harm, and some teams do it, but the code is harder to read and one always-new value can silently break the whole chain. With the <a href="0075-react-compiler.html">React Compiler</a> the question largely goes away.</p></details>
 
-<div class="iv"><p>The button calls <code>add</code>. The list is <code>[{ price: 5 }]</code>. What does the screen show after one click?</p><pre><code>function Total({ items }) {
+<div class="iv" id="q-05b3e8ca"><p>The button calls <code>add</code>. The list is <code>[{ price: 5 }]</code>. What does the screen show after one click?</p><pre><code>function Total({ items }) {
   const [, setVersion] = useState(0);
   const total = useMemo(() =&gt; sum(items), [items]);
 
@@ -175,7 +175,7 @@ console.timeEnd('filter');     // react.dev suggests about 1 ms or more as worth
 </ul>
 <div class="angular"><p><code>memo</code> is close to <code>ChangeDetectionStrategy.OnPush</code>: skip unless inputs change by reference, so both reward immutable data. <code>useMemo</code> resembles <code>computed()</code>, with two differences: you list the dependencies by hand, and it caches per component instance, not as a reactive value you can pass around. A pure pipe is another near relative. Angular class methods are stable by nature, so there is no everyday equivalent of <code>useCallback</code>: a React function declared in a component is new on every render.</p></div>
 
-<div class="iv"><p>What does the button show after two clicks?</p><pre><code>function Counter() {
+<div class="iv" id="q-4810f6c6"><p>What does the button show after two clicks?</p><pre><code>function Counter() {
   const [count, setCount] = useState(0);
   const add = useCallback(() =&gt; setCount(count + 1), []);
   return &lt;button onClick={add}&gt;{count}&lt;/button&gt;;
@@ -299,5 +299,5 @@ const openRow = (r: Row) =&gt; open(r);
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=4e7b81d7"></script><script src="../assets/predict.js?v=4e7b81d7"></script><script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
 </body></html>

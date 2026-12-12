@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>82 · Redux Toolkit: architecture, selectors, async, persistence</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>82 · Redux Toolkit: architecture, selectors, async, persistence</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 82</span><!--/crumbs--> · answers questions 17, 18, 19 and 20</p>
 <h1>Redux Toolkit: architecture, selectors, async and persistence</h1>
@@ -79,15 +79,15 @@ const store = configureStore({ reducer, preloadedState: { prefs: saved } });</co
 </svg>
 <figcaption>One-way data flow. Everything that changes state is an action; reducers are the only code that computes the next state; components read through selectors and React Redux compares the selected value with <code>===</code> after every dispatch (<a href="https://redux.js.org/react-redux/api/hooks">React Redux hooks</a>). Side effects live in middleware, never in reducers.</figcaption>
 </figure>
-<details class="ask"><summary>Why must reducers be pure?</summary><p>Redux decides "did it change?" by comparing references, and DevTools replays actions to rebuild state. A reducer that mutates, reads the clock, calls an API or uses random numbers breaks both: screens do not update, or replay gives a different result. Generate ids and timestamps before dispatching.</p></details>
+<details class="ask" id="q-5bdd5928"><summary>Why must reducers be pure?</summary><p>Redux decides "did it change?" by comparing references, and DevTools replays actions to rebuild state. A reducer that mutates, reads the clock, calls an API or uses random numbers breaks both: screens do not update, or replay gives a different result. Generate ids and timestamps before dispatching.</p></details>
 <details class="ask example"><summary>a reducer with no library</summary><pre><code>const reducer = (state = { n: 0 }, action) =&gt;
   action.type === 'added' ? { ...state, n: state.n + action.payload } : state;
 
 const s1 = reducer(undefined, { type: 'init' });          // { n: 0 }
 const s2 = reducer(s1, { type: 'added', payload: 5 });    // { n: 5 }, s1.n is still 0
 console.log(reducer(s2, { type: 'other' }) === s2);       // true: nothing changed</code></pre></details>
-<details class="ask"><summary>What does <code>dispatch</code> return, and is it synchronous?</summary><p>Dispatching a plain action is synchronous: when the call returns, the reducers have run and <code>getState()</code> shows the new value. The component re-renders afterwards. With a thunk, <code>dispatch</code> returns whatever the thunk returns, usually a promise.</p></details>
-<details class="ask"><summary>What is Immer doing when I write <code>state.x = …</code>?</summary><p>You are writing on a temporary copy-on-write stand-in (a <em>draft</em>). Immer records the writes and produces a new object: changed branches get new references, untouched branches keep the old ones. That is why <code>===</code> checks still work (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>).</p></details>
+<details class="ask" id="q-c5d39f38"><summary>What does <code>dispatch</code> return, and is it synchronous?</summary><p>Dispatching a plain action is synchronous: when the call returns, the reducers have run and <code>getState()</code> shows the new value. The component re-renders afterwards. With a thunk, <code>dispatch</code> returns whatever the thunk returns, usually a promise.</p></details>
+<details class="ask" id="q-83439ab0"><summary>What is Immer doing when I write <code>state.x = …</code>?</summary><p>You are writing on a temporary copy-on-write stand-in (a <em>draft</em>). Immer records the writes and produces a new object: changed branches get new references, untouched branches keep the old ones. That is why <code>===</code> checks still work (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>).</p></details>
 <details class="ask example"><summary>only the changed path gets new objects</summary><pre><code>const before = { fx: { base: 'EUR' }, ui: { theme: 'light' } };
 // Immer's result for state.ui.theme = 'dark' is shaped like this:
 const after = { ...before, ui: { ...before.ui, theme: 'dark' } };
@@ -169,8 +169,8 @@ export type AppDispatch = typeof store.dispatch;
 export const useAppDispatch = useDispatch.withTypes&lt;AppDispatch&gt;();
 export const useAppSelector = useSelector.withTypes&lt;RootState&gt;();</code></pre>
 
-<details class="ask"><summary>What is <code>withTypes</code> for?</summary><p>It makes copies of <code>useDispatch</code> and <code>useSelector</code> that already know your <code>RootState</code> and <code>AppDispatch</code> types, so components do not repeat the annotations and <code>dispatch</code> accepts thunks.</p></details>
-<details class="ask"><summary>Why <code>&lt;Provider store&gt;</code>: is this context again?</summary><p>Yes, but it passes only the store <em>reference</em>, which never changes, so context never triggers re-renders. Updates reach components through their own subscriptions (<a href="0046-react-trade-offs.html#r5-q">R5</a>).</p></details>
+<details class="ask" id="q-b9ff2a8e"><summary>What is <code>withTypes</code> for?</summary><p>It makes copies of <code>useDispatch</code> and <code>useSelector</code> that already know your <code>RootState</code> and <code>AppDispatch</code> types, so components do not repeat the annotations and <code>dispatch</code> accepts thunks.</p></details>
+<details class="ask" id="q-623ea137"><summary>Why <code>&lt;Provider store&gt;</code>: is this context again?</summary><p>Yes, but it passes only the store <em>reference</em>, which never changes, so context never triggers re-renders. Updates reach components through their own subscriptions (<a href="0046-react-trade-offs.html#r5-q">R5</a>).</p></details>
 <h3><span class="tier t2">Intermediate</span>Entity adapter for normalised collections</h3>
 <div class="plain"><p><strong>Normalised</strong> means: keep each item once, in a dictionary by id, and keep the order as a list of ids. Updating one account then touches one entry, not a whole array, and nobody holds a second copy that can go out of date.</p></div>
 <details class="ask example"><summary>the normalised shape</summary><pre><code>const accounts = {
@@ -238,14 +238,14 @@ configureStore({
 <p>This is the Redux version of the search question (<a href="0030-react-answers-1.html#q10">Q10 in lesson <span data-ln="0030">90</span></a>) and of an NgRx effect with <code>debounceTime</code> + <code>switchMap</code>. The <code>api.signal</code> is aborted when the listener is cancelled, which also aborts the <code>fetch</code>.</p>
 <p class="muted">Reminder: <strong>debounce</strong> runs once after the calls stop (<a href="0007-debounce-throttle.html#model">lesson <span data-ln="0007">9</span></a>).</p>
 
-<details class="ask"><summary>What is "middleware", concretely?</summary><p>A function in the path of every <code>dispatch</code>. It can look at the action, pass it on with <code>next(action)</code>, stop it, or dispatch others. A thunk works because the thunk middleware sees "this is a function, not an object" and calls it. The Angular neighbour is an HTTP interceptor chain, but for actions.</p></details>
+<details class="ask" id="q-177cb962"><summary>What is "middleware", concretely?</summary><p>A function in the path of every <code>dispatch</code>. It can look at the action, pass it on with <code>next(action)</code>, stop it, or dispatch others. A thunk works because the thunk middleware sees "this is a function, not an object" and calls it. The Angular neighbour is an HTTP interceptor chain, but for actions.</p></details>
 <details class="ask example"><summary>a logging middleware</summary><pre><code>const logger = (store) =&gt; (next) =&gt; (action) =&gt; {
   console.log('before', action.type);
   const result = next(action);              // on towards the reducers
   console.log('after', store.getState());   // the state is already updated
   return result;
 };</code></pre></details>
-<details class="ask"><summary>Listener middleware or a <code>useEffect</code> that dispatches?</summary><p>An Effect runs only while its component is mounted and reacts to renders. A listener reacts to actions, wherever the screen is, and can cancel or wait. Put workflow rules in listeners; keep Effects for connecting a component to the outside.</p></details>
+<details class="ask" id="q-605362c0"><summary>Listener middleware or a <code>useEffect</code> that dispatches?</summary><p>An Effect runs only while its component is mounted and reacts to renders. A listener reacts to actions, wherever the screen is, and can cancel or wait. Put workflow rules in listeners; keep Effects for connecting a component to the outside.</p></details>
 <h2 id="selectors"><span class="secno">4. </span>Selectors and re-renders (Q17)</h2>
 <p>The rule everything follows: <strong>after every dispatched action, <code>useSelector</code> re-runs its selector and forces a re-render only if the result is not <code>===</code> the previous result</strong> (<a href="https://redux.js.org/react-redux/api/hooks">React Redux: useSelector</a>). React Redux 8+ subscribes through React's <code>useSyncExternalStore</code>, which is what makes it tear-free under concurrent rendering (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>). Three consequences:</p>
 <p class="muted">Reminder: <code>===</code> on objects asks "same object?", not "same contents?" (<a href="0006-copying-equality-immutability.html#equality">lesson <span data-ln="0006">5</span></a>).</p>
@@ -269,14 +269,14 @@ configureStore({
 </table>
 <p>Reselect has two layers of checks: first it compares the selector's <em>arguments</em> by identity; if they differ it runs the input selectors and compares <em>their</em> results; only if one of those changed does it run the result function. Dev-mode checks warn when an input selector returns a new reference every call and when the result function is an identity function (<a href="https://redux.js.org/usage/deriving-data-selectors">source</a>).</p>
 
-<details class="ask"><summary>What exactly does <code>createSelector</code> remember?</summary><p>The inputs and the output. It runs the small <em>input selectors</em> first; if they give the same references as last time, it returns the stored result without calling your <em>result function</em>. So input selectors must be cheap lookups that return existing references.</p></details>
+<details class="ask" id="q-d2f49bd4"><summary>What exactly does <code>createSelector</code> remember?</summary><p>The inputs and the output. It runs the small <em>input selectors</em> first; if they give the same references as last time, it returns the stored result without calling your <em>result function</em>. So input selectors must be cheap lookups that return existing references.</p></details>
 <details class="ask example"><summary>same input, same array back</summary><pre><code>const selectGbp = createSelector(
   [(s) =&gt; s.accounts],
   (accounts) =&gt; accounts.filter((a) =&gt; a.currency === 'GBP'),
 );
 const state = { accounts: [{ currency: 'GBP' }], theme: 'light' };
 selectGbp(state) === selectGbp({ ...state, theme: 'dark' });   // true</code></pre></details>
-<details class="ask"><summary>Is memoising a selector ever pointless?</summary><p>Yes: a plain lookup already returns a stable reference, so memoising adds bookkeeping for nothing. Memoise only work that builds a new value or is expensive.</p></details>
+<details class="ask" id="q-a5ec4507"><summary>Is memoising a selector ever pointless?</summary><p>Yes: a plain lookup already returns a stable reference, so memoising adds bookkeeping for nothing. Memoise only work that builds a new value or is expensive.</p></details>
 <h3><span class="tier t1">Trivial</span>The classic bug and its fix</h3>
 <pre><code>// Re-renders on EVERY action anywhere in the app: filter returns a new array each time
 const gbp = useAppSelector((s) =&gt; selectAllAccounts(s).filter((a) =&gt; a.currency === 'GBP'));
@@ -330,7 +330,7 @@ dispatch(amountEntered(500));    // 3
 dispatch(pairSwapped());         // 4</code></pre>
 <div class="why">The selector returns a primitive string, and strings compare by value with <code>===</code>. 1: "EUR/GBP" unchanged → no. 2: "GBP/EUR" → yes. 3: amount does not affect the string → no. 4: back to "EUR/GBP" → yes. If the selector returned <code>{ base, quote }</code> instead, every one of the four would re-render.</div></div>
 
-<details class="ask"><summary>"The list re-renders when it should not." How do you find out why?</summary><p>Record with the React DevTools Profiler and turn on "record why each component rendered"; check the console for the React Redux and Reselect development warnings about unstable results; then inspect the dispatched actions in Redux DevTools. Fix the selector before adding <code>memo</code>.</p></details>
+<details class="ask" id="q-9976cc6d"><summary>"The list re-renders when it should not." How do you find out why?</summary><p>Record with the React DevTools Profiler and turn on "record why each component rendered"; check the console for the React Redux and Reselect development warnings about unstable results; then inspect the dispatched actions in Redux DevTools. Fix the selector before adding <code>memo</code>.</p></details>
 <h2 id="async"><span class="secno">5. </span>Async API calls and caching (Q19)</h2>
 <table>
 <tr><th></th><th>Thunk / <code>createAsyncThunk</code></th><th>Listener middleware</th><th>RTK Query</th></tr>
@@ -340,8 +340,8 @@ dispatch(pairSwapped());         // 4</code></pre>
 <tr><td>Cancellation</td><td><code>promise.abort()</code>, <code>thunkAPI.signal</code></td><td><code>cancelActiveListeners</code>, <code>signal</code></td><td>Not aborted automatically when the last component unsubscribes (the data is simply cached); <code>.abort()</code> on lazy-query and mutation triggers; <code>skipToken</code> to avoid starting</td></tr>
 <tr><td>NgRx analogue</td><td>An effect with <code>exhaustMap</code></td><td>An effect with <code>debounceTime</code> + <code>switchMap</code></td><td>No core analogue; closest is TanStack Query for Angular, or a hand-rolled effect + entity cache</td></tr>
 </table>
-<details class="ask"><summary>A late response for the old argument arrives after the new one. Is the screen wrong?</summary><p>No: each argument value has its own cache entry, and your component reads the entry for the current argument. One detail: during the switch <code>data</code> can still be the previous argument's result, while <code>currentData</code> is only ever the current one (<a href="https://redux.js.org/toolkit/rtk-query/api/created-api/hooks#usequery-signature">RTK Query hooks</a>). <code>isLoading</code> means "first load, nothing to show yet"; <code>isFetching</code> means "a request is running", possibly with old data on screen.</p></details>
-<details class="ask"><summary>Why not fetch in <code>useEffect</code> and dispatch the result?</summary><p>You would rebuild by hand: loading and error flags, de-duplication when two components ask at once, caching, expiry, refetch after a mutation, and protection against out-of-order responses.</p></details>
+<details class="ask" id="q-46acd231"><summary>A late response for the old argument arrives after the new one. Is the screen wrong?</summary><p>No: each argument value has its own cache entry, and your component reads the entry for the current argument. One detail: during the switch <code>data</code> can still be the previous argument's result, while <code>currentData</code> is only ever the current one (<a href="https://redux.js.org/toolkit/rtk-query/api/created-api/hooks#usequery-signature">RTK Query hooks</a>). <code>isLoading</code> means "first load, nothing to show yet"; <code>isFetching</code> means "a request is running", possibly with old data on screen.</p></details>
+<details class="ask" id="q-502b0cf0"><summary>Why not fetch in <code>useEffect</code> and dispatch the result?</summary><p>You would rebuild by hand: loading and error flags, de-duplication when two components ask at once, caching, expiry, refetch after a mutation, and protection against out-of-order responses.</p></details>
 <p>RTK Query and TanStack Query (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>) solve the same problem; choose RTK Query when the app is already on Redux and you want the cache visible in DevTools and in the same store as client state.</p>
 
 <h3><span class="tier t1">Trivial</span><code>createAsyncThunk</code> with cancellation and skip-if-loaded</h3>
@@ -366,7 +366,7 @@ extraReducers: (b) =&gt; {
 const p = dispatch(fetchAccounts());
 useEffect(() =&gt; () =&gt; p.abort(), []);   // cancel on unmount (shape only; keep p in a ref in real code)</code></pre>
 
-<details class="ask"><summary><code>unwrap()</code>: why does the dispatched promise "never reject"?</summary><code>createAsyncThunk</code> turns both outcomes into actions and resolves with the final one, so an unhandled failure cannot crash the app. <code>.unwrap()</code> gives you back ordinary promise behaviour: the value, or a thrown error, for a <code>try/catch</code> around a form submit (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>).</details>
+<details class="ask" id="q-c8d0dec1"><summary><code>unwrap()</code>: why does the dispatched promise "never reject"?</summary><code>createAsyncThunk</code> turns both outcomes into actions and resolves with the final one, so an unhandled failure cannot crash the app. <code>.unwrap()</code> gives you back ordinary promise behaviour: the value, or a thrown error, for a <code>try/catch</code> around a form submit (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>).</details>
 <h3><span class="tier t2">Intermediate</span>RTK Query with tags</h3>
 <div class="plain"><p>A <strong>tag</strong> is a label on cached data. A query says "my result carries these labels"; a mutation says "these labels are now out of date". RTK Query refetches the queries on screen that carry them.</p></div>
 <pre><code>import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
@@ -414,7 +414,7 @@ setupListeners(store.dispatch);   // required for refetchOnFocus / refetchOnReco
 </svg>
 <figcaption>Query, cache hit, mutation, automatic refetch.</figcaption>
 </figure>
-<details class="ask"><summary>What happens to cached data when no component uses it?</summary><p>It stays for <code>keepUnusedDataFor</code> seconds (60 by default). A component that mounts in that window gets it immediately; after that the entry is removed.</p></details>
+<details class="ask" id="q-cc9cbfdc"><summary>What happens to cached data when no component uses it?</summary><p>It stays for <code>keepUnusedDataFor</code> seconds (60 by default). A component that mounts in that window gets it immediately; after that the entry is removed.</p></details>
 <h3><span class="tier t3">Advanced</span>Optimistic update with rollback</h3>
 <pre><code>renameAccount: build.mutation&lt;Account, { id: string; name: string }&gt;({
   query: ({ id, ...body }) =&gt; ({ url: `accounts/${id}`, method: 'PATCH', body }),
@@ -435,7 +435,7 @@ setupListeners(store.dispatch);   // required for refetchOnFocus / refetchOnReco
 }),</code></pre>
 <p>Pattern from <a href="https://redux.js.org/toolkit/rtk-query/usage/manual-cache-updates">RTK Query: manual cache updates</a>, which also recommends <code>undo({ ifUnchanged: true })</code> when mutations overlap. In a bank, be selective: optimistic for a nickname, <strong>pessimistic</strong> (wait for the server, show "pending") for anything that moves money (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">40</span></a>).</p>
 
-<details class="ask"><summary>Pessimistic or optimistic: how do you decide?</summary><p>Ask what a wrong screen costs. A nickname shown early and reverted is harmless; a balance or "sent" shown early is not. Side-by-side tools: <a href="0046-react-trade-offs.html#r6-q">R6: rollback</a>.</p></details>
+<details class="ask" id="q-e6253290"><summary>Pessimistic or optimistic: how do you decide?</summary><p>Ask what a wrong screen costs. A nickname shown early and reverted is harmless; a balance or "sent" shown early is not. Side-by-side tools: <a href="0046-react-trade-offs.html#r6-q">R6: rollback</a>.</p></details>
 <h2 id="persist"><span class="secno">6. </span>Redux Persist (Q20)</h2>
 <div class="plain"><p>Redux state lives in memory, so a reload empties it. Redux Persist copies chosen parts into browser storage after each change, and copies them back when the app starts. That copy-back is <strong>rehydration</strong>.</p></div>
 <p><strong>Maintenance status, stated honestly.</strong> The stable npm release is still <code>6.0.0</code> from 2019, and the Redux Toolkit usage guide calls the library "effectively unmaintained" and suggests also looking at <a href="https://github.com/zewish/redux-remember"><code>redux-remember</code></a> (<a href="https://redux.js.org/toolkit/usage/usage-guide#use-with-redux-persist">RTK usage guide</a>). In late 2026 the repository moved to <a href="https://github.com/endograph/redux-persist">endograph/redux-persist</a>, whose README says it is "maintained again" with <code>v7</code> in beta (<code>redux-persist@next</code>, currently <code>7.0.0-beta.2</code>, needs Redux 5 / RTK 2; it renames <code>whitelist/blacklist</code> to <code>allowlist/denylist</code> but keeps the old names working). In an interview: "v6 is what most codebases run; it works but was dormant for years; check v7's status before adopting it for something new."</p>
@@ -455,13 +455,13 @@ setupListeners(store.dispatch);   // required for refetchOnFocus / refetchOnReco
 </svg>
 <figcaption>Startup first, then the steady state.</figcaption>
 </figure>
-<details class="ask"><summary>What if storage is slow or never answers?</summary><p>In v6, <code>persistReducer</code> has a <code>timeout</code> option, 5000 ms by default. When it elapses, the library dispatches <code>REHYDRATE</code> with an error and no payload: the app starts from the current (normally initial) state and a late restore is ignored (<a href="https://github.com/endograph/redux-persist/blob/v6/src/persistReducer.ts">v6 source</a>).</p></details>
-<details class="ask"><summary>What is a merge "one level deep"? Give the bug.</summary><p>Stored <code>prefs</code> replaces the initial <code>prefs</code> object whole. If a new release adds <code>prefs.density</code>, returning users get <code>undefined</code> for it, because their stored <code>prefs</code> has no such key. Fix with a migration (as below) or <code>autoMergeLevel2</code>.</p></details>
+<details class="ask" id="q-8553f507"><summary>What if storage is slow or never answers?</summary><p>In v6, <code>persistReducer</code> has a <code>timeout</code> option, 5000 ms by default. When it elapses, the library dispatches <code>REHYDRATE</code> with an error and no payload: the app starts from the current (normally initial) state and a late restore is ignored (<a href="https://github.com/endograph/redux-persist/blob/v6/src/persistReducer.ts">v6 source</a>).</p></details>
+<details class="ask" id="q-2059f8ca"><summary>What is a merge "one level deep"? Give the bug.</summary><p>Stored <code>prefs</code> replaces the initial <code>prefs</code> object whole. If a new release adds <code>prefs.density</code>, returning users get <code>undefined</code> for it, because their stored <code>prefs</code> has no such key. Fix with a migration (as below) or <code>autoMergeLevel2</code>.</p></details>
 <details class="ask example"><summary>the lost new setting</summary><pre><code>const initial = { prefs: { theme: 'light', density: 'comfortable' } };
 const stored = { prefs: { theme: 'dark' } };   // saved by last month's release
 const merged = { ...initial, ...stored };      // one level deep
 console.log(merged.prefs.density);             // undefined</code></pre></details>
-<details class="ask"><summary>Why do migrations exist?</summary><p>Storage outlives your deployment: the browser may hold a shape written by a release from months ago. <code>version</code> says which shape it is, and each migration step upgrades it.</p></details>
+<details class="ask" id="q-670bb05e"><summary>Why do migrations exist?</summary><p>Storage outlives your deployment: the browser may hold a shape written by a release from months ago. <code>version</code> says which shape it is, and each migration step upgrades it.</p></details>
 <h3><span class="tier t2">Intermediate</span>RTK + Redux Persist (v6 API)</h3>
 <pre><code>import { combineReducers, configureStore } from '@reduxjs/toolkit';
 import {
@@ -601,7 +601,7 @@ export const persistor = persistStore(store);
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "quiz me on RTK Query tags" or "convert this NgRx effect to a listener".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/predict.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/predict.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

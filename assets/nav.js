@@ -136,6 +136,7 @@
       { t: 'Java vs JavaScript', p: 'lessons/0097-java-vs-javascript.html' },
     ]},
     { group: 'Reference', items: [
+      { t: 'The final checklist', p: 'reference/checklist.html' },
       { t: 'Interview question bank', p: 'reference/question-bank.html' },
       { t: 'Glossary', p: 'reference/glossary.html' },
       { t: 'DOM internals cheat sheet', p: 'reference/dom-internals.html' },

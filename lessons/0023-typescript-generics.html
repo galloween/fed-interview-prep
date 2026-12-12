@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>28 · TypeScript generics</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>28 · TypeScript generics</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#typescript">Part 4: TypeScript</a> · Lesson 28</span><!--/crumbs--> · answers question 21 ("How do you use generics to build reusable code?")</p>
 <h1>TypeScript generics: reusable code that keeps its types</h1>
@@ -74,11 +74,11 @@ g(['a']); // readonly ["a"]</code></pre></details></dd>
 <tr><td><code>Entity</code> (base type)</td><td><code>Entity</code>: <code>price</code> is gone</td><td><code>id</code></td><td>fine if nothing flows out</td></tr>
 <tr><td><code>T extends Entity</code></td><td>the same <code>{ id, price }</code></td><td><code>id</code></td><td>use when the type flows out</td></tr>
 </table>
-<details class="ask"><summary>Why not just use <code>any</code>?</summary><code>any</code> turns checking off for the value and for everything derived from it. A generic keeps the value fully checked: the caller still gets <code>.price</code> with autocomplete, and a typo is still an error.</details>
-<details class="ask"><summary>How does TypeScript choose <code>T</code> when two arguments disagree?</summary><p>It collects a candidate from each position that mentions <code>T</code> and needs one type that fits them all. It does not automatically build a union of unrelated types.</p><pre><code>function pair&lt;T&gt;(a: T, b: T) { return [a, b]; }
+<details class="ask" id="q-e781f26e"><summary>Why not just use <code>any</code>?</summary><code>any</code> turns checking off for the value and for everything derived from it. A generic keeps the value fully checked: the caller still gets <code>.price</code> with autocomplete, and a typo is still an error.</details>
+<details class="ask" id="q-f6ca8cc4"><summary>How does TypeScript choose <code>T</code> when two arguments disagree?</summary><p>It collects a candidate from each position that mentions <code>T</code> and needs one type that fits them all. It does not automatically build a union of unrelated types.</p><pre><code>function pair&lt;T&gt;(a: T, b: T) { return [a, b]; }
 pair(1, 'a');                    // error: 'a' is not a number
 pair&lt;number | string&gt;(1, 'a');   // OK: you chose T</code></pre><p>A single array argument is different: <code>first(['a', 1])</code> first infers the element type of the array, which is already <code>string | number</code>.</p></details>
-<details class="ask"><summary>When do you write the type argument yourself?</summary><p>When nothing can be inferred (the value comes from outside, as in <code>http.get&lt;User&gt;()</code>, or starts empty, as in <code>signal&lt;User | null&gt;(null)</code>), or when inference picks something narrower than you want. Otherwise leave it out, so the code cannot drift from the value.</p></details>
+<details class="ask" id="q-116602fb"><summary>When do you write the type argument yourself?</summary><p>When nothing can be inferred (the value comes from outside, as in <code>http.get&lt;User&gt;()</code>, or starts empty, as in <code>signal&lt;User | null&gt;(null)</code>), or when inference picks something narrower than you want. Otherwise leave it out, so the code cannot drift from the value.</p></details>
 
 <h2 id="tiers"><span class="secno">3. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Identity, first element, typed property access</h3>
@@ -104,7 +104,7 @@ getProp(user, 'email');    // error: '"email"' is not assignable to '"id" | "nam
 <tr><td>3</td><td>Infers <code>K = "name"</code> and checks it is inside that union</td></tr>
 <tr><td>4</td><td>Return type <code>T[K]</code> = <code>T["name"]</code> = <code>string</code></td></tr>
 </table>
-<details class="ask"><summary>What is <code>keyof</code> of a union?</summary><p>Only the keys every member has, because only those are safe to read before narrowing: <code>keyof ({ a: 1; b: 2 } | { b: 3; c: 4 })</code> is <code>"b"</code>. Narrowing is covered in <a href="0024-discriminated-unions-typed-apis.html#narrowing">lesson <span data-ln="0024">29</span></a>.</p></details>
+<details class="ask" id="q-ba34a495"><summary>What is <code>keyof</code> of a union?</summary><p>Only the keys every member has, because only those are safe to read before narrowing: <code>keyof ({ a: 1; b: 2 } | { b: 3; c: 4 })</code> is <code>"b"</code>. Narrowing is covered in <a href="0024-discriminated-unions-typed-apis.html#narrowing">lesson <span data-ln="0024">29</span></a>.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>Constraints: rely on the minimum</h3>
 <div class="plain"><p>A <strong>constraint</strong> is a minimum requirement: "any type you like, as long as it has an <code>id</code>". It does two jobs at once: it rejects bad arguments, and it tells the function body what it may safely touch.</p></div>
@@ -124,14 +124,14 @@ longest('ab', 'c');     // "ab" | "c"
 longest(10, 20);        // error: number has no 'length'</code></pre>
 <p>The classic mistake is <code>function byId(items: Entity[]): Map&lt;string, Entity&gt;</code>: it works, but the caller gets back <code>Entity</code> and has to cast to read <code>price</code>. "<a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#push-type-parameters-down">Push type parameters down</a>": constrain the element (<code>T extends Entity</code>, take <code>T[]</code>) rather than the whole array (<code>T extends Entity[]</code>).</p>
 
-<details class="ask"><summary><code>(x: Entity)</code> or <code>&lt;T extends Entity&gt;(x: T)</code>?</summary><p>Same restriction on the input. The difference is the output: the first returns at best <code>Entity</code>, the second returns the caller's exact type. If nothing about the type comes back out, the plain parameter is simpler.</p></details>
-<details class="ask"><summary>Why is my <code>interface</code> rejected by <code>extends Record&lt;string, unknown&gt;</code>?</summary><p>An interface can be re-opened and gain properties later, so TypeScript does not give it an implicit index signature. A <code>type</code> alias with the same members passes. This matters for the typed emitter in <a href="#task">Task B</a>.</p><pre><code>interface Ev  { logout: undefined }
+<details class="ask" id="q-6b51dfa8"><summary><code>(x: Entity)</code> or <code>&lt;T extends Entity&gt;(x: T)</code>?</summary><p>Same restriction on the input. The difference is the output: the first returns at best <code>Entity</code>, the second returns the caller's exact type. If nothing about the type comes back out, the plain parameter is simpler.</p></details>
+<details class="ask" id="q-317a1022"><summary>Why is my <code>interface</code> rejected by <code>extends Record&lt;string, unknown&gt;</code>?</summary><p>An interface can be re-opened and gain properties later, so TypeScript does not give it an implicit index signature. A <code>type</code> alias with the same members passes. This matters for the typed emitter in <a href="#task">Task B</a>.</p><pre><code>interface Ev  { logout: undefined }
 type EvT    = { logout: undefined };
 class Emitter&lt;E extends Record&lt;string, unknown&gt;&gt; { e?: E }
 new Emitter&lt;Ev&gt;();    // error
 new Emitter&lt;EvT&gt;();   // OK
 // If interfaces must be accepted, constrain with `E extends object` instead.</code></pre></details>
-<details class="ask"><summary>Can a generic class use its <code>T</code> in a <code>static</code> member?</summary><p>No. <code>T</code> belongs to an instance (<code>new HttpRepository&lt;Account&gt;()</code>), while a static member exists once on the class itself. A static method can declare its own type parameter.</p></details>
+<details class="ask" id="q-8b5dc37a"><summary>Can a generic class use its <code>T</code> in a <code>static</code> member?</summary><p>No. <code>T</code> belongs to an instance (<code>new HttpRepository&lt;Account&gt;()</code>), while a static member exists once on the class itself. A static method can declare its own type parameter.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>Generic repository and API client (the Q21 showcase)</h3>
 <p class="muted">Reminders: a <code>Promise</code> is a result that arrives later (<a href="0002-promises-async-await.html#model">promises, lesson <span data-ln="0002">8</span></a>); <code>Omit&lt;T, 'id'&gt;</code> is "T without <code>id</code>" and <code>Partial&lt;T&gt;</code> is "every field optional" (<a href="0025-utility-mapped-conditional-types.html#table">utility types, lesson <span data-ln="0025">30</span></a>).</p>
@@ -245,7 +245,7 @@ type Lost = keyof typeof annotated;      // string                (keys lost)</c
 <tr><td><code>v as T</code></td><td>only that the two are roughly comparable</td><td><code>T</code></td><td>none</td></tr>
 <tr><td><code>v as const</code></td><td>no target shape</td><td>deeply readonly literals</td><td>none</td></tr>
 </table>
-<details class="ask"><summary>When would you use <code>as const satisfies T</code>?</summary><p>For a fixed registry you also derive types from: <code>as const</code> keeps every literal and makes it readonly, <code>satisfies</code> validates the shape. The feature-flag registry in <a href="0028-frontend-architecture-at-scale.html#tiers">lesson <span data-ln="0028">34</span></a> does this.</p></details>
+<details class="ask" id="q-bab218a7"><summary>When would you use <code>as const satisfies T</code>?</summary><p>For a fixed registry you also derive types from: <code>as const</code> keeps every literal and makes it readonly, <code>satisfies</code> validates the shape. The feature-flag registry in <a href="0028-frontend-architecture-at-scale.html#tiers">lesson <span data-ln="0028">34</span></a> does this.</p></details>
 
 <h3><span class="tier t3">Advanced</span><code>const</code> type parameters and <code>NoInfer</code></h3>
 <pre><code>function tuple&lt;const T extends readonly unknown[]&gt;(...xs: T): T { return xs; }
@@ -261,7 +261,7 @@ createFsm(['idle', 'loading'], 'done');   // error: '"done"' is not assignable t
 // Without NoInfer, 'done' becomes an inference candidate and S widens to "idle" | "loading" | "done".</code></pre>
 <p>Caveats (verified with tsc): <code>const</code> only affects literals written <em>inside</em> the call (a pre-declared array variable is still <code>string[]</code>). The TS 5.0 notes warn that a mutable constraint (<code>T extends string[]</code>) makes inference fall back to <code>string[]</code>; TypeScript 5.3 and later infer a mutable tuple there instead, but the documented advice stands: write a <code>readonly</code> constraint.</p>
 
-<details class="ask"><summary>What problem does <code>NoInfer</code> solve that a constraint cannot?</summary><p>A constraint limits which types <code>T</code> may be. <code>NoInfer</code> limits which <em>argument</em> gets a say in choosing <code>T</code>. In <code>createFsm(states, initial)</code> the list should define the states and <code>initial</code> should only be checked against them.</p></details>
+<details class="ask" id="q-c25a92b8"><summary>What problem does <code>NoInfer</code> solve that a constraint cannot?</summary><p>A constraint limits which types <code>T</code> may be. <code>NoInfer</code> limits which <em>argument</em> gets a say in choosing <code>T</code>. In <code>createFsm(states, initial)</code> the list should define the states and <code>initial</code> should only be checked against them.</p></details>
 
 <h3><span class="tier t3">Advanced</span>Variance in one screen</h3>
 <p class="muted">Reminder: structural typing means two types are compatible when their shapes match, whatever their names (<a href="0024-discriminated-unions-typed-apis.html#tiers">branded types, lesson <span data-ln="0024">29</span></a> shows the consequence).</p>
@@ -313,7 +313,7 @@ const animals: Animal[] = dogs;        // allowed: arrays are treated covariantl
 animals.push(new Animal());            // ...which is unsound: dogs now holds a non-Dog</code></pre>
 <p>What to say: TypeScript is structural and <em>measures</em> variance from usage; annotations are optional and mainly for readability and checker performance on deeply recursive types (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#optional-variance-annotations-for-type-parameters">TS 4.7</a>). Method-shorthand parameters are checked bivariantly even with <code>strictFunctionTypes</code>, and arrays are covariant: two deliberate holes. Prefer <code>readonly T[]</code> in APIs that only read.</p>
 
-<details class="ask"><summary>Why can a function that accepts any <code>Animal</code> stand in for a <code>Dog</code> handler, but not the reverse?</summary><p>Whoever calls a <code>Dog</code> handler will pass dogs. A function that copes with every animal copes with dogs. A function that calls <code>bark()</code> and is handed to code that passes any animal would crash on a cat.</p></details>
+<details class="ask" id="q-4ac44194"><summary>Why can a function that accepts any <code>Animal</code> stand in for a <code>Dog</code> handler, but not the reverse?</summary><p>Whoever calls a <code>Dog</code> handler will pass dogs. A function that copes with every animal copes with dogs. A function that calls <code>bark()</code> and is handed to code that passes any animal would crash on a cat.</p></details>
 
 <h3><span class="tier t3">Advanced</span>When generics are overkill</h3>
 <pre><code>// Overkill: S appears once, so it relates nothing
@@ -329,8 +329,8 @@ function parse&lt;T&gt;(json: string): T { return JSON.parse(json); }   // just 
 declare function parseWith&lt;T&gt;(json: string, guard: (x: unknown) =&gt; x is T): T;  // checked</code></pre>
 <p>Rules of thumb from the <a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#guidelines-for-writing-good-generic-functions">Handbook guidelines</a>: push type parameters down, use as few as possible, each should appear at least twice. A "return-type-only" generic (<code>parse&lt;T&gt;()</code>) is an unchecked cast; ask for a schema or guard instead (<a href="0024-discriminated-unions-typed-apis.html#zod">Zod in lesson <span data-ln="0024">29</span></a>). Deeply clever generic signatures that nobody on the team can read are a maintenance cost: prefer overloads or two simple functions.</p>
 
-<details class="ask"><summary>Why is <code>parse&lt;T&gt;(json): T</code> dangerous if it compiles?</summary><code>T</code> appears only in the return type, so no argument can justify it. The caller writes a type and the compiler believes it. It is <code>as T</code> wearing angle brackets: the failure shows up later, far from the parse.</details>
-<details class="ask"><summary>How do you decide between one generic function and two plain ones?</summary><p>Ask whether the type parameter connects two things (input and output, key and value). If it does not, or if the signature needs conditional types that a colleague cannot read at a glance, two named functions are cheaper to maintain.</p></details>
+<details class="ask" id="q-cd9d24b0"><summary>Why is <code>parse&lt;T&gt;(json): T</code> dangerous if it compiles?</summary><code>T</code> appears only in the return type, so no argument can justify it. The caller writes a type and the compiler believes it. It is <code>as T</code> wearing angle brackets: the failure shows up later, far from the parse.</details>
+<details class="ask" id="q-a60aba89"><summary>How do you decide between one generic function and two plain ones?</summary><p>Ask whether the type parameter connects two things (input and output, key and value). If it does not, or if the signature needs conditional types that a colleague cannot read at a glance, two named functions are cheaper to maintain.</p></details>
 
 <h2 id="predict"><span class="secno">4. </span>Predict the type</h2>
 <p>Type the inferred type of each marked line, in order, one token per line. Write unions without spaces (<code>string|number</code>), members in the order TypeScript prints them, and literal types <em>without quotes</em> (<code>a|b</code> for <code>"a" | "b"</code>).</p>
@@ -475,7 +475,7 @@ make(Cart).items; // []  and T is inferred as Cart</code></pre></details></detai
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five more predict-the-type puzzles with generics" or "review my generic repository".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/predict.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/predict.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

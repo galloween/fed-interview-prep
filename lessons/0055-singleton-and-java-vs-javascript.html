@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>33 · Singleton</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>33 · Singleton</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 33</span><!--/crumbs--> · answers questions j7 ("Implement a Singleton") and j8 ("Singleton use cases and disadvantages")</p>
 <h1>Singleton</h1>
@@ -50,8 +50,8 @@
 <figcaption>A JavaScript singleton is one per module instance, at best one per realm. It is never "one per application" across frames, workers, extension contexts, server processes or duplicated bundles.</figcaption>
 </figure>
 
-<details class="ask"><summary>Two micro-frontends import the same "singleton" and see different data. Why?</summary><p>Each bundle probably contains its own copy of the module, so the module body ran twice and made two instances. Fix by sharing one copy (Module Federation shared singletons, an import map, a peer dependency) or by having a host create the instance and pass it in.</p></details>
-<details class="ask"><summary>What does "realm" mean here, in one sentence?</summary><p>A separate JavaScript world with its own globals and its own loaded modules: the page, each iframe, each worker (<a href="0054-execution-context-and-scope.html#realms">lesson <span data-ln="0054">1</span></a>).</p></details>
+<details class="ask" id="q-214a27c1"><summary>Two micro-frontends import the same "singleton" and see different data. Why?</summary><p>Each bundle probably contains its own copy of the module, so the module body ran twice and made two instances. Fix by sharing one copy (Module Federation shared singletons, an import map, a peer dependency) or by having a host create the instance and pass it in.</p></details>
+<details class="ask" id="q-6eda0b03"><summary>What does "realm" mean here, in one sentence?</summary><p>A separate JavaScript world with its own globals and its own loaded modules: the page, each iframe, each worker (<a href="0054-execution-context-and-scope.html#realms">lesson <span data-ln="0054">1</span></a>).</p></details>
 
 <h2 id="tiers"><span class="secno">3. </span>Implementing it, from trivial to advanced</h2>
 <p class="note">Reminder: <code>#name</code> is a truly private member (<a href="0005-prototypes-classes.html#privacy">lesson <span data-ln="0005">4</span></a>); a <code>static</code> member belongs to the class itself, not to instances; a <em>closure</em> is a function that keeps access to the variables around it (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>).</p>
@@ -119,8 +119,8 @@ getClock() === getClock();      // logs 'create' once, then true</code></pre></d
 <tr><td><code>getInstance()</code></td><td>on first call</td><td>no, guarded</td><td>needs a reset or set hook</td></tr>
 <tr><td>Closure factory</td><td>on first call</td><td>depends on the factory</td><td>pass a different factory</td></tr>
 </table>
-<details class="ask"><summary>Why a private static flag? Why not just make the constructor private?</summary><p>JavaScript has no private constructors. <code>#constructor</code> is a syntax error, and TypeScript's <code>private constructor</code> disappears after compilation. The flag is checked at run time: only <code>getInstance</code>, inside the class, can raise it.</p></details>
-<details class="ask"><summary>Can two callers race <code>getInstance()</code>?</summary><p>Not within one agent: there is no <code>await</code> between the check and the assignment, and nothing can interrupt synchronous code. Add an <code>await</code> in that gap and the race appears, which is implementation 4.</p></details>
+<details class="ask" id="q-a3776009"><summary>Why a private static flag? Why not just make the constructor private?</summary><p>JavaScript has no private constructors. <code>#constructor</code> is a syntax error, and TypeScript's <code>private constructor</code> disappears after compilation. The flag is checked at run time: only <code>getInstance</code>, inside the class, can raise it.</p></details>
+<details class="ask" id="q-b06679ea"><summary>Can two callers race <code>getInstance()</code>?</summary><p>Not within one agent: there is no <code>await</code> between the check and the assignment, and nothing can interrupt synchronous code. Add an <code>await</code> in that gap and the race appears, which is implementation 4.</p></details>
 
 <h3 id="async"><span class="tier t3">Advanced</span>4. Lazy and async-safe: cache the promise</h3>
 <p class="note">Reminder from <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>: a <em>promise</em> is an object standing for a result that is not ready yet, and <code>await</code> pauses the current function until it is, letting other code run in the meantime.</p>
@@ -174,7 +174,7 @@ const wrapped = async () =&gt; same;
 plain() === plain();       // true
 wrapped() === wrapped();   // false: a new promise on every call</code></pre></details>
 
-<details class="ask"><summary>Creation failed once. What does your cached promise do?</summary><p>Without care, the rejected promise stays cached and every later caller receives the same failure for the life of the page. The <code>catch</code> that resets <code>dbPromise</code> lets the next call try again. For a flaky dependency add a back-off so callers do not hammer it (<a href="0021-build-it-yourself-utilities.html#retry">retry utility</a>).</p></details>
+<details class="ask" id="q-46e40865"><summary>Creation failed once. What does your cached promise do?</summary><p>Without care, the rejected promise stays cached and every later caller receives the same failure for the life of the page. The <code>catch</code> that resets <code>dbPromise</code> lets the next call try again. For a flaky dependency add a back-off so callers do not hammer it (<a href="0021-build-it-yourself-utilities.html#retry">retry utility</a>).</p></details>
 <details class="ask example"><summary>a cached failure</summary><pre><code>let cached;
 const load = () =&gt; (cached ??= Promise.reject(new Error('offline')));
 load() === load();          // true: the same rejected promise, forever
@@ -218,7 +218,7 @@ TestBed.configureTestingModule({
 <tr><td>"Single" is fragile</td><td>Duplicated packages, two URLs for one module (<code>?v=2</code>), iframes, workers, extension contexts</td></tr>
 </table>
 
-<details class="ask"><summary>Singleton, static class or plain exported functions: what is the difference?</summary><p>Exported functions over module variables are already a singleton without the ceremony. A class of static members is the same with a class-shaped name. An instance is better when you want it to satisfy an interface, so that you can inject a substitute.</p></details>
+<details class="ask" id="q-42671e61"><summary>Singleton, static class or plain exported functions: what is the difference?</summary><p>Exported functions over module variables are already a singleton without the ceremony. A class of static members is the same with a class-shaped name. An instance is better when you want it to satisfy an interface, so that you can inject a substitute.</p></details>
 
 <details class="ask example"><summary>order-dependent state between tests</summary><pre><code>const flags = new Set&lt;string&gt;();              // module singleton
 const price = () =&gt; (flags.has('vip') ? 90 : 100);
@@ -381,7 +381,7 @@ console.log(A.get() === A.get());</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review my singleton" or "grill me on singletons".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/predict.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/predict.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

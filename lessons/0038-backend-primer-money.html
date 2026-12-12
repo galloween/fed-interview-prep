@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>39 · Back-end primer: money is hard</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>39 · Back-end primer: money is hard</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 39</span><!--/crumbs--> · answers "How would you model money and balances?" and supplies the vocabulary for SD1–SD6 and BE1–BE5</p>
 <h1>Back-end primer: money is hard</h1>
@@ -37,8 +37,8 @@
 <tr><td>Liability</td><td>What the company owes</td><td>Your balance: it is your money, which they must give back</td></tr>
 <tr><td>FX position</td><td>The currency till at a bureau de change</td><td>An internal account holding what the company gained or gave up in each currency</td></tr>
 </table>
-<details class="ask"><summary>Why is my own balance a "liability"? That sounds wrong</summary><p>Look from the company's side. When you deposit EUR 100, it has 100 more cash (asset) and owes you 100 (liability). Your bank statement says "credit" for money in because it is written from the bank's books: a credit increases what it owes you.</p></details>
-<details class="ask"><summary>Where does the money come from when a user first tops up?</summary><p>From outside the ledger, so the entry uses an account that stands for the outside: debit <code>cash at partner bank</code> (our asset rises), credit <code>customer:alice:EUR</code> (what we owe rises). There is always a second side.</p></details>
+<details class="ask" id="q-5bf21cb0"><summary>Why is my own balance a "liability"? That sounds wrong</summary><p>Look from the company's side. When you deposit EUR 100, it has 100 more cash (asset) and owes you 100 (liability). Your bank statement says "credit" for money in because it is written from the bank's books: a credit increases what it owes you.</p></details>
+<details class="ask" id="q-e4fbff62"><summary>Where does the money come from when a user first tops up?</summary><p>From outside the ledger, so the entry uses an account that stands for the outside: debit <code>cash at partner bank</code> (our asset rises), credit <code>customer:alice:EUR</code> (what we owe rises). There is always a second side.</p></details>
 
 <h2 id="model"><span class="secno">2. </span>The model in one picture: a EUR→GBP exchange as one journal entry</h2>
 <p>Illustrative numbers: mid-market rate 1 EUR = 0.8600 GBP, an explicit fee of EUR 0.50, so EUR 99.50 is converted into GBP 85.57. (Real products often take their margin as a spread in the rate instead; the ledger shape is the same.)</p>
@@ -86,7 +86,7 @@
 </table>
 <p class="note">Many engineering ledgers drop the words and store one signed integer per posting (debit = positive, credit = negative). The invariant becomes "for each entry and currency, <code>SUM(amount) = 0</code>". You still need the normal-balance idea to display a liability's balance with the right sign.</p>
 
-<details class="ask"><summary>Why not two postings and an exchange rate? Why five lines?</summary><p>A rate is not money and cannot "balance" anything. With postings per currency, each currency closes on its own, and the company's exposure (what it now holds of each) is visible in an account rather than hidden in a rate column. The fifth line separates fee income so it can be reported.</p></details>
+<details class="ask" id="q-7caa57b6"><summary>Why not two postings and an exchange rate? Why five lines?</summary><p>A rate is not money and cannot "balance" anything. With postings per currency, each currency closes on its own, and the company's exposure (what it now holds of each) is visible in an account rather than hidden in a rate column. The fifth line separates fee income so it can be reported.</p></details>
 <details class="ask example"><summary>each currency sums to zero</summary><pre><code>// signed minor units: debit +, credit -
 const entry: [string, number][] = [
   ['EUR', 10000], ['EUR', -50], ['EUR', -9950],  // Alice, fee, FX position
@@ -95,8 +95,8 @@ const entry: [string, number][] = [
 const sums: Record&lt;string, number&gt; = {};
 for (const [ccy, amount] of entry) sums[ccy] = (sums[ccy] ?? 0) + amount;
 console.log(sums); // { EUR: 0, GBP: 0 }</code></pre></details>
-<details class="ask"><summary>What is the difference between "posted", "pending" and "available"?</summary><p>Posted: final entries. Pending: reserved but not final, such as a card hold. Available = posted − holds, which is what you can spend now. Example: posted 100, hold 30, available 70.</p></details>
-<details class="ask"><summary>A posting is wrong. Why not just fix the row?</summary><p>Other things were already built from it: statements, reports, the other side of a reconciliation. Editing changes the past silently. A reversal plus a new entry keeps the history and the explanation (see Prompt C in <a href="#yourturn">Your turn</a>).</p></details>
+<details class="ask" id="q-5d1e1a5e"><summary>What is the difference between "posted", "pending" and "available"?</summary><p>Posted: final entries. Pending: reserved but not final, such as a card hold. Available = posted − holds, which is what you can spend now. Example: posted 100, hold 30, available 70.</p></details>
+<details class="ask" id="q-bc9973c9"><summary>A posting is wrong. Why not just fix the row?</summary><p>Other things were already built from it: statements, reports, the other side of a reconciliation. Editing changes the past silently. A reversal plus a new entry keeps the history and the explanation (see Prompt C in <a href="#yourturn">Your turn</a>).</p></details>
 
 <h2 id="money"><span class="secno">3. </span>Representing money</h2>
 <ul>
@@ -112,11 +112,11 @@ console.log(sums); // { EUR: 0, GBP: 0 }</code></pre></details>
 <tr><td>Half even ("banker's")</td><td>2.34</td><td>Ties go to the even digit; drift cancels out</td></tr>
 <tr><td>Down (truncate)</td><td>2.34</td><td>Predictable; say who keeps the remainder</td></tr>
 </table>
-<details class="ask"><summary>Show me why floats break money</summary><p><code>0.1 + 0.2</code> is <code>0.30000000000000004</code>, and <code>1.005.toFixed(2)</code> gives <code>"1.00"</code> because the stored binary value is slightly below 1.005. Errors are tiny but they accumulate and make "sum must equal zero" fail.</p></details>
+<details class="ask" id="q-0a938d49"><summary>Show me why floats break money</summary><p><code>0.1 + 0.2</code> is <code>0.30000000000000004</code>, and <code>1.005.toFixed(2)</code> gives <code>"1.00"</code> because the stored binary value is slightly below 1.005. Errors are tiny but they accumulate and make "sum must equal zero" fail.</p></details>
 <details class="ask example"><summary>floats against integer cents</summary><pre><code>console.log(0.1 + 0.2 === 0.3);   // false
 console.log((1.005).toFixed(2));  // '1.00'
 console.log(10 + 20 === 30);      // true: cents are exact</code></pre></details>
-<details class="ask"><summary>Why can <code>JSON.stringify</code> not send a <code>bigint</code>?</summary><p>It throws a <code>TypeError</code>. Convert to a string on the way out and back with <code>BigInt()</code> on the way in; that also avoids silent precision loss in clients that parse numbers as doubles.</p></details>
+<details class="ask" id="q-d95c1585"><summary>Why can <code>JSON.stringify</code> not send a <code>bigint</code>?</summary><p>It throws a <code>TypeError</code>. Convert to a string on the way out and back with <code>BigInt()</code> on the way in; that also avoids silent precision loss in clients that parse numbers as doubles.</p></details>
 <details class="ask example"><summary>sending a bigint</summary><pre><code>JSON.stringify({ minor: 1234n });            // TypeError
 JSON.stringify({ minor: String(1234n) });    // '{"minor":"1234"}'
 BigInt(JSON.parse('{"minor":"1234"}').minor); // 1234n</code></pre></details>
@@ -146,9 +146,9 @@ BigInt(JSON.parse('{"minor":"1234"}').minor); // 1234n</code></pre></details>
 <li>Explicit row locks (<code>SELECT … FOR UPDATE</code>) block other writers and lockers of the same rows until commit (<a href="https://www.postgresql.org/docs/current/explicit-locking.html">PostgreSQL docs: explicit locking</a>).</li>
 </ul>
 
-<details class="ask"><summary>Why not always use Serializable?</summary><p>Safety costs retries: under contention the database aborts transactions and you redo them, so throughput drops and every write path must be safe to repeat. A guarded update or row lock on the one row that matters is often cheaper and easier to reason about (<a href="0039-concurrency-consistency.html#fixes">fixes</a>).</p></details>
-<details class="ask"><summary>Does "Isolation" in ACID mean transactions cannot interfere at all?</summary><p>Only at the strongest level. Weaker levels, including PostgreSQL's default Read committed, deliberately allow some interference for speed. Name the level when you say "it is in a transaction".</p></details>
-<details class="ask"><summary>Why should a transaction never wait on an external API?</summary><p>Locks are held until commit. A two-second call to a fraud vendor keeps the account row locked for two seconds, and every other payment on it queues. Call outside, then open a short transaction and re-check.</p></details>
+<details class="ask" id="q-259734f3"><summary>Why not always use Serializable?</summary><p>Safety costs retries: under contention the database aborts transactions and you redo them, so throughput drops and every write path must be safe to repeat. A guarded update or row lock on the one row that matters is often cheaper and easier to reason about (<a href="0039-concurrency-consistency.html#fixes">fixes</a>).</p></details>
+<details class="ask" id="q-135ba212"><summary>Does "Isolation" in ACID mean transactions cannot interfere at all?</summary><p>Only at the strongest level. Weaker levels, including PostgreSQL's default Read committed, deliberately allow some interference for speed. Name the level when you say "it is in a transaction".</p></details>
+<details class="ask" id="q-516e8c62"><summary>Why should a transaction never wait on an external API?</summary><p>Locks are held until commit. A two-second call to a fraud vendor keeps the account row locked for two seconds, and every other payment on it queues. Call outside, then open a short transaction and re-check.</p></details>
 <details class="ask example"><summary>call outside, then lock</summary><pre><code>const risk = await fraud.check(payment);   // slow, no locks held
 await db.transaction(async (tx) =&gt; {       // short: lock, check, write
   await tx.postPayment(payment, risk);
@@ -173,7 +173,7 @@ function allocate(m: Money, parts: number): Money[] {
 }
 allocate({ minor: 10000n, currency: 'EUR' as CurrencyCode }, 3); // 3334, 3333, 3333</code></pre>
 
-<details class="ask"><summary>Why does <code>allocate</code> give the extra cent to the first shares?</summary><p>Somebody must take it, and the rule must be deterministic so that a retry or a recalculation gives the same answer. Products may rotate it or give it to the payer; what matters is that the parts add up to the whole.</p></details>
+<details class="ask" id="q-1ec03d36"><summary>Why does <code>allocate</code> give the extra cent to the first shares?</summary><p>Somebody must take it, and the rule must be deterministic so that a retry or a recalculation gives the same answer. Products may rotate it or give it to the payer; what matters is that the parts add up to the whole.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>The ledger schema and the invariant</h3>
 <pre><code>-- pseudo-SQL (PostgreSQL flavour)
@@ -213,8 +213,8 @@ WHERE p.account_id = $1 AND e.status = 'posted' AND e.created_at &lt;= $2;</code
 <p>Summing millions of postings per read is slow, so real systems keep a <strong>cached balance</strong> row per account (<code>posted</code>, <code>pending</code>, <code>version</code>) updated <em>in the same transaction</em> as the postings. The cache is a projection; the postings remain the truth and a nightly job can recompute and compare. Corrections are never edits: you post a <strong>reversal</strong> entry that mirrors the original, then the correct one.</p>
 
 <div class="plain"><p>Reading the SQL: <code>CREATE TABLE</code> is like declaring a TypeScript interface for rows the database will enforce. <code>PRIMARY KEY</code> is the row's unique ID, <code>REFERENCES</code> means "must point at an existing row", <code>UNIQUE</code> means "no two rows may share this value", <code>CHECK</code> is a validation rule. These run inside the database, so no buggy service can skip them.</p></div>
-<details class="ask"><summary>Why check in the database if the application already validates?</summary><p>Several services, scripts and future versions write to the same data. A constraint holds for all of them and for concurrent writes, which an application "check then insert" cannot guarantee (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">40</span></a>).</p></details>
-<details class="ask"><summary>What is an index, and why would the balance query need one?</summary><p>A sorted lookup structure, like the index at the back of a book. Without one on <code>postings(account_id)</code> the database reads every posting of every user to find one account's lines.</p></details>
+<details class="ask" id="q-b5f8ca11"><summary>Why check in the database if the application already validates?</summary><p>Several services, scripts and future versions write to the same data. A constraint holds for all of them and for concurrent writes, which an application "check then insert" cannot guarantee (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">40</span></a>).</p></details>
+<details class="ask" id="q-4ceb4338"><summary>What is an index, and why would the balance query need one?</summary><p>A sorted lookup structure, like the index at the back of a book. Without one on <code>postings(account_id)</code> the database reads every posting of every user to find one account's lines.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>Validating an entry in application code</h3>
 <pre><code>interface Posting { accountId: string; currency: CurrencyCode; amount: bigint } // debit +, credit −
@@ -276,9 +276,9 @@ COMMIT;                                         -- key, money and outbox message
 </svg>
 <figcaption>What an idempotency key buys: retrying becomes safe, because the second request is recognised.</figcaption>
 </figure>
-<details class="ask"><summary>Two identical requests arrive at the same instant. What happens?</summary><p>Both try to insert the same key. PostgreSQL makes the second wait until the first transaction ends (<a href="https://www.postgresql.org/docs/current/index-unique-checks.html">uniqueness checks</a>); if the first committed, the second inserts nothing and reads the stored response; if it rolled back, the second proceeds. Because the key is claimed and completed in one transaction here, others never see the <code>started</code> state; the 409 "in progress" answer belongs to designs that commit the claim first and do the work afterwards (for example around a slow external call).</p></details>
-<details class="ask"><summary>How long are keys kept?</summary><p>Long enough to cover every possible retry. Stripe's API may remove keys once they are at least 24 hours old, and it errors if a reused key arrives with different parameters (<a href="https://docs.stripe.com/api/idempotent_requests">Stripe API: idempotent requests</a>).</p></details>
-<details class="ask"><summary>Is a <code>GET</code> or <code>DELETE</code> already idempotent?</summary><p>HTTP defines <code>GET</code>, <code>PUT</code> and <code>DELETE</code> as idempotent: repeating them has the same intended effect. <code>POST</code> is not, which is why money-creating calls need the explicit key (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Idempotent">MDN: idempotent</a>).</p></details>
+<details class="ask" id="q-59fb6b4f"><summary>Two identical requests arrive at the same instant. What happens?</summary><p>Both try to insert the same key. PostgreSQL makes the second wait until the first transaction ends (<a href="https://www.postgresql.org/docs/current/index-unique-checks.html">uniqueness checks</a>); if the first committed, the second inserts nothing and reads the stored response; if it rolled back, the second proceeds. Because the key is claimed and completed in one transaction here, others never see the <code>started</code> state; the 409 "in progress" answer belongs to designs that commit the claim first and do the work afterwards (for example around a slow external call).</p></details>
+<details class="ask" id="q-7864b4c3"><summary>How long are keys kept?</summary><p>Long enough to cover every possible retry. Stripe's API may remove keys once they are at least 24 hours old, and it errors if a reused key arrives with different parameters (<a href="https://docs.stripe.com/api/idempotent_requests">Stripe API: idempotent requests</a>).</p></details>
+<details class="ask" id="q-df7dc340"><summary>Is a <code>GET</code> or <code>DELETE</code> already idempotent?</summary><p>HTTP defines <code>GET</code>, <code>PUT</code> and <code>DELETE</code> as idempotent: repeating them has the same intended effect. <code>POST</code> is not, which is why money-creating calls need the explicit key (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Idempotent">MDN: idempotent</a>).</p></details>
 
 <div class="angular"><p>You have built the front-end halves of these patterns already. An HTTP interceptor that attaches an <code>Idempotency-Key</code> generated once per user action (not per HTTP attempt) is the client side of idempotency; RxJS <code>retry({ delay })</code> with backoff is the retry policy (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>). An offline queue in IndexedDB flushed by a service worker is a client-side <em>outbox</em>: persist the intent locally first, send later, tolerate duplicates. And an NgRx store rebuilt from actions is event sourcing in miniature. In React the same ideas appear as TanStack Query mutations with retry and optimistic updates (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a>), where for money you keep the optimistic part to "pending" only.</p></div>
 
@@ -323,11 +323,11 @@ COMMIT;                                         -- key, money and outbox message
 <tr><td>Several independent readers</td><td>Needs a copy per reader</td><td>Each keeps its own offset</td></tr>
 <tr><td>Replay</td><td>Not normally</td><td>Rewind the offset</td></tr>
 </table>
-<details class="ask"><summary>Outbox, saga, idempotency: how do they fit together?</summary><p>Saga is the plan (the ordered steps and how to undo them). Outbox makes sure each step's "do the next one" message is not lost. Idempotency makes sure a repeated message does nothing twice. You normally need all three.</p></details>
-<details class="ask"><summary>Is compensation the same as rollback?</summary><p>No. A rollback erases uncommitted work and nobody saw it. A compensation is a new, visible action after the fact (a refund), and others may already have acted on the original. Some actions, such as a sent e-mail, cannot be compensated, only followed up.</p></details>
-<details class="ask"><summary>What does CAP actually say, in one breath?</summary><p>When a network split stops replicas talking to each other, a system cannot both answer every request and guarantee everyone sees the latest write. It must refuse or delay some requests, or risk stale answers. It is not a permanent "pick two of three".</p></details>
-<details class="ask"><summary>What is a webhook?</summary><p>A callback over HTTP: the other company calls a URL of yours when something happens. Verify its signature, answer quickly, expect duplicates and out-of-order delivery (Stripe documents all three: <a href="https://docs.stripe.com/webhooks">Stripe: webhooks</a>).</p></details>
-<details class="ask"><summary>Why would a message be processed again and again, and what then?</summary><p>A "poison" message that always crashes the consumer is redelivered forever and can block those behind it. After a set number of attempts move it to a dead-letter queue, alert, and inspect it.</p></details>
+<details class="ask" id="q-1e96d4bb"><summary>Outbox, saga, idempotency: how do they fit together?</summary><p>Saga is the plan (the ordered steps and how to undo them). Outbox makes sure each step's "do the next one" message is not lost. Idempotency makes sure a repeated message does nothing twice. You normally need all three.</p></details>
+<details class="ask" id="q-8b11ea13"><summary>Is compensation the same as rollback?</summary><p>No. A rollback erases uncommitted work and nobody saw it. A compensation is a new, visible action after the fact (a refund), and others may already have acted on the original. Some actions, such as a sent e-mail, cannot be compensated, only followed up.</p></details>
+<details class="ask" id="q-3b9bf614"><summary>What does CAP actually say, in one breath?</summary><p>When a network split stops replicas talking to each other, a system cannot both answer every request and guarantee everyone sees the latest write. It must refuse or delay some requests, or risk stale answers. It is not a permanent "pick two of three".</p></details>
+<details class="ask" id="q-bbdd55ed"><summary>What is a webhook?</summary><p>A callback over HTTP: the other company calls a URL of yours when something happens. Verify its signature, answer quickly, expect duplicates and out-of-order delivery (Stripe documents all three: <a href="https://docs.stripe.com/webhooks">Stripe: webhooks</a>).</p></details>
+<details class="ask" id="q-d837f328"><summary>Why would a message be processed again and again, and what then?</summary><p>A "poison" message that always crashes the consumer is redelivered forever and can block those behind it. After a set number of attempts move it to a dead-letter queue, alert, and inspect it.</p></details>
 
 <h2 id="walk"><span class="secno">7. </span>Worked walkthrough: "how would you model money and balances?"</h2>
 <ol>
@@ -349,7 +349,7 @@ COMMIT;                                         -- key, money and outbox message
 <details><summary>Prompt C: product asks to "fix" a wrong exchange by editing the GBP posting. What do you say?</summary>
 <div class="answer"><p>No edits to posted entries: postings are append-only, because audit, reconciliation and every downstream projection depend on history being stable. Post a reversal entry that mirrors JE-7001 (all signs flipped, <code>reverses_id</code> set), then post the corrected entry. Both appear in history; the net effect is the correction, and anyone can see what happened and when. The UI shows a "Correction" line rather than silently changing a past amount.</p></div></details>
 
-<details class="ask"><summary>Could the balance cache and the postings ever disagree?</summary><p>Not if both are written in the same transaction and nothing else writes the cache. Bugs and manual scripts do happen, which is why a job recomputes balances from postings and alerts on any difference.</p></details>
+<details class="ask" id="q-adb35015"><summary>Could the balance cache and the postings ever disagree?</summary><p>Not if both are written in the same transaction and nothing else writes the cache. Bugs and manual scripts do happen, which is why a job recomputes balances from postings and alerts on any difference.</p></details>
 
 <h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
 <p class="score" id="score"></p>
@@ -427,6 +427,6 @@ COMMIT;                                         -- key, money and outbox message
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five ledger scenarios and I'll write the postings".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

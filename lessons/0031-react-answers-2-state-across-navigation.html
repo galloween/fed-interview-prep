@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>91 · React answers 2: state across navigation, dynamic forms</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>91 · React answers 2: state across navigation, dynamic forms</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 91</span><!--/crumbs--> · answers question 12, and the React half of question 15</p>
 <h1>React interview answers, part 2: preserving form data and filters across navigation, and dynamic forms</h1>
@@ -76,7 +76,7 @@ console.log(p.toString());           // "currency=EUR&amp;currency=GBP"</code></
 <p>The bite: state in a React page component is gone when you leave the page.</p>
 <div class="angular"><p>Angular ↔ React, Q12. The big difference: in Angular a <code>providedIn: 'root'</code> service is a singleton that <em>survives route changes by default</em>, so many Angular apps keep filters and drafts in a service without thinking about it. In React, state inside the page component dies with the page; the equivalent of a root service is a store or a context provider <em>above</em> the router. The rest maps cleanly: <code>ActivatedRoute.queryParamMap</code> + <code>router.navigate([], { queryParams, queryParamsHandling: 'merge', replaceUrl: true })</code> ↔ <code>useSearchParams</code> + functional setter with <code>{ replace: true }</code>; <code>withComponentInputBinding()</code> (query params as inputs) ↔ reading params in the component or a route <code>loader</code>; <code>router.navigate(…, { state })</code> / <code>history.state</code> ↔ <code>navigate(to, { state })</code> / <code>useLocation().state</code>; a custom <code>RouteReuseStrategy</code> (detach and reattach routes) ↔ <code>&lt;Activity&gt;</code>-style keep-alive; NgRx with a meta-reducer for storage ↔ Redux Persist or Zustand <code>persist</code>; a <code>CanDeactivate</code> guard for unsaved changes ↔ React Router's <code>useBlocker</code>.</p></div>
 
-<details class="ask"><summary>Which questions do you ask before choosing a place?</summary><table>
+<details class="ask" id="q-a627b83c"><summary>Which questions do you ask before choosing a place?</summary><table>
 <tr><th>Ask</th><th>If yes</th></tr>
 <tr><td>Should a copied link show the same view?</td><td>URL search params</td></tr>
 <tr><td>Must it survive a reload, in this tab only?</td><td><code>sessionStorage</code></td></tr>
@@ -86,7 +86,7 @@ console.log(p.toString());           // "currency=EUR&amp;currency=GBP"</code></
 <tr><td>None of these?</td><td>plain <code>useState</code></td></tr>
 </table>
 </details>
-<details class="ask"><summary>What is the difference between controlled and uncontrolled?</summary><strong>Controlled:</strong> React state is the value; each keystroke sets state and re-renders (like a signal bound both ways). <strong>Uncontrolled:</strong> the DOM input keeps the value and you read it when needed. A field must be one or the other for its whole life (<a href="https://react.dev/reference/react-dom/components/input#controlling-an-input-with-a-state-variable">react.dev: input</a>).</details>
+<details class="ask" id="q-98038c06"><summary>What is the difference between controlled and uncontrolled?</summary><strong>Controlled:</strong> React state is the value; each keystroke sets state and re-renders (like a signal bound both ways). <strong>Uncontrolled:</strong> the DOM input keeps the value and you read it when needed. A field must be one or the other for its whole life (<a href="https://react.dev/reference/react-dom/components/input#controlling-an-input-with-a-state-variable">react.dev: input</a>).</details>
 <h2 id="tiers"><span class="secno">4. </span>Code for Q12, from trivial to advanced</h2>
 <h3 id="url-state"><span class="tier t1">Trivial</span>Filters in the URL with <code>useSearchParams</code></h3>
 <div class="plain"><p>The address bar is the storage. The component does not keep its own copy: it reads <code>?q=…</code> on each render and writes a new address when the user types. One copy means nothing can get out of step.</p></div>
@@ -131,8 +131,8 @@ export function TransactionsPage() {
 setParams((p) =&gt; { const n = new URLSearchParams(p); n.delete('page'); return n; });
 // the second call starts from the same old URL, so status=pending can be lost</code></pre></details>
 
-<details class="ask"><summary>Why copy <code>prev</code> with <code>new URLSearchParams(prev)</code> before changing it?</summary><code>searchParams</code> is a mutable object that React Router keeps stable. Editing it in place changes no URL and no reference, so nothing re-renders and other readers see a value that the address bar does not show.</details>
-<details class="ask"><summary>The user types quickly. Does writing the URL on every key cause problems?</summary><p>Each write is a navigation and a render. Usually fine for a light page; if the list is heavy, keep the input text in local state, write the URL after a debounce, and keep the two in step when the user presses back (the URL wins). The trade-off is covered later, in <a href="0046-react-trade-offs.html#r8-q">lesson <span data-ln="0046">92</span>, R8</a>.</p></details>
+<details class="ask" id="q-27338bec"><summary>Why copy <code>prev</code> with <code>new URLSearchParams(prev)</code> before changing it?</summary><code>searchParams</code> is a mutable object that React Router keeps stable. Editing it in place changes no URL and no reference, so nothing re-renders and other readers see a value that the address bar does not show.</details>
+<details class="ask" id="q-368b0efd"><summary>The user types quickly. Does writing the URL on every key cause problems?</summary><p>Each write is a navigation and a render. Usually fine for a light page; if the list is heavy, keep the input text in local state, write the URL after a debounce, and keep the two in step when the user presses back (the URL wins). The trade-off is covered later, in <a href="0046-react-trade-offs.html#r8-q">lesson <span data-ln="0046">92</span>, R8</a>.</p></details>
 <h3><span class="tier t2">Intermediate</span>Typed, validated URL state (parse at the boundary)</h3>
 <pre><code>import { z } from 'zod';
 import { useSearchParams } from 'react-router';
@@ -173,7 +173,7 @@ export function useFilters() {
 <p>A URL is user input: someone will paste <code>?page=-3&amp;status=&lt;script&gt;</code>. Parsing with a schema and <code>.catch()</code> defaults means the component only ever sees valid, typed values, the same "<code>unknown</code> at the boundary" rule as API responses in <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>. The query key for the list should be built from <code>filters</code>, so the cache and the URL never disagree.</p>
 <p class="muted">Reminder: <code>unknown</code> accepts any value but lets you use it only after a check (<a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>).</p>
 
-<details class="ask"><summary>What does <code>z.coerce</code> do, and what does <code>.catch</code> do?</summary><p>Everything in a URL is a string. <code>coerce</code> converts first (<code>"2"</code> to <code>2</code>); <code>.catch(x)</code> replaces a value that fails validation with <code>x</code>, so a hand-edited URL never crashes the page. See <a href="0024-discriminated-unions-typed-apis.html#zod">lesson <span data-ln="0024">29</span>: Zod</a>.</p></details>
+<details class="ask" id="q-efda11eb"><summary>What does <code>z.coerce</code> do, and what does <code>.catch</code> do?</summary><p>Everything in a URL is a string. <code>coerce</code> converts first (<code>"2"</code> to <code>2</code>); <code>.catch(x)</code> replaces a value that fails validation with <code>x</code>, so a hand-edited URL never crashes the page. See <a href="0024-discriminated-unions-typed-apis.html#zod">lesson <span data-ln="0024">29</span>: Zod</a>.</p></details>
 <h3><span class="tier t2">Intermediate</span>Router state: "back to the list" without polluting the URL</h3>
 <pre><code>import { Link, useLocation, useNavigate } from 'react-router';
 
@@ -191,7 +191,7 @@ function TransactionDetail() {
 history.state.from;   // "/transactions?status=pending"
 location.search;      // "": none of it is in the address</code></pre></details>
 
-<details class="ask"><summary>Router state versus URL versus store: one-line difference?</summary><p>URL: visible, shareable, part of the address. Router state: hidden, attached to one history entry. Store: in memory, shared by all screens, not tied to history.</p></details>
+<details class="ask" id="q-e4684cbb"><summary>Router state versus URL versus store: one-line difference?</summary><p>URL: visible, shareable, part of the address. Router state: hidden, attached to one history entry. Store: in memory, shared by all screens, not tied to history.</p></details>
 <details class="ask example"><summary>one value, three homes</summary><pre><code>navigate('/list?status=pending');               // URL: in the address, shareable
 navigate('/list', { state: { row: 7 } });       // router state: hidden, this history entry
 useFiltersStore.setState({ status: 'pending' }); // store: memory, any screen</code></pre></details>
@@ -257,8 +257,8 @@ sessionStorage.getItem('draft');   // "[object Object]"
 sessionStorage.setItem('draft', JSON.stringify({ at: new Date(0) }));
 JSON.parse(sessionStorage.getItem('draft'));   // { at: "1970-01-01T00:00:00.000Z" }, a string</code></pre></details>
 
-<details class="ask"><summary>Why the function form <code>useState(() =&gt; …)</code>?</summary><p>React calls an initialiser function only on the first render. <code>useState(readStorage())</code> would run the read and parse on every render and ignore the result (<a href="https://react.dev/reference/react/useState#avoiding-recreating-the-initial-state">react.dev</a>).</p></details>
-<details class="ask"><summary>Two tabs open: do they share the draft?</summary><p>Not with <code>sessionStorage</code>: each tab has its own. With <code>localStorage</code> they share it, the last write wins, and the other tab only learns of it through the <code>storage</code> event (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event">MDN</a>).</p></details>
+<details class="ask" id="q-6026d63e"><summary>Why the function form <code>useState(() =&gt; …)</code>?</summary><p>React calls an initialiser function only on the first render. <code>useState(readStorage())</code> would run the read and parse on every render and ignore the result (<a href="https://react.dev/reference/react/useState#avoiding-recreating-the-initial-state">react.dev</a>).</p></details>
+<details class="ask" id="q-7f002593"><summary>Two tabs open: do they share the draft?</summary><p>Not with <code>sessionStorage</code>: each tab has its own. With <code>localStorage</code> they share it, the last write wins, and the other tab only learns of it through the <code>storage</code> event (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event">MDN</a>).</p></details>
 <h3><span class="tier t3">Advanced</span>Store with persistence, and keep-alive with <code>&lt;Activity&gt;</code></h3>
 <pre><code>// Zustand store above the router: survives navigation; persist middleware adds reload survival
 import { create } from 'zustand';
@@ -295,7 +295,7 @@ function AccountTabs() {
 }</code></pre>
 <p>What to say about <code>&lt;Activity&gt;</code>, from <a href="https://react.dev/reference/react/Activity">react.dev</a>: hidden children keep their state and DOM (hidden with <code>display: none</code>), their Effects are cleaned up and re-created when visible again, they still re-render at lower priority when props change, and you should think of hidden Activities "as being unmounted" as far as Effects go, so things like a playing <code>&lt;video&gt;</code> need explicit cleanup. Routers unmount the previous route by default; keep-alive across <em>routes</em> means rendering those screens yourself under Activity (or keeping them mounted), which trades memory for preserved state, so reserve it for a few high-value screens. The store version of the same idea with Redux is Redux Persist in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">82</span></a>.</p>
 
-<details class="ask"><summary>When would <code>&lt;Activity&gt;</code> not be enough?</summary><p>It keeps state in memory only: a reload, a closed tab or a crash loses it. And it helps only while your code keeps rendering that <code>&lt;Activity&gt;</code>; if the router removes the whole parent, the hidden tree goes too.</p></details>
+<details class="ask" id="q-43fe91c2"><summary>When would <code>&lt;Activity&gt;</code> not be enough?</summary><p>It keeps state in memory only: a reload, a closed tab or a crash loses it. And it helps only while your code keeps rendering that <code>&lt;Activity&gt;</code>; if the router removes the whole parent, the hidden tree goes too.</p></details>
 <h2 id="forms"><span class="secno">5. </span>Q15 in React: dynamic forms with React Hook Form, Zod and <code>useFieldArray</code></h2>
 <p>The layout half of Q15 (aligning labels, inputs and errors across dynamic rows with Grid and subgrid) is in <a href="0015-css-layout.html">lesson <span data-ln="0015">12</span></a>. Here is the behaviour half: a "split payment" form with a dynamic list of recipients, a discriminated union for the transfer type (SEPA needs an IBAN, SWIFT needs a BIC and account number), and a cross-field rule (the total must not exceed the balance).</p>
 <div class="plain"><p>React Hook Form is a small store for one form: inputs register themselves by name, the values stay in the DOM and in the library, and your component re-renders only for things it asks to see (errors, watched fields). A <strong>resolver</strong> is the adapter that lets a Zod schema act as the validator.</p></div>
@@ -387,7 +387,7 @@ function SplitPaymentForm({ balanceMinor }: { balanceMinor: number }) {
 console.log(Math.round(19.99 * 100));  // 1999
 console.log(0.1 + 0.2 &lt;= 0.3);         // false</code></pre></details>
 
-<details class="ask"><summary>What breaks if the row key is the index?</summary><p>Delete row 1 of 3: React sees keys 0 and 1 and keeps those two DOM subtrees, so the text typed in row 1 stays on screen next to what is now row 2's data. A stable id moves with its row (<a href="0061-react-reconciliation-keys.html#keys">lesson <span data-ln="0061">52</span></a> (keys)).</p></details>
+<details class="ask" id="q-160c2d92"><summary>What breaks if the row key is the index?</summary><p>Delete row 1 of 3: React sees keys 0 and 1 and keeps those two DOM subtrees, so the text typed in row 1 stays on screen next to what is now row 2's data. A stable id moves with its row (<a href="0061-react-reconciliation-keys.html#keys">lesson <span data-ln="0061">52</span></a> (keys)).</p></details>
 <h3><span class="tier t3">Advanced</span>Conditional fields from a discriminated union</h3>
 <pre><code>import { useWatch, type Control, type UseFormRegister } from 'react-hook-form';
 
@@ -415,7 +415,7 @@ function RecipientTypeFields({ index, control, register }: { index: number; cont
 <p>Points to make: the Zod discriminated union gives you both validation and a narrowed TypeScript type for the submit handler (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>); <code>useWatch</code> isolates re-renders to the row that changed, where calling <code>watch()</code> at the top would re-render the whole form; when a field unmounts, RHF keeps its value by default unless <code>shouldUnregister: true</code>, so the schema (not the UI) must decide what is valid for each branch. On types: if you omit the generic, <code>useForm</code> infers from the resolver; if you write them out, pass all three, <code>useForm&lt;z.input&lt;typeof schema&gt;, unknown, z.output&lt;typeof schema&gt;&gt;</code>, because input and output differ when the schema has defaults or transforms (<a href="https://github.com/react-hook-form/resolvers">@hookform/resolvers README</a>). React 19's form Actions (<code>useActionState</code>) are an alternative for simpler, server-driven forms (<a href="0079-react-actions-forms.html">lesson <span data-ln="0079">70</span></a>; RHF + Zod is <a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">81</span></a>).</p>
 <p class="muted">Reminder: a <strong>discriminated union</strong> is a union of object types told apart by one literal field, here <code>type</code> (<a href="0024-discriminated-unions-typed-apis.html#narrowing">lesson <span data-ln="0024">29</span></a>).</p>
 
-<details class="ask"><summary>Client validation passes. Do you still validate on the server?</summary><p>Always. Browser checks are for the user's convenience and can be bypassed; balance and limits in particular can change between render and submit.</p></details>
+<details class="ask" id="q-a4a2d802"><summary>Client validation passes. Do you still validate on the server?</summary><p>Always. Browser checks are for the user's convenience and can be bypassed; balance and limits in particular can change between render and submit.</p></details>
 <h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
 <p class="score" id="score"></p>
 <div class="q"><p>1. Where should a list's filters and current page usually live?</p>
@@ -489,6 +489,6 @@ function RecipientTypeFields({ index, control, register }: { index: number; cont
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review my filter hook for edge cases" or "port my Angular FormArray form to React Hook Form".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

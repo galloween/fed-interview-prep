@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>75 · Architecture, errors and accessibility</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>75 · Architecture, errors and accessibility</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 75</span><!--/crumbs--></p>
 <h1>React architecture: where state lives, module boundaries, error boundaries and accessibility</h1>
@@ -46,14 +46,14 @@
 </table>
 <p>The structure rules from react.dev apply inside each home: group related state, avoid contradictions, avoid redundant and duplicated state, avoid deep nesting (<a href="https://react.dev/learn/choosing-the-state-structure">Choosing the State Structure</a>).</p>
 <div class="angular"><p>In Angular an injectable service is the default home for shared state, and DI scopes it. React has no such default: a module-level object is an app-wide singleton, a context provider is a scoped instance, and a custom hook is reusable <em>logic</em> that creates separate state per caller, not a shared service.</p></div>
-<details class="ask"><summary>Why not put everything in one global store?</summary><p>Everything becomes reachable from everywhere, so features couple through data; local concerns need resets; and server data ends up as a hand-maintained cache without expiry or refetching. A store is for client state that is genuinely shared and changes often.</p></details>
+<details class="ask" id="q-f983f30e"><summary>Why not put everything in one global store?</summary><p>Everything becomes reachable from everywhere, so features couple through data; local concerns need resets; and server data ends up as a hand-maintained cache without expiry or refetching. A store is for client state that is genuinely shared and changes often.</p></details>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Derived value</td><td><code>computed()</code></td><td>Calculate during render</td></tr><tr><td>Server data</td><td>A service with <code>httpResource</code> or a query library</td><td>Query cache (TanStack Query)</td></tr><tr><td>URL state</td><td><code>ActivatedRoute</code> query params</td><td>The router's search params</td></tr><tr><td>State shared by one subtree</td><td>A service in a component's <code>providers</code></td><td>Context holding state</td></tr><tr><td>App-wide client state</td><td>A root service with signals, or NgRx</td><td>A store (Zustand, Jotai, Redux Toolkit)</td></tr></table>
-<div class="iv"><p>The parent later passes a longer list. What does the heading show?</p><pre><code>function Heading({ items }) {
+<div class="iv" id="q-3d287bd0"><p>The parent later passes a longer list. What does the heading show?</p><pre><code>function Heading({ items }) {
   const [count] = useState(items.length);
   return &lt;h2&gt;{count} payments&lt;/h2&gt;;
 }</code></pre><details><summary>Show the answer</summary><p>The old number. The initial value is read once, so the copy and the list disagree. Derive it during render: <code>const count = items.length</code>.</p></details></div>
-<div class="iv"><p>The user types in the first box. What does the second show?</p><pre><code>function Search() {
+<div class="iv" id="q-85c15cc1"><p>The user types in the first box. What does the second show?</p><pre><code>function Search() {
   const [q, setQ] = useState('');
   return &lt;input value={q} onChange={e =&gt; setQ(e.target.value)} /&gt;;
 }
@@ -90,10 +90,10 @@
 export const feeFor = (amount: number, plan: Plan) =&gt;
   plan === 'premium' ? 0 : Math.max(1, amount * 0.005);
 // component: const fee = feeFor(amount, plan);</code></pre></details>
-<details class="ask"><summary>When does a component deserve to be split?</summary><p>When it has two reasons to change, when part of it owns state nobody else needs (moving it down also cuts re-renders, <a href="0060-react-render-commit.html#fixes">fixes</a>), or when you cannot name it in a few words. Line count alone is a weak signal.</p></details>
-<details class="ask"><summary>What is wrong with barrel files?</summary><p>A root <code>index.ts</code> re-exporting everything invites circular imports and can pull more into a bundle or test run than needed. Keep one narrow public entry per feature and import directly from source files inside it.</p></details>
+<details class="ask" id="q-286a50e5"><summary>When does a component deserve to be split?</summary><p>When it has two reasons to change, when part of it owns state nobody else needs (moving it down also cuts re-renders, <a href="0060-react-render-commit.html#fixes">fixes</a>), or when you cannot name it in a few words. Line count alone is a weak signal.</p></details>
+<details class="ask" id="q-27f667cd"><summary>What is wrong with barrel files?</summary><p>A root <code>index.ts</code> re-exporting everything invites circular imports and can pull more into a bundle or test run than needed. Keep one narrow public entry per feature and import directly from source files inside it.</p></details>
 
-<div class="iv"><p>Which import breaks the rules of this folder layout?</p><pre><code>// in features/accounts/AccountCard.tsx
+<div class="iv" id="q-3a552ecc"><p>Which import breaks the rules of this folder layout?</p><pre><code>// in features/accounts/AccountCard.tsx
 import { PayButton } from '../payments';                     // 1
 import { money } from '../../shared/money';                  // 2
 import { feeRules } from '../payments/model';                // 3</code></pre><details><summary>Show the answer</summary><p>Line 3: it reaches past the public <code>index.ts</code> of <code>payments</code> into an internal file. Export what is needed from the index, or move it to <code>shared</code>.</p></details></div>
@@ -117,7 +117,7 @@ import { feeRules } from '../payments/model';                // 3</code></pre><d
 </table>
 <p>So a failed "Pay" click is handled with <code>try/catch</code> and state, not by hoping a boundary sees it.</p>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Report uncaught errors in one place</td><td><code>ErrorHandler</code></td><td><code>onCaughtError</code>, <code>onUncaughtError</code> on the root</td></tr><tr><td>Fallback UI for one part of the screen</td><td><code>@boundary</code> with <code>@error</code> (developer preview)</td><td>An error boundary</td></tr><tr><td>Failure in a click handler</td><td>Reaches <code>ErrorHandler</code></td><td>Not caught by boundaries: <code>try</code>/<code>catch</code> and state</td></tr></table>
-<div class="iv"><p><code>user</code> is <code>undefined</code>. Does the fallback appear?</p><pre><code>function Profile({ user }) {
+<div class="iv" id="q-ea94cb10"><p><code>user</code> is <code>undefined</code>. Does the fallback appear?</p><pre><code>function Profile({ user }) {
   const name = user.name;
   return (
     &lt;ErrorBoundary fallback={&lt;p&gt;Failed&lt;/p&gt;}&gt;
@@ -139,9 +139,9 @@ import { feeRules } from '../payments/model';                // 3</code></pre><d
   onCaughtError: (error, { componentStack }) =&gt; report(error, { componentStack }),
 }).render(&lt;App /&gt;);</code></pre>
 <div class="angular"><p>Angular's <code>ErrorHandler</code> is one global hook. React's root callbacks are the counterpart for reporting; boundaries add a declarative fallback for one part of the screen. Angular's template counterpart, <code>@boundary</code> with <code>@error</code>, is still in developer preview (<a href="https://angular.dev/guide/templates/error-boundaries">angular.dev</a>).</p></div>
-<details class="ask"><summary>A user reports a blank page but the console shows nothing. What now?</summary><p>Check the error tracker fed by the root callbacks and <code>window</code> error and unhandled-rejection listeners; confirm source maps are uploaded so the minified component stack is readable; reproduce with the same data, flags and browser. Then add a boundary with a visible fallback and an error id so the next report is traceable. See also <a href="0046-react-trade-offs.html#r11-q">R11</a>.</p></details>
+<details class="ask" id="q-da52df7a"><summary>A user reports a blank page but the console shows nothing. What now?</summary><p>Check the error tracker fed by the root callbacks and <code>window</code> error and unhandled-rejection listeners; confirm source maps are uploaded so the minified component stack is readable; reproduce with the same data, flags and browser. Then add a boundary with a visible fallback and an error id so the next report is traceable. See also <a href="0046-react-trade-offs.html#r11-q">R11</a>.</p></details>
 
-<div class="iv"><p>The request rejects. Does a surrounding error boundary show its fallback?</p><pre><code>useEffect(() =&gt; {
+<div class="iv" id="q-274bd4d4"><p>The request rejects. Does a surrounding error boundary show its fallback?</p><pre><code>useEffect(() =&gt; {
   loadRates().then(setRates);
 }, []);</code></pre><details><summary>Show the answer</summary><p>No. The rejection happens in an asynchronous callback, outside rendering, so it is only an unhandled rejection. Catch it and store the error in state, or throw it during render or through <code>showBoundary</code>.</p></details></div>
 <h2 id="a11y"><span class="secno">5. </span>Accessibility in React</h2>
@@ -183,15 +183,15 @@ function remove(id: string) {
 </ul>
 <details class="ask example"><summary>A live region that is always present</summary>
 <pre><code>&lt;p role="status"&gt;{saved ? 'Payee saved' : ''}&lt;/p&gt;</code></pre></details>
-<details class="ask"><summary>What does an accessible autocomplete need?</summary><p>The WAI-ARIA combobox pattern: the input has <code>role="combobox"</code>, a label, <code>aria-expanded</code> and <code>aria-controls</code> pointing at a <code>listbox</code>; DOM focus stays in the input while <code>aria-activedescendant</code> names the highlighted option; Down and Up move, Enter accepts, Escape closes (<a href="https://www.w3.org/WAI/ARIA/apg/patterns/combobox/">APG: combobox</a>). Add a status message with the result count. In production, prefer a tested library.</p></details>
+<details class="ask" id="q-e3cea206"><summary>What does an accessible autocomplete need?</summary><p>The WAI-ARIA combobox pattern: the input has <code>role="combobox"</code>, a label, <code>aria-expanded</code> and <code>aria-controls</code> pointing at a <code>listbox</code>; DOM focus stays in the input while <code>aria-activedescendant</code> names the highlighted option; Down and Up move, Enter accepts, Escape closes (<a href="https://www.w3.org/WAI/ARIA/apg/patterns/combobox/">APG: combobox</a>). Add a status message with the result count. In production, prefer a tested library.</p></details>
 
-<div class="iv"><p>Two <code>Field</code> components are on the page. What gets focus when the user clicks the second label?</p><pre><code>function Field({ label }) {
+<div class="iv" id="q-b3375062"><p>Two <code>Field</code> components are on the page. What gets focus when the user clicks the second label?</p><pre><code>function Field({ label }) {
   return &lt;&gt;
     &lt;label htmlFor="value"&gt;{label}&lt;/label&gt;
     &lt;input id="value" /&gt;
   &lt;/&gt;;
 }</code></pre><details><summary>Show the answer</summary><p>The first input. The ids are duplicated and a label resolves to the first element with that id. Generate the id with <code>useId()</code>.</p></details></div>
-<div class="iv"><p>Which row gets focus after <code>add</code>?</p><pre><code>function add(row) {
+<div class="iv" id="q-fab2a851"><p>Which row gets focus after <code>add</code>?</p><pre><code>function add(row) {
   setRows([...rows, row]);
   lastRowRef.current.focus();   // ref on whichever row is last
 }</code></pre><details><summary>Show the answer</summary><p>The previous last row: the DOM has not been updated yet when <code>focus()</code> runs. Wrap the update in <code>flushSync</code>, or move focus from an Effect that runs after the new row is committed.</p></details></div>
@@ -253,5 +253,5 @@ function remove(id: string) {
 </ul>
 <p class="note">Stuck on anything? Ask follow-up questions in the chat; describe a screen you built in Angular and we will place its state the React way.</p>
 </main>
-<script src="../assets/quiz.js?v=4e7b81d7"></script><script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
 </body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>40 · Concurrency and consistency: races, half-committed exchanges</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>40 · Concurrency and consistency: races, half-committed exchanges</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 40</span><!--/crumbs--> · answers BE5 (two services approve against the same balance) and BE1 (EUR debit commits, GBP credit times out)</p>
 <h1>Concurrency and consistency: races and half-committed exchanges</h1>
@@ -75,7 +75,7 @@
 </svg>
 <figcaption>The bug is not in either service's logic; it is that the <em>read</em> and the <em>write</em> are separate steps with no guarantee that the value read is still the value when writing. Dashed arrows are responses.</figcaption>
 </figure>
-<details class="ask"><summary>JavaScript is single-threaded. How can a race happen at all?</summary><p>Single-threaded means two pieces of code do not run at the same instant, not that nothing happens in between. Each <code>await</code> lets other requests run, and several server processes run in parallel anyway. The race is between the read and the write at the database.</p></details>
+<details class="ask" id="q-8dd7775c"><summary>JavaScript is single-threaded. How can a race happen at all?</summary><p>Single-threaded means two pieces of code do not run at the same instant, not that nothing happens in between. Each <code>await</code> lets other requests run, and several server processes run in parallel anyway. The race is between the read and the write at the database.</p></details>
 <details class="ask example"><summary>a race with one thread</summary><pre><code>let balance = 100;
 async function pay(amount: number) {
   const seen = balance;      // read
@@ -85,7 +85,7 @@ async function pay(amount: number) {
 await Promise.all([pay(80), pay(70)]);
 console.log(balance); // -50</code></pre></details>
 <p class="muted"><strong>Quick reminder:</strong> why <code>await</code> lets other code run: <a href="0001-event-loop.html">the event loop (lesson <span data-ln="0001">7</span>)</a>; transactions and isolation levels: <a href="0038-backend-primer-money.html#acid">the money primer (lesson <span data-ln="0038">39</span>)</a>.</p>
-<details class="ask"><summary>Would a balance check in the front end help?</summary><p>It helps the user (early message), never correctness: two devices, a stale cache or a hand-written request bypass it. The rule must be enforced where the write happens.</p></details>
+<details class="ask" id="q-dea46d1b"><summary>Would a balance check in the front end help?</summary><p>It helps the user (early message), never correctness: two devices, a stale cache or a hand-written request bypass it. The rule must be enforced where the write happens.</p></details>
 
 <p>Name the gap precisely: <strong>"The decision is made on a snapshot read outside any lock, and the write does not re-check the rule."</strong> Then name the design smell: <strong>two services share write ownership of one balance</strong>. Whatever the fix, one component should own "may this account be debited?".</p>
 
@@ -130,14 +130,14 @@ console.log(balance); // -50</code></pre></details>
 </svg>
 <figcaption>Optimistic concurrency lets both try, and the loser notices. No one waits, but losers redo work.</figcaption>
 </figure>
-<details class="ask"><summary>What is a deadlock, with an example?</summary><p>A transfers from account 1 to 2 and locks 1; B transfers from 2 to 1 and locks 2. Each now waits for the other for ever. PostgreSQL detects this and aborts one of them (<a href="https://www.postgresql.org/docs/current/explicit-locking.html">explicit locking</a>), so retry it; better, always lock in the same order (lowest account ID first).</p></details>
+<details class="ask" id="q-e786bc59"><summary>What is a deadlock, with an example?</summary><p>A transfers from account 1 to 2 and locks 1; B transfers from 2 to 1 and locks 2. Each now waits for the other for ever. PostgreSQL detects this and aborts one of them (<a href="https://www.postgresql.org/docs/current/explicit-locking.html">explicit locking</a>), so retry it; better, always lock in the same order (lowest account ID first).</p></details>
 <details class="ask example"><summary>deadlock and the fix</summary><pre><code>-- T1 locks account 1, then asks for 2
 -- T2 locks account 2, then asks for 1     =&gt; each waits for the other
 -- fix: every transaction locks in the same order
 SELECT * FROM accounts WHERE id IN (1, 2) ORDER BY id FOR UPDATE;</code></pre></details>
-<details class="ask"><summary>Can you avoid waiting on a lock altogether?</summary><p><code>FOR UPDATE NOWAIT</code> errors at once instead of waiting; <code>SKIP LOCKED</code> skips locked rows, handy for workers taking different jobs from a table, wrong for balances because you would ignore the row you care about (<a href="https://www.postgresql.org/docs/current/sql-select.html">SELECT: locking clause</a>).</p></details>
-<details class="ask"><summary>Why not use a lock in application memory, or in Redis?</summary><p>Memory locks only cover one process. A distributed lock with a timeout can expire while its holder is paused, letting a second writer in. Where the data lives in a database, let the database's own lock or condition guard it.</p></details>
-<details class="ask"><summary>Zero rows from the conditional update: how do you know why?</summary><p>It can mean insufficient funds or no such account. If the caller must distinguish them, read the row afterwards to explain, but never to decide.</p></details>
+<details class="ask" id="q-b6908380"><summary>Can you avoid waiting on a lock altogether?</summary><p><code>FOR UPDATE NOWAIT</code> errors at once instead of waiting; <code>SKIP LOCKED</code> skips locked rows, handy for workers taking different jobs from a table, wrong for balances because you would ignore the row you care about (<a href="https://www.postgresql.org/docs/current/sql-select.html">SELECT: locking clause</a>).</p></details>
+<details class="ask" id="q-bcbc1e83"><summary>Why not use a lock in application memory, or in Redis?</summary><p>Memory locks only cover one process. A distributed lock with a timeout can expire while its holder is paused, letting a second writer in. Where the data lives in a database, let the database's own lock or condition guard it.</p></details>
+<details class="ask" id="q-e5ae2aab"><summary>Zero rows from the conditional update: how do you know why?</summary><p>It can mean insufficient funds or no such account. If the caller must distinguish them, read the row afterwards to explain, but never to decide.</p></details>
 
 <h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>The bug and the one-statement fix</h3>
@@ -158,7 +158,7 @@ async function approveSafely(db: Db, accountId: string, amountMinor: bigint): Pr
   return _rows.length === 1;          // 0 rows: insufficient funds (or no such account)
 }</code></pre>
 
-<details class="ask"><summary>Is the fixed version still safe if the same request is sent twice?</summary><p>No. It prevents overdraft, not duplicates: 80 sent twice with 200 available is charged twice. You also need an idempotency key (<a href="0038-backend-primer-money.html#tiers">lesson <span data-ln="0038">39</span></a>). The two problems are independent.</p></details>
+<details class="ask" id="q-79ea4d25"><summary>Is the fixed version still safe if the same request is sent twice?</summary><p>No. It prevents overdraft, not duplicates: 80 sent twice with 200 available is charged twice. You also need an idempotency key (<a href="0038-backend-primer-money.html#tiers">lesson <span data-ln="0038">39</span></a>). The two problems are independent.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>Row lock with postings, and optimistic retry</h3>
 <pre><code>-- Pessimistic, inside the ledger service. Lock all touched accounts in a fixed order to avoid deadlocks.
@@ -185,7 +185,7 @@ async function debitOptimistic(db: Db, accountId: string, amount: bigint, maxAtt
   throw new Error('Too much contention: route this account to a single writer');
 }</code></pre>
 
-<details class="ask"><summary>Why the random delay in the optimistic retry?</summary><p>Without it the losers retry at the same moment and collide again. Doubling the range and picking a random point spreads them out.</p></details>
+<details class="ask" id="q-72cb9c7a"><summary>Why the random delay in the optimistic retry?</summary><p>Without it the losers retry at the same moment and collide again. Doubling the range and picking a random point spreads them out.</p></details>
 
 <h3><span class="tier t3">Advanced</span>Single writer per key, in miniature</h3>
 <p>A front-end-friendly way to show the idea: serialise async work per key by chaining promises (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>). In production the "chain" is a Kafka partition or an actor, not a <code>Map</code> in one process.</p>
@@ -223,8 +223,8 @@ await Promise.all([
 <tr><td>Still running, just slow</td><td>Not yet, will be</td><td>Timeout</td></tr>
 </table>
 <p>Four different realities, one symptom. That is why "timeout ≠ failure".</p>
-<details class="ask"><summary>Why not just refund the EUR immediately?</summary><p>If the GBP credit had committed (or commits a moment later), the user keeps both. Ask first; compensate only once you know the credit cannot happen.</p></details>
-<details class="ask"><summary>The status query also says "not there". Is it safe to refund now?</summary><p>Not yet if the original request may still be in flight. Retry with the same key instead, or first make the GBP side reject that key permanently (a tombstone), then refund.</p></details>
+<details class="ask" id="q-11d05f32"><summary>Why not just refund the EUR immediately?</summary><p>If the GBP credit had committed (or commits a moment later), the user keeps both. Ask first; compensate only once you know the credit cannot happen.</p></details>
+<details class="ask" id="q-aecb65aa"><summary>The status query also says "not there". Is it safe to refund now?</summary><p>Not yet if the original request may still be in flight. Retry with the same key instead, or first make the GBP side reject that key permanently (a tombstone), then refund.</p></details>
 <details class="ask example"><summary>a tombstone for the late request</summary><pre><code>INSERT INTO idempotency_keys (key, status)
 VALUES ('ex-42:credit', 'rejected')
 ON CONFLICT (key) DO NOTHING;
@@ -319,9 +319,9 @@ WHERE c.id IS NULL AND x.created_at &lt; now() - interval '5 minutes';</code></p
 <tr><td><code>COMPENSATING</code></td><td>Refund on the way</td><td>Relay sends the refund (again)</td></tr>
 <tr><td><code>COMPENSATED</code></td><td>As before the exchange</td><td>Nothing to do</td></tr>
 </table>
-<details class="ask"><summary>What is an "orchestrator"?</summary><p>A coordinator that keeps the to-do list: which step is next, what to do if it fails. Like a wedding planner phoning each supplier. In choreography there is no planner; each supplier reacts to the previous one.</p></details>
-<details class="ask"><summary>What if the compensation itself fails?</summary><p>Compensations must be retried until they succeed, so design them so they cannot be refused for business reasons (a refund to an open account). If one is stuck, alert a human; never give up silently.</p></details>
-<details class="ask"><summary>Why does the API answer 202 instead of 201?</summary><p><code>202 Accepted</code> means "I have recorded your request and will process it", with no claim that it is done. The client then follows the status of the exchange.</p></details>
+<details class="ask" id="q-80c1a0ff"><summary>What is an "orchestrator"?</summary><p>A coordinator that keeps the to-do list: which step is next, what to do if it fails. Like a wedding planner phoning each supplier. In choreography there is no planner; each supplier reacts to the previous one.</p></details>
+<details class="ask" id="q-508376df"><summary>What if the compensation itself fails?</summary><p>Compensations must be retried until they succeed, so design them so they cannot be refused for business reasons (a refund to an open account). If one is stuck, alert a human; never give up silently.</p></details>
+<details class="ask" id="q-1356a99e"><summary>Why does the API answer 202 instead of 201?</summary><p><code>202 Accepted</code> means "I have recorded your request and will process it", with no claim that it is done. The client then follows the status of the exchange.</p></details>
 <p class="muted"><strong>Quick reminder:</strong> idempotency keys, the outbox and sagas are introduced in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">39</span>)</a>; a state machine is drawn in <a href="0027-design-patterns.html#state">design patterns (lesson <span data-ln="0027">32</span>)</a>.</p>
 
 <p>Two subtleties worth saying:</p>
@@ -377,7 +377,7 @@ function bannerFor(v: ExchangeView): string {
 </svg>
 <figcaption>The UI has a state for "we do not know yet" and a way out of it. This assumes the API offers a lookup by key or ID.</figcaption>
 </figure>
-<details class="ask"><summary>If the POST timed out, the client has no exchange ID. How does it look it up?</summary><p>Either offer a lookup by idempotency key, or have the client generate the operation ID itself, or simply resend the POST with the same key, which returns the stored result.</p></details>
+<details class="ask" id="q-f8bb17f1"><summary>If the POST timed out, the client has no exchange ID. How does it look it up?</summary><p>Either offer a lookup by idempotency key, or have the client generate the operation ID itself, or simply resend the POST with the same key, which returns the stored result.</p></details>
 
 <h2 id="yourturn"><span class="secno">7. </span>Your turn</h2>
 <details><summary>Prompt A: the interviewer says "Just use a distributed transaction (2PC) across the EUR and GBP services." Respond.</summary>
@@ -387,7 +387,7 @@ function bannerFor(v: ExchangeView): string {
 <details><summary>Prompt C: what metrics and alerts would have caught BE1 before users noticed?</summary>
 <div class="answer"><p>Count of sagas in a non-final state older than N minutes (by step); timeout rate per downstream call; outbox lag (oldest unsent row); reconciliation breaks per day; ledger invariant checks (per-currency sums, FX position vs treasury trades); front-end RUM: share of exchanges ending in 'unknown', time from submit to completed.</p></div></details>
 
-<details class="ask"><summary>Can a conditional update protect a rule that spans two accounts?</summary><p>Not by itself: each statement guards only its own row. Lock both rows (in a fixed order), keep a single combined row to guard, or use Serializable. That is the write-skew case from <a href="0038-backend-primer-money.html#acid">lesson <span data-ln="0038">39</span></a>.</p></details>
+<details class="ask" id="q-d8555bc9"><summary>Can a conditional update protect a rule that spans two accounts?</summary><p>Not by itself: each statement guards only its own row. Lock both rows (in a fixed order), keep a single combined row to guard, or use Serializable. That is the write-skew case from <a href="0038-backend-primer-money.html#acid">lesson <span data-ln="0038">39</span></a>.</p></details>
 
 <h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
 <p class="score" id="score"></p>
@@ -469,6 +469,6 @@ function bannerFor(v: ExchangeView): string {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "play a back-end interviewer and push me on BE5 until I mention deadlocks".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

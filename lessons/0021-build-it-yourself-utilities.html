@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>26 · Build-it-yourself utilities</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>26 · Build-it-yourself utilities</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 26</span><!--/crumbs--> · the "implement this library function" round</p>
 <h1>Build it yourself: EventEmitter, memoize, curry, Promise.all, retry, async pool and friends</h1>
@@ -98,9 +98,9 @@ const stop = auth.on('login', (user) =&gt; console.log('hello', user));
 auth.emit('login', 'ana');   // hello ana
 stop();</code></pre>
 <p><strong>Design decisions to say:</strong> listeners in a <code>Set</code> (O(1) add/remove, insertion order); emit iterates a <em>snapshot</em>, which matches Node: "any <code>removeListener()</code>… calls after emitting and before the last listener finishes execution will not remove them from <code>emit()</code> in progress" (<a href="https://nodejs.org/api/events.html">Node docs</a>); <code>on</code> returns an unsubscribe function (like RxJS <code>Subscription</code> and Angular's <code>DestroyRef.onDestroy</code>), which makes leaks easy to avoid (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>). <strong>Follow-ups:</strong> error isolation (wrap each call in <code>try/catch</code> and report, so one bad listener does not stop the rest; Node instead throws on an unhandled <code>'error'</code> event), a max-listeners warning for leak detection (Node defaults to 10), wildcard events, async <code>emit</code> that awaits listeners.</p></details>
-<details class="ask"><summary>Are the listeners called synchronously or asynchronously?</summary>
+<details class="ask" id="q-aac84d12"><summary>Are the listeners called synchronously or asynchronously?</summary>
 <p>Synchronously: <code>emit</code> does not return until every listener has run, so an exception in one stops the rest unless you catch it. A listener that is <code>async</code> returns a promise that <code>emit</code> ignores, and its rejection goes unhandled.</p></details>
-<details class="ask"><summary>How does an emitter leak memory?</summary>
+<details class="ask" id="q-88d81747"><summary>How does an emitter leak memory?</summary>
 <p>The emitter holds a reference to every listener, and the listener's closure holds whatever it uses, often a whole component. If a long-lived emitter is never told to remove it, none of that can be collected (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</p></details>
 
 <div class="angular"><p>Angular's <code>EventEmitter</code> "extends RxJS <code>Subject</code> for Angular by adding the <code>emit()</code> method" (<a href="https://angular.dev/api/core/EventEmitter">angular.dev</a>), and modern components use <code>output()</code>. Prefer an RxJS <code>Subject</code> (or a signal) over a hand-rolled emitter in app code: you get operators, completion, error channels and <code>takeUntilDestroyed</code>. A hand-rolled emitter is still the right answer for a framework-agnostic library or a Web Component. The difference from a queue: an emitter or Subject delivers only to <em>current</em> subscribers and stores nothing (see the tiny Subject in section <span data-sec="subject">13</span>).</p></div>
@@ -170,9 +170,9 @@ function memoizeAsync&lt;K, V&gt;(fn: (key: K) =&gt; Promise&lt;V&gt;): (key: K)
 <tr><td><code>sq(5)</code></td><td>no</td><td>yes → 25</td><td>4 → 16, 5 → 25</td></tr>
 <tr><td><code>sq(4)</code></td><td>yes</td><td>no → 16</td><td>unchanged</td></tr>
 </table>
-<details class="ask"><summary>When does memoisation make things worse?</summary>
+<details class="ask" id="q-fb201c87"><summary>When does memoisation make things worse?</summary>
 <p>When arguments rarely repeat (all cost, no hits), when the function is cheaper than building the key, when it is impure (stale answers), or when the cache is unbounded and simply grows.</p></details>
-<details class="ask"><summary>Why does the recursive Fibonacci drop from exponential to linear?</summary>
+<details class="ask" id="q-943afd71"><summary>Why does the recursive Fibonacci drop from exponential to linear?</summary>
 <p>Plain <code>fib(n)</code> recalculates the same smaller values over and over. With a cache each value from 0 to n is computed once. (Past about <code>fib(78)</code> the result exceeds <code>Number.MAX_SAFE_INTEGER</code>, so it is approximate; use <code>bigint</code> if exactness matters.)</p></details>
 
 <h2 id="curry"><span class="secno">5. </span>curry, compose and pipe</h2>
@@ -200,7 +200,7 @@ const compose = &lt;T&gt;(...fns: Array&lt;(x: T) =&gt; T&gt;) =&gt; (x: T): T =
 <tr><td><code>add3(1)(2)</code></td><td>1, 2</td><td>a function</td></tr>
 <tr><td><code>add3(1)(2)(3)</code></td><td>1, 2, 3</td><td>6 (3 ≥ <code>fn.length</code>)</td></tr>
 </table>
-<details class="ask"><summary>Currying versus partial application: what is the difference?</summary>
+<details class="ask" id="q-f91392fb"><summary>Currying versus partial application: what is the difference?</summary>
 <p>Partial application fixes some arguments once (<code>fn.bind(null, 1)</code>) and gives a function of the rest. Currying turns the function into a chain that keeps collecting until it has enough. The <code>curry</code> above allows both styles.</p></details>
 
 <h2 id="get-set"><span class="secno">6. </span>Deep <code>get</code> and <code>set</code> by path</h2>
@@ -314,7 +314,7 @@ function promiseAny&lt;T&gt;(items: Iterable&lt;T | PromiseLike&lt;T&gt;&gt;): P
 <tr><td>10 ms</td><td>b fulfils</td><td>[–, b, c]</td><td>1</td></tr>
 <tr><td>30 ms</td><td>a fulfils: resolve</td><td>[a, b, c]</td><td>0</td></tr>
 </table>
-<details class="ask"><summary>Does a rejected <code>Promise.all</code> stop the other requests?</summary>
+<details class="ask" id="q-9d0dfdf4"><summary>Does a rejected <code>Promise.all</code> stop the other requests?</summary>
 <p>No. A promise is only a result, not the work. The others keep running and their results are ignored. To stop them, pass one <code>AbortSignal</code> to every fetch and abort it in the failure handler.</p></details>
 
 <h2 id="retry"><span class="secno">8. </span>Retry with exponential backoff, jitter and cancellation</h2>
@@ -379,7 +379,7 @@ async function retry&lt;T&gt;(task: (attempt: number) =&gt; Promise&lt;T&gt;, op
 <tr><td>2</td><td>800 ms</td></tr>
 <tr><td>3</td><td>no wait: the error is thrown</td></tr>
 </table>
-<details class="ask"><summary>What does the abort listener leave behind, and how would you tidy it?</summary>
+<details class="ask" id="q-adbda0eb"><summary>What does the abort listener leave behind, and how would you tidy it?</summary>
 <p>Each wait adds a listener to the signal and, when the timer fires normally, never removes it. With <code>retries = 3</code> that is harmless; with a long-lived signal and many calls it accumulates. Call <code>removeEventListener</code> in the timer callback. Note too that the signal is only checked between attempts: to cancel a request in flight, pass the signal into <code>task</code> as well.</p></details>
 
 <h2 id="pool"><span class="secno">9. </span>Concurrency-limited async pool</h2>
@@ -440,7 +440,7 @@ async function retry&lt;T&gt;(task: (attempt: number) =&gt; Promise&lt;T&gt;, op
 <figcaption>The same run as the table. A worker takes the next item the moment it is free, so neither waits for the other.</figcaption>
 </figure>
 <p>(At 30 ms both workers are free; which one takes item 3 does not matter.) Total 40 ms instead of 70 ms one at a time. Results are still <code>[0, 1, 2, 3]</code> by index.</p>
-<details class="ask"><summary>Why not split the items into chunks of <code>limit</code> and await each chunk?</summary>
+<details class="ask" id="q-6fcbbdc1"><summary>Why not split the items into chunks of <code>limit</code> and await each chunk?</summary>
 <p>Each chunk waits for its slowest member while the other slots sit idle. The worker pool refills a slot as soon as it frees up.</p></details>
 
 <h2 id="classnames"><span class="secno">10. </span>classnames</h2>
@@ -518,7 +518,7 @@ count.set(2);                                          // doubled is 4
 count.set(2);                                          // (nothing: same value)</code></pre>
 <p><strong>What this toy lacks, and Angular's signals do</strong> (<a href="https://angular.dev/guide/signals">angular.dev</a>): computed values are lazy and memoised (recomputed only when read after a dependency changed); dependencies are re-tracked on every run, so stale subscriptions from an <code>if</code> branch are dropped (ours only ever adds); updates are glitch-free in diamonds (A → B, A → C, B + C → D never sees a half-updated state), because the graph is evaluated in a consistent order (topological sort, <a href="0019-stacks-queues-graphs.html#topo">lesson <span data-ln="0019">24</span></a>); and effects are scheduled rather than run synchronously, so several <code>set</code>s produce one effect run. Naming those four gaps is the senior answer to "build a signal".</p></details>
 
-<details class="ask"><summary>How does the toy know which signals an effect depends on?</summary>
+<details class="ask" id="q-49efc215"><summary>How does the toy know which signals an effect depends on?</summary>
 <p>While an effect runs it is stored in <code>activeEffect</code>. Every signal that is read during that time adds it to its subscriber set. Reading is subscribing; there is no list of dependencies to declare.</p></details>
 <h2 id="subject"><span class="secno">13. </span>A tiny Subject (observable push)</h2>
 <div class="plain"><p>A <strong>Subject</strong> is a live broadcast: whoever is tuned in when a value is sent receives it; anyone who joins later has missed it. A <strong>BehaviorSubject</strong> also replays the latest value to newcomers.</p></div>
@@ -641,7 +641,7 @@ console.log(add3(1)(2)(3), add3(1, 2)(3), addDefault(1));</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review my EventEmitter" or "give me a utility I have not seen and time me".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/predict.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/predict.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

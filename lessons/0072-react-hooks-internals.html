@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>63 · How hooks work inside</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>63 · How hooks work inside</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 63</span><!--/crumbs--></p>
 <h1>How hooks work inside: a list, a queue and a call order</h1>
@@ -44,7 +44,7 @@ function Counter() {
   return { text: `n = ${n}`, click: () =&gt; setN(n + 1) };
 }</code></pre>
 <p>It works for exactly one call. A second <code>useState</code> would share the same variable.</p>
-<div class="iv"><p>With the one-slot toy above, what are <code>name</code> and <code>age</code>?</p><pre><code>const [name] = useState('Ada');
+<div class="iv" id="q-919119c2"><p>With the one-slot toy above, what are <code>name</code> and <code>age</code>?</p><pre><code>const [name] = useState('Ada');
 const [age] = useState(36);</code></pre><details><summary>Show the answer</summary><p>Both are <code>'Ada'</code>. The first call fills the single variable and sets <code>initialised</code>; the second finds it already set and returns it. Each call needs a slot of its own.</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Many slots, matched by order</h3>
 <pre><code>type Component = { slots: unknown[]; cursor: number; render: () =&gt; void };
@@ -79,7 +79,7 @@ function mount(body: () =&gt; unknown) {
 }
 // render 1 (true):  slot0 = 'ace', slot1 = 36
 // render 2 (false): the age call reads slot0 and returns 'ace'</code></pre></details>
-<div class="iv"><p>In the slots toy, <code>n</code> is 0. How often does each click handler re-render, and what is <code>n</code> afterwards?</p><pre><code>// A
+<div class="iv" id="q-1fbb5f89"><p>In the slots toy, <code>n</code> is 0. How often does each click handler re-render, and what is <code>n</code> afterwards?</p><pre><code>// A
 setN(n + 1); setN(n + 1);
 // B
 setN((x) =&gt; x + 1); setN((x) =&gt; x + 1);</code></pre><details><summary>Show the answer</summary><p>A: one render, <code>n = 1</code>; the second call asks for 1 when the slot already holds 1. B: two renders, <code>n = 2</code>. The values match React, but the render count in B does not: React would batch both into one render.</p></details></div>
@@ -108,7 +108,7 @@ function useState&lt;T&gt;(initial: T) {
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Declare state</td><td><code>n = signal(0)</code>, a field on the instance</td><td><code>const [n, setN] = useState(0)</code>, a slot found by call order</td></tr><tr><td>Set it</td><td><code>n.set(1)</code></td><td><code>setN(1)</code> queues an update</td></tr><tr><td>Read it on the next line</td><td><code>n()</code> gives the new value</td><td><code>n</code> still holds this render's value</td></tr><tr><td>Update from the previous value</td><td><code>n.update(x =&gt; x + 1)</code></td><td><code>setN(x =&gt; x + 1)</code></td></tr></table>
 <p>The bite: a signal is changed at once, a React setter only asks for a render that will see the change.</p>
-<div class="iv"><p><code>n</code> is 0. What is it after each handler?</p><pre><code>// A
+<div class="iv" id="q-aa473f8c"><p><code>n</code> is 0. What is it after each handler?</p><pre><code>// A
 setN(n + 5); setN((x) =&gt; x + 1); setN(42);
 // B
 setN((x) =&gt; x + 1); setN(n + 5);</code></pre><details><summary>Show the answer</summary><p>A: <code>42</code>. B: <code>5</code>. The queue is applied in order; a plain value means "replace whatever is there", so it throws away the work before it.</p></details></div>
@@ -140,12 +140,12 @@ setN((x) =&gt; x + 1); setN(n + 5);</code></pre><details><summary>Show the answe
 <tr><td><code>useEffect</code> / <code>useLayoutEffect</code></td><td>Setup, cleanup, dependencies</td><td>Flagged to run at commit when dependencies differ</td></tr>
 </table>
 <p>The stored lockers are filled differently on the first render and later ones. React switches between two implementations of every hook, one for mount and one for update, by checking whether the component already has a committed Fiber with hooks.</p>
-<details class="ask"><summary>Why is the initial value ignored after mount?</summary><p>The update implementation never reads it: the record already has a value. The argument is still <em>evaluated</em> on every render, so pass a function for expensive work: <code>useState(() =&gt; parse(raw))</code>, not <code>useState(parse(raw))</code> (<a href="https://react.dev/reference/react/useState">useState</a>).</p></details>
-<details class="ask"><summary>Why is the setter's identity stable?</summary><p>It is created once at mount, bound to that component's Fiber and that queue, and returned again afterwards. React documents the stability, so it can be left out of dependency arrays.</p></details>
-<details class="ask"><summary>Does setting the same value never re-run the component?</summary><p>Usually it does not, but React documents that it may still call your component before skipping the children (<a href="https://react.dev/reference/react/useState">useState caveats</a>). Internally there is a fast path: with no other work pending, the setter computes the next value immediately and, if <code>Object.is</code> says unchanged, does not schedule a render at all. Otherwise it can only find out during the render.</p></details>
-<details class="ask"><summary>What happens with a setter called during render?</summary><p>Only the component's own state may be set this way, behind a condition. React throws away the output and runs the component again immediately. Without a condition it loops and React throws "Too many re-renders" (<a href="https://react.dev/reference/react/useState">useState</a>).</p></details>
+<details class="ask" id="q-484f9938"><summary>Why is the initial value ignored after mount?</summary><p>The update implementation never reads it: the record already has a value. The argument is still <em>evaluated</em> on every render, so pass a function for expensive work: <code>useState(() =&gt; parse(raw))</code>, not <code>useState(parse(raw))</code> (<a href="https://react.dev/reference/react/useState">useState</a>).</p></details>
+<details class="ask" id="q-763a1964"><summary>Why is the setter's identity stable?</summary><p>It is created once at mount, bound to that component's Fiber and that queue, and returned again afterwards. React documents the stability, so it can be left out of dependency arrays.</p></details>
+<details class="ask" id="q-aaca014e"><summary>Does setting the same value never re-run the component?</summary><p>Usually it does not, but React documents that it may still call your component before skipping the children (<a href="https://react.dev/reference/react/useState">useState caveats</a>). Internally there is a fast path: with no other work pending, the setter computes the next value immediately and, if <code>Object.is</code> says unchanged, does not schedule a render at all. Otherwise it can only find out during the render.</p></details>
+<details class="ask" id="q-836eb691"><summary>What happens with a setter called during render?</summary><p>Only the component's own state may be set this way, behind a condition. React throws away the output and runs the component again immediately. Without a condition it loops and React throws "Too many re-renders" (<a href="https://react.dev/reference/react/useState">useState</a>).</p></details>
 
-<div class="iv"><p>Find the bug. The handler runs, but the screen never changes.</p><pre><code>const [list, setList] = useState&lt;number[]&gt;([]);
+<div class="iv" id="q-596a2d64"><p>Find the bug. The handler runs, but the screen never changes.</p><pre><code>const [list, setList] = useState&lt;number[]&gt;([]);
 
 function add() {
   list.push(1);
@@ -172,18 +172,18 @@ useEffect(() =&gt; { if (!userId) return; return subscribe(userId); }, [userId])
 items.map((item) =&gt; { const [open, setOpen] = useState(false); /* … */ });
 // RIGHT: a component per item; each has its own list
 items.map((item) =&gt; &lt;Row key={item.id} item={item} /&gt;);</code></pre>
-<details class="ask"><summary>Then why may <code>use</code> be called inside an <code>if</code>?</summary><p><code>use</code> is designed differently: it reads a context or a cached promise that you hand to it. Reading a context needs no record in the hook list. React documents that <code>use</code> can be called in conditions and loops, but still only inside a component or hook (<a href="https://react.dev/reference/react/use">use</a>).</p></details>
-<details class="ask"><summary>Why did React not use names or keys instead?</summary><p>A design choice for concise code and easy composition: two calls of one custom hook would otherwise need unique keys and could collide. The price is the ordering rule, which a linter can check.</p></details>
+<details class="ask" id="q-998b6756"><summary>Then why may <code>use</code> be called inside an <code>if</code>?</summary><p><code>use</code> is designed differently: it reads a context or a cached promise that you hand to it. Reading a context needs no record in the hook list. React documents that <code>use</code> can be called in conditions and loops, but still only inside a component or hook (<a href="https://react.dev/reference/react/use">use</a>).</p></details>
+<details class="ask" id="q-0762bf94"><summary>Why did React not use names or keys instead?</summary><p>A design choice for concise code and easy composition: two calls of one custom hook would otherwise need unique keys and could collide. The price is the ordering rule, which a linter can check.</p></details>
 <div class="angular"><p>Angular has a similar constraint for a different reason. <code>inject()</code> and <code>effect()</code> work only in an injection context, because they depend on an ambient "who is being constructed now". React hooks depend on an ambient "who is rendering now", plus position. Signals need no ordering rule: each signal is an object you hold a reference to.</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>What a primitive relies on</td><td>An injection context, for <code>inject()</code> and <code>effect()</code></td><td>The component being rendered, plus call order</td></tr><tr><td>How state is identified</td><td>By the signal object you hold</td><td>By its position among the hook calls</td></tr><tr><td>Declared inside an <code>if</code></td><td><code>signal()</code> may be; it is just an object</td><td>Not allowed for hooks (<code>use</code> is the exception)</td></tr></table>
-<div class="iv"><p><code>user</code> is <code>null</code> on the first render and set on the second. What happens?</p><pre><code>function Profile({ user }) {
+<div class="iv" id="q-5c571fd5"><p><code>user</code> is <code>null</code> on the first render and set on the second. What happens?</p><pre><code>function Profile({ user }) {
   const [open, setOpen] = useState(false);
   if (!user) return null;
   const [tab, setTab] = useState('about');
   return &lt;p&gt;{tab}&lt;/p&gt;;
 }</code></pre><details><summary>Show the answer</summary><p>React throws "Rendered more hooks than during the previous render." The first render stored one record, the second asks for two. Move the second <code>useState</code> above the <code>return</code>.</p></details></div>
-<div class="iv"><p>No error is thrown here. What goes wrong when <code>reversed</code> flips from <code>false</code> to <code>true</code>?</p><pre><code>let first, last;
+<div class="iv" id="q-81816f78"><p>No error is thrown here. What goes wrong when <code>reversed</code> flips from <code>false</code> to <code>true</code>?</p><pre><code>let first, last;
 if (reversed) {
   [last] = useState('Lovelace');
   [first] = useState('Ada');
@@ -198,7 +198,7 @@ if (reversed) {
   setTimeout(() =&gt; setCount((c) =&gt; c + 1), 1000);   // latest queued value
 }</code></pre>
 
-<div class="iv"><p><code>count</code> is 0. What is shown after both timers, and what if the two lines are swapped?</p><pre><code>setTimeout(() =&gt; setCount(count + 1), 1000);
+<div class="iv" id="q-72bb215c"><p><code>count</code> is 0. What is shown after both timers, and what if the two lines are swapped?</p><pre><code>setTimeout(() =&gt; setCount(count + 1), 1000);
 setTimeout(() =&gt; setCount((c) =&gt; c + 1), 1000);</code></pre><details><summary>Show the answer</summary><p>As written: <code>2</code> (set to 1, then add one). Swapped: <code>1</code>, because the updater makes 1 and then the stale <code>count + 1</code>, which is also 1, replaces it.</p></details></div>
 <h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
 <p>Production behaviour. What is logged by the mount, then by one click? Type the words and numbers in order.</p>
@@ -213,7 +213,7 @@ setTimeout(() =&gt; setCount((c) =&gt; c + 1), 1000);</code></pre><details><summ
   }}&gt;go&lt;/button&gt;;
 }</code></pre>
 <div class="why">The initialiser runs once, at mount. The handler still sees its render's <code>n</code>, which is 0. The queue is "replace with 1, add one, add one", giving 3 in a single render.</div></div>
-<details class="ask"><summary>When exactly does an updater function run?</summary><p>Usually during the next render, but the source may run one early, inside the setter, when nothing else is pending. So never rely on the moment, or on the number of times: updaters must be pure.</p></details>
+<details class="ask" id="q-63848712"><summary>When exactly does an updater function run?</summary><p>Usually during the next render, but the source may run one early, inside the setter, when nothing else is pending. So never rely on the moment, or on the number of times: updaters must be pure.</p></details>
 
 <h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
 <p class="score" id="score"></p>
@@ -275,5 +275,5 @@ const useRef = &lt;T,&gt;(initial: T) =&gt; useMemo(() =&gt; ({ current: initial
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=4e7b81d7"></script><script src="../assets/predict.js?v=4e7b81d7"></script><script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script><script src="../assets/predict.js?v=615b06d1"></script><script src="../assets/nav.js?v=615b06d1"></script>
 </body></html>

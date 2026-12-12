@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>10 · Mock interview 1: JavaScript</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>10 · Mock interview 1: JavaScript</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 10</span><!--/crumbs--> · mock interview covering lessons <span data-ln="0054">1</span>–<span data-ln="0007">9</span> (questions 4–9)</p>
 <h1>Mock interview 1: JavaScript</h1>
@@ -26,7 +26,7 @@
 function tick() { setTimeout(tick, 0); }             // page stays responsive</code></pre></details>
 
 <p class="note"><strong>What they are testing:</strong> that you can explain the mechanism (one task, then all microtasks, then possibly a frame), not just recite "microtasks first".</p>
-<details class="ask"><summary>Where does <code>await</code> fit?</summary><p>The code after <code>await</code> is queued as a microtask once the awaited promise settles, so awaiting an already-resolved value in a loop still never yields to rendering.</p></details>
+<details class="ask" id="q-1a0e783c"><summary>Where does <code>await</code> fit?</summary><p>The code after <code>await</code> is queued as a microtask once the awaited promise settles, so awaiting an already-resolved value in a loop still never yields to rendering.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Predict the output" data-link="0001-event-loop.html#predict">
@@ -41,7 +41,7 @@ console.log('8');</code></pre>
 <p><strong>1 3 8 4 5 7 6 2</strong> (verified in Node 24). Sync: 1, then the async IIFE runs synchronously up to <code>await</code> (3), then 8. Microtasks in queue order: the <code>await</code> continuation (4), the first <code>then</code> (5), the <code>queueMicrotask</code> (7); 6 is queued only when 5's callback finishes, so it goes behind 7. The timer task (2) runs last.</p>
 
 <p class="note"><strong>What they are testing:</strong> that you trace rather than guess: sync code, then the microtask queue in order, then timers.</p>
-<details class="ask"><summary>What changes if line 4 is <code>await Promise.resolve()</code> instead of <code>await null</code>?</summary><p>Nothing in current engines: awaiting a native promise or a non-thenable costs the same single microtask turn, so the output is unchanged.</p></details>
+<details class="ask" id="q-5552cea8"><summary>What changes if line 4 is <code>await Promise.resolve()</code> instead of <code>await null</code>?</summary><p>Nothing in current engines: awaiting a native promise or a non-thenable costs the same single microtask turn, so the output is unchanged.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Promise combinators" data-link="0002-promises-async-await.html">
@@ -57,7 +57,7 @@ console.log('8');</code></pre>
 <p>The others keep running: promises are not cancellable, <code>all</code> just stops listening. If they must stop (HTTP calls), pass an <code>AbortController</code> signal and abort on failure. Use <code>allSettled</code> for independent widgets on a dashboard where one failure should not blank the page.</p>
 
 <p class="note"><strong>What they are testing:</strong> choosing by failure behaviour, and knowing that rejecting does not cancel.</p>
-<details class="ask"><summary>How would you add a timeout?</summary><p>For a cancellable call, pass <code>AbortSignal.timeout(ms)</code> to <code>fetch</code>. <code>Promise.race</code> against a timer only stops waiting; the work carries on.</p></details>
+<details class="ask" id="q-5cb9cb38"><summary>How would you add a timeout?</summary><p>For a cancellable call, pass <code>AbortSignal.timeout(ms)</code> to <code>fetch</code>. <code>Promise.race</code> against a timer only stops waiting; the work carries on.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Error propagation" data-link="0002-promises-async-await.html">
@@ -71,7 +71,7 @@ console.log('8');</code></pre>
 <p><strong>b c d</strong>. The rejection skips the fulfilment handler (no <code>a</code>), <code>catch</code> handles it and <em>returns a value</em>, which turns the chain back into fulfilled with <code>'c'</code>; <code>finally</code> runs either way and passes the value through. To keep the chain rejected after logging, rethrow inside <code>catch</code>.</p>
 
 <p class="note"><strong>What they are testing:</strong> the model that every <code>then</code>/<code>catch</code> returns a new promise whose state depends on what the handler did.</p>
-<details class="ask"><summary>What if the <code>finally</code> callback returned <code>'z'</code>?</summary><p>Ignored: <code>finally</code> passes the previous value through. It changes the outcome only by throwing or returning a rejected promise.</p></details>
+<details class="ask" id="q-287a3247"><summary>What if the <code>finally</code> callback returned <code>'z'</code>?</summary><p>Ignored: <code>finally</code> passes the previous value through. It changes the outcome only by throwing or returning a rejected promise.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Implement Promise.all" data-link="0002-promises-async-await.html">
@@ -94,7 +94,7 @@ console.log('8');</code></pre>
 <p>O(n) time and space. Verified: <code>[slow, fast, 3]</code> resolves in input order, <code>[]</code> resolves to <code>[]</code>, one rejection rejects. Rubric: index-based results (not <code>push</code>), counter rather than checking <code>results.length</code> (sparse arrays), <code>Promise.resolve</code> wrapping, empty-input case. Follow-up: <code>allSettled</code> is the same loop with both handlers writing a status object.</p>
 
 <p class="note"><strong>What they are testing:</strong> correct asynchronous bookkeeping under time pressure, and whether you test the edge cases unprompted.</p>
-<details class="ask"><summary>Limit it to 3 requests at a time.</summary><p>You must pass functions rather than already-started promises, then run 3 workers that each take the next index until none remain (<a href="0021-build-it-yourself-utilities.html#pool">async pool</a>).</p></details>
+<details class="ask" id="q-f606b7dc"><summary>Limit it to 3 requests at a time.</summary><p>You must pass functions rather than already-started promises, then run 3 workers that each take the next index until none remain (<a href="0021-build-it-yourself-utilities.html#pool">async pool</a>).</p></details>
 </details></div>
 
 <div class="mq" data-topic="Closures and uses" data-link="0003-scope-closures.html">
@@ -105,7 +105,7 @@ console.log('8');</code></pre>
 makeAdder(5)(2);   // 7: a is remembered</code></pre></details>
 
 <p class="note"><strong>What they are testing:</strong> a definition in terms of lexical environment, plus real experience of a closure-related leak.</p>
-<details class="ask"><summary>Is every JavaScript function a closure?</summary><p>Technically yes: every function keeps a link to the environment it was created in. The word is usually used when that matters, after the outer call has returned.</p></details>
+<details class="ask" id="q-34c4d6b4"><summary>Is every JavaScript function a closure?</summary><p>Technically yes: every function keeps a link to the environment it was created in. The word is usually used when that matters, after the outer call has returned.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Loop variable capture" data-link="0003-scope-closures.html">
@@ -116,7 +116,7 @@ for (let j = 0; j &lt; 3; j++) setTimeout(() =&gt; console.log(j));</code></pre>
 <p><strong>3 3 3 0 1 2</strong>. <code>var</code> is function-scoped: one <code>i</code> shared by all three callbacks, which run after the loop ended at 3. <code>let</code> creates a fresh binding per iteration, so each callback closes over its own <code>j</code>. The pre-ES2015 fix was an IIFE per iteration.</p>
 
 <p class="note"><strong>What they are testing:</strong> binding per iteration versus one shared binding, and that timers run after the loop.</p>
-<details class="ask"><summary>Fix the <code>var</code> loop without using <code>let</code>.</summary><p>Give each callback its own copy: <code>setTimeout((n) =&gt; console.log(n), 0, i)</code>, or wrap the body in an IIFE taking <code>i</code>.</p></details>
+<details class="ask" id="q-3d9536c4"><summary>Fix the <code>var</code> loop without using <code>let</code>.</summary><p>Give each callback its own copy: <code>setTimeout((n) =&gt; console.log(n), 0, i)</code>, or wrap the body in an IIFE taking <code>i</code>.</p></details>
 </details></div>
 
 <div class="mq" data-topic="this rules" data-link="0004-this-binding.html">
@@ -129,7 +129,7 @@ console.log(b.click(), f(), f.call({ label: 'x' }), b.click.bind(b)());</code></
 <p><strong>pay undefined x pay</strong>. Implicit binding (<code>b.click()</code>); a detached reference called plainly gets <code>this === undefined</code> because class bodies are strict mode (hence the <code>?.</code>; without it, a <code>TypeError</code>); explicit binding with <code>call</code>; and <code>bind</code> returns a function permanently bound to <code>b</code>.</p>
 
 <p class="note"><strong>What they are testing:</strong> that you read the call site, not the definition.</p>
-<details class="ask"><summary>What does <code>new (b.click.bind({}))()</code> do?</summary><p><code>TypeError</code>: class methods cannot be used as constructors, and binding does not add that ability. For an ordinary function, <code>new</code> would override the bound <code>this</code>.</p></details>
+<details class="ask" id="q-9ac956e3"><summary>What does <code>new (b.click.bind({}))()</code> do?</summary><p><code>TypeError</code>: class methods cannot be used as constructors, and binding does not add that ability. For an ordinary function, <code>new</code> would override the bound <code>this</code>.</p></details>
 </details></div>
 
 <div class="mq" data-topic="this in callbacks" data-link="0004-this-binding.html">
@@ -141,7 +141,7 @@ setTimeout(obj.save.bind(obj), 0);        // bind
 class Form { save = () =&gt; this.id; }      // field arrow</code></pre></details>
 
 <p class="note"><strong>What they are testing:</strong> whether you can give fixes <em>with</em> their costs, especially listener removal.</p>
-<details class="ask"><summary>Why does <code>removeEventListener('click', this.onClick.bind(this))</code> fail?</summary><p><code>bind</code> returns a new function each time, so it is not the one that was added. Keep the bound reference, or pass an <code>AbortSignal</code> when adding.</p></details>
+<details class="ask" id="q-91dc66c5"><summary>Why does <code>removeEventListener('click', this.onClick.bind(this))</code> fail?</summary><p><code>bind</code> returns a new function each time, so it is not the one that was added. Keep the bound reference, or pass an <code>AbortSignal</code> when adding.</p></details>
 </details></div>
 
 <div class="mq" data-topic="New and the prototype chain" data-link="0005-prototypes-classes.html#new">
@@ -156,7 +156,7 @@ class Form { save = () =&gt; this.id; }      // field arrow</code></pre></detail
 // For classes use Reflect.construct(Ctor, args): .apply on a class constructor throws.</code></pre>
 
 <p class="note"><strong>What they are testing:</strong> that "sugar" is not your whole answer: the four steps plus what only classes give you.</p>
-<details class="ask"><summary>Why does <code>myNew</code> check for functions as well as objects?</summary><p>A function is an object too, so a constructor returning a function replaces the instance just as a returned object would.</p></details>
+<details class="ask" id="q-64f1a5ac"><summary>Why does <code>myNew</code> check for functions as well as objects?</summary><p>A function is an object too, so a constructor returning a function replaces the instance just as a returned object would.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Class field order" data-link="0005-prototypes-classes.html#predict">
@@ -174,7 +174,7 @@ new Chart().render();</code></pre>
 <p><strong>chart undefined chart 2</strong>. The base constructor's <code>this.render()</code> dispatches to the override, but derived fields are initialised only after <code>super()</code> returns, so <code>data</code> does not exist yet. The second call happens after construction. Lesson: do not call overridable methods from constructors (the same reason Angular puts setup in <code>ngOnInit</code>, after inputs are set).</p>
 
 <p class="note"><strong>What they are testing:</strong> the construction order: base constructor first, derived fields after <code>super()</code> returns.</p>
-<details class="ask"><summary>What if <code>render</code> were an arrow field in <code>Chart</code>?</summary><p>It would not exist yet during <code>super()</code>, so the base constructor would call <code>Widget.prototype.render</code> (logging <code>widget</code>); the later call would use the field.</p></details>
+<details class="ask" id="q-9cc62251"><summary>What if <code>render</code> were an arrow field in <code>Chart</code>?</summary><p>It would not exist yet during <code>super()</code>, so the base constructor would call <code>Widget.prototype.render</code> (logging <code>widget</code>); the later call would use the field.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Shallow vs deep copy" data-link="0006-copying-equality-immutability.html#answer">
@@ -183,7 +183,7 @@ new Chart().render();</code></pre>
 <p>Shallow: new top-level object, nested objects shared (spread, <code>Object.assign</code>, <code>slice</code>, <code>Array.from</code>). Deep: nothing shared. <code>structuredClone</code> handles cycles, <code>Date</code>, <code>Map</code>, <code>Set</code>, typed arrays, but throws <code>DataCloneError</code> on functions and DOM nodes and drops prototypes, getters/setters, descriptors and <code>#private</code> fields. JSON round-trip: dates become strings, <code>undefined</code>/functions vanish, <code>NaN</code>/<code>Infinity</code> become <code>null</code>, <code>Map</code>/<code>Set</code> become <code>{}</code>, cycles and BigInt throw. Custom: recursive type dispatch (Date, RegExp, Map, Set, arrays, objects with <code>Object.create(getPrototypeOf)</code>) plus a <code>WeakMap</code> from source to clone, registered <em>before</em> recursing, for cycles. Senior point: app state should use immutable updates with structural sharing, not deep clones, because Angular OnPush, signals (<code>Object.is</code>) and NgRx/Redux selectors rely on reference changes.</p>
 
 <p class="note"><strong>What they are testing:</strong> limits and trade-offs, and whether you know app code rarely needs a deep clone.</p>
-<details class="ask"><summary>Clone a class instance and keep its methods.</summary><p>Create with <code>Object.create(Object.getPrototypeOf(src))</code> and copy the own properties; say that <code>#private</code> fields cannot be copied this way, so the class needs its own <code>clone()</code>.</p></details>
+<details class="ask" id="q-85a20ac4"><summary>Clone a class instance and keep its methods.</summary><p>Create with <code>Object.create(Object.getPrototypeOf(src))</code> and copy the own properties; say that <code>#private</code> fields cannot be copied this way, so the class needs its own <code>clone()</code>.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Copying and equality" data-link="0006-copying-equality-immutability.html#predict">
@@ -197,7 +197,7 @@ console.log(a.list.length, b.list.length, Object.is(a.list, c.list), new Set([a,
 <p><strong>2 1 true 2</strong>. The spread copy shares <code>list</code>, so pushing through <code>c</code> changes <code>a</code>; the structured clone has its own array. <code>Object.is</code> confirms the shared reference. A <code>Set</code> compares objects by identity (SameValueZero), so <code>a</code> and its spread copy are two entries.</p>
 
 <p class="note"><strong>What they are testing:</strong> tracking which references are shared after each kind of copy.</p>
-<details class="ask"><summary>How would you make the push not affect <code>a</code>?</summary><p>Copy the path being changed: <code>const c = { ...a, list: [...a.list, 2] };</code>.</p></details>
+<details class="ask" id="q-bb6b7ba0"><summary>How would you make the push not affect <code>a</code>?</summary><p>Copy the path being changed: <code>const c = { ...a, list: [...a.list, 2] };</code>.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Implement throttle" data-link="0007-debounce-throttle.html#tiers">
@@ -238,7 +238,7 @@ console.log(a.list.length, b.list.length, Object.is(a.list, c.list), new Set([a,
 <p>Rubric: closure state, <code>function</code> (not arrow) wrapper with <code>fn.apply(this, args)</code>, latest args on the trailing edge, O(1) per call, mentions <code>cancel</code> for teardown. Full option handling in <a href="0007-debounce-throttle.html#tiers">lesson <span data-ln="0007">9</span></a>.</p>
 
 <p class="note"><strong>What they are testing:</strong> a clean closure-based implementation that handles the last call, <code>this</code> and arguments.</p>
-<details class="ask"><summary>How do you prove it works?</summary><p>Fake timers (<code>jasmine.clock()</code>, <code>fakeAsync</code>): call at chosen times, advance the clock, assert which arguments arrived. Include a lone call, a burst and teardown.</p></details>
+<details class="ask" id="q-7efcfa4e"><summary>How do you prove it works?</summary><p>Fake timers (<code>jasmine.clock()</code>, <code>fakeAsync</code>): call at chosen times, advance the clock, assert which arguments arrived. Include a lone call, a burst and teardown.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Search box design" data-link="0007-debounce-throttle.html#rxjs">
@@ -247,7 +247,7 @@ console.log(a.list.length, b.list.length, Object.is(a.list, c.list), new Set([a,
 <p>Two separate problems. <strong>Too many requests:</strong> <code>valueChanges.pipe(map(trim), debounceTime(300), distinctUntilChanged(), filter(q =&gt; q.length &gt;= 2))</code>. <strong>Out-of-order responses:</strong> debounce cannot fix ordering; <code>switchMap</code> to the HTTP call unsubscribes from (and so cancels) the previous request, so only the latest query's response is rendered. Add <code>catchError</code> inside the <code>switchMap</code> so one failed request does not kill the stream; consider a small cache keyed by query, a loading/empty/error state (discriminated union, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>), and accessibility of the listbox (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>). Render via <code>toSignal</code> or the async pipe under OnPush. Tests: marble tests with <code>TestScheduler</code> (or <code>fakeAsync</code> + <code>tick(300)</code>) asserting one request per pause, no request for repeated or short queries, and that a slow earlier response is ignored. The React version of this answer (question 10) is in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a>.</p>
 
 <p class="note"><strong>What they are testing:</strong> that you separate request <em>volume</em> from response <em>ordering</em>.</p>
-<details class="ask"><summary>Why not <code>mergeMap</code> or <code>concatMap</code>?</summary><p><code>mergeMap</code> keeps every request live, so old results can still arrive last; <code>concatMap</code> queues them, so the newest waits behind stale ones. <code>switchMap</code> drops the old one, which suits reads, not payments.</p></details>
+<details class="ask" id="q-d8cd9c11"><summary>Why not <code>mergeMap</code> or <code>concatMap</code>?</summary><p><code>mergeMap</code> keeps every request live, so old results can still arrive last; <code>concatMap</code> queues them, so the newest waits behind stale ones. <code>switchMap</code> drops the old one, which suits reads, not payments.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Execution context (J4)" data-link="0054-execution-context-and-scope.html#j4">
@@ -258,19 +258,19 @@ const read = () =&gt; x;
 const call = () =&gt; { const x = 'caller'; return read(); };
 call();   // 'outer'</code></pre></details>
 <p class="note"><strong>What they are testing:</strong> the difference between the dynamic call stack and the lexical scope chain.</p>
-<details class="ask"><summary>Where is <code>this</code> stored?</summary><p>In the current specification, in the function's environment record; "part of the context" is the older ES5 description. Arrows have no <code>this</code> of their own and find it outward (<a href="0054-execution-context-and-scope.html#contexts"><span data-ln="0054">1</span></a>).</p></details>
+<details class="ask" id="q-6a5eb0d7"><summary>Where is <code>this</code> stored?</summary><p>In the current specification, in the function's environment record; "part of the context" is the older ES5 description. Arrows have no <code>this</code> of their own and find it outward (<a href="0054-execution-context-and-scope.html#contexts"><span data-ln="0054">1</span></a>).</p></details>
 </details></div>
 <div class="mq" data-topic="Singleton (J7, J8)" data-link="0055-singleton-and-java-vs-javascript.html#j7">
 <p class="qtext">17. Implement a singleton, then argue against using it.</p>
 <details><summary>Model answer</summary><p>Simplest form: an ES module that creates and exports one instance (modules are evaluated once per realm). A class version uses a private static field and <code>getInstance()</code>. Against: it is global state with hidden coupling, hard to reset in tests, can leak data between requests in SSR, and is not actually single across bundles, iframes, workers or extension contexts. Prefer injecting one instance (Angular <code>providedIn: 'root'</code>).</p>
 <p class="note"><strong>What they are testing:</strong> that you can write it quickly and then criticise it.</p>
-<details class="ask"><summary>How would you make it replaceable in a test?</summary><p>Depend on an interface and receive the instance (constructor argument or DI token) instead of importing it directly.</p></details>
+<details class="ask" id="q-ffb67276"><summary>How would you make it replaceable in a test?</summary><p>Depend on an interface and receive the instance (constructor argument or DI token) instead of importing it directly.</p></details>
 </details></div>
 <div class="mq" data-topic="Java vs JavaScript (J9)" data-link="0097-java-vs-javascript.html#j9">
 <p class="qtext">18. Name the differences between Java and JavaScript that change how you design code.</p>
 <details><summary>Model answer</summary><p>Static nominal typing against dynamic typing (TypeScript adds structural, compile-time-only types); class-based against prototype-based objects; shared-memory threads against a single-threaded event loop with message-passing workers; <code>this</code> fixed against <code>this</code> decided by the call site; overloading and checked exceptions in Java have no runtime equivalent in JavaScript.</p>
 <p class="note"><strong>What they are testing:</strong> concrete design consequences, not slogans.</p>
-<details class="ask"><summary>Which difference has bitten you?</summary><p>Answer from your own work. A safe example if it is true for you: trusting a TypeScript type for API data that did not match at run time.</p></details>
+<details class="ask" id="q-a1b57ad3"><summary>Which difference has bitten you?</summary><p>Answer from your own work. A safe example if it is true for you: trusting a TypeScript type for API data that did not match at run time.</p></details>
 </details></div>
 
 <h2 id="after">After the round</h2>
@@ -283,6 +283,6 @@ call();   // 'outer'</code></pre></details>
 
 <div id="mock-summary"></div>
 
-<script src="../assets/mock.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/mock.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

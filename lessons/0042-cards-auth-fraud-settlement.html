@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>43 · Card authorisation, fraud and settlement</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>43 · Card authorisation, fraud and settlement</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 43</span><!--/crumbs--> · answers SD4 (card authorisation), BE2 (auth vs settlement), BE3 (fraud gap)</p>
 <h1>Card authorisation in milliseconds, then reconciling what actually settles</h1>
@@ -109,8 +109,8 @@ clearing 34.50 held  0.00  posted 65.50, available 65.50  // tip added</code></p
 </svg>
 <figcaption>Authorisation asks permission; clearing states the bill; settlement pays it. Timings are typical, not fixed.</figcaption>
 </figure>
-<details class="ask"><summary>Why does the card world not simply move the money at the tap?</summary><p>The final amount is often unknown then (tips, fuel, hotels), merchants send sales in batches, and banks settle net totals rather than each coffee. The design predates always-online systems and still has to serve offline terminals.</p></details>
-<details class="ask"><summary>What is the difference between clearing and settlement?</summary><p>Clearing is the information: who owes what for which transaction. Settlement is the money moving. Like an itemised invoice and the bank transfer that pays it.</p></details>
+<details class="ask" id="q-1ca8daf3"><summary>Why does the card world not simply move the money at the tap?</summary><p>The final amount is often unknown then (tips, fuel, hotels), merchants send sales in batches, and banks settle net totals rather than each coffee. The design predates always-online systems and still has to serve offline terminals.</p></details>
+<details class="ask" id="q-c4a90f99"><summary>What is the difference between clearing and settlement?</summary><p>Clearing is the information: who owes what for which transaction. Settlement is the money moving. Like an itemised invoice and the bank transfer that pays it.</p></details>
 
 <div class="angular"><p>A front-end analogy that holds up: an authorisation is like an optimistic UI update with a server reconciliation later. The hold is the optimistic value; clearing is the authoritative server response, which may differ; the matching engine is your reconcile step. The difference from the UI case is that here <em>both</em> sides are money, so the reconcile step writes new ledger entries instead of overwriting the old ones.</p></div>
 
@@ -124,7 +124,7 @@ clearing 34.50 held  0.00  posted 65.50, available 65.50  // tip added</code></p
 <li>Peak authorisations per second; regional deployment for latency and availability.</li>
 <li>What is our STIP configuration with the processor or network?</li>
 </ul>
-<details class="ask"><summary>Why ask about stand-in configuration in the first five minutes?</summary><p>It decides what happens when your system is unreachable, which is part of your design even though it runs elsewhere. It also forces you to support balances that can go negative.</p></details>
+<details class="ask" id="q-9ea6e4b3"><summary>Why ask about stand-in configuration in the first five minutes?</summary><p>It decides what happens when your system is unreachable, which is part of your design even though it runs elsewhere. It also forces you to support balances that can go negative.</p></details>
 
 <h3><span class="secno">3.2 </span>Scale assumptions</h3>
 <p>Say 20 million active cards, 1.5 card transactions per card per day: 30 M/day, about 350/s average, peaks of several thousand per second (lunchtime, Black Friday). Each authorisation does reads on hot state and one write. The constraint is <strong>tail latency and availability</strong>, so design for p99 and for "what if a dependency is slow", not for throughput. (Illustrative numbers.)</p>
@@ -144,8 +144,8 @@ clearing 34.50 held  0.00  posted 65.50, available 65.50  // tip added</code></p
 <tr><td>System of record</td><td>The copy that is believed when copies disagree</td></tr>
 <tr><td>Region / failover</td><td>A separate data-centre area / switching to it when one fails</td></tr>
 </table>
-<details class="ask"><summary>Why "never a cache we hope is fresh" for the balance?</summary><p>If a cached balance lags by one payment, the next approval spends money already spent. Caching is fine for card controls with prompt invalidation, but the funds check must be the same atomic write that reserves them.</p></details>
-<details class="ask"><summary>Multi-region: what breaks?</summary><p>Two regions both accepting writes for one account can each approve the last £50. Give each account one home region (a single writer) and fail ownership over, accepting brief unavailability, or stand-in, during the switch.</p></details>
+<details class="ask" id="q-c714799b"><summary>Why "never a cache we hope is fresh" for the balance?</summary><p>If a cached balance lags by one payment, the next approval spends money already spent. Caching is fine for card controls with prompt invalidation, but the funds check must be the same atomic write that reserves them.</p></details>
+<details class="ask" id="q-6cae01ae"><summary>Multi-region: what breaks?</summary><p>Two regions both accepting writes for one account can each approve the last £50. Give each account one home region (a single writer) and fail ownership over, accepting brief unavailability, or stand-in, during the switch.</p></details>
 
 <h3><span class="secno">3.4 </span>Data model</h3>
 <pre><code>cards(id, account_id, status, controls jsonb, token_ref)          -- never raw PAN outside the PCI zone
@@ -166,7 +166,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 → { "approved": false, "reason": "insufficient_funds" | "card_frozen" | "suspected_fraud" }</code></pre>
 
 <h3><span class="secno">3.6 </span>Deep dives</h3>
-<details class="ask"><summary>What if the response to the processor is lost after we placed the hold?</summary><p>The processor times out and applies its default, which may be a decline, leaving us with a hold for a payment that did not happen. Release it when the processor's advice or a reversal arrives, and reconcile holds against processor records; expiry is the last safety net.</p></details>
+<details class="ask" id="q-16ef4472"><summary>What if the response to the processor is lost after we placed the hold?</summary><p>The processor times out and applies its default, which may be a decline, leaving us with a hold for a payment that did not happen. Release it when the processor's advice or a reversal arrives, and reconcile holds against processor records; expiry is the last safety net.</p></details>
 
 <h4>The decision, in order (cheap and decisive first)</h4>
 <ol>
@@ -178,8 +178,8 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <li>Atomic hold: <code>UPDATE balances SET available = available - :amt, version = version + 1 WHERE account_id = :a AND currency = :c AND available &gt;= :amt</code>. One row affected → insert the hold and approve; zero rows → insufficient funds. This closes the BE5 race (<a href="0039-concurrency-consistency.html#be5">lesson <span data-ln="0039">40</span></a>).</li>
 </ol>
 
-<details class="ask"><summary>Limit counters are incremented before the hold. What if the payment is then declined?</summary><p>Release the increment, or keep the counters and the hold in the same transaction so both happen or neither does. The same applies on reversal and on expiry.</p></details>
-<details class="ask"><summary>Why is a 40 ms fraud timeout not the same as "approve after 40 ms"?</summary><p>On timeout you still make a decision, from rules using data you already hold. The model is an improvement on the rules, not the only guard.</p></details>
+<details class="ask" id="q-3a184510"><summary>Limit counters are incremented before the hold. What if the payment is then declined?</summary><p>Release the increment, or keep the counters and the hold in the same transaction so both happen or neither does. The same applies on reversal and on expiry.</p></details>
+<details class="ask" id="q-afa1dca5"><summary>Why is a 40 ms fraud timeout not the same as "approve after 40 ms"?</summary><p>On timeout you still make a decision, from rules using data you already hold. The model is an improvement on the rules, not the only guard.</p></details>
 
 <h4>Consistency and availability</h4>
 <p>Authorisation favours <strong>consistency for the balance</strong> (no double-spend) and <strong>availability for everything else</strong>. A single writer per account partition makes the conditional update cheap. If a region fails, the processor fails over to another; the partition's leadership moves with it. If <em>we</em> are entirely unreachable, the network or processor stands in using our STIP rules: tight limits, decline risky MCCs. Afterwards we receive advices of what was approved on our behalf and must post them even if that overdraws the account, so the design needs a negative-balance and collections path.</p>
@@ -216,7 +216,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <li><strong>"Was this you?"</strong> pushes for suspicious approvals, with one-tap freeze (BE3).</li>
 </ul>
 
-<details class="ask"><summary>Why does the app show "Freezing…" rather than flipping the switch at once?</summary><p>A freeze protects only if the authorisation service has it. An optimistic toggle could tell a user with a stolen card that they are safe when the request never arrived. Confirm, then show; on failure say so loudly.</p></details>
+<details class="ask" id="q-49c9f98f"><summary>Why does the app show "Freezing…" rather than flipping the switch at once?</summary><p>A freeze protects only if the authorisation service has it. An optimistic toggle could tell a user with a stolen card that they are safe when the request never arrived. Confirm, then show; on failure say so loudly.</p></details>
 
 <h3 id="sd4-model"><span class="secno">3.9 </span>Model answer for SD4</h3>
 <p>Say yours out loud first (5 minutes).</p>
@@ -287,8 +287,8 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <li><strong>Authorisation without clearing happens</strong> (merchant never captured, cancelled order): the hold must expire after a policy window so the user's money is released. Merchant-side windows are documented, e.g. 7 days for most online card payments on Stripe and up to 31 days of late capture for hotels, airlines and car rental on Stripe Issuing (<a href="https://docs.stripe.com/payments/place-a-hold-on-a-payment-method">hold</a>, <a href="https://docs.stripe.com/issuing/purchases/transactions">transactions</a>); a late clearing after expiry is posted anyway.</li>
 </ul>
 
-<details class="ask"><summary>Why can a clearing not be rejected if the account is now empty?</summary><p>The issuer approved the authorisation, and the scheme rules oblige it to honour the presentment. The balance may go negative; that is a collections matter. Disputes are the route for a wrong charge (<a href="https://docs.stripe.com/issuing/purchases/transactions">Stripe Issuing: transactions</a>).</p></details>
-<details class="ask"><summary>What if the same clearing file is processed twice?</summary><p>Each record has a deterministic ID with a unique constraint, so the second run inserts nothing and posts nothing: idempotent ingestion.</p></details>
+<details class="ask" id="q-bc6d5407"><summary>Why can a clearing not be rejected if the account is now empty?</summary><p>The issuer approved the authorisation, and the scheme rules oblige it to honour the presentment. The balance may go negative; that is a collections matter. Disputes are the route for a wrong charge (<a href="https://docs.stripe.com/issuing/purchases/transactions">Stripe Issuing: transactions</a>).</p></details>
+<details class="ask" id="q-a69e5be6"><summary>What if the same clearing file is processed twice?</summary><p>Each record has a deterministic ID with a unique constraint, so the second run inserts nothing and posts nothing: idempotent ingestion.</p></details>
 
 <h3><span class="secno">4.2 </span>A reasonable design</h3>
 <ol>
@@ -301,8 +301,8 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <li><strong>Three-way reconciliation daily:</strong> sum of cleared postings in our ledger = the network's settlement reports (net of fees and interchange) = cash movement in the settlement bank account. Breaks become exception items. Corrections are new adjustment entries, never edits.</li>
 </ol>
 
-<details class="ask"><summary>What is interchange, and why is the settlement total not the sum of purchases?</summary><p>Interchange is a fee passed between acquirer and issuer on card transactions, and schemes charge fees too. Settlement is netted, so the bank movement equals purchases minus refunds, adjusted for fees. Reconcile each component, not only the total.</p></details>
-<details class="ask"><summary>How do refunds fit?</summary><p>A refund is its own clearing record in the opposite direction, usually with no authorisation hold to release. Match it to the original purchase where possible and post a new credit.</p></details>
+<details class="ask" id="q-a1b3851d"><summary>What is interchange, and why is the settlement total not the sum of purchases?</summary><p>Interchange is a fee passed between acquirer and issuer on card transactions, and schemes charge fees too. Settlement is netted, so the bank movement equals purchases minus refunds, adjusted for fees. Reconcile each component, not only the total.</p></details>
+<details class="ask" id="q-e315bdff"><summary>How do refunds fit?</summary><p>A refund is its own clearing record in the opposite direction, usually with no authorisation hold to release. Match it to the original purchase where possible and post a new credit.</p></details>
 
 <p class="score" id="score"></p>
 <div class="q"><p>1. A restaurant authorises €50 and clears €57.50 two days later. The issuer should:</p>
@@ -360,7 +360,7 @@ type AuthDecision =
 const { value: risk, degraded } = await scoreWithin(
   (signal) =&gt; fraudClient.score(req, { signal }), 40, () =&gt; rules.score(req, features));</code></pre>
 
-<details class="ask"><summary>Does <code>AbortController</code> guarantee the 40 ms?</summary><p>Only if the client honours the signal. If <code>fraudClient.score</code> ignores it, the <code>await</code> waits as long as the call takes. Race the work against a timer as well. Aborting also does not necessarily stop work on the far server.</p></details>
+<details class="ask" id="q-0e15de57"><summary>Does <code>AbortController</code> guarantee the 40 ms?</summary><p>Only if the client honours the signal. If <code>fraudClient.score</code> ignores it, the <code>await</code> waits as long as the call takes. Race the work against a timer as well. Aborting also does not necessarily stop work on the far server.</p></details>
 
 <h3><span class="tier t3">Advanced</span>Matching clearing records to holds (BE2's core)</h3>
 <pre><code>type Clearing = { id: string; cardToken: string; authCode?: string; merchantId: string;
@@ -384,7 +384,7 @@ function matchClearing(c: Clearing, openHolds: Hold[]): Hold | null {
 }</code></pre>
 <p>Compare amounts in the <strong>merchant's currency</strong> first: the billing-currency amount differs simply because the exchange rate at clearing is not the rate you used for the hold. Then post in the billing currency.</p>
 
-<details class="ask"><summary>Is there a trap in the fallback match on authorisation code?</summary><p>Yes: if the code is missing on both sides, <code>undefined === undefined</code> matches. Require the key to be present before using it, and only auto-match when exactly one candidate fits.</p></details>
+<details class="ask" id="q-7ad5dda3"><summary>Is there a trap in the fallback match on authorisation code?</summary><p>Yes: if the code is missing on both sides, <code>undefined === undefined</code> matches. Require the key to be present before using it, and only auto-match when exactly one candidate fits.</p></details>
 <details class="ask example"><summary>undefined matches undefined</summary><pre><code>const hold: { authCode?: string } = {};
 const clearing: { authCode?: string } = {};
 
@@ -417,8 +417,8 @@ console.log(!!clearing.authCode &amp;&amp; hold.authCode === clearing.authCode);
 </svg>
 <figcaption>The model can be right and still lose if its inputs are late. The country pair is an example.</figcaption>
 </figure>
-<details class="ask"><summary>How would you tell which of the three gaps you have?</summary><p>Look at the stored decision record: the timestamps of both authorisations and of the score, and the feature values used. Score created after the reply: async. Old location value used: feature lag. Both decided in overlapping windows: concurrency. This is why you store the inputs.</p></details>
-<details class="ask"><summary>Two countries in ten minutes: is that always fraud?</summary><p>No. An online purchase from a foreign merchant while you stand at a shop at home, a digital wallet, or location data from the acquirer can all look like it. Use card-present to card-present as the strong signal and step up rather than block when unsure.</p></details>
+<details class="ask" id="q-48ab9288"><summary>How would you tell which of the three gaps you have?</summary><p>Look at the stored decision record: the timestamps of both authorisations and of the score, and the feature values used. Score created after the reply: async. Old location value used: feature lag. Both decided in overlapping windows: concurrency. This is why you store the inputs.</p></details>
+<details class="ask" id="q-02bebc2e"><summary>Two countries in ten minutes: is that always fraud?</summary><p>No. An online purchase from a foreign merchant while you stand at a shop at home, a digital wallet, or location data from the acquirer can all look like it. Use card-present to card-present as the strong signal and step up rather than block when unsure.</p></details>
 <details class="ask example"><summary>the speed calculation</summary><pre><code>const km = 5570, minutes = 10;     // London to New York, roughly
 console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocket</code></pre></details>
 
@@ -431,8 +431,8 @@ console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocke
 <li><strong>Measure</strong> both sides: fraud loss rate and false-decline rate; shadow-test new inline rules before enforcing them.</li>
 </ul>
 
-<details class="ask"><summary>What is a false decline and why measure it?</summary><p>A genuine payment you refused. It costs revenue and trust, sometimes strands a customer abroad. A rule that stops all fraud by declining everything is worthless, so always report both rates.</p></details>
-<details class="ask"><summary>What does "shadow-test" mean?</summary><p>Run the new rule on live traffic and record what it <em>would</em> have done, without acting. Compare with outcomes before switching it on.</p></details>
+<details class="ask" id="q-59338ecc"><summary>What is a false decline and why measure it?</summary><p>A genuine payment you refused. It costs revenue and trust, sometimes strands a customer abroad. A rule that stops all fraud by declining everything is worthless, so always report both rates.</p></details>
+<details class="ask" id="q-9664e5ac"><summary>What does "shadow-test" mean?</summary><p>Run the new rule on live traffic and record what it <em>would</em> have done, without acting. Compare with outcomes before switching it on.</p></details>
 
 <div class="q"><p>4. Inline scoring exists, yet the second authorisation was approved. Most likely gap?</p>
 <button>The card network ignored the issuer's decline response</button>
@@ -475,7 +475,7 @@ console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocke
 <details><summary>C. Your whole decision service is down for 4 minutes.</summary>
 <p>STIP decides with your pre-configured rules. On recovery, ingest the advices (what was approved or declined on your behalf), create holds and postings for approvals even if balances go negative, flag accounts that went negative, and run the reconciliation. Post-incident: review STIP limits and whether a multi-region failover could have avoided it.</p></details>
 
-<details class="ask"><summary>What is a chargeback?</summary><p>The scheme's dispute process: the issuer claims the money back from the acquirer for a stated reason, the merchant can contest it with evidence, and time limits apply.</p></details>
+<details class="ask" id="q-4c69e4f0"><summary>What is a chargeback?</summary><p>The scheme's dispute process: the issuer claims the money back from the acquirer for a stated reason, the merchant can contest it with evidence, and time limits apply.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
@@ -485,6 +485,6 @@ console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocke
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "quiz me on auth vs clearing" or "be the interviewer and push on STIP".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

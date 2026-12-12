@@ -103,7 +103,7 @@ window.PAGE_TAGS = {
   '0054-execution-context-and-scope': ['javascript', 'functions', 'memory'],
   '0055-singleton-and-java-vs-javascript': ['patterns', 'architecture', 'javascript'],
   // Course references
-  'start-here': ['overview'], 'syllabus': ['overview'], 'question-bank': ['overview', 'mock-interview'], 'glossary': ['overview'],
+  'start-here': ['overview'], 'syllabus': ['overview'], 'question-bank': ['overview', 'mock-interview'], 'checklist': ['overview', 'mock-interview'], 'glossary': ['overview'],
   'dom-internals': ['dom', 'events', 'rendering'], 'browser-extensions': ['browser-extensions'], 'event-loop': ['event-loop', 'async'],
   'javascript-core': ['javascript', 'closures', 'prototypes'], 'browser-platform': ['networking', 'security', 'performance'],
   'algorithms': ['algorithms', 'data-structures'], 'typescript': ['typescript'], 'principles-patterns': ['patterns', 'architecture'],

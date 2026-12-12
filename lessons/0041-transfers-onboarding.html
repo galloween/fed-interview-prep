@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>42 · Instant P2P transfers and onboarding at scale</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>42 · Instant P2P transfers and onboarding at scale</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 42</span><!--/crumbs--> · answers SD3 (instant cross-border P2P) and BE4 (KYC backlog)</p>
 <h1>Instant P2P transfers, and onboarding that survives a viral spike</h1>
@@ -124,8 +124,8 @@
 </svg>
 <figcaption>Same API, two outcomes. Held money is out of the sender's spendable balance but not yet the recipient's.</figcaption>
 </figure>
-<details class="ask"><summary>Why a holding account rather than just a "held" flag?</summary><p>The ledger then shows where the money is and the balances add up. A flag would leave the sender's balance looking spendable unless every reader remembers to subtract it.</p></details>
-<details class="ask"><summary>What if both users are in countries with different rules?</summary><p>Apply both: the sender's limits and screening obligations and the recipient's. The strictest wins. Treat rules as configuration per corridor (sender country, recipient country) owned by compliance.</p></details>
+<details class="ask" id="q-95f9540e"><summary>Why a holding account rather than just a "held" flag?</summary><p>The ledger then shows where the money is and the balances add up. A flag would leave the sender's balance looking spendable unless every reader remembers to subtract it.</p></details>
+<details class="ask" id="q-ca9c7fc1"><summary>What if both users are in countries with different rules?</summary><p>Apply both: the sender's limits and screening obligations and the recipient's. The strictest wins. Treat rules as configuration per corridor (sender country, recipient country) owned by compliance.</p></details>
 
 <h2 id="sd3-walkthrough"><span class="secno">3. </span>SD3 worked walkthrough</h2>
 <p class="muted"><strong>Quick reminder:</strong> postings and journal entries are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">39</span>)</a>, the balance race (BE5) in <a href="0039-concurrency-consistency.html#race">concurrency and consistency (lesson <span data-ln="0039">40</span>)</a>, and quotes with an expiry in <a href="0040-multi-currency-fx.html#sd2-data">multi-currency and FX (lesson <span data-ln="0040">41</span>)</a>.</p>
@@ -141,8 +141,8 @@
 <h3><span class="secno">3.2 </span>Scale assumptions (say them, round numbers)</h3>
 <p>Say 50 million users, 5% send one P2P transfer a day: 2.5 M/day, about 30/s average; peak at 10× average is about 300 transfers/s. Each transfer writes roughly one transfer row, two to four postings and one outbox row: well within one well-indexed relational cluster, partitioned by account if needed. The read side (activity feed, balances) is far larger and is served from replicas or a read model. <em>The hard problems are correctness and latency, not throughput.</em> (Numbers are illustrative assumptions, not Revolut data; see <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">37</span></a> for how to estimate.)</p>
 
-<details class="ask"><summary>Why is 300 transfers per second not a scaling problem?</summary><p>A single well-indexed relational database can handle far more small transactions than that. The contention risk is a few very busy accounts (the same row updated repeatedly), not the total. State it as an assumption to be load-tested.</p></details>
-<details class="ask"><summary>What is a "netted batch" between entities?</summary><p>Instead of sending money between companies for every transfer, add up the day's transfers each way and move only the difference. A owes B 500, B owes A 450: one payment of 50.</p></details>
+<details class="ask" id="q-dc6eee5e"><summary>Why is 300 transfers per second not a scaling problem?</summary><p>A single well-indexed relational database can handle far more small transactions than that. The contention risk is a few very busy accounts (the same row updated repeatedly), not the total. State it as an assumption to be load-tested.</p></details>
+<details class="ask" id="q-d07deced"><summary>What is a "netted batch" between entities?</summary><p>Instead of sending money between companies for every transfer, add up the day's transfers each way and move only the difference. A owes B 500, B owes A 450: one payment of 50.</p></details>
 
 <h3><span class="secno">3.3 </span>Data model</h3>
 <pre><code>transfers(
@@ -177,8 +177,8 @@ GET /v1/transfers/t_77              # source of truth for status
 event transfer.updated              # pushed via WebSocket/SSE/push notification</code></pre>
 <p>202 for held transfers is a deliberate signal: "accepted, not finished". The client must treat pushed events as hints and the <code>GET</code> as the truth (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a> covers WebSocket vs SSE vs polling).</p>
 
-<details class="ask"><summary>Why must the client treat push events as hints?</summary><p>Pushes can be lost, duplicated or arrive out of order (the connection drops, the app was closed). On reconnect or on receiving one, fetch <code>GET /transfers/:id</code> and render that.</p></details>
-<details class="ask"><summary>Why 409 for the same key with a different body?</summary><p>It signals a client bug. Returning the old result would tell the caller that a transfer of the new amount succeeded when it did not.</p></details>
+<details class="ask" id="q-6de2b6d2"><summary>Why must the client treat push events as hints?</summary><p>Pushes can be lost, duplicated or arrive out of order (the connection drops, the app was closed). On reconnect or on receiving one, fetch <code>GET /transfers/:id</code> and render that.</p></details>
+<details class="ask" id="q-75663d4e"><summary>Why 409 for the same key with a different body?</summary><p>It signals a client bug. Returning the old result would tell the caller that a transfer of the new amount succeeded when it did not.</p></details>
 <details class="ask example"><summary>one key, three requests</summary><pre><code>POST /v1/transfers  Idempotency-Key: k1  { amount: 5000 }  -&gt; 201 t_77
 POST /v1/transfers  Idempotency-Key: k1  { amount: 5000 }  -&gt; 201 t_77 (replay)
 POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre></details>
@@ -197,7 +197,7 @@ POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre
 <p>The numbers are a template for <em>how</em> to talk, not facts. What matters: every inline dependency has a timeout and a pre-decided fallback, and the sum leaves room inside the product SLO.</p>
 
 <div class="plain"><p>A <strong>latency budget</strong> is a household budget for time: the user will wait, say, 300 ms, and each step gets a share. A <strong>timeout</strong> is the most you will spend on a step; a <strong>fallback</strong> is what you do when it is used up.</p></div>
-<details class="ask"><summary>Do the p99 numbers simply add up?</summary><p>Not exactly: it is unlikely that every step is slow on the same request, so the p99 of the whole is usually below the sum of p99s. Summing is a safe, conservative budget. Run independent checks in parallel so the cost is the slowest, not the total.</p></details>
+<details class="ask" id="q-1818b75e"><summary>Do the p99 numbers simply add up?</summary><p>Not exactly: it is unlikely that every step is slow on the same request, so the p99 of the whole is usually below the sum of p99s. Summing is a safe, conservative budget. Run independent checks in parallel so the cost is the slowest, not the total.</p></details>
 
 <h4>Consistency</h4>
 <ul>
@@ -209,7 +209,7 @@ POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre
 <h4>Idempotency</h4>
 <p>Unique constraint on <code>(sender_id, idempotency_key)</code>. The handler stores the request fingerprint and the final response; a retry with the same key returns the stored response; same key with a different body is a 409. The client generates the key when the confirm screen opens and reuses it for every retry of that confirmation (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>: retry with backoff and jitter</a>).</p>
 
-<details class="ask"><summary>The key is checked first, then the row is inserted. Is that not a race?</summary><p>It would be if the check were the protection. The unique constraint on <code>(sender_id, idempotency_key)</code> is: two concurrent attempts both pass the lookup, one insert wins, the other fails and then returns the winner's response. It is check-then-act made safe by the database (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">40</span></a>).</p></details>
+<details class="ask" id="q-80e00436"><summary>The key is checked first, then the row is inserted. Is that not a race?</summary><p>It would be if the check were the protection. The unique constraint on <code>(sender_id, idempotency_key)</code> is: two concurrent attempts both pass the lookup, one insert wins, the other fails and then returns the winner's response. It is check-then-act made safe by the database (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">40</span></a>).</p></details>
 
 <h4>Failure modes, timeouts and fallbacks</h4>
 <table>
@@ -232,7 +232,7 @@ POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre
 <h4>Per-country limits</h4>
 <p>Limits are configuration keyed by (sender country, recipient country, account tier, currency), owned by compliance and versioned. The check must be <strong>atomic</strong>: <code>UPDATE limit_usage SET used = used + :amt WHERE … AND used + :amt &lt;= :cap</code> (or an atomic counter in a key-value store), decremented again if the transfer is later declined. Read-then-write here is the BE5 race in disguise.</p>
 
-<details class="ask"><summary>A rolling 24-hour limit: how is that different from a daily limit?</summary><p>A calendar day resets at midnight, so someone can send the cap at 23:59 and again at 00:01. A rolling window looks back 24 hours from now; implement with per-hour buckets or a list of recent transfers, still updated atomically.</p></details>
+<details class="ask" id="q-f169d554"><summary>A rolling 24-hour limit: how is that different from a daily limit?</summary><p>A calendar day resets at midnight, so someone can send the cap at 23:59 and again at 00:01. A rolling window looks back 24 hours from now; implement with per-hour buckets or a list of recent transfers, still updated atomically.</p></details>
 <details class="ask example"><summary>rolling window against calendar day</summary><pre><code>const cap = 100;
 const sent = [{ at: Date.parse('2026-01-01T23:59Z'), gbp: 100 }];
 const now = Date.parse('2026-01-02T00:01Z');
@@ -240,7 +240,7 @@ const now = Date.parse('2026-01-02T00:01Z');
 const used = sent.filter((s) =&gt; now - s.at &lt; 86_400_000)
   .reduce((sum, s) =&gt; sum + s.gbp, 0);
 console.log(used + 100 &lt;= cap); // false: a calendar-day cap would allow it</code></pre></details>
-<details class="ask"><summary>Reserved limit, then the transaction fails. What happens?</summary><p>The allowance is used up by a transfer that never happened. Keep the counter in the same database transaction if you can; otherwise give reservations an expiry and reconcile counters from the transfers table.</p></details>
+<details class="ask" id="q-7ef6852d"><summary>Reserved limit, then the transaction fails. What happens?</summary><p>The allowance is used up by a transfer that never happened. Keep the counter in the same database transaction if you can; otherwise give reservations an expiry and reconcile counters from the transfers table.</p></details>
 
 <h4>Compliance</h4>
 <ul>
@@ -271,7 +271,7 @@ console.log(used + 100 &lt;= cap); // false: a calendar-day cap would allow it</
 <li><strong>Type the states:</strong> a discriminated union makes illegal UI states unrepresentable (<a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">29</span></a>).</li>
 </ul>
 
-<details class="ask"><summary>Why can the recipient not see "incoming" money while it is held?</summary><p>They can, if product and compliance agree, but never as spendable. Showing it creates expectations (and support calls) if the review returns the money, and may reveal that the sender is under review.</p></details>
+<details class="ask" id="q-748b43e2"><summary>Why can the recipient not see "incoming" money while it is held?</summary><p>They can, if product and compliance agree, but never as spendable. Showing it creates expectations (and support calls) if the review returns the money, and may reveal that the sender is under review.</p></details>
 
 <h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Transfer status as a discriminated union</h3>
@@ -319,8 +319,8 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 // Component: const key = crypto.randomUUID() when the confirm screen opens, not per click.</code></pre>
 <p>Why retrying a timed-out POST is safe: the key makes the server return the stored result if the first attempt actually committed. Without the key, a timeout is ambiguous and retrying could pay twice.</p>
 
-<details class="ask"><summary>Why retry 500 and 503 but not 400 or 422?</summary><p>5xx and 429 say "I could not do it now"; the same request may work later. 400 or 422 say "this request is wrong or not allowed"; repeating it gives the same answer. Honour <code>Retry-After</code> when the server sends it.</p></details>
-<details class="ask"><summary>All retries failed with timeouts. What does the UI say?</summary><p>Not "failed". The outcome is unknown: keep the key, say "We are still confirming", and check status later (<a href="0039-concurrency-consistency.html#fe">lesson <span data-ln="0039">40</span></a>).</p></details>
+<details class="ask" id="q-fbd8bf19"><summary>Why retry 500 and 503 but not 400 or 422?</summary><p>5xx and 429 say "I could not do it now"; the same request may work later. 400 or 422 say "this request is wrong or not allowed"; repeating it gives the same answer. Honour <code>Retry-After</code> when the server sends it.</p></details>
+<details class="ask" id="q-a1a3f362"><summary>All retries failed with timeouts. What does the UI say?</summary><p>Not "failed". The outcome is unknown: keep the key, say "We are still confirming", and check status later (<a href="0039-concurrency-consistency.html#fe">lesson <span data-ln="0039">40</span></a>).</p></details>
 
 <h3><span class="tier t3">Advanced</span>Server: idempotency, inline checks with timeouts, one ledger transaction</h3>
 <pre><code>async function createTransfer(cmd: CreateTransfer): Promise&lt;Result&gt; {
@@ -385,7 +385,7 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 <button data-correct>an atomic conditional increment of the usage counter</button>
 <div class="why">Read-then-write is a race (BE5). Make check and increment one atomic operation, e.g. <code>UPDATE … WHERE used + amt &lt;= cap</code>.</div></div>
 
-<details class="ask"><summary>In the server sketch, what does the <code>UNIQUE</code> violation look like to the losing request?</summary><p>The insert throws. Catch it, roll back, read the stored response and return it (after comparing fingerprints). Do not surface a 500: from the user's point of view their transfer succeeded.</p></details>
+<details class="ask" id="q-e74b7a33"><summary>In the server sketch, what does the <code>UNIQUE</code> violation look like to the losing request?</summary><p>The insert throws. Catch it, roll back, read the stored response and return it (after comparing fingerprints). Do not surface a 500: from the user's point of view their transfer succeeded.</p></details>
 
 <h2 id="answer-sd3"><span class="secno">6. </span>Your spoken answer: SD3</h2>
 <p>Say yours out loud first, timed at 5 minutes for the summary, as you would open the deep-dive part of the round.</p>
@@ -490,13 +490,13 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 </svg>
 <figcaption>The user is never held on an open request. Whether a vendor answers directly or by webhook depends on the vendor.</figcaption>
 </figure>
-<details class="ask"><summary>Why does adding workers not always help?</summary><p>If the vendor accepts 10 checks a second (an illustrative figure), 1,000 workers still get 10 a second; they just hit the limit and receive errors. Find the narrowest part first: its rate is the pipeline's rate.</p></details>
+<details class="ask" id="q-88aac9cc"><summary>Why does adding workers not always help?</summary><p>If the vendor accepts 10 checks a second (an illustrative figure), 1,000 workers still get 10 a second; they just hit the limit and receive errors. Find the narrowest part first: its rate is the pipeline's rate.</p></details>
 <details class="ask example"><summary>a token bucket</summary><pre><code>let tokens = 10;                              // burst size
 setInterval(() =&gt; { tokens = Math.min(10, tokens + 10); }, 1000);
 const tryCall = () =&gt; tokens &gt; 0 &amp;&amp; (tokens--, true);
 // 25 jobs at once: 10 run now, 15 stay queued for later seconds</code></pre></details>
-<details class="ask"><summary>How long will the backlog take to clear?</summary><p>Backlog ÷ (processing rate − arrival rate). Illustrative: 36,000 waiting, 10 checked and 8 arriving per second gives 18,000 s, five hours. If arrivals exceed capacity it never clears, so raise capacity or control intake (a waitlist).</p></details>
-<details class="ask"><summary>Can you not verify later and let them spend a little now?</summary><p>Only if the law of that country and your compliance team allow a simplified process, decided in advance. It is never an engineering shortcut under load.</p></details>
+<details class="ask" id="q-777f2430"><summary>How long will the backlog take to clear?</summary><p>Backlog ÷ (processing rate − arrival rate). Illustrative: 36,000 waiting, 10 checked and 8 arriving per second gives 18,000 s, five hours. If arrivals exceed capacity it never clears, so raise capacity or control intake (a waitlist).</p></details>
+<details class="ask" id="q-5f9babf5"><summary>Can you not verify later and let them spend a little now?</summary><p>Only if the law of that country and your compliance team allow a simplified process, decided in advance. It is never an engineering shortcut under load.</p></details>
 
 <h3><span class="secno">7.3 </span>The front-end angle for BE4</h3>
 <ul>
@@ -506,7 +506,7 @@ const tryCall = () =&gt; tokens &gt; 0 &amp;&amp; (tokens--, true);
 <li>Re-submission flows for "needs more info", deep-linked from the notification.</li>
 </ul>
 
-<details class="ask"><summary>What happens to a user who closes the app mid-verification?</summary><p>Nothing is lost: state lives on the server. On reopening, the app fetches the application status and resumes; document uploads use a key per slot so re-sending does not duplicate.</p></details>
+<details class="ask" id="q-b061aaf9"><summary>What happens to a user who closes the app mid-verification?</summary><p>Nothing is lost: state lives on the server. On reopening, the app fetches the application status and resumes; document uploads use a key per slot so re-sending does not duplicate.</p></details>
 
 <div class="q"><p>5. Verification is backed up for hours. Which action weakens compliance?</p>
 <button>Adding a pre-approved second vendor for overflow</button>
@@ -560,6 +560,6 @@ const tryCall = () =&gt; tokens &gt; 0 &amp;&amp; (tokens--, true);
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "play the interviewer for SD3 and push me on cross-entity settlement" or "grill me on BE4 for ten minutes".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

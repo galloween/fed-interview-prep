@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>34 · Front-end architecture at scale</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>34 · Front-end architecture at scale</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 34</span><!--/crumbs--> · answers "How would you structure a large front-end codebase for many teams?"</p>
 <h1>Front-end architecture at scale: monorepos, boundaries, micro-frontends, rendering, delivery</h1>
@@ -70,8 +70,8 @@
 </ol>
 <div class="angular"><p>Angular ↔ architecture at scale: Nx started life as Angular tooling, so its vocabulary (libraries with a public <code>index.ts</code>, feature/ui/data-access/util, lazy-loaded feature routes) will feel familiar. Angular's own building blocks map cleanly: lazy routes (<code>loadComponent</code>/<code>loadChildren</code>) ↔ <code>React.lazy</code> + router lazy routes; DI-provided services per feature ↔ React context or a store per feature (<a href="0030-react-answers-1.html#q11-model">lesson <span data-ln="0030">90</span></a>); <code>@defer</code> blocks ↔ <code>lazy</code> + Suspense; Angular SSR with incremental hydration (<code>@defer</code> with <code>hydrate</code> triggers; <a href="https://angular.dev/guide/incremental-hydration">Angular: incremental hydration</a>) ↔ React streaming SSR with selective hydration. For federation, the Angular community largely uses Native Federation (<a href="https://www.npmjs.com/package/@angular-architects/native-federation">@angular-architects/native-federation</a>), an esbuild-friendly reimplementation of the Module Federation idea on import maps.</p></div>
 
-<details class="ask"><summary>Can you use Conway's law on purpose?</summary><p>Yes, the "inverse Conway manoeuvre": shape the teams like the architecture you want, so communication follows the intended seams (<a href="https://martinfowler.com/bliki/ConwaysLaw.html">Fowler</a>).</p></details>
-<details class="ask"><summary>Splitting the code is cheap, splitting deployment is expensive: why?</summary><p>A library boundary is checked by the compiler and lint in one build. A deployment boundary is checked at runtime, across versions that were never built together, with network failures in between.</p></details>
+<details class="ask" id="q-3da11a47"><summary>Can you use Conway's law on purpose?</summary><p>Yes, the "inverse Conway manoeuvre": shape the teams like the architecture you want, so communication follows the intended seams (<a href="https://martinfowler.com/bliki/ConwaysLaw.html">Fowler</a>).</p></details>
+<details class="ask" id="q-85760e3a"><summary>Splitting the code is cheap, splitting deployment is expensive: why?</summary><p>A library boundary is checked by the compiler and lint in one build. A deployment boundary is checked at runtime, across versions that were never built together, with network failures in between.</p></details>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Lazy feature route</td><td><code>loadChildren</code>, <code>loadComponent</code></td><td>Router <code>lazy</code> or <code>React.lazy</code></td></tr><tr><td>Feature-scoped services or state</td><td>Route <code>providers</code></td><td>A context or store provided by the feature's root component</td></tr><tr><td>Server rendering</td><td><code>@angular/ssr</code> with incremental hydration</td><td>A framework such as Next.js; streaming with selective hydration</td></tr><tr><td>Structure enforced by</td><td>Framework conventions, plus lint rules</td><td>Team conventions, plus lint rules</td></tr></table>
 <p>The bite: React prescribes no architecture, so boundaries that lint does not enforce drift faster.</p>
@@ -89,14 +89,14 @@
 <p class="note">Versions as of December 2026 (npm): Nx 24, Turborepo 2.11, Vite 8 (now bundling with Rolldown and Oxc rather than esbuild + Rollup, per <a href="https://vite.dev/guide/why">vite.dev: Why Vite</a>). Check the release notes before quoting a version in an interview; the concepts are stable.</p>
 
 <div class="plain"><p><strong>Monorepo</strong>: one big shelf for all the code. It says nothing about how many apps you ship from it.</p><p><strong>Affected</strong>: only rebuild and retest what your change could have broken. <strong>Cache</strong>: if someone already built exactly this input, reuse the result.</p></div>
-<details class="ask"><summary>How does the tool know what is affected?</summary><p>It builds a graph from imports and package dependencies, takes the files changed since a base commit, maps them to projects and walks the graph to everything that depends on them.</p></details>
-<details class="ask"><summary>What makes a cached result wrong?</summary><p>A task input the cache key does not include: an environment variable, a tool version, a file outside the project. You get a green replay of a stale build. Declare all inputs and outputs explicitly.</p></details>
+<details class="ask" id="q-9e971735"><summary>How does the tool know what is affected?</summary><p>It builds a graph from imports and package dependencies, takes the files changed since a base commit, maps them to projects and walks the graph to everything that depends on them.</p></details>
+<details class="ask" id="q-7ee0fdec"><summary>What makes a cached result wrong?</summary><p>A task input the cache key does not include: an environment variable, a tool version, a file outside the project. You get a green replay of a stale build. Declare all inputs and outputs explicitly.</p></details>
 <details class="ask example"><summary>declaring a hidden input</summary><pre><code>// nx.json: the build reads API_URL, so make it part of the cache key
 { "targetDefaults": { "build": {
   "inputs": ["production", "^production", { "env": "API_URL" }]
 } } }
 // change API_URL: new key, real rebuild (not a stale replay)</code></pre></details>
-<details class="ask"><summary>How would you move from polyrepo to monorepo, or retire a legacy app, without a big bang?</summary><p>Move one project at a time, keeping it building, and for a legacy application put the new code around it and shift routes or features across gradually: the <a href="https://martinfowler.com/bliki/StranglerFigApplication.html">strangler fig</a> approach.</p></details>
+<details class="ask" id="q-f3e1a796"><summary>How would you move from polyrepo to monorepo, or retire a legacy app, without a big bang?</summary><p>Move one project at a time, keeping it building, and for a legacy application put the new code around it and shift routes or features across gradually: the <a href="https://martinfowler.com/bliki/StranglerFigApplication.html">strangler fig</a> approach.</p></details>
 
 <h2 id="boundaries"><span class="secno">4. </span>Module boundaries: the part most answers skip</h2>
 <p>A monorepo without enforced boundaries is a monolith with extra steps. Three mechanisms, weakest to strongest:</p>
@@ -116,8 +116,8 @@
 <tr><td>ui → data-access</td><td>no</td><td>ui must stay presentational</td></tr>
 <tr><td>util → feature</td><td>no</td><td>dependencies only point down</td></tr>
 </table>
-<details class="ask"><summary>Two features need the same thing. Where does it go?</summary><p>Down a layer: the data part into a data-access library, the pure part into util, the visual part into ui. If only one domain needs it, it stays in that scope; promoting to <code>shared</code> creates a shared ownership cost.</p></details>
-<details class="ask"><summary>Why are circular dependencies so harmful?</summary><p>Neither side can be built, tested, cached or understood alone, and any change in the loop affects all of it. Break it by moving the shared piece down or inverting one dependency (<a href="0026-solid-and-principles.html#dip">DIP</a>).</p></details>
+<details class="ask" id="q-669ad728"><summary>Two features need the same thing. Where does it go?</summary><p>Down a layer: the data part into a data-access library, the pure part into util, the visual part into ui. If only one domain needs it, it stays in that scope; promoting to <code>shared</code> creates a shared ownership cost.</p></details>
+<details class="ask" id="q-cd747876"><summary>Why are circular dependencies so harmful?</summary><p>Neither side can be built, tested, cached or understood alone, and any change in the loop affects all of it. Break it by moving the shared piece down or inverting one dependency (<a href="0026-solid-and-principles.html#dip">DIP</a>).</p></details>
 <details class="ask example"><summary>a cycle and the fix</summary><pre><code>// payments/index.ts
 import { cardLabel } from '@acme/cards';      // payments -&gt; cards
 // cards/index.ts
@@ -137,8 +137,8 @@ import { formatAmount } from '@acme/payments'; // cards -&gt; payments: cycle
 <p><strong>Rules that keep it sane:</strong> split by business domain, not by technical layer; one framework version via shared singletons (polyglot is possible but rarely worth it); communicate through the URL, a small typed event bus or custom DOM events, not shared global stores; the shell owns routing, auth, error boundaries and the design-system version; contract tests or typed manifests for exposed modules; each remote must be deployable <em>and rollback-able</em> on its own.</p>
 <p><strong>When not to:</strong> fewer than roughly a handful of teams, one release cadence, or performance-critical first load. A well-bounded modular monolith in a monorepo gives you 80% of the autonomy (boundaries, CODEOWNERS, affected CI) with none of the runtime cost. Many companies that adopted micro-frontends for org reasons now run "modular monolith + one or two federated islands for genuinely independent products".</p>
 
-<details class="ask"><summary>Your company wants micro-frontends because "the monolith is slow to build". What do you say?</summary><p>That is a build problem, not a deployment problem. Try affected builds, remote caching and lazy routes first. Federation adds runtime cost and does not by itself make a tangled codebase modular.</p></details>
-<details class="ask"><summary>How do two micro-frontends keep looking like one product?</summary><p>One design system with tokens, shared as a singleton or versioned package, a shell that owns navigation and layout, and visual tests on the composed pages.</p></details>
+<details class="ask" id="q-dc804656"><summary>Your company wants micro-frontends because "the monolith is slow to build". What do you say?</summary><p>That is a build problem, not a deployment problem. Try affected builds, remote caching and lazy routes first. Federation adds runtime cost and does not by itself make a tangled codebase modular.</p></details>
+<details class="ask" id="q-725ccd2a"><summary>How do two micro-frontends keep looking like one product?</summary><p>One design system with tokens, shared as a singleton or versioned package, a shell that owns navigation and layout, and visual tests on the composed pages.</p></details>
 
 <h2 id="rendering"><span class="secno">6. </span>Rendering strategies</h2>
 <table>
@@ -192,14 +192,14 @@ import { formatAmount } from '@acme/payments'; // cards -&gt; payments: cycle
 <p>Definitions and the TTFB/FCP/INP trade-offs come from <a href="https://web.dev/articles/rendering-on-the-web">web.dev: Rendering on the Web</a>, which describes SSR as "rendering an app on the server to send HTML, rather than JavaScript, to the client". The term "islands" comes from <a href="https://jasonformat.com/islands-architecture/">Jason Miller: Islands Architecture</a>. React Server Components are a further step: components that run only on the server and send no JS for themselves (<a href="0080-react-server-components.html">lesson <span data-ln="0080">71</span></a>).</p>
 <p><strong>Fintech default:</strong> the logged-in banking app is usually CSR or SSR-for-shell behind auth (no SEO need, data is personal and must not be cached at a shared CDN); the marketing site and help centre are SSG/ISR; the two are often separate deployables.</p>
 
-<details class="ask"><summary>What is a hydration mismatch and what causes it?</summary><p>The client's first render produces different markup from the server: <code>Date.now()</code>, random ids, <code>window</code> checks, locale or time-zone formatting. React treats these as bugs, warns in development, and does not promise to repair them (<a href="https://react.dev/reference/react-dom/client/hydrateRoot">react.dev: hydrateRoot</a>).</p></details>
+<details class="ask" id="q-535bd4f9"><summary>What is a hydration mismatch and what causes it?</summary><p>The client's first render produces different markup from the server: <code>Date.now()</code>, random ids, <code>window</code> checks, locale or time-zone formatting. React treats these as bugs, warns in development, and does not promise to repair them (<a href="https://react.dev/reference/react-dom/client/hydrateRoot">react.dev: hydrateRoot</a>).</p></details>
 <details class="ask example"><summary>a hydration mismatch</summary><pre><code>// server renders at 10:00:00, the browser hydrates at 10:00:02
 &lt;span&gt;{new Date().toLocaleTimeString()}&lt;/span&gt;
 // the two strings differ: React reports a mismatch
 // fix: render a placeholder first, set the time after mounting</code></pre></details>
-<details class="ask"><summary>Which Web Vital does each strategy tend to help or hurt?</summary><p>Server or static HTML usually helps LCP. Heavy hydration can hurt INP, because the main thread is busy when the user first interacts. Measure per route (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</p></details>
+<details class="ask" id="q-6b33fca4"><summary>Which Web Vital does each strategy tend to help or hurt?</summary><p>Server or static HTML usually helps LCP. Heavy hydration can hurt INP, because the main thread is busy when the user first interacts. Measure per route (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</p></details>
 <p class="muted"><strong>Quick reminder:</strong> <strong>LCP</strong> = when the largest content appears, <strong>INP</strong> = how quickly the page responds to input, <strong>CLS</strong> = how much the layout jumps. Thresholds and fixes: <a href="0011-web-performance.html#vocab">Core Web Vitals (lesson <span data-ln="0011">20</span>)</a>.</p>
-<details class="ask"><summary>Why can't you just cache SSR pages of a banking app at the CDN?</summary><p>The HTML contains one user's data. A shared cache keyed on the URL would serve it to the next user. Use <code>Cache-Control: private, no-store</code> for personalised responses (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>).</p></details>
+<details class="ask" id="q-4a41a442"><summary>Why can't you just cache SSR pages of a banking app at the CDN?</summary><p>The HTML contains one user's data. A shared cache keyed on the URL would serve it to the next user. Use <code>Cache-Control: private, no-store</code> for personalised responses (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>).</p></details>
 
 <h2 id="delivery"><span class="secno">7. </span>Build, CI/CD, observability, i18n, decisions</h2>
 <h3>Build tooling</h3>
@@ -229,13 +229,13 @@ Decision: Trading is a federated remote; everything else stays in the modular mo
 Consequences: + independent releases for Trading; − shared React singleton must be upgraded in lockstep;
               − contract tests for the exposed module; revisit if a second team asks for the same.</code></pre>
 
-<details class="ask"><summary>Why content-hashed assets with a short-cached <code>index.html</code>?</summary><p>A hashed file never changes, so it can be cached forever. <code>index.html</code> names the current hashes, so it must be revalidated for a new release to be picked up.</p></details>
+<details class="ask" id="q-ce450794"><summary>Why content-hashed assets with a short-cached <code>index.html</code>?</summary><p>A hashed file never changes, so it can be cached forever. <code>index.html</code> names the current hashes, so it must be revalidated for a new release to be picked up.</p></details>
 <details class="ask example"><summary>the two cache headers</summary><pre><code>index.html       Cache-Control: no-cache    // may be stored, must be revalidated
 main.3f9a1c.js   Cache-Control: max-age=31536000, immutable
 // a new release: index.html now names main.8b02de.js</code></pre></details>
 <p class="muted"><strong>Quick reminder:</strong> what <code>Cache-Control</code>, <code>immutable</code> and revalidation mean is taught in <a href="0012-networking-storage.html#caching">HTTP caching (lesson <span data-ln="0012">17</span>)</a>.</p>
-<details class="ask"><summary>A user has the old tab open during a deploy. What breaks?</summary><p>A lazy route asks for a chunk hash that no longer exists. Keep previous assets for a while, and catch chunk load errors and offer a reload.</p></details>
-<details class="ask"><summary>What goes into an ADR, and what does not?</summary><p>A decision that is expensive to reverse, with its context, the options rejected and the consequences. Not coding style, which belongs in lint.</p></details>
+<details class="ask" id="q-b899777b"><summary>A user has the old tab open during a deploy. What breaks?</summary><p>A lazy route asks for a chunk hash that no longer exists. Keep previous assets for a while, and catch chunk load errors and offer a reload.</p></details>
+<details class="ask" id="q-dcf05b16"><summary>What goes into an ADR, and what does not?</summary><p>A decision that is expensive to reverse, with its context, the options rejected and the consequences. Not coding style, which belongs in lint.</p></details>
 
 <h2 id="tiers"><span class="secno">8. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>A library's public API and its tags</h3>
@@ -313,8 +313,8 @@ export default [
 </div>
 <figcaption>Deploy and release are separate switches. The last box is the one teams forget.</figcaption>
 </figure>
-<details class="ask"><summary>What is the cost of flags?</summary><p>Every flag doubles the paths: with <em>n</em> independent flags there are 2ⁿ combinations. Test the current production set and the set you are about to release, default to the old path, and delete flags on schedule.</p></details>
-<details class="ask"><summary>Where should the flag be evaluated?</summary><p>For anything that guards money or permissions, on the server. A client flag only decides what to draw. Also decide what happens if the flag service is down: a safe default must exist in code.</p></details>
+<details class="ask" id="q-9c8e5cb2"><summary>What is the cost of flags?</summary><p>Every flag doubles the paths: with <em>n</em> independent flags there are 2ⁿ combinations. Test the current production set and the set you are about to release, default to the old path, and delete flags on schedule.</p></details>
+<details class="ask" id="q-c17cae54"><summary>Where should the flag be evaluated?</summary><p>For anything that guards money or permissions, on the server. A client flag only decides what to draw. Also decide what happens if the flag service is down: a safe default must exist in code.</p></details>
 
 <h3><span class="tier t2">Intermediate</span>A typed feature-flag guard that cannot leak dead flags</h3>
 <pre><code>// util-flags: one registry, so unknown or retired flags are compile errors
@@ -411,9 +411,9 @@ export function CardsSlot() {
 }</code></pre>
 <p>Remote config shape per the <a href="https://github.com/module-federation/vite">@module-federation/vite README</a> (which also shows optional <code>entryGlobalName</code> and <code>shareScope</code>). What to say about it: <code>singleton</code> prevents two copies of React (two copies break hooks and context); <code>requiredVersion</code> makes version mismatches visible at runtime instead of silently loading a second copy; the error boundary turns "remote is down" into a degraded UI instead of a white screen. Option names follow the <a href="https://github.com/module-federation/vite">@module-federation/vite README</a> and the <a href="https://module-federation.io/guide/start/index.html">Module Federation 2.0 docs</a>; check them against the version you use, because the plugin moves quickly.</p>
 
-<details class="ask"><summary>What happens when the host and a remote need different React versions?</summary><p>With <code>singleton: true</code> only one copy is used and an unsatisfied <code>requiredVersion</code> produces a warning, not a failure. <code>strictVersion: true</code> turns that into a runtime error, and it is off by default for singletons (<a href="https://webpack.js.org/plugins/module-federation-plugin/#sharing-hints">webpack: ModuleFederationPlugin</a>). Bundler plugins and runtimes differ on which copy wins, so test your own setup and upgrade shared libraries in step.</p></details>
-<details class="ask"><summary>The remote type-checks locally. What guarantees it still fits the host in production?</summary><p>Nothing from the compiler: the two builds never met. Publish types or a contract for exposed modules, keep props small and backwards compatible, and run a contract or smoke test against the real remote before promoting it.</p></details>
-<details class="ask"><summary>How do you roll back one remote?</summary><p>Keep previous builds on the CDN under versioned paths and point the manifest or remote entry back. That is why remote URLs come from configuration and <code>remoteEntry.js</code> is not cached for long.</p></details>
+<details class="ask" id="q-424da714"><summary>What happens when the host and a remote need different React versions?</summary><p>With <code>singleton: true</code> only one copy is used and an unsatisfied <code>requiredVersion</code> produces a warning, not a failure. <code>strictVersion: true</code> turns that into a runtime error, and it is off by default for singletons (<a href="https://webpack.js.org/plugins/module-federation-plugin/#sharing-hints">webpack: ModuleFederationPlugin</a>). Bundler plugins and runtimes differ on which copy wins, so test your own setup and upgrade shared libraries in step.</p></details>
+<details class="ask" id="q-d9e4a8f3"><summary>The remote type-checks locally. What guarantees it still fits the host in production?</summary><p>Nothing from the compiler: the two builds never met. Publish types or a contract for exposed modules, keep props small and backwards compatible, and run a contract or smoke test against the real remote before promoting it.</p></details>
+<details class="ask" id="q-00ead016"><summary>How do you roll back one remote?</summary><p>Keep previous builds on the CDN under versioned paths and point the manifest or remote entry back. That is why remote URLs come from configuration and <code>remoteEntry.js</code> is not cached for long.</p></details>
 
 <h3><span class="tier t3">Advanced</span>Field telemetry: Core Web Vitals and errors with release tags</h3>
 <pre><code>import { onCLS, onINP, onLCP, type Metric } from 'web-vitals';
@@ -504,6 +504,6 @@ window.addEventListener('unhandledrejection', (e) =&gt; reportError(e.reason, { 
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "grill me on micro-frontend trade-offs as a Staff interviewer" or "draw the boundaries for a trading app with five teams".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

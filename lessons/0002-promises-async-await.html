@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>8 · Promises and async/await</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>8 · Promises and async/await</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 8</span><!--/crumbs--> · answers question 6 ("Promise.all, async/await, promise handling")</p>
 <h1>Promises and async/await: chaining, combinators, errors, cancellation</h1>
@@ -23,11 +23,11 @@
 </dl>
 
 <div class="plain"><p>A promise is a receipt for a result you do not have yet. It starts as "waiting" and later becomes either "here is your value" or "it failed, here is why", once and for ever. <code>then</code> says what to do when that happens, and hands you a <em>new</em> receipt for the result of that step.</p></div>
-<details class="ask"><summary>What is the difference between "resolved" and "fulfilled"?</summary><p><code>resolve(x)</code> means "my outcome is now decided by <code>x</code>". If <code>x</code> is a plain value, the promise is fulfilled. If <code>x</code> is another promise, this one is resolved but still pending until <code>x</code> settles, and it may end up rejected.</p>
+<details class="ask" id="q-5c2c40af"><summary>What is the difference between "resolved" and "fulfilled"?</summary><p><code>resolve(x)</code> means "my outcome is now decided by <code>x</code>". If <code>x</code> is a plain value, the promise is fulfilled. If <code>x</code> is another promise, this one is resolved but still pending until <code>x</code> settles, and it may end up rejected.</p>
 <pre><code>const p = new Promise((resolve) =&gt; resolve(Promise.reject(new Error('no'))));
 p.catch((e) =&gt; console.log(e.message));   // "no": resolved, then rejected</code></pre></details>
 
-<div class="iv"><p>What is printed, and after how long?</p><pre><code>const start = Date.now();
+<div class="iv" id="q-2e247761"><p>What is printed, and after how long?</p><pre><code>const start = Date.now();
 const p = new Promise((resolve) =&gt; {
   resolve(new Promise((r) =&gt; setTimeout(() =&gt; r('first'), 100)));
   resolve('second');
@@ -79,7 +79,7 @@ const q = p.then((v) =&gt; v + 1);
 p === q;                      // false
 q.then(console.log);          // 2</code></pre></details>
 
-<div class="iv"><p>What is printed?</p><pre><code>Promise.resolve(1)
+<div class="iv" id="q-80f6a89a"><p>What is printed?</p><pre><code>Promise.resolve(1)
   .then(2)
   .then(Promise.resolve(3))
   .then((v) =&gt; { console.log(v); })
@@ -97,18 +97,18 @@ const p4 = p3.catch(() =&gt; 10);</code></pre>
 <tr><td>microtask 3</td><td>fulfilled 1</td><td>fulfilled 2</td><td>rejected 'bad'</td><td>fulfilled 10</td></tr>
 </table>
 <p>Nothing is queued for a handler until the promise it is attached to settles: that is why a chain advances one step per microtask (see <a href="0001-event-loop.html#after-stack">lesson <span data-ln="0001">7</span></a>).</p>
-<details class="ask"><summary>Where should the <code>catch</code> go?</summary><p>At the level that can do something about the failure. A <code>catch</code> in the middle of a chain recovers, so the next <code>then</code> runs with whatever it returned (often <code>undefined</code> by accident). A low-level function should usually let the rejection travel up, or rethrow after adding context: <code>.catch((e) =&gt; { throw new Error('load user failed', { cause: e }); })</code>.</p></details>
+<details class="ask" id="q-ffd05b28"><summary>Where should the <code>catch</code> go?</summary><p>At the level that can do something about the failure. A <code>catch</code> in the middle of a chain recovers, so the next <code>then</code> runs with whatever it returned (often <code>undefined</code> by accident). A low-level function should usually let the rejection travel up, or rethrow after adding context: <code>.catch((e) =&gt; { throw new Error('load user failed', { cause: e }); })</code>.</p></details>
 <details class="ask example"><summary>a <code>catch</code> in the middle</summary><pre><code>Promise.reject(new Error('down'))
   .catch(() =&gt; {})                      // recovers with undefined
   .then((data) =&gt; console.log(data));   // undefined: the chain carries on</code></pre></details>
-<details class="ask"><summary>Does <code>new Promise</code> run anything "in parallel"?</summary><p>No. The executor runs immediately on the same thread. What overlaps in time is the host's work (network, timers). A CPU-heavy loop wrapped in a promise still freezes the page; move it to a Web Worker.</p></details>
-<details class="ask"><summary>When is wrapping in <code>new Promise</code> a mistake?</summary><p>When you already have a promise. <code>new Promise((res, rej) =&gt; fetch(url).then(res, rej))</code> adds code and invites bugs, such as forgetting <code>rej</code>. Return the existing promise. The constructor is for callback or event APIs.</p></details>
+<details class="ask" id="q-b11b7413"><summary>Does <code>new Promise</code> run anything "in parallel"?</summary><p>No. The executor runs immediately on the same thread. What overlaps in time is the host's work (network, timers). A CPU-heavy loop wrapped in a promise still freezes the page; move it to a Web Worker.</p></details>
+<details class="ask" id="q-db1be98b"><summary>When is wrapping in <code>new Promise</code> a mistake?</summary><p>When you already have a promise. <code>new Promise((res, rej) =&gt; fetch(url).then(res, rej))</code> adds code and invites bugs, such as forgetting <code>rej</code>. Return the existing promise. The constructor is for callback or event APIs.</p></details>
 <details class="ask example"><summary>the executor runs at once</summary><pre><code>console.log('a');
 new Promise(() =&gt; console.log('b'));   // the executor is synchronous
 console.log('c');
 // a b c</code></pre></details>
 
-<div class="iv"><p>Spot the difference. What is printed?</p><pre><code>const fail = () =&gt; Promise.reject('down');
+<div class="iv" id="q-e8313f00"><p>Spot the difference. What is printed?</p><pre><code>const fail = () =&gt; Promise.reject('down');
 const show = (name) =&gt; (v) =&gt; console.log(name, v);
 
 fail().catch(() =&gt; 'cached').then(show('A'), show('A failed'));
@@ -131,7 +131,7 @@ Promise.any([ko, ok]);          // fulfils: 'ok'</code></pre></details>
 <p class="note">Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise#promise_concurrency">MDN: promise concurrency</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race">race</a> (empty input stays pending), <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/any">any</a> (empty input rejects). None of them cancels the losers: after <code>all</code> rejects or <code>race</code> settles, the other operations keep running. Cancelling them is your job (section <span data-sec="tiers">3</span>, advanced).</p>
 <p>Two newer statics are worth naming: <code>Promise.withResolvers()</code> returns <code>{ promise, resolve, reject }</code> so you can settle a promise from outside an executor (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers">MDN</a>, Baseline widely available since March 2024), and <code>Promise.try(fn)</code> wraps a function that may throw synchronously or return a value or a promise (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/try">MDN</a>, Baseline newly available since January 2025, so check your browser targets).</p>
 
-<div class="iv"><p>In what order does this print, and why?</p><pre><code>const wait = (ms, v) =&gt; new Promise((r) =&gt; setTimeout(r, ms, v));
+<div class="iv" id="q-76b487bd"><p>In what order does this print, and why?</p><pre><code>const wait = (ms, v) =&gt; new Promise((r) =&gt; setTimeout(r, ms, v));
 const quick = Promise.resolve('quick');
 
 Promise.all([wait(30, 'a'), 'b', wait(10, 'c')])
@@ -152,7 +152,7 @@ const p = f();
 console.log(2);
 p.then(console.log);
 // 1 2 3 4, one per line; p is a promise, not 4</code></pre></details>
-<div class="iv"><p>Spot the difference: three ways to hand back the same value. In what order does this print?</p><pre><code>async function plain() { return 'plain'; }
+<div class="iv" id="q-12e3d9d5"><p>Spot the difference: three ways to hand back the same value. In what order does this print?</p><pre><code>async function plain() { return 'plain'; }
 async function wrapped() { return Promise.resolve('wrapped'); }
 function direct() { return Promise.resolve('direct'); }
 
@@ -224,15 +224,15 @@ Promise.resolve()
 </svg>
 <figcaption>Independent work started together costs the maximum, not the sum. Time runs left to right.</figcaption>
 </figure>
-<details class="ask"><summary>Does <code>Promise.all</code> start the requests?</summary><p>No. Calling <code>getUser()</code> starts the request; the array already holds running work by the time <code>all</code> sees it. <code>all</code> only waits. To delay or limit starts, pass functions and call them yourself, as <a href="#tiers">the concurrency pool below</a> does.</p></details>
+<details class="ask" id="q-3e64fb93"><summary>Does <code>Promise.all</code> start the requests?</summary><p>No. Calling <code>getUser()</code> starts the request; the array already holds running work by the time <code>all</code> sees it. <code>all</code> only waits. To delay or limit starts, pass functions and call them yourself, as <a href="#tiers">the concurrency pool below</a> does.</p></details>
 <details class="ask example"><summary>promises against functions</summary><pre><code>const start = (id) =&gt; { console.log('start', id); return Promise.resolve(id); };
 const running = [start(1), start(2)];          // both have started already
 const waiting = [() =&gt; start(3), () =&gt; start(4)];
 await waiting[0]();                            // only now does 3 start</code></pre></details>
-<details class="ask"><summary>Why does returning a promise from an async function take extra microtask hops?</summary><p>Resolving a promise with another promise is not instant: the engine queues one microtask to call <code>then</code> on the inner promise, and the inner result arrives in a further one. It changes the interleaving of puzzles, not the values. Real code should never depend on that count.</p></details>
-<details class="ask"><summary>Can you use <code>await</code> outside an async function?</summary><p>Yes, at the top level of an ES module. Importers of that module wait for it, so a slow top-level <code>await</code> delays everything that depends on it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#top_level_await">MDN: top-level await</a>). A constructor cannot be async; use a static <code>create()</code> method that returns a promise.</p></details>
+<details class="ask" id="q-867e8ee2"><summary>Why does returning a promise from an async function take extra microtask hops?</summary><p>Resolving a promise with another promise is not instant: the engine queues one microtask to call <code>then</code> on the inner promise, and the inner result arrives in a further one. It changes the interleaving of puzzles, not the values. Real code should never depend on that count.</p></details>
+<details class="ask" id="q-c722a163"><summary>Can you use <code>await</code> outside an async function?</summary><p>Yes, at the top level of an ES module. Importers of that module wait for it, so a slow top-level <code>await</code> delays everything that depends on it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#top_level_await">MDN: top-level await</a>). A constructor cannot be async; use a static <code>create()</code> method that returns a promise.</p></details>
 
-<div class="iv"><p>Spot the difference. What does each line print, roughly, in milliseconds?</p><pre><code>const get = (ms) =&gt; new Promise((r) =&gt; setTimeout(r, ms));
+<div class="iv" id="q-edf4a547"><p>Spot the difference. What does each line print, roughly, in milliseconds?</p><pre><code>const get = (ms) =&gt; new Promise((r) =&gt; setTimeout(r, ms));
 const took = (name, start) =&gt;
   console.log(name, Math.round((Date.now() - start) / 100) * 100);
 
@@ -300,10 +300,10 @@ await fast;                   // …nobody is listening to it yet, so it counts 
                               // Node: by default the process crashes before this line runs.</code></pre>
 <p>MDN's async function page calls this out explicitly and says to use <code>Promise.all</code> or <code>allSettled</code> instead, because they attach handlers to every input at once (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function#description">MDN</a>). In a browser you get an <code>unhandledrejection</code> event, followed later by <code>rejectionhandled</code>. In Node, the default since version 15 is to crash on an unhandled rejection, so the second <code>await</code> never runs.</p>
 
-<details class="ask"><summary>You need the requests strictly one after another. How?</summary><p>Use <code>for…of</code> with <code>await</code>, or chain with <code>reduce</code>. Sequential is right when a step needs the previous result, when order of side effects matters, or when the server must not be hit in parallel.</p>
+<details class="ask" id="q-affddbc6"><summary>You need the requests strictly one after another. How?</summary><p>Use <code>for…of</code> with <code>await</code>, or chain with <code>reduce</code>. Sequential is right when a step needs the previous result, when order of side effects matters, or when the server must not be hit in parallel.</p>
 <pre><code>for (const id of ids) await save(id);   // one at a time, stops at the first failure</code></pre></details>
 
-<div class="iv"><p>Find the bug: the report should print after both saves. What is printed?</p><pre><code>const save = (id) =&gt; new Promise((r) =&gt; setTimeout(r, 10))
+<div class="iv" id="q-f9a4260b"><p>Find the bug: the report should print after both saves. What is printed?</p><pre><code>const save = (id) =&gt; new Promise((r) =&gt; setTimeout(r, 10))
   .then(() =&gt; console.log('saved', id));
 
 async function saveAll(ids) {
@@ -357,7 +357,7 @@ async function b() {
 }</code></pre>
 <p>The checklist interviewers grade: input order preserved, counter instead of <code>results.length</code> (sparse arrays lie), empty input, non-promise values, fail-fast. Variants (<code>allSettled</code>, <code>race</code>, <code>any</code>) are drilled in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>, build-it-yourself utilities</a>. Time O(n), space O(n).</p>
 
-<div class="iv"><p>Find the bug in this home-made <code>Promise.all</code>. What is printed?</p><pre><code>function all(promises) {
+<div class="iv" id="q-84b2e62e"><p>Find the bug in this home-made <code>Promise.all</code>. What is printed?</p><pre><code>function all(promises) {
   return new Promise((resolve, reject) =&gt; {
     const results = [];
     promises.forEach((p) =&gt; p.then((v) =&gt; {
@@ -400,8 +400,8 @@ function sleep(ms: number, signal?: AbortSignal): Promise&lt;void&gt; {
 <p>Facts to quote: a fetch aborted by <code>abort()</code> rejects with a <code>DOMException</code> named <code>AbortError</code>; one aborted by <code>AbortSignal.timeout()</code> rejects with <code>TimeoutError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal">MDN: AbortSignal</a>). <code>AbortSignal.any</code> (combine signals) and <code>AbortSignal.timeout</code> are modern additions, so check your browser targets. <code>Promise.race([work, timeout])</code> is the pre-<code>AbortSignal</code> idiom: it rejects on time but leaves the request running. The search-box version of this (abort the previous request on every keystroke) is <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span>, question 10</a>; the listener-removal use of <code>signal</code> is in <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>.</p>
 
 <div class="plain"><p>You cannot take a promise back. You can only ask the thing doing the work to stop, and <code>AbortSignal</code> is the standard way to ask.</p></div>
-<details class="ask"><summary>Why can't promises be cancelled?</summary><p>A promise is only the result, and it may be shared: several parts of the program can attach handlers to the same one. If one consumer could cancel it, the others would be broken. So cancellation belongs to whoever started the work, through a controller, separate from the result.</p></details>
-<details class="ask"><summary>If the request is aborted, was the server's work undone?</summary><p>No. Aborting stops the browser waiting and may close the connection, but the server may already have received and processed the request. For payments you still need an idempotency key and a way to ask for the status (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>).</p></details>
+<details class="ask" id="q-c4d61521"><summary>Why can't promises be cancelled?</summary><p>A promise is only the result, and it may be shared: several parts of the program can attach handlers to the same one. If one consumer could cancel it, the others would be broken. So cancellation belongs to whoever started the work, through a controller, separate from the result.</p></details>
+<details class="ask" id="q-10165788"><summary>If the request is aborted, was the server's work undone?</summary><p>No. Aborting stops the browser waiting and may close the connection, but the server may already have received and processed the request. For payments you still need an idempotency key and a way to ask for the status (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>).</p></details>
 
 <h3><span class="tier t3">Advanced</span>Retry with exponential backoff and jitter</h3>
 <p class="note">Reminder: <em>idempotent</em> means doing it twice has the same effect as once; <em>backoff</em> means waiting longer after each failure; <em>jitter</em> is added randomness.</p>
@@ -423,7 +423,7 @@ async function retry&lt;T&gt;(
 }</code></pre>
 <p>Say the caveats: only retry <em>idempotent</em> or idempotency-keyed operations (a payment POST without a key can charge twice: see <a href="https://stripe.com/blog/idempotency">Stripe on idempotency</a> and <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>), only retry transient errors (network, 429, 503; not 400/401/422), and honour <code>Retry-After</code>.</p>
 
-<div class="iv"><p>Find the bug: this should try three times. What is printed?</p><pre><code>async function retry(fn, times) {
+<div class="iv" id="q-8e3d80a0"><p>Find the bug: this should try three times. What is printed?</p><pre><code>async function retry(fn, times) {
   for (let i = 1; i &lt;= times; i++) {
     try {
       return fn();
@@ -466,15 +466,15 @@ async function mapLimit&lt;T, R&gt;(
 <div class="angular"><p>Angular routes errors from zone-tracked code, including unhandled promise rejections, to the <code>ErrorHandler</code> service (<a href="https://angular.dev/best-practices/error-handling">Angular: error handling</a>; zoneless apps add <code>provideBrowserGlobalErrorListeners()</code> for this); providing your own <code>ErrorHandler</code> is the Angular equivalent of the global listener above. Note that <code>async/await</code> in zone-based apps relies on zone.js patching the global <code>Promise</code>, which is why the Angular CLI downlevels native <code>async/await</code> to generators in zone-based builds and keeps it native when zone.js is not in the polyfills (zone.js cannot intercept native <code>await</code>; <a href="https://github.com/angular/angular-cli/commit/d1c632af9a98d4e8975f198cf205194e2ebff209">Angular CLI commit</a>, <a href="https://angular.dev/guide/zoneless">Angular: zoneless</a>).</p></div>
 
 <div class="plain"><p>A rejection nobody listens to is like an exception nobody catches. The runtime waits until your current code and its microtasks are done, and if there is still no listener, it complains.</p></div>
-<details class="ask"><summary>Is attaching <code>catch</code> later safe?</summary><p>It is only reliably safe if it happens before the current microtasks finish. After that the runtime may report the rejection at any moment, so attaching in a timer is too late.</p>
+<details class="ask" id="q-dca501c1"><summary>Is attaching <code>catch</code> later safe?</summary><p>It is only reliably safe if it happens before the current microtasks finish. After that the runtime may report the rejection at any moment, so attaching in a timer is too late.</p>
 <pre><code>const p = Promise.reject(new Error('x'));
 queueMicrotask(() =&gt; p.catch(() =&gt; {}));     // in time: nothing reported
 
 const q = Promise.reject(new Error('y'));
 setTimeout(() =&gt; q.catch(() =&gt; {}), 100);    // too late: reported as unhandled first</code></pre></details>
-<details class="ask"><summary>Does <code>try/catch</code> catch a rejected promise?</summary><p>Only if you <code>await</code> it inside the <code>try</code>. <code>try { save(); } catch {}</code> catches a synchronous throw from <code>save</code>, but the promise it returns rejects later, after the block has been left.</p></details>
+<details class="ask" id="q-39ac26b4"><summary>Does <code>try/catch</code> catch a rejected promise?</summary><p>Only if you <code>await</code> it inside the <code>try</code>. <code>try { save(); } catch {}</code> catches a synchronous throw from <code>save</code>, but the promise it returns rejects later, after the block has been left.</p></details>
 
-<div class="iv"><p>Node 24, run as a script. <code>p</code> has a <code>catch</code>. Why does the program still crash, and what is printed first?</p><pre><code>process.on('exit', (code) =&gt; console.log('exit code', code));
+<div class="iv" id="q-96f51891"><p>Node 24, run as a script. <code>p</code> has a <code>catch</code>. Why does the program still crash, and what is printed first?</p><pre><code>process.on('exit', (code) =&gt; console.log('exit code', code));
 const p = Promise.reject(new Error('down'));
 
 p.catch(() =&gt; console.log('handled'));
@@ -646,7 +646,7 @@ Promise.resolve().then(f).catch(r); // caught in f</code></pre></details>
 </ul>
 <p class="note">Stuck on anything, or want more puzzles? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five harder promise-ordering puzzles" or "make me implement Promise.any under a timer".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/predict.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/predict.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

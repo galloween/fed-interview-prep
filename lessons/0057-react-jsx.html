@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>48 · JSX syntax, and render vs compile vs commit</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>48 · JSX syntax, and render vs compile vs commit</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 48</span><!--/crumbs--></p>
 <h1>Writing JSX fluently, and untangling "render"</h1>
@@ -39,7 +39,7 @@
 </div>
 <p>One sentence to memorise: <strong>JSX compiles at build time; components render at run time; the DOM changes at commit time.</strong> Part 1's quiz Q3 asked what "rendering" means: it is the middle one.</p>
 
-<details class="ask"><summary>Does JSX still exist when the app is running?</summary><p>No. The browser receives ordinary calls such as <code>jsx('p', { children: n })</code>. Those calls run on every render and produce fresh element objects; nothing parses markup at run time.</p></details>
+<details class="ask" id="q-fdecd6d3"><summary>Does JSX still exist when the app is running?</summary><p>No. The browser receives ordinary calls such as <code>jsx('p', { children: n })</code>. Those calls run on every render and produce fresh element objects; nothing parses markup at run time.</p></details>
 
 <h2 id="syntax"><span class="secno">3. </span>JSX syntax, trivial to advanced</h2>
 
@@ -69,12 +69,12 @@
 &lt;button onClick={() =&gt; remove(id)}&gt;Del&lt;/button&gt; {/* arrow wrapper when you need arguments */}</code></pre>
 <div class="angular"><p><code>(click)="save()"</code> in Angular is a string that Angular turns into a handler. In React, <code>onClick</code> takes a real function value, so <code>save()</code> means "call it now and hand over whatever it returned".</p></div>
 
-<div class="iv"><p>A list of two items renders, then nobody clicks anything. What is logged, and why?</p><pre><code>function List({ ids }: { ids: string[] }) {      // ids = ['a', 'b']
+<div class="iv" id="q-11d9b2da"><p>A list of two items renders, then nobody clicks anything. What is logged, and why?</p><pre><code>function List({ ids }: { ids: string[] }) {      // ids = ['a', 'b']
   return ids.map((id) =&gt; (
     &lt;button key={id} onClick={console.log(id)}&gt;Delete&lt;/button&gt;
   ));
 }</code></pre><details><summary>Show the answer</summary><p><code>a</code> and <code>b</code> are logged during rendering (and a second time under Strict Mode in development). <code>console.log(id)</code> runs while the JSX is evaluated and returns <code>undefined</code>, so clicking does nothing. The fix is <code>onClick={() =&gt; console.log(id)}</code>.</p></details></div>
-<details class="ask"><summary>Why does <code>onClick={setCount(count + 1)}</code> crash rather than just misbehave?</summary><p>The call runs during render, setting state asks for another render, which calls it again. React stops the loop with "Too many re-renders" (<a href="https://react.dev/reference/react/useState#im-getting-an-error-too-many-re-renders">useState troubleshooting</a>). Pass a function: <code>onClick={() =&gt; setCount(count + 1)}</code>.</p></details>
+<details class="ask" id="q-f6eac709"><summary>Why does <code>onClick={setCount(count + 1)}</code> crash rather than just misbehave?</summary><p>The call runs during render, setting state asks for another render, which calls it again. React stops the loop with "Too many re-renders" (<a href="https://react.dev/reference/react/useState#im-getting-an-error-too-many-re-renders">useState troubleshooting</a>). Pass a function: <code>onClick={() =&gt; setCount(count + 1)}</code>.</p></details>
 <h3 id="conditionals"><span class="tier t2">Intermediate</span>Conditionals</h3>
 <pre><code>function Inbox({ count, user }: { count: number; user?: string }) {
   if (!user) return &lt;p&gt;Please sign in&lt;/p&gt;;            // early return: simplest form
@@ -89,7 +89,7 @@
 <p>Never write <code>{count &amp;&amp; &lt;Badge /&gt;}</code> with a number on the left: <code>0</code> renders as text. Make the left side a boolean (<code>count &gt; 0</code>).</p>
 <div class="angular"><p><code>@if (...) {} @else {}</code> is template syntax; in React you reuse plain JavaScript control flow. Statements (<code>if</code>) go <em>above</em> the <code>return</code>; only expressions (ternary, <code>&amp;&amp;</code>) go inside <code>{ }</code>.</p></div>
 
-<div class="iv"><p>What text does this <code>div</code> show, and why?</p><pre><code>&lt;div&gt;
+<div class="iv" id="q-8f715c95"><p>What text does this <code>div</code> show, and why?</p><pre><code>&lt;div&gt;
   {0 &amp;&amp; 'a'}
   {'' || 'b'}
   {NaN &amp;&amp; 'c'}
@@ -113,18 +113,18 @@ function TodoList({ todos }: { todos: Todo[] }) {
 <div class="angular"><p>This is exactly <code>@for (t of todos; track t.id)</code>. Angular makes <code>track</code> mandatory; React only warns in the console if you forget <code>key</code>. Same purpose: tell the framework which item is which.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Either/or</td><td><code>@if (x) {…} @else {…}</code></td><td>Ternary, or <code>if</code> before <code>return</code></td></tr><tr><td>Many cases</td><td><code>@switch</code> / <code>@case</code></td><td><code>switch</code> or a lookup object, outside JSX</td></tr><tr><td>List</td><td><code>@for (t of todos; track t.id)</code></td><td><code>todos.map(t =&gt; &lt;li key={t.id}&gt;…)</code></td></tr><tr><td>Empty list</td><td><code>@empty {…}</code></td><td><code>todos.length === 0 ? … : …</code></td></tr><tr><td>Name a computed value</td><td><code>@let total = …;</code></td><td><code>const total = …</code></td></tr></table>
 
-<div class="iv"><p>Find the bug. The array has three names, but the list is empty.</p><pre><code>&lt;ul&gt;
+<div class="iv" id="q-456e3b95"><p>Find the bug. The array has three names, but the list is empty.</p><pre><code>&lt;ul&gt;
   {names.map((name) =&gt; {
     &lt;li key={name}&gt;{name}&lt;/li&gt;;
   })}
 &lt;/ul&gt;</code></pre><details><summary>Show the answer</summary><p>The arrow function has a block body <code>{ }</code> and no <code>return</code>, so <code>map</code> produces three <code>undefined</code> values, which render nothing. Use round brackets, or add <code>return</code> (<a href="https://react.dev/learn/rendering-lists">Rendering lists</a>).</p></details></div>
-<div class="iv"><p>Each term needs two rows. React still warns about a missing key. Why?</p><pre><code>terms.map((t) =&gt; (
+<div class="iv" id="q-aa6de43b"><p>Each term needs two rows. React still warns about a missing key. Why?</p><pre><code>terms.map((t) =&gt; (
   &lt;&gt;
     &lt;dt key={t.id}&gt;{t.word}&lt;/dt&gt;
     &lt;dd&gt;{t.meaning}&lt;/dd&gt;
   &lt;/&gt;
 ))</code></pre><details><summary>Show the answer</summary><p>The outermost element of each item is the fragment, so the key must be on it, and <code>&lt;&gt;</code> cannot take one. Write <code>&lt;Fragment key={t.id}&gt;…&lt;/Fragment&gt;</code>, importing <code>Fragment</code> from <code>react</code> (<a href="https://react.dev/reference/react/Fragment#rendering-a-list-of-fragments">a list of fragments</a>).</p></details></div>
-<details class="ask"><summary>Why not use <code>Math.random()</code> as the key?</summary><p>A new key on every render tells React that every item is new: it throws away the old DOM nodes and component state and creates them again, losing anything typed into the rows. Use an id that comes with the data (<a href="0061-react-reconciliation-keys.html">reconciliation and keys</a>).</p></details>
+<details class="ask" id="q-c512d06a"><summary>Why not use <code>Math.random()</code> as the key?</summary><p>A new key on every render tells React that every item is new: it throws away the old DOM nodes and component state and creates them again, losing anything typed into the rows. Use an id that comes with the data (<a href="0061-react-reconciliation-keys.html">reconciliation and keys</a>).</p></details>
 <h3 id="children"><span class="tier t2">Intermediate</span>Children and composition</h3>
 <pre><code>type CardProps = { title: string; footer?: ReactNode; children: ReactNode };
 
@@ -154,7 +154,7 @@ function Button({ variant = 'primary', className, ...rest }: BtnProps) {
 &lt;Button variant="ghost" onClick={close} disabled&gt;Close&lt;/Button&gt;</code></pre>
 <p>A wrapper that forwards everything unknown to the native element is the single most common reusable-component pattern. <code>disabled</code> with no value means <code>true</code>.</p>
 
-<div class="iv"><p>What are the button’s final <code>className</code> and <code>type</code>, and why?</p><pre><code>const rest = { type: 'submit', className: 'wide' } as const;
+<div class="iv" id="q-7e73878e"><p>What are the button’s final <code>className</code> and <code>type</code>, and why?</p><pre><code>const rest = { type: 'submit', className: 'wide' } as const;
 
 &lt;button className="btn" {...rest} type="button" /&gt;</code></pre><details><summary>Show the answer</summary><p><code>className</code> is <code>wide</code> and <code>type</code> is <code>button</code>. Props are applied from left to right and the last one wins, as in an object literal. A wrapper that wants to keep its own classes must merge them, and must decide which props a caller may override by where it puts the spread.</p></details></div>
 <details class="ask example"><summary>pass an object as separate props</summary><pre><code>const person = { name: 'Ada', size: 40 };
@@ -190,9 +190,9 @@ function Box({ as: Tag = 'div', ...rest }: { as?: ElementType } &amp; Record&lt;
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Caller decides how an item looks</td><td><code>&lt;ng-template let-item&gt;</code> + <code>ngTemplateOutlet</code> with a context</td><td>A function prop: <code>{(item) =&gt; …}</code></td></tr><tr><td>Choose a component at run time</td><td><code>*ngComponentOutlet="cmp; inputs: data"</code></td><td><code>const Tag = cmp; &lt;Tag {...data} /&gt;</code></td></tr></table>
 <p>In React, TypeScript checks both as ordinary function calls and props.</p>
 
-<div class="iv"><p>What appears in the DOM, and why?</p><pre><code>const tag = 'h2';
+<div class="iv" id="q-ed37afc8"><p>What appears in the DOM, and why?</p><pre><code>const tag = 'h2';
 return &lt;tag&gt;Hello&lt;/tag&gt;;</code></pre><details><summary>Show the answer</summary><p>A literal <code>&lt;tag&gt;</code> element, not an <code>&lt;h2&gt;</code>, with a development warning that the browser does not know it. A lowercase name in JSX is always a DOM tag name; only a capitalised name refers to your variable. Write <code>const Tag = 'h2'; return &lt;Tag&gt;Hello&lt;/Tag&gt;;</code> (<a href="https://react.dev/learn/your-first-component">Your first component</a>).</p></details></div>
-<details class="ask"><summary>When is a render prop better than <code>children</code>?</summary><p>Use <code>children</code> when the caller can write the content without knowing anything from inside the component. Use a function when the component has data the caller needs, such as the current item. Custom hooks now cover many older render-prop cases; see <a href="0068-react-custom-hooks-composition.html">custom hooks and composition</a>.</p></details>
+<details class="ask" id="q-09fe3d1e"><summary>When is a render prop better than <code>children</code>?</summary><p>Use <code>children</code> when the caller can write the content without knowing anything from inside the component. Use a function when the component has data the caller needs, such as the current item. Custom hooks now cover many older render-prop cases; see <a href="0068-react-custom-hooks-composition.html">custom hooks and composition</a>.</p></details>
 <h3 id="emits"><span class="tier t3">Advanced</span>What the compiler actually emits</h3>
 <pre><code>&lt;Card title="Hi"&gt;&lt;p&gt;x&lt;/p&gt;&lt;/Card&gt;
 
@@ -206,7 +206,7 @@ jsxs('ul', { children: [jsx('li', {}), jsx('li', {})] })
 { type: Card, props: { title: 'Hi', children: { type: 'p', props: { children: 'x' } } }, key: null }</code></pre>
 <p>You do not need to <code>import React</code> in files that use JSX anymore; the build tool imports <code>jsx</code> automatically. Remember, this runs at <em>build</em> time. At runtime, only the <code>jsx(...)</code> calls remain.</p>
 
-<details class="ask"><summary>Do I need <code>import React from 'react'</code> to use JSX?</summary><p>Not with the modern JSX transform: the build tool adds the import of <code>jsx</code> itself (<a href="https://legacy.reactjs.org/blog/2020/09/22/introducing-the-new-jsx-transform.html">the new JSX transform</a>). You still import the hooks and other things you use by name.</p></details>
+<details class="ask" id="q-16cc6cbf"><summary>Do I need <code>import React from 'react'</code> to use JSX?</summary><p>Not with the modern JSX transform: the build tool adds the import of <code>jsx</code> itself (<a href="https://legacy.reactjs.org/blog/2020/09/22/introducing-the-new-jsx-transform.html">the new JSX transform</a>). You still import the hooks and other things you use by name.</p></details>
 
 <h2 id="predict"><span class="secno">4. </span>Predict the output</h2>
 <p>Read, decide what renders, then open the answer.</p>
@@ -317,5 +317,5 @@ function Tabs({ tabs, activeId, onChange }: TabsProps) {
 <p class="note">Stuck on anything, or want a different Angular comparison? Ask your teacher (me). Report your score and which questions you missed; <a href="0058-react-props-purity.html">lesson <span data-ln="0058">49</span></a> (props, purity, Strict Mode) is built from that.</p>
 <nav class="foot"><a href="0056-react-elements.html">← Part 1</a> · <a href="../reference/react-jsx-syntax.html">JSX cheat sheet</a> · <a href="../reference/react-vocabulary.html">Vocabulary</a></nav>
 </main>
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script></body></html>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script></body></html>

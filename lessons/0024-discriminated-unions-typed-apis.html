@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>29 · Discriminated unions and typed APIs</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>29 · Discriminated unions and typed APIs</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#typescript">Part 4: TypeScript</a> · Lesson 29</span><!--/crumbs--> · answers questions 22 ("strongly typed API responses") and 23 ("discriminated unions")</p>
 <h1>Discriminated unions, narrowing and typed API boundaries</h1>
@@ -94,9 +94,9 @@ if (!r.ok) r.error; // 'not a number'</code></pre></details></dd>
 }
 label(0); // 'unknown'  (test with balance === null instead)</code></pre></details>
 
-<details class="ask"><summary>Does narrowing survive inside a callback?</summary><p>For a <code>const</code>, yes. For a parameter or <code>let</code>, TypeScript 5.4 and later keep it when a non-hoisted callback is created after the last assignment and no nested function assigns the variable. Otherwise the narrowing is dropped, because the callback might run after the value changed (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html">TS 5.4</a>).</p></details>
-<details class="ask"><summary>Why is a type predicate risky compared with a schema?</summary><p>The compiler trusts the signature and never checks the body.</p><pre><code>const isString = (x: unknown): x is string =&gt; typeof x === 'number';  // compiles</code></pre></details>
-<details class="ask"><summary>Type predicate or assertion function: which one?</summary><p>A predicate returns a boolean, so the caller handles both outcomes (<code>if (isTxn(x))</code>, <code>.filter(isTxn)</code>). An assertion throws, so the code after it is simply narrowed; use it for "this must be true or the program is wrong".</p></details>
+<details class="ask" id="q-bd309ca4"><summary>Does narrowing survive inside a callback?</summary><p>For a <code>const</code>, yes. For a parameter or <code>let</code>, TypeScript 5.4 and later keep it when a non-hoisted callback is created after the last assignment and no nested function assigns the variable. Otherwise the narrowing is dropped, because the callback might run after the value changed (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html">TS 5.4</a>).</p></details>
+<details class="ask" id="q-e4ce7e16"><summary>Why is a type predicate risky compared with a schema?</summary><p>The compiler trusts the signature and never checks the body.</p><pre><code>const isString = (x: unknown): x is string =&gt; typeof x === 'number';  // compiles</code></pre></details>
+<details class="ask" id="q-1ec89571"><summary>Type predicate or assertion function: which one?</summary><p>A predicate returns a boolean, so the caller handles both outcomes (<code>if (isTxn(x))</code>, <code>.filter(isTxn)</code>). An assertion throws, so the code after it is simply narrowed; use it for "this must be true or the program is wrong".</p></details>
 
 <h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>A tagged union with an exhaustive switch</h3>
@@ -159,7 +159,7 @@ function area(s: Shape): number {
 <figcaption>Each handled case removes one member from what is left. If something is still left in <code>default</code>, it cannot be assigned to <code>never</code>, and the build fails.</figcaption>
 </figure>
 
-<details class="ask"><summary>How does <code>assertNever</code> actually work? There is no magic keyword.</summary><code>never</code> is the type with no values. After every case is handled, the narrowed type of <code>s</code> is <code>never</code>, so passing it to a <code>never</code> parameter is legal. Add <code>'triangle'</code> and the leftover is the triangle shape, which is not assignable to <code>never</code>: that line becomes a compile error.</details>
+<details class="ask" id="q-464d7493"><summary>How does <code>assertNever</code> actually work? There is no magic keyword.</summary><code>never</code> is the type with no values. After every case is handled, the narrowed type of <code>s</code> is <code>never</code>, so passing it to a <code>never</code> parameter is legal. Add <code>'triangle'</code> and the leftover is the triangle shape, which is not assignable to <code>never</code>: that line becomes a compile error.</details>
 
 <h3><span class="tier t2">Intermediate</span>Make impossible states impossible: the request state</h3>
 <pre><code>// Before: 2^3 = 8 combinations, most of them nonsense (loading AND error AND data?)
@@ -191,8 +191,8 @@ function render&lt;T&gt;(rd: RemoteData&lt;T&gt;, show: (t: T) =&gt; string): st
 <tr><td>true / no / yes</td><td>refreshing with old data?</td><td>add <code>refreshing</code> if you really want it</td></tr>
 <tr><td>true / yes / no, false / yes / yes, true / yes / yes</td><td>nonsense: which one should the screen show?</td><td>cannot be written</td></tr>
 </table>
-<details class="ask"><summary>What is wrong with boolean flags if the code sets them correctly today?</summary><p>Every reader has to know the unwritten rules ("never loading and error together"), and every writer has to keep them. The union writes the rules into the type, so the next person cannot break them by forgetting to reset a flag.</p></details>
-<details class="ask"><summary>Where would you not bother with a union?</summary><p>A single independent on/off value (a menu is open) is just a boolean. Use a union when fields depend on each other.</p></details>
+<details class="ask" id="q-ef291f06"><summary>What is wrong with boolean flags if the code sets them correctly today?</summary><p>Every reader has to know the unwritten rules ("never loading and error together"), and every writer has to keep them. The union writes the rules into the type, so the next person cannot break them by forgetting to reset a flag.</p></details>
+<details class="ask" id="q-c39ff305"><summary>Where would you not bother with a union?</summary><p>A single independent on/off value (a menu is open) is just a boolean. Use a union when fields depend on each other.</p></details>
 
 <div class="angular"><p><strong>Angular ↔ discriminated unions.</strong> Hold the union in a signal and switch on it in the template. Exhaustiveness in templates relies on narrowing a <em>variable</em>, so read the signal once with <code>@let</code>; the current Angular guide documents <code>@default never;</code> to make <code>@switch</code> exhaustive at compile time (it does not work when the switch expression is a function call or a signal read; <a href="https://angular.dev/guide/templates/control-flow">Angular: control flow</a>; check your Angular version supports it).</p>
 <pre><code>@Component({
@@ -246,8 +246,8 @@ function toDomain(dto: TxnDto): Transaction {
 </table>
 <p>Many teams combine them: generate types from OpenAPI for breadth, and validate critical or untrusted payloads at runtime. GraphQL is self-describing, so codegen is the norm there (<a href="0033-graphql-apollo.html">lesson <span data-ln="0033">83</span></a>).</p>
 
-<details class="ask"><summary>If codegen gives me types, why would I still validate at runtime?</summary><p>Generated types describe what the specification <em>says</em>. They check nothing when a deployed server, a proxy or a cached response sends something else.</p></details>
-<details class="ask"><summary>Isn't the DTO plus domain model duplication?</summary><p>Only when the two look identical, and then you can skip the second one. They earn their keep when wire and app differ (strings vs <code>Date</code>, nullable vs required, naming) or when the API is not yours.</p></details>
+<details class="ask" id="q-270f62d2"><summary>If codegen gives me types, why would I still validate at runtime?</summary><p>Generated types describe what the specification <em>says</em>. They check nothing when a deployed server, a proxy or a cached response sends something else.</p></details>
+<details class="ask" id="q-953e6918"><summary>Isn't the DTO plus domain model duplication?</summary><p>Only when the two look identical, and then you can skip the second one. They earn their keep when wire and app differ (strings vs <code>Date</code>, nullable vs required, naming) or when the API is not yours.</p></details>
 
 <h3 id="zod"><span class="tier t2">Intermediate</span>Zod: one schema, both the type and the check</h3>
 <pre><code>import * as z from 'zod';   // Zod 4
@@ -284,8 +284,8 @@ export class TransactionsApi {
 }</code></pre>
 <p>Cross-cutting concerns (auth headers, error normalisation into a typed <code>ApiError</code> union, retry) belong in functional <code>HttpInterceptorFn</code>s: a Chain of Responsibility (<a href="0027-design-patterns.html#chain">lesson <span data-ln="0027">32</span></a>). Typed reactive forms give the same guarantee on the way <em>out</em>: <code>FormGroup&lt;{ amount: FormControl&lt;number&gt; }&gt;</code> (<a href="0025-utility-mapped-conditional-types.html#forms">lesson <span data-ln="0025">30</span></a>).</p></div>
 
-<details class="ask"><summary><code>parse</code> or <code>safeParse</code>?</summary><code>parse</code> when bad data is exceptional and an error boundary or <code>catchError</code> above handles it. <code>safeParse</code> when bad data is an expected branch you want to handle right here; it returns a discriminated union on <code>success</code>.</details>
-<details class="ask"><summary>What happens to fields the server added that your schema does not list?</summary><code>z.object</code> strips unknown keys by default, so additive backend changes do not break you (<a href="https://zod.dev/api#objects">Zod: objects</a>). Use <code>z.strictObject</code> to reject them or <code>z.looseObject</code> to keep them.</details>
+<details class="ask" id="q-0f3fa7e6"><summary><code>parse</code> or <code>safeParse</code>?</summary><code>parse</code> when bad data is exceptional and an error boundary or <code>catchError</code> above handles it. <code>safeParse</code> when bad data is an expected branch you want to handle right here; it returns a discriminated union on <code>success</code>.</details>
+<details class="ask" id="q-c2845577"><summary>What happens to fields the server added that your schema does not list?</summary><code>z.object</code> strips unknown keys by default, so additive backend changes do not break you (<a href="https://zod.dev/api#objects">Zod: objects</a>). Use <code>z.strictObject</code> to reject them or <code>z.looseObject</code> to keep them.</details>
 
 <h3><span class="tier t3">Advanced</span>Result types: errors you cannot forget</h3>
 <div class="plain"><p>A <strong>Result</strong> is a parcel that says on the label whether it holds the goods or a complaint. You cannot reach the goods without reading the label first.</p></div>
@@ -319,7 +319,7 @@ if (!r.ok) {
 }</code></pre>
 <p>Trade-off to state: Result types make failure explicit and typed (TypeScript cannot type what a function <code>throw</code>s; <code>catch (e)</code> is <code>unknown</code> under <code>useUnknownInCatchVariables</code>, part of <code>strict</code>), but they are viral and unidiomatic around framework APIs that expect throwing (RxJS <code>catchError</code>, React error boundaries). Use them in the data layer and convert at the edge of UI code.</p>
 
-<details class="ask"><summary>Result type or <code>throw</code>?</summary><code>throw</code> is invisible in the signature: nothing forces the caller to handle it. A Result makes failure part of the type, at the price of checking it at every level. A common split: Results for expected failures (declined, validation), exceptions for bugs and truly unexpected faults.</details>
+<details class="ask" id="q-43312cf8"><summary>Result type or <code>throw</code>?</summary><code>throw</code> is invisible in the signature: nothing forces the caller to handle it. A Result makes failure part of the type, at the price of checking it at every level. A common split: Results for expected failures (declined, validation), exceptions for bugs and truly unexpected faults.</details>
 
 <h3><span class="tier t3">Advanced</span>Branded types for money, currency and IDs</h3>
 <p class="muted">Reminder: floats cannot hold most decimals exactly (<code>0.1 + 0.2 !== 0.3</code>), hence whole minor units (<a href="0038-backend-primer-money.html">money, lesson <span data-ln="0038">39</span></a>).</p>
@@ -349,7 +349,7 @@ declare const uid: UserId;
 getAccount(uid);                                // error: swapped IDs caught at compile time</code></pre>
 <p>Brands cost nothing at runtime (erased); the cast lives in one validating constructor or in the Zod schema (<code>z.string().brand&lt;'AccountId'&gt;()</code>). Why minor units and why currency travels with the amount is covered in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>; the multi-currency design in <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">41</span></a>.</p>
 
-<details class="ask"><summary>What does a brand <em>not</em> protect you from?</summary><p>A wrong value that was stamped anyway. The brand only proves the value went through the constructor function (or someone wrote <code>as</code>), so the validation must live there. It also disappears after <code>JSON.stringify</code>: values coming back from storage or the wire need stamping again.</p></details>
+<details class="ask" id="q-57bf47f3"><summary>What does a brand <em>not</em> protect you from?</summary><p>A wrong value that was stamped anyway. The brand only proves the value went through the constructor function (or someone wrote <code>as</code>), so the validation must live there. It also disappears after <code>JSON.stringify</code>: values coming back from storage or the wire need stamping again.</p></details>
 
 <h3><span class="tier t3">Advanced</span>Assertion functions and responses keyed by status</h3>
 <pre><code>function assertIsDefined&lt;T&gt;(v: T, name = 'value'): asserts v is NonNullable&lt;T&gt; {
@@ -488,7 +488,7 @@ function isFinal(p: CardPayment): p is Settled | Reversed | Declined {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a messy API payload to model with Zod" or "quiz me on narrowing edge cases".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/predict.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/predict.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

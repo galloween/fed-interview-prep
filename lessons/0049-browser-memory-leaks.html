@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>19 · Browser memory leaks</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>19 · Browser memory leaks</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 19</span><!--/crumbs--> · topic d10 (browser memory leaks)</p>
 <h1>Browser memory leaks</h1>
@@ -90,8 +90,8 @@ a = b = null;             // no path from a root: both can be freed</code></pre>
 <tr><td>30</td><td>6041 / 30</td><td>11 / 0</td></tr>
 </table>
 <p>201 nodes per view: the section, 100 paragraphs and 100 text nodes. A staircase like this is what you look for in the Performance monitor.</p>
-<details class="ask"><summary>Mark-and-sweep or reference counting: why should I care?</summary><p>Reference counting frees an object when nothing points to it, so two objects pointing at each other are never freed. Mark-and-sweep asks "can a root reach it?", so cycles are harmless. In modern browsers you do not need to break cycles by hand; you need to break the <em>path from a root</em>.</p></details>
-<details class="ask"><summary>Is high memory the same as a leak?</summary><p>No. A large cache that stops growing is bloat: a design decision to question. A leak keeps growing with repeated use. They are fixed differently: bloat by holding less, a leak by releasing.</p></details>
+<details class="ask" id="q-6f9a7ae2"><summary>Mark-and-sweep or reference counting: why should I care?</summary><p>Reference counting frees an object when nothing points to it, so two objects pointing at each other are never freed. Mark-and-sweep asks "can a root reach it?", so cycles are harmless. In modern browsers you do not need to break cycles by hand; you need to break the <em>path from a root</em>.</p></details>
+<details class="ask" id="q-e462a974"><summary>Is high memory the same as a leak?</summary><p>No. A large cache that stops growing is bloat: a design decision to question. A leak keeps growing with repeated use. They are fixed differently: bloat by holding less, a leak by releasing.</p></details>
 <h2 id="sources"><span class="secno">3. </span>The usual sources</h2>
 <p class="note"><strong>Reminder:</strong> <code>AbortController</code> removes many listeners at once (<a href="0009-dom-events.html#tiers">lesson <span data-ln="0009">13</span></a>); a <code>MutationObserver</code> reports DOM changes (<a href="0047-dom-traversal-mutationobserver.html#mo">lesson <span data-ln="0047">14</span></a>); a pending <strong>promise</strong> is one that has not resolved yet (<a href="0002-promises-async-await.html#model">lesson <span data-ln="0002">8</span></a>).</p>
 <details class="ask example"><summary>an anonymous listener that cannot be removed</summary><pre><code>function open() {
@@ -122,8 +122,8 @@ function put(key, value) {
 }
 put('a', 1); put('b', 2); put('c', 3);
 console.log([...cache.keys()]);   // ['b', 'c']</code></pre></details>
-<details class="ask"><summary>Which of these would you check first in a single-page app?</summary><p>The ones tied to navigation: global listeners, timers, subscriptions and observers created by a page component and not torn down. They multiply with every route change, so they show up quickly in the three-snapshot test below.</p></details>
-<details class="ask"><summary>Does a promise that never settles leak?</summary><p>Not by itself: if nothing can reach the promise or its resolver, it is collected along with its callbacks (checked in Chrome 158). It leaks when something long-lived, such as a listener, a queue or a map of pending requests, still holds the resolver.</p></details>
+<details class="ask" id="q-59365dd5"><summary>Which of these would you check first in a single-page app?</summary><p>The ones tied to navigation: global listeners, timers, subscriptions and observers created by a page component and not torn down. They multiply with every route change, so they show up quickly in the three-snapshot test below.</p></details>
+<details class="ask" id="q-cdc480c9"><summary>Does a promise that never settles leak?</summary><p>Not by itself: if nothing can reach the promise or its resolver, it is collected along with its callbacks (checked in Chrome 158). It leaks when something long-lived, such as a listener, a queue or a map of pending requests, still holds the resolver.</p></details>
 <h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>The interval that never stops</h3>
 <pre><code>function mount(el: HTMLElement) {
@@ -144,8 +144,8 @@ panel.remove();   // gone from the page, not from memory: "detached"
 panel = null;     // last reference dropped: it can now be collected</code></pre></details>
 
 <div class="plain"><p>A normal <code>Map</code> says "I need this key, keep it". A <code>WeakMap</code> says "remember this about the key, but only for as long as somebody else needs the key".</p></div>
-<details class="ask"><summary>Why can you not loop over a <code>WeakMap</code>?</summary><p>Its contents depend on when the collector last ran, so listing them would give unpredictable results. If you must iterate, use a strong <code>Set</code> or <code>Map</code> and remove entries yourself (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>).</p></details>
-<details class="ask"><summary>You have a <code>WeakMap</code>. Is the node now leak-free?</summary><p>No. The map stops being a reason to keep it, but a variable, array, closure or listener elsewhere can still hold it.</p></details>
+<details class="ask" id="q-90cb4fc6"><summary>Why can you not loop over a <code>WeakMap</code>?</summary><p>Its contents depend on when the collector last ran, so listing them would give unpredictable results. If you must iterate, use a strong <code>Set</code> or <code>Map</code> and remove entries yourself (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>).</p></details>
+<details class="ask" id="q-de79bdec"><summary>You have a <code>WeakMap</code>. Is the node now leak-free?</summary><p>No. The map stops being a reason to keep it, but a variable, array, closure or listener elsewhere can still hold it.</p></details>
 <h3><span class="tier t2">Intermediate</span>Closures share a scope</h3>
 <pre><code>function attach(report: Report) {
   const _rows = parse(report);                  // large
@@ -156,7 +156,7 @@ panel = null;     // last reference dropped: it can now be collected</code></pre
 <p>In V8, closures created in the same scope share one context object. Because <code>debugDump</code> captures <code>_rows</code>, the returned function keeps <code>_rows</code> alive too (engine behaviour, not a language rule; see <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>). Split the functions into separate scopes.</p>
 
 <div class="plain"><p>Think of functions created together as sharing one backpack of outer variables. If any of them needs <code>_rows</code>, it is in the backpack, and the backpack lives as long as any of them does.</p></div>
-<details class="ask"><summary>Do all closures leak?</summary><p>No. A closure keeps what it captures only while the closure itself is reachable. It becomes a problem when a long-lived holder keeps the function: a global listener, an interval, a module-level array (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p></details>
+<details class="ask" id="q-b3466b05"><summary>Do all closures leak?</summary><p>No. A closure keeps what it captures only while the closure itself is reachable. It becomes a problem when a long-lived holder keeps the function: a global listener, an interval, a module-level array (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p></details>
 <h3><span class="tier t3">Advanced</span>One teardown for a content-script feature</h3>
 <pre><code>function startFeature(signal: AbortSignal): void {
   if (signal.aborted) return;
@@ -205,7 +205,7 @@ const recall = (key: string) =&gt; _cache.get(key)?.deref();</code></pre>
 </table>
 <p>MDN advises avoiding the last two where possible: collection timing is unspecified, cleanup callbacks may never run, and no essential logic may depend on them (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef">WeakRef</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/FinalizationRegistry">FinalizationRegistry</a>). They are not a substitute for teardown.</p>
 
-<details class="ask"><summary>What would you use <code>WeakRef</code> for, then?</summary><p>A cache where losing an entry only costs time, such as decoded images that can be decoded again. Always handle <code>deref()</code> returning <code>undefined</code>. For most caches a size limit is more predictable.</p></details>
+<details class="ask" id="q-bec6027e"><summary>What would you use <code>WeakRef</code> for, then?</summary><p>A cache where losing an entry only costs time, such as decoded images that can be decoded again. Always handle <code>deref()</code> returning <code>undefined</code>. For most caches a size limit is more predictable.</p></details>
 <h2 id="devtools"><span class="secno">5. </span>DevTools workflow</h2>
 <p class="note"><strong>Reminder:</strong> the Performance panel also shows long tasks and frames (covered later in <a href="0011-web-performance.html#tools">lesson <span data-ln="0011">20</span></a>).</p>
 <ol>
@@ -241,8 +241,8 @@ const recall = (key: string) =&gt; _cache.get(key)?.deref();</code></pre>
 </svg></div>
 <figcaption>Illustrative sizes. Sort a snapshot by retained size to find the few objects that keep the most alive (<a href="https://developer.chrome.com/docs/devtools/memory-problems/get-started">Chrome: memory terminology</a>).</figcaption>
 </figure>
-<details class="ask"><summary>Why take three snapshots instead of two?</summary><p>The first repetition also fills caches and compiles code, which looks like growth. Comparing the second and third snapshots shows what keeps being added once everything is warm.</p></details>
-<details class="ask"><summary>The heap snapshot shows a detached node. Is that always a bug?</summary><p>No. Code may keep a removed node on purpose to re-insert it, such as a cached tab panel. It is a bug when the count grows with each repetition or nothing will ever use it again.</p></details>
+<details class="ask" id="q-a91431aa"><summary>Why take three snapshots instead of two?</summary><p>The first repetition also fills caches and compiles code, which looks like growth. Comparing the second and third snapshots shows what keeps being added once everything is warm.</p></details>
+<details class="ask" id="q-3e5acc42"><summary>The heap snapshot shows a detached node. Is that always a bug?</summary><p>No. Code may keep a removed node on purpose to re-insert it, such as a cached tab panel. It is a bug when the count grows with each repetition or nothing will ever use it again.</p></details>
 <h3 id="measure"><span class="tier t3">Advanced</span>Measuring in the field</h3>
 <pre><code>if (crossOriginIsolated &amp;&amp; 'measureUserAgentSpecificMemory' in performance) {
   const _sample = await (performance as any).measureUserAgentSpecificMemory();
@@ -354,6 +354,6 @@ document.addEventListener('pointerover', (e) =&gt; {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a leaky snippet and let me find the retainer".</p>
 
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script>
 </main></body></html>

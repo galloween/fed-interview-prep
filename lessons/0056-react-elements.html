@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>47 · Elements and UI as a function</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
+<title>47 · Elements and UI as a function</title><link rel="stylesheet" href="../assets/style.css?v=615b06d1"><script src="../assets/theme.js?v=615b06d1"></script></head>
 <body><main>
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 47</span><!--/crumbs--></p>
 <h1>JSX is just objects, and UI is a function of state</h1>
@@ -37,18 +37,18 @@ jsx(Button, { variant: 'primary', children: 'Save' }, 'save')
 </figure>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Describe the UI</td><td>A template, compiled by Angular's compiler</td><td>JSX, turned into <code>jsx()</code> calls that return elements</td></tr><tr><td>Unit of UI</td><td>A <code>@Component</code> class with a template</td><td>A function that returns elements</td></tr><tr><td>Keep a piece of UI as a value</td><td><code>&lt;ng-template&gt;</code> (a <code>TemplateRef</code>)</td><td>Any element: assign it, return it, pass it as a prop</td></tr></table>
 
-<div class="iv"><p>What is logged, and why?</p><pre><code>const el = &lt;h1 className="title"&gt;Hi&lt;/h1&gt;;
+<div class="iv" id="q-d5f3d735"><p>What is logged, and why?</p><pre><code>const el = &lt;h1 className="title"&gt;Hi&lt;/h1&gt;;
 console.log(typeof el, el.type, el.props.children);</code></pre><details><summary>Show the answer</summary><p><code>object h1 Hi</code>. JSX evaluates to a plain object, not a DOM node. For a DOM tag <code>type</code> is the string <code>'h1'</code>, and the nested text arrives as <code>props.children</code>.</p></details></div>
-<div class="iv"><p>What is logged, and why?</p><pre><code>function Badge() {
+<div class="iv" id="q-33e99e30"><p>What is logged, and why?</p><pre><code>function Badge() {
   console.log('Badge runs');
   return &lt;b&gt;new&lt;/b&gt;;
 }
 
 const el = &lt;Badge /&gt;;
 console.log(el.type === Badge, typeof el.type);</code></pre><details><summary>Show the answer</summary><p>Only <code>true function</code>. Creating an element does not call the component: it just records which function to call. <code>Badge runs</code> appears only if React is later asked to render <code>el</code>.</p></details></div>
-<div class="iv"><p>What happens on the second line, and why?</p><pre><code>const el = &lt;p className="note"&gt;Hi&lt;/p&gt;;
+<div class="iv" id="q-4010263c"><p>What happens on the second line, and why?</p><pre><code>const el = &lt;p className="note"&gt;Hi&lt;/p&gt;;
 el.props.className = 'warning';</code></pre><details><summary>Show the answer</summary><p>In development it throws a <code>TypeError</code> (in a module, which is strict mode), because React freezes the element and its <code>props</code> object, shallowly (<a href="https://react.dev/reference/react/createElement#caveats">createElement caveats</a>). Even without the freeze it would be wrong: elements are immutable. To change the UI, render a new element.</p></details></div>
-<details class="ask"><summary>If an element is only an object, can I use the same one twice?</summary><p>Yes. It is a description, so <code>&lt;p&gt;{star}{star}&lt;/p&gt;</code> shows the content of <code>star</code> twice. Each position in the tree gets its own DOM node, and for a component element its own state. A DOM node, by contrast, can only be in one place.</p></details>
+<details class="ask" id="q-4b3b5b65"><summary>If an element is only an object, can I use the same one twice?</summary><p>Yes. It is a description, so <code>&lt;p&gt;{star}{star}&lt;/p&gt;</code> shows the content of <code>star</code> twice. Each position in the tree gets its own DOM node, and for a component element its own state. A DOM node, by contrast, can only be in one place.</p></details>
 
 <h2 id="component"><span class="secno">3. </span>A component is a function from props to elements</h2>
 <pre><code>type Props = { count: number };
@@ -63,12 +63,12 @@ function Badge({ count }: Props) {
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Notice a change</td><td>A signal read in a template is set, an input changes, an event fires</td><td>You call a state setter (or a context value changes)</td></tr><tr><td>Work done</td><td>Refresh the bindings of the views that need it</td><td>Call the component again, and by default its children</td></tr><tr><td>DOM update</td><td>Changed bindings are written</td><td>New and old element trees are compared, differences written</td></tr></table>
 <p>In practice: a value computed in a React component body is recomputed on every render, much as a template method call is re-evaluated, not cached like <code>computed()</code>.</p>
 
-<div class="iv"><p>What does this put inside the paragraph, and why?</p><pre><code>function Row(props: { key?: string; id: string }) {
+<div class="iv" id="q-3d9416ab"><p>What does this put inside the paragraph, and why?</p><pre><code>function Row(props: { key?: string; id: string }) {
   return &lt;p&gt;[{props.key}|{props.id}]&lt;/p&gt;;
 }
 
 &lt;Row key="42" id="a" /&gt;</code></pre><details><summary>Show the answer</summary><p><code>[|a]</code>. <code>key</code> belongs to React and is not handed to the component, which also gets a warning in development for reading it. If the component needs the value, pass it again under another name (<a href="https://react.dev/learn/rendering-lists">Rendering lists</a>; more on <a href="0061-react-reconciliation-keys.html">keys</a>).</p></details></div>
-<details class="ask"><summary>Why does React re-call the whole component instead of updating one binding?</summary><p>React does not look inside your function, so it cannot know which parts of the returned elements depend on the value that changed. It calls the function again, compares the new elements with the previous ones, and writes only the differences to the DOM. So running a component again is normal; rewriting all of its DOM is not what happens.</p></details>
+<details class="ask" id="q-d8a66b14"><summary>Why does React re-call the whole component instead of updating one binding?</summary><p>React does not look inside your function, so it cannot know which parts of the returned elements depend on the value that changed. It calls the function again, compares the new elements with the previous ones, and writes only the differences to the DOM. So running a component again is normal; rewriting all of its DOM is not what happens.</p></details>
 
 <h2 id="consequences"><span class="secno">4. </span>Three consequences you will be tested on</h2>
 <ul>
@@ -76,8 +76,8 @@ function Badge({ count }: Props) {
 <li><strong>Render must be pure.</strong> Same props and state in, same elements out, no side effects. React may call it more than once (Strict Mode does so deliberately in development).</li>
 <li><strong>Not every JavaScript value renders as nothing.</strong> <code>null</code>, <code>undefined</code>, <code>true</code> and <code>false</code> render nothing. The number <code>0</code> does render, which is why <code>{count &amp;&amp; &lt;Badge /&gt;}</code> prints a literal "0" when <code>count</code> is zero. Use <code>{count &gt; 0 &amp;&amp; ...}</code> or a ternary.</li>
 </ul>
-<div class="iv"><p>What text is between the brackets, and why?</p><pre><code>&lt;p&gt;[{true}{false}{null}{undefined}{''}{0}{NaN}]&lt;/p&gt;</code></pre><details><summary>Show the answer</summary><p><code>[0NaN]</code>. Booleans, <code>null</code> and <code>undefined</code> are holes that render nothing, and an empty string has nothing to show. <code>0</code> and <code>NaN</code> are numbers, and numbers are rendered.</p></details></div>
-<div class="iv"><p>Find the bug. What happens when <code>open</code> changes from false to true?</p><pre><code>function Panel() {
+<div class="iv" id="q-df10eacb"><p>What text is between the brackets, and why?</p><pre><code>&lt;p&gt;[{true}{false}{null}{undefined}{''}{0}{NaN}]&lt;/p&gt;</code></pre><details><summary>Show the answer</summary><p><code>[0NaN]</code>. Booleans, <code>null</code> and <code>undefined</code> are holes that render nothing, and an empty string has nothing to show. <code>0</code> and <code>NaN</code> are numbers, and numbers are rendered.</p></details></div>
+<div class="iv" id="q-b89fb201"><p>Find the bug. What happens when <code>open</code> changes from false to true?</p><pre><code>function Panel() {
   const [n] = useState(0);
   return &lt;p&gt;{n}&lt;/p&gt;;
 }
@@ -134,7 +134,7 @@ function App({ open }: { open: boolean }) {
   props: { title: 'Hi',
            children: { type: 'p', props: { children: 'x' } } } }</code></pre>
 <p>Element = immutable description object. Component = the function (or class) that produces elements. Instance = React's internal bookkeeping for a mounted component (a fiber), which you never hold directly with function components. Rendering produces an element tree, not DOM.</p></details>
-<details class="ask"><summary>Element, component, instance: how do they relate in one sentence?</summary><p>You write a <em>component</em> (a function), JSX creates <em>elements</em> that name it, and React keeps one <em>instance</em> for each place where such an element stays in the tree, which is where state lives.</p></details>
+<details class="ask" id="q-8d415857"><summary>Element, component, instance: how do they relate in one sentence?</summary><p>You write a <em>component</em> (a function), JSX creates <em>elements</em> that name it, and React keeps one <em>instance</em> for each place where such an element stays in the tree, which is where state lives.</p></details>
 
 <h2 id="next"><span class="secno">7. </span>Read next (primary source)</h2>
 <p>react.dev: <a href="https://react.dev/learn/describing-the-ui">Describing the UI</a>, and for the object model, the first sections of Rodrigo Pombo's <a href="https://pomb.us/build-your-own-react/">Build your own React</a> (Step 0 and Step I: <code>createElement</code> and <code>render</code>). See RESOURCES.md.</p>
@@ -142,5 +142,5 @@ function App({ open }: { open: boolean }) {
 <p class="note">Anything unclear? Ask your teacher (me) in the session. Questions like "how is this different from Angular signals?" are exactly the right ones. Tell me your quiz score and I will set tomorrow's difficulty: <a href="0058-react-props-purity.html">lesson <span data-ln="0058">49</span></a> covers props, purity and why render side effects break things.</p>
 <nav class="foot"><a href="../reference/syllabus.html#react-mental-model">← Course map</a></nav>
 </main>
-<script src="../assets/quiz.js?v=4e7b81d7"></script>
-<script src="../assets/nav.js?v=4e7b81d7"></script></body></html>
+<script src="../assets/quiz.js?v=615b06d1"></script>
+<script src="../assets/nav.js?v=615b06d1"></script></body></html>
