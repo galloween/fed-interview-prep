@@ -181,8 +181,8 @@
       if (!screen.isConnected) return;
       const k = Math.min(1, (performance.now() - began) / (seconds * 1000));
       // Old noise keeps being wiped in places, so the collapsing page stays visible through it until the very end.
-      for (let i = Math.floor(2 + k * 10); i > 0; i--) pen.clearRect(snap(random(-60, screen.width)), snap(random(0, screen.height)), snap(random(60, 260)), snap(random(16, 90)));
-      for (let i = Math.floor(2 + k * k * k * 55); i > 0; i--) {
+      for (let i = Math.floor(4 + k * 26); i > 0; i--) pen.clearRect(snap(random(-60, screen.width)), snap(random(0, screen.height)), snap(random(60, 260)), snap(random(16, 90)));
+      for (let i = Math.floor(5 + k * k * k * 150); i > 0; i--) {
         const streak = Math.random() < 0.25;
         pen.fillStyle = Math.random() < 0.2 ? (Math.random() < 0.6 ? '#000' : '#fff') : neon();
         pen.fillRect(snap(random(-40, screen.width)), snap(random(0, screen.height)),
@@ -192,7 +192,7 @@
         const y = snap(random(0, screen.height)), h = snap(random(8, 90)) || 8;
         pen.drawImage(screen, 0, y, screen.width, h, snap(random(-90, 90) * (0.3 + k)), y + snap(random(-8, 8) * k), screen.width, h);
       }
-      later(tick, 260 - k * 170);
+      later(tick, 450);   // at most about two redraws a second: fast flashing can trigger seizures
     };
     tick();
   };
