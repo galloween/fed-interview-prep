@@ -241,6 +241,11 @@
       }));
     });
 
+    // Banner, part colour and code highlighting.
+    const looks = document.createElement('script');
+    looks.src = root + 'assets/pretty.js';
+    document.body.appendChild(looks);
+
     // Wide drawings scroll sideways on a phone instead of shrinking until the labels cannot be read.
     document.querySelectorAll('main svg').forEach((svg) => {
       const box = svg.viewBox && svg.viewBox.baseVal;
