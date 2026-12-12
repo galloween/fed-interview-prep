@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>4 · Prototypes, classes and objects</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
+<title>4 · Prototypes, classes and objects</title><link rel="stylesheet" href="../assets/style.css?v=a97d1ffd"><script src="../assets/theme.js?v=a97d1ffd"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 4</span><!--/crumbs--> · no tagged question of its own; the staple behind "how do classes work in JS?" and follow-ups to Q7 and Q8</p>
 <h1>Prototypes, classes and objects</h1>
@@ -70,6 +70,12 @@
 <li><strong>Methods are shared, data should be own.</strong> Put functions on the prototype (one copy for all instances); put per-instance state in the constructor or fields. A mutable array on the prototype is shared by everyone, a classic bug (predict 6 below).</li>
 <li><strong><code>prototype</code> belongs to constructors, <code>[[Prototype]]</code> to every object.</strong> <code>Object.getPrototypeOf(alice) === Person.prototype</code>, and <code>Object.getPrototypeOf(Person) === Function.prototype</code>.</li>
 </ol>
+<div class="iv"><p>What is printed? Where does <code>count</code> live after the <code>++</code>?</p><pre><code>function Counter() {}
+Counter.prototype.count = 0;
+const a = new Counter();
+const b = new Counter();
+a.count++;
+console.log(a.count, b.count, Object.keys(a), Object.keys(b));</code></pre><details><summary>Show the answer</summary><p><code>1 0 [ 'count' ] []</code>. <code>a.count++</code> is a read and then a write. The read finds <code>0</code> on the prototype; the write creates an <em>own</em> <code>count</code> on <code>a</code>. <code>b</code> still reads the shared <code>0</code>.</p></details></div>
 <details class="ask example"><summary>two different "prototypes"</summary><pre><code>function Person() {}
 const alice = new Person();
 Object.getPrototypeOf(alice) === Person.prototype;      // true
@@ -121,6 +127,14 @@ dict.toString;         // undefined</code></pre></details>
 <details class="ask"><summary>Why does returning an object from a constructor replace the instance? Who would do that?</summary><p>It lets a constructor hand out an existing object, for example a cached or wrapped one. It is surprising to readers, and <code>instanceof</code> may then be false, so prefer a named factory such as <code>static create()</code> or <code>getInstance()</code> (<a href="0055-singleton-and-java-vs-javascript.html#class">lesson <span data-ln="0055">33</span></a>).</p></details>
 <details class="ask"><summary>Can you call an arrow function with <code>new</code>?</summary><p>No, <code>TypeError</code>. Arrows have no <code>[[Construct]]</code> ability, no own <code>this</code> and no <code>prototype</code> property. Method shorthand (<code>{ run() {} }</code>) is the same in this respect.</p></details>
 
+<div class="iv"><p>Find the bug. The second call forgot something. What happens?</p><pre><code>'use strict';
+function User(name) { this.name = name; }
+const ann = new User('Ann');
+try {
+  const bob = User('Bob');
+} catch (e) {
+  console.log(ann.name, e.constructor.name);
+}</code></pre><details><summary>Show the answer</summary><p><code>Ann TypeError</code>. Without <code>new</code> it is a plain call, so in strict code <code>this</code> is <code>undefined</code> and <code>this.name = …</code> throws. In a sloppy classic script nothing would throw: a global <code>name</code> would be written and <code>bob</code> would be <code>undefined</code>. A <code>class</code> always throws.</p></details></div>
 <h2 id="classes"><span class="secno">4. </span>Classes: sugar, plus a few real differences</h2>
 <p class="note">Reminder: the <em>TDZ</em> (temporal dead zone) is the time before a declaration has run, when reading the name throws (<a href="0003-scope-closures.html#decl">lesson <span data-ln="0003">2</span></a>). <em>Strict mode</em> turns silent mistakes into errors (<a href="0004-this-binding.html#strict">lesson <span data-ln="0004">3</span></a>).</p>
 <table>
@@ -172,6 +186,12 @@ Object.getOwnPropertyNames(A.prototype);   // ['constructor', 'hi']
 Object.hasOwn(A, 'make');                  // true</code></pre></details>
 <details class="ask"><summary>What does <code>super.method()</code> do that <code>Parent.prototype.method.call(this)</code> does not?</summary><p><code>super</code> looks up from the prototype of the object where the current method was <em>defined</em>, so it keeps working if the class is renamed or re-parented, and in deep hierarchies it cannot accidentally restart from <code>this</code> and recurse. The manual form hard-codes the parent.</p></details>
 
+<div class="iv"><p>What is <code>this</code> in each of the three calls?</p><pre><code>class Model {
+  static who() { return this?.name; }
+}
+class User extends Model {}
+const who = User.who;
+console.log(Model.who(), User.who(), who());</code></pre><details><summary>Show the answer</summary><p><code>Model User undefined</code>. A static method gets <code>this</code> like any other: whatever is before the dot. <code>User.who</code> is inherited from <code>Model</code> but called on <code>User</code>. The detached call has nothing before the dot, and class bodies are strict, so <code>this</code> is <code>undefined</code> (the <code>?.</code> prevents a <code>TypeError</code>).</p></details></div>
 <p><strong>Field initialisation order</strong> is a favourite trap (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Public_class_fields">MDN: public class fields</a>): a derived class's fields do not exist while the base constructor runs. If the base constructor calls an overridden method, that method sees <code>undefined</code> fields (predict 4 below). Angular has the same shape of problem: inputs are not set in the constructor, which is why initialisation logic lives in <code>ngOnInit</code> (or in a <code>computed</code>/<code>effect</code> with signal inputs).</p>
 <details class="ask example"><summary>a field that is not there yet</summary><pre><code>class Base { constructor() { this.init(); } init() {} }
 class Child extends Base {
@@ -179,6 +199,13 @@ class Child extends Base {
   init() { console.log(this.name); }
 }
 new Child();   // undefined: fields are set after super() returns</code></pre></details>
+<div class="iv"><p>Spot the difference: a getter and a field with the same name, swapped between parent and child. What is printed?</p><pre><code>class A { get role() { return 'parent'; } }
+class B extends A { role = 'child'; }
+
+class C { role = 'parent'; }
+class D extends C { get role() { return 'child'; } }
+
+console.log(new B().role, new D().role);</code></pre><details><summary>Show the answer</summary><p><code>child parent</code>. A field is an <em>own</em> property of the instance; a getter sits on the prototype. Own properties win the lookup, whichever class declared them. So the child's getter in <code>D</code> is hidden by the parent's field.</p></details></div>
 <p><strong>Arrow-function fields</strong> (<code>onClick = () =&gt; {…}</code>) fix lost <code>this</code> (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>) but are created <em>per instance</em> and are not on the prototype: more memory, not overridable via <code>super.onClick()</code>, and invisible to prototype-level spies such as <code>spyOn(Foo.prototype, 'onClick')</code>.</p>
 <details class="ask example"><summary>a method against a field arrow</summary><pre><code>class Btn { a() {} b = () =&gt; {}; }
 const x = new Btn(), y = new Btn();
@@ -229,6 +256,17 @@ Money.isMoney({ currency: 'EUR' }); // false: duck typing cannot fake the brand<
 
 <details class="ask"><summary><code>instanceof</code> or <code>#x in obj</code>: which proves an object is genuine?</summary><p><code>#x in obj</code>. <code>instanceof</code> only checks the chain, which anyone can arrange with <code>Object.create(Money.prototype)</code>; that fake has no private field, so the brand check rejects it.</p></details>
 
+<div class="iv"><p>Find the bug. The first call works; what does the second one do?</p><pre><code>class Model {
+  static #count = 0;
+  static create() {
+    this.#count++;
+    return new this();
+  }
+}
+class User extends Model {}
+
+console.log(Model.create().constructor.name);
+try { User.create(); } catch (e) { console.log(e.constructor.name); }</code></pre><details><summary>Show the answer</summary><p><code>Model</code>, then <code>TypeError</code>. In <code>User.create()</code>, <code>this</code> is <code>User</code>, and <code>User</code> does not have the private <code>#count</code>: privates are not inherited. Write <code>Model.#count++</code> and keep <code>new this()</code>.</p></details></div>
 <h2 id="integrity"><span class="secno">6. </span>Descriptors and integrity levels</h2>
 <pre><code>const o = {};
 Object.defineProperty(o, 'id', { value: 1 });            // defaults: writable, enumerable, configurable all false
@@ -251,6 +289,14 @@ Reflect.set(f, 'n', 2);    // false: f.n stays 1</code></pre></details>
 <div class="plain"><p>Three strengths of lock: <strong>preventExtensions</strong> means no new drawers; <strong>seal</strong> means no new drawers and none removed; <strong>freeze</strong> also glues the contents. All three only lock the outer cabinet, not boxes inside the drawers.</p></div>
 <details class="ask"><summary><code>const</code>, <code>freeze</code> and <code>readonly</code>: what does each actually protect?</summary><table><tr><th></th><th>Protects</th><th>When</th></tr><tr><td><code>const</code></td><td>the variable name from reassignment</td><td>run time</td></tr><tr><td><code>Object.freeze</code></td><td>one object's own properties</td><td>run time</td></tr><tr><td>TS <code>readonly</code></td><td>writes in type-checked code</td><td>compile time only</td></tr></table></details>
 
+<div class="iv"><p>Sealed array: what is printed?</p><pre><code>const list = Object.seal([1, 2]);
+list[0] = 9;
+try {
+  list.push(3);
+} catch (e) {
+  console.log(e.constructor.name);
+}
+console.log(list, Object.isFrozen(list));</code></pre><details><summary>Show the answer</summary><p><code>TypeError</code>, then <code>[ 9, 2 ] false</code>. Sealed means existing values may change but nothing can be added or removed, so it is not frozen. <code>push</code> throws even in sloppy code, because array methods always report a failed write.</p></details></div>
 <h2 id="instanceof"><span class="secno">7. </span><code>instanceof</code> and type checks</h2>
 <p><code>x instanceof C</code> asks "is <code>C.prototype</code> anywhere in <code>x</code>'s chain?" (unless <code>C</code> defines <code>static [Symbol.hasInstance]</code>, which overrides it). It is about the <em>prototype object</em>, not the constructor: reassign <code>C.prototype</code> and old instances stop matching (predict 5). It fails across realms (iframes, workers, Node <code>vm</code>), because each realm has its own <code>Array.prototype</code>; that is why <code>Array.isArray</code> exists (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof">MDN: instanceof</a>).</p>
 <details class="ask example"><summary>the chain decides</summary><pre><code>class Money {}
@@ -271,6 +317,14 @@ fake instanceof Money;     // true
 
 <details class="ask"><summary>Which type check do you reach for?</summary><table><tr><th>Question</th><th>Use</th><th>Trap</th></tr><tr><td>Is it a primitive of a kind?</td><td><code>typeof</code></td><td><code>typeof null === 'object'</code></td></tr><tr><td>Is it an array?</td><td><code>Array.isArray</code></td><td>none across realms</td></tr><tr><td>Was it built from my class?</td><td><code>instanceof</code> or <code>#x in obj</code></td><td>duplicate bundles, other realms</td></tr><tr><td>Does it have the shape I need (API data)?</td><td>a schema or type guard (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>)</td><td>TypeScript types do not exist at run time</td></tr></table></details>
 
+<div class="iv"><p>Which of these are <code>true</code>?</p><pre><code>console.log(
+  'abc' instanceof String,
+  new String('abc') instanceof String,
+  [] instanceof Object,
+  Object.create(null) instanceof Object,
+  Function instanceof Object,
+  Object instanceof Function,
+);</code></pre><details><summary>Show the answer</summary><p><code>false true true false true true</code>. A primitive has no chain to search. An array's chain ends <code>Array.prototype → Object.prototype</code>. <code>Object.create(null)</code> has no chain at all. <code>Function</code> and <code>Object</code> are both functions, and functions are objects.</p></details></div>
 <h2 id="composition"><span class="secno">8. </span>Inheritance, mixins, composition</h2>
 <p>Single inheritance models "is-a"; most UI code needs "has-a" or "can-do". Options from heaviest to lightest:</p>
 <table>
@@ -290,6 +344,19 @@ class Report2 {
 
 <details class="ask"><summary>What is the "fragile base class" problem, concretely?</summary><p>A parent changes how its own methods call each other and a child breaks without being touched. Example: the parent's <code>addAll</code> starts calling <code>this.add</code>; a child that counted in both <code>add</code> and <code>addAll</code> now counts twice. With composition the child only sees the collaborator's public methods, not its internal calls.</p></details>
 
+<div class="iv"><p>Find the bug. How many items are in the bag, and what does the counter say?</p><pre><code>class Bag {
+  items = [];
+  add(x) { this.items.push(x); }
+  addAll(xs) { xs.forEach((x) =&gt; this.add(x)); }
+}
+class CountingBag extends Bag {
+  count = 0;
+  add(x) { this.count++; super.add(x); }
+  addAll(xs) { this.count += xs.length; super.addAll(xs); }
+}
+const bag = new CountingBag();
+bag.addAll(['a', 'b']);
+console.log(bag.items.length, bag.count);</code></pre><details><summary>Show the answer</summary><p><code>2 4</code>. <code>super.addAll</code> calls <code>this.add</code>, and <code>this</code> is still the <code>CountingBag</code>, so the override runs and counts each item again. This is the fragile base class: the child depends on how the parent calls itself. Delete the child's <code>addAll</code>, or wrap a <code>Bag</code> instead of extending it.</p></details></div>
 <h2 id="tiers"><span class="secno">9. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Lookup, shadowing, own vs inherited</h3>
 <pre><code>const base = { greet() { return `hi ${this.name}`; } };
@@ -512,7 +579,7 @@ try { c.replace({}); } catch (e) { console.log(e.constructor.name); }</code></pr
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "draw the chain for a three-level class hierarchy" or "give me five harder prototype puzzles".</p>
 
-<script src="../assets/quiz.js?v=b2e11eaf"></script>
-<script src="../assets/predict.js?v=b2e11eaf"></script>
-<script src="../assets/nav.js?v=b2e11eaf"></script>
+<script src="../assets/quiz.js?v=a97d1ffd"></script>
+<script src="../assets/predict.js?v=a97d1ffd"></script>
+<script src="../assets/nav.js?v=a97d1ffd"></script>
 </main></body></html>

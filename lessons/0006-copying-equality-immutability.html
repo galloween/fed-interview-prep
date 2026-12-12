@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>5 · Copying, equality and immutability</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
+<title>5 · Copying, equality and immutability</title><link rel="stylesheet" href="../assets/style.css?v=a97d1ffd"><script src="../assets/theme.js?v=a97d1ffd"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 5</span><!--/crumbs--> · answers question 8 ("Shallow vs deep copy")</p>
 <h1>Copying, equality and immutability</h1>
@@ -63,6 +63,12 @@
 <li><strong>Every built-in "copy" except <code>structuredClone</code> is shallow</strong>: spread, <code>Object.assign</code>, <code>Array.from</code>, <code>slice</code>, <code>concat</code>, <code>[...arr]</code>, <code>new Map(map)</code>.</li>
 <li><strong>Deep copies are rarely what you want in app code.</strong> Immutable updates copy only the changed path (structural sharing). Reach for a deep clone for snapshots, undo history, isolating test fixtures, or data crossing a boundary.</li>
 </ol>
+<div class="iv"><p>What is printed for <code>a</code> and <code>b</code>?</p><pre><code>const a = [[1], [2]];
+const b = [...a];
+b.push([3]);
+b[0].push(9);
+b[1] = [0];
+console.log(JSON.stringify(a), JSON.stringify(b));</code></pre><details><summary>Show the answer</summary><p><code>[[1,9],[2]] [[1,9],[0],[3]]</code>. <code>b</code> is a new outer array, so <code>push</code> and <code>b[1] = …</code> do not touch <code>a</code>. The inner arrays are shared, so <code>b[0].push(9)</code> shows in both.</p></details></div>
 <details class="ask example"><summary>value against reference comparison</summary><pre><code>let a = 1; let b = a; b = 2;    // a is still 1: the value was copied
 const x = { n: 1 }; const y = x; y.n = 2;
 x.n;                            // 2: one object, two names
@@ -104,6 +110,15 @@ const sorted = [...items].sort((a, b) =&gt; a.n - b.n);
 items[0].n;               // 2: original order kept
 sorted[0] === items[1];   // true: same object in both</code></pre></details>
 
+<div class="iv"><p>Find the bug. This should build a config without touching the defaults.</p><pre><code>const defaults = { theme: 'light', size: 'm' };
+const config = Object.assign(defaults, { theme: 'dark' });
+console.log(config === defaults, defaults.theme);</code></pre><details><summary>Show the answer</summary><p><code>true dark</code>. The first argument of <code>Object.assign</code> is the target: it is mutated and returned. Write <code>Object.assign({}, defaults, …)</code> or <code>{ ...defaults, theme: 'dark' }</code>.</p></details></div>
+<div class="iv"><p>Spot the difference. Two ways to make a 2-row grid: what is printed?</p><pre><code>const g1 = new Array(2).fill([]);
+const g2 = Array.from({ length: 2 }, () =&gt; []);
+g1[0].push('x');
+g2[0].push('x');
+console.log(JSON.stringify(g1), JSON.stringify(g2));
+console.log(g1[0] === g1[1], g2[0] === g2[1]);</code></pre><details><summary>Show the answer</summary><p><code>[["x"],["x"]] [["x"],[]]</code>, then <code>true false</code>. <code>fill</code> receives one array and puts the same reference in every slot. The <code>Array.from</code> callback runs once per slot and makes a new array each time.</p></details></div>
 <h2 id="deep"><span class="secno">4. </span>Deep copy: three options and their limits</h2>
 <h3 id="s-3a-structuredclone-value-transfer-the-default-choice"><code>structuredClone(value, { transfer })</code>: the default choice</h3>
 <p>Available in all modern browsers and Node 17+ (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone">MDN</a>). Per the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm">structured clone algorithm</a>:</p>
@@ -173,6 +188,17 @@ copy.at;           // '1970-01-01T00:00:00.000Z' (a string)
 <figcaption>The point to notice is step 2: the pair is recorded before the properties are copied, so the recursion finds it and does not loop for ever.</figcaption>
 </figure>
 
+<div class="iv"><p>Find the bug in this deep clone. What happens with the cycle?</p><pre><code>function deepClone(value, seen = new Map()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return seen.get(value);
+  const out = {};
+  for (const key of Object.keys(value)) out[key] = deepClone(value[key], seen);
+  seen.set(value, out);
+  return out;
+}
+const a = {};
+a.self = a;
+try { deepClone(a); } catch (e) { console.log(e.name); }</code></pre><details><summary>Show the answer</summary><p><code>RangeError</code> (maximum call stack size exceeded). <code>seen.set</code> runs after the loop, so while the children are being cloned the parent is not yet recorded. Move it to just after <code>const out = {}</code>.</p></details></div>
 <h2 id="equality"><span class="secno">5. </span>Equality: four algorithms</h2>
 <table>
 <tr><th>Algorithm</th><th>Used by</th><th><code>NaN</code> vs <code>NaN</code></th><th><code>+0</code> vs <code>-0</code></th><th>Coerces?</th></tr>
@@ -189,6 +215,13 @@ null == 0;            // false
 [1] == 1;             // true: [1] → '1' → 1
 const x = undefined;
 x == null;            // true for both null and undefined</code></pre></details>
+<div class="iv"><p>Is this equal? Give all five results.</p><pre><code>console.log(
+  [1, 2] == '1,2',
+  [1, 2] == [1, 2],
+  null == 0,
+  null &gt;= 0,
+  undefined &gt;= 0,
+);</code></pre><details><summary>Show the answer</summary><p><code>true false false true false</code>. An array compared with a string becomes <code>'1,2'</code>; two arrays are two objects, so no conversion happens. <code>==</code> never turns <code>null</code> into a number, but <code>&gt;=</code> does (<code>null → 0</code>). <code>undefined</code> becomes <code>NaN</code>, which fails every comparison.</p></details></div>
 <p><strong>No operator compares objects structurally.</strong> <code>{} === {}</code> is false. Deep equality is something you write (or import), with the same type-dispatch and cycle questions as deep clone: see <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">23</span></a>.</p>
 
 <div class="plain"><p>There are four ways to ask "are these the same?": the lenient one converts types first (<code>==</code>); the strict one does not (<code>===</code>); and two "same value" variants differ only in how they treat <code>NaN</code> and the two zeros.</p></div>
@@ -209,6 +242,14 @@ next === before;                 // false: changed</code></pre></details>
 <li><strong>Update patterns:</strong> spread per level you change; <code>map</code> to replace one item; <code>filter</code> to remove; ES2023 copy-returning array methods <code>toSorted</code>, <code>toReversed</code>, <code>toSpliced</code>, <code>with(index, value)</code> instead of their mutating twins (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/toSorted">MDN: toSorted</a>; widely available since 2023, Node 20+).</li>
 <li><strong>Immer</strong> lets you write mutating code against a draft proxy and produces a structurally shared, auto-frozen result. Redux Toolkit uses it inside <code>createSlice</code> (<a href="https://immerjs.github.io/immer/">Immer docs</a>; <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">82</span></a>).</li>
 </ul>
+<div class="iv"><p>Find the bug. The new state was "copied first", so why does the old one change?</p><pre><code>const state = { user: 'ann', scores: [3, 1, 2] };
+const next = { ...state };
+next.scores.sort();
+console.log(state.scores, next === state, next.scores === state.scores);</code></pre><details><summary>Show the answer</summary><p><code>[ 1, 2, 3 ] false true</code>. The spread copied the object, not the array inside it, and <code>sort</code> changes the array in place. Write <code>{ ...state, scores: state.scores.toSorted() }</code>.</p></details></div>
+<div class="iv"><p>Spot the difference: both updates tick todo 1. Which items keep their identity?</p><pre><code>const todos = [{ id: 1, done: false }, { id: 2, done: false }];
+const v1 = todos.map((t) =&gt; ({ ...t, done: t.id === 1 ? true : t.done }));
+const v2 = todos.map((t) =&gt; (t.id === 1 ? { ...t, done: true } : t));
+console.log(v1[1] === todos[1], v2[1] === todos[1]);</code></pre><details><summary>Show the answer</summary><p><code>false true</code>. Both give the right data, but the first creates a new object for every todo, so every row looks changed to <code>OnPush</code> or <code>memo</code>. Copy only what you change.</p></details></div>
 <figure>
 <svg viewBox="0 0 400 270" role="img" aria-label="Structural sharing. The old state points to user and todos. The new state points to the same user and to a new todos array. The new array reuses the unchanged first todo and holds a new second todo." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
   <defs><marker id="ss6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -273,6 +314,15 @@ session = null;        // the entry can now be garbage collected; there is no si
 <details class="ask"><summary>You cache results per object. <code>Map</code> or <code>WeakMap</code>?</summary><p><code>WeakMap</code>, when the key is the object itself: the entry can go when the object does. A <code>Map</code> keeps every key alive until you delete it, a classic leak. Use <code>Map</code> when keys are strings (a <code>WeakMap</code> cannot take them), or when you need size, iteration or eviction (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</p></details>
 <details class="ask"><summary>Two objects only reference each other. Do they leak?</summary><p>No. Modern engines collect by reachability, not by counting references, so an unreachable cycle is freed (same MDN page).</p></details>
 
+<div class="iv"><p>Spot the difference: a <code>Map</code> against a plain object. What is printed?</p><pre><code>const map = new Map();
+const obj = {};
+const ann = { id: 1 };
+const bob = { id: 2 };
+for (const key of [1, '1', ann, bob]) {
+  map.set(key, key);
+  obj[key] = key;
+}
+console.log(map.size, Object.keys(obj), map.get({ id: 1 }));</code></pre><details><summary>Show the answer</summary><p><code>4 [ '1', '[object Object]' ] undefined</code>. Object keys are converted to strings (symbols aside), so <code>1</code> and <code>'1'</code> collide and so do both objects. A <code>Map</code> keeps the key as it is and matches objects by identity, so a look-alike <code>{ id: 1 }</code> finds nothing.</p></details></div>
 <h2 id="tiers"><span class="secno">8. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Alias, shallow, nested</h3>
 <pre><code>const a = { n: 1, inner: { m: 1 } };
@@ -505,7 +555,7 @@ try { arr.sort(); } catch (e) { console.log(e.name); }</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me write deepEqual with cycles under a timer" or "quiz me on == coercion".</p>
 
-<script src="../assets/quiz.js?v=b2e11eaf"></script>
-<script src="../assets/predict.js?v=b2e11eaf"></script>
-<script src="../assets/nav.js?v=b2e11eaf"></script>
+<script src="../assets/quiz.js?v=a97d1ffd"></script>
+<script src="../assets/predict.js?v=a97d1ffd"></script>
+<script src="../assets/nav.js?v=a97d1ffd"></script>
 </main></body></html>

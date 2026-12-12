@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>8 · Promises and async/await</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
+<title>8 · Promises and async/await</title><link rel="stylesheet" href="../assets/style.css?v=a97d1ffd"><script src="../assets/theme.js?v=a97d1ffd"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 8</span><!--/crumbs--> · answers question 6 ("Promise.all, async/await, promise handling")</p>
 <h1>Promises and async/await: chaining, combinators, errors, cancellation</h1>
@@ -27,6 +27,12 @@
 <pre><code>const p = new Promise((resolve) =&gt; resolve(Promise.reject(new Error('no'))));
 p.catch((e) =&gt; console.log(e.message));   // "no": resolved, then rejected</code></pre></details>
 
+<div class="iv"><p>What is printed, and after how long?</p><pre><code>const start = Date.now();
+const p = new Promise((resolve) =&gt; {
+  resolve(new Promise((r) =&gt; setTimeout(() =&gt; r('first'), 100)));
+  resolve('second');
+});
+p.then((v) =&gt; console.log(v, Date.now() - start &gt;= 90));</code></pre><details><summary>Show the answer</summary><p><code>first true</code>, after about 100 ms. The first <code>resolve</code> locks <code>p</code> to the inner promise: it is <em>resolved</em> but still pending. The second call is ignored, although nothing has been fulfilled yet.</p></details></div>
 <h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
 <figure>
 <svg viewBox="0 0 400 510" role="img" aria-label="Promise state diagram: pending moves once to fulfilled or rejected. then(onFulfilled, onRejected) returns a new promise whose state depends on what the handler does: return value fulfils it, throw rejects it, return a promise adopts that promise's state." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
@@ -73,6 +79,11 @@ const q = p.then((v) =&gt; v + 1);
 p === q;                      // false
 q.then(console.log);          // 2</code></pre></details>
 
+<div class="iv"><p>What is printed?</p><pre><code>Promise.resolve(1)
+  .then(2)
+  .then(Promise.resolve(3))
+  .then((v) =&gt; { console.log(v); })
+  .then((v) =&gt; console.log(v));</code></pre><details><summary>Show the answer</summary><p><code>1</code>, then <code>undefined</code>. <code>then</code> ignores anything that is not a function (<code>2</code>, a promise) and passes the value through. The next handler has a block body with no <code>return</code>, so its promise fulfils with <code>undefined</code>.</p></details></div>
 <h3 id="trace">A chain, traced</h3>
 <pre><code>const p1 = Promise.resolve(1);
 const p2 = p1.then((x) =&gt; x + 1);        // p2 pending
@@ -97,6 +108,12 @@ new Promise(() =&gt; console.log('b'));   // the executor is synchronous
 console.log('c');
 // a b c</code></pre></details>
 
+<div class="iv"><p>Spot the difference. What is printed?</p><pre><code>const fail = () =&gt; Promise.reject('down');
+const show = (name) =&gt; (v) =&gt; console.log(name, v);
+
+fail().catch(() =&gt; 'cached').then(show('A'), show('A failed'));
+fail().catch((e) =&gt; { throw e; }).then(show('B'), show('B failed'));
+fail().catch((e) =&gt; { console.log('log', e); }).then(show('C'), show('C failed'));</code></pre><details><summary>Show the answer</summary><p><code>log down, A cached, B failed down, C undefined</code>. A <code>catch</code> that returns recovers the chain, and one that throws keeps it rejected. C is the trap: logging without rethrowing turns the failure into a success with <code>undefined</code>.</p></details></div>
 <h3 id="combinators">The combinators</h3>
 <details class="ask example"><summary>one input set, four answers</summary><pre><code>const ok = Promise.resolve('ok');
 const ko = Promise.reject('ko');
@@ -114,6 +131,15 @@ Promise.any([ko, ok]);          // fulfils: 'ok'</code></pre></details>
 <p class="note">Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise#promise_concurrency">MDN: promise concurrency</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race">race</a> (empty input stays pending), <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/any">any</a> (empty input rejects). None of them cancels the losers: after <code>all</code> rejects or <code>race</code> settles, the other operations keep running. Cancelling them is your job (section <span data-sec="tiers">3</span>, advanced).</p>
 <p>Two newer statics are worth naming: <code>Promise.withResolvers()</code> returns <code>{ promise, resolve, reject }</code> so you can settle a promise from outside an executor (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers">MDN</a>, Baseline widely available since March 2024), and <code>Promise.try(fn)</code> wraps a function that may throw synchronously or return a value or a promise (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/try">MDN</a>, Baseline newly available since January 2025, so check your browser targets).</p>
 
+<div class="iv"><p>In what order does this print, and why?</p><pre><code>const wait = (ms, v) =&gt; new Promise((r) =&gt; setTimeout(r, ms, v));
+const quick = Promise.resolve('quick');
+
+Promise.all([wait(30, 'a'), 'b', wait(10, 'c')])
+  .then((v) =&gt; console.log('all', v.join()));
+Promise.race([wait(10, 'slow'), quick, 'plain'])
+  .then((v) =&gt; console.log('race 1', v));
+Promise.race(['plain', quick])
+  .then((v) =&gt; console.log('race 2', v));</code></pre><details><summary>Show the answer</summary><p><code>race 1 quick</code>, <code>race 2 plain</code>, <code>all a,b,c</code>. Plain values are wrapped, so they count as already fulfilled. Among inputs that are settled already, <code>race</code> takes the first in the array. <code>all</code> waits for the slowest and keeps input order, not arrival order.</p></details></div>
 <h3 id="async">async/await is the same machine</h3>
 <ul>
 <li>An <code>async</code> function <strong>always returns a new promise</strong>: fulfilled with what you return, rejected with what you throw (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function">MDN: async function</a>).</li>
@@ -126,6 +152,18 @@ const p = f();
 console.log(2);
 p.then(console.log);
 // 1 2 3 4, one per line; p is a promise, not 4</code></pre></details>
+<div class="iv"><p>Spot the difference: three ways to hand back the same value. In what order does this print?</p><pre><code>async function plain() { return 'plain'; }
+async function wrapped() { return Promise.resolve('wrapped'); }
+function direct() { return Promise.resolve('direct'); }
+
+wrapped().then(console.log);
+plain().then(console.log);
+direct().then(console.log);
+
+Promise.resolve()
+  .then(() =&gt; console.log(1))
+  .then(() =&gt; console.log(2))
+  .then(() =&gt; console.log(3));</code></pre><details><summary>Show the answer</summary><p><code>plain, direct, 1, 2, wrapped, 3</code>. <code>direct</code> returns the promise itself. <code>plain</code> returns a new promise that is already fulfilled. <code>wrapped</code> was called first but arrives late: resolving its promise with another promise costs two extra microtasks.</p></details></div>
 <figure id="await-order">
 <svg viewBox="0 0 400 420" role="img" aria-label="Order of execution for the example. 1: the script calls f, which logs 1 and reaches await. 2: f is suspended and returns a pending promise to the script. 3: the script logs 2 and finishes. 4: a microtask resumes f, which logs 3 and returns 4. 5: the then callback logs 4." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
   <defs><marker id="aw2-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -194,6 +232,22 @@ await waiting[0]();                            // only now does 3 start</code></
 <details class="ask"><summary>Why does returning a promise from an async function take extra microtask hops?</summary><p>Resolving a promise with another promise is not instant: the engine queues one microtask to call <code>then</code> on the inner promise, and the inner result arrives in a further one. It changes the interleaving of puzzles, not the values. Real code should never depend on that count.</p></details>
 <details class="ask"><summary>Can you use <code>await</code> outside an async function?</summary><p>Yes, at the top level of an ES module. Importers of that module wait for it, so a slow top-level <code>await</code> delays everything that depends on it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/await#top_level_await">MDN: top-level await</a>). A constructor cannot be async; use a static <code>create()</code> method that returns a promise.</p></details>
 
+<div class="iv"><p>Spot the difference. What does each line print, roughly, in milliseconds?</p><pre><code>const get = (ms) =&gt; new Promise((r) =&gt; setTimeout(r, ms));
+const took = (name, start) =&gt;
+  console.log(name, Math.round((Date.now() - start) / 100) * 100);
+
+async function one() {
+  const t = Date.now();
+  await get(100); await get(200);
+  took('one', t);
+}
+async function two() {
+  const t = Date.now();
+  const a = get(100), b = get(200);
+  await a; await b;
+  took('two', t);
+}
+one(); two();</code></pre><details><summary>Show the answer</summary><p><code>two 200</code>, then <code>one 300</code>. <code>await</code> in <code>one</code> delays the <em>start</em> of the second request, so the times add up. <code>two</code> starts both before waiting, so it costs the longer one. (If <code>b</code> could fail, use <code>Promise.all</code>: see the intermediate tier below.)</p></details></div>
 <div class="angular"><p><strong>Promises vs RxJS Observables</strong>, the comparison every Angular candidate gets. A promise is <strong>eager</strong> (the work starts when you create it), <strong>single-value</strong>, <strong>not cancellable</strong>, and always asynchronous. An Observable is <strong>lazy</strong> (nothing happens until <code>subscribe</code>; <code>HttpClient</code> requests are cold, so two subscriptions send two requests), <strong>multi-value</strong>, <strong>cancellable</strong> by unsubscribing (which for <code>HttpClient</code> aborts the XHR/fetch), and may emit synchronously. The combinator map: <code>Promise.all</code> ≈ <code>forkJoin</code>, <code>race</code> ≈ <code>race</code>, sequential <code>await</code>s ≈ <code>concatMap</code>, "cancel previous" ≈ <code>switchMap</code>, retry ≈ <code>retry({ count, delay })</code>. Bridge with <code>firstValueFrom</code>/<code>lastValueFrom</code> (not the deprecated <code>toPromise</code>) and <code>from(promise)</code>. Rule of thumb: in Angular, keep streams as Observables (async pipe, <code>toSignal</code>) and use <code>async/await</code> for one-shot imperative flows such as a guard or a submit handler. React has no built-in stream type: there the async story is promises plus effects with cleanup (<a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a> (effects and race conditions)) or TanStack Query (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a> and <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span></a>, see the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>).</p></div>
 
 <h2 id="tiers"><span class="secno">3. </span>Code, from trivial to advanced</h2>
@@ -241,13 +295,22 @@ for (const r of results) {
 <pre><code>const slow = getSlow();       // both started: parallel, good
 const fast = getFast();
 await slow;                   // if fast REJECTS while we are still awaiting slow…
-await fast;                   // …nobody is listening to it yet: unhandledrejection fires,
-                              // and only later does this line "handle" it (rejectionhandled)</code></pre>
-<p>MDN's async function page calls this out explicitly and says to use <code>Promise.all</code> or <code>allSettled</code> instead, because they attach handlers to every input at once (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function#description">MDN</a>). Verified in Node 24: the snippet logs the unhandled rejection before the <code>catch</code> runs.</p>
+await fast;                   // …nobody is listening to it yet, so it counts as unhandled.
+                              // Browser: reports it, and this line "handles" it late.
+                              // Node: by default the process crashes before this line runs.</code></pre>
+<p>MDN's async function page calls this out explicitly and says to use <code>Promise.all</code> or <code>allSettled</code> instead, because they attach handlers to every input at once (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function#description">MDN</a>). In a browser you get an <code>unhandledrejection</code> event, followed later by <code>rejectionhandled</code>. In Node, the default since version 15 is to crash on an unhandled rejection, so the second <code>await</code> never runs.</p>
 
 <details class="ask"><summary>You need the requests strictly one after another. How?</summary><p>Use <code>for…of</code> with <code>await</code>, or chain with <code>reduce</code>. Sequential is right when a step needs the previous result, when order of side effects matters, or when the server must not be hit in parallel.</p>
 <pre><code>for (const id of ids) await save(id);   // one at a time, stops at the first failure</code></pre></details>
 
+<div class="iv"><p>Find the bug: the report should print after both saves. What is printed?</p><pre><code>const save = (id) =&gt; new Promise((r) =&gt; setTimeout(r, 10))
+  .then(() =&gt; console.log('saved', id));
+
+async function saveAll(ids) {
+  await ids.map((id) =&gt; save(id));
+  console.log('all saved');
+}
+saveAll([1, 2]);</code></pre><details><summary>Show the answer</summary><p><code>all saved, saved 1, saved 2</code>. <code>map</code> returns an array, and awaiting an array (not a promise) just gives the array back at once. Write <code>await Promise.all(ids.map(save))</code>.</p></details></div>
 <h3><span class="tier t2">Intermediate</span><code>promisify</code> a callback API</h3>
 <p class="note">Reminder: a <em>Node-style callback</em> takes the error first: <code>(err, value)</code>. The <code>&lt;T&gt;</code> parts are TypeScript generics (<a href="0023-typescript-generics.html">lesson <span data-ln="0023">28</span></a>).</p>
 <pre><code>type NodeCallback&lt;T&gt; = (err: unknown, value?: T) =&gt; void;
@@ -294,6 +357,19 @@ async function b() {
 }</code></pre>
 <p>The checklist interviewers grade: input order preserved, counter instead of <code>results.length</code> (sparse arrays lie), empty input, non-promise values, fail-fast. Variants (<code>allSettled</code>, <code>race</code>, <code>any</code>) are drilled in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>, build-it-yourself utilities</a>. Time O(n), space O(n).</p>
 
+<div class="iv"><p>Find the bug in this home-made <code>Promise.all</code>. What is printed?</p><pre><code>function all(promises) {
+  return new Promise((resolve, reject) =&gt; {
+    const results = [];
+    promises.forEach((p) =&gt; p.then((v) =&gt; {
+      results.push(v);
+      if (results.length === promises.length) resolve(results);
+    }, reject));
+  });
+}
+const wait = (ms, v) =&gt; new Promise((r) =&gt; setTimeout(r, ms, v));
+
+all([wait(20, 'user'), wait(10, 'rates')]).then((r) =&gt; console.log(r.join()));
+all([]).then(() =&gt; console.log('empty done'));</code></pre><details><summary>Show the answer</summary><p>Only <code>rates,user</code>. <code>push</code> stores results in completion order, so they must go to <code>results[i]</code> with a separate counter. And for an empty array no handler ever runs, so that promise stays pending: <code>empty done</code> never appears.</p></details></div>
 <h3><span class="tier t3">Advanced</span>Timeouts and cancellation with <code>AbortController</code></h3>
 <pre><code>// Modern: let the platform time out the request
 const res = await fetch(url, { signal: AbortSignal.timeout(5_000) });   // rejects with TimeoutError
@@ -347,6 +423,19 @@ async function retry&lt;T&gt;(
 }</code></pre>
 <p>Say the caveats: only retry <em>idempotent</em> or idempotency-keyed operations (a payment POST without a key can charge twice: see <a href="https://stripe.com/blog/idempotency">Stripe on idempotency</a> and <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">39</span></a>), only retry transient errors (network, 429, 503; not 400/401/422), and honour <code>Retry-After</code>.</p>
 
+<div class="iv"><p>Find the bug: this should try three times. What is printed?</p><pre><code>async function retry(fn, times) {
+  for (let i = 1; i &lt;= times; i++) {
+    try {
+      return fn();
+    } catch (e) {
+      console.log('retrying after', i);
+    }
+  }
+}
+let calls = 0;
+const flaky = async () =&gt; { calls++; throw new Error('503'); };
+
+retry(flaky, 3).catch((e) =&gt; console.log(e.message, 'calls:', calls));</code></pre><details><summary>Show the answer</summary><p><code>503 calls: 1</code>. <code>return fn()</code> leaves the <code>try</code> before the promise rejects, so the <code>catch</code> never runs. It must be <code>return await fn()</code>.</p></details></div>
 <h3><span class="tier t3">Advanced</span>Concurrency-limited pool</h3>
 <pre><code>// Upload 500 files, at most 4 at a time, results in input order
 async function mapLimit&lt;T, R&gt;(
@@ -385,6 +474,13 @@ const q = Promise.reject(new Error('y'));
 setTimeout(() =&gt; q.catch(() =&gt; {}), 100);    // too late: reported as unhandled first</code></pre></details>
 <details class="ask"><summary>Does <code>try/catch</code> catch a rejected promise?</summary><p>Only if you <code>await</code> it inside the <code>try</code>. <code>try { save(); } catch {}</code> catches a synchronous throw from <code>save</code>, but the promise it returns rejects later, after the block has been left.</p></details>
 
+<div class="iv"><p>Node 24, run as a script. <code>p</code> has a <code>catch</code>. Why does the program still crash, and what is printed first?</p><pre><code>process.on('exit', (code) =&gt; console.log('exit code', code));
+const p = Promise.reject(new Error('down'));
+
+p.catch(() =&gt; console.log('handled'));
+p.then(() =&gt; console.log('ok'));
+
+setTimeout(() =&gt; console.log('timer'), 0);</code></pre><details><summary>Show the answer</summary><p><code>handled</code>, then the error report and <code>exit code 1</code>; <code>timer</code> never runs. <code>p.then(…)</code> creates a <em>second</em> branch with a new promise, which also rejects and has no handler. Every branch needs one. A browser does not stop: it reports the rejection and the timer still runs.</p></details></div>
 <h2 id="predict"><span class="secno">5. </span>Predict the output</h2>
 <p>Type the logged values in order, then press <em>Check</em>. Every snippet was run in Node 24.</p>
 <div class="predict" data-answer="1 boom 2 fin">
@@ -550,7 +646,7 @@ Promise.resolve().then(f).catch(r); // caught in f</code></pre></details>
 </ul>
 <p class="note">Stuck on anything, or want more puzzles? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five harder promise-ordering puzzles" or "make me implement Promise.any under a timer".</p>
 
-<script src="../assets/quiz.js?v=b2e11eaf"></script>
-<script src="../assets/predict.js?v=b2e11eaf"></script>
-<script src="../assets/nav.js?v=b2e11eaf"></script>
+<script src="../assets/quiz.js?v=a97d1ffd"></script>
+<script src="../assets/predict.js?v=a97d1ffd"></script>
+<script src="../assets/nav.js?v=a97d1ffd"></script>
 </main></body></html>

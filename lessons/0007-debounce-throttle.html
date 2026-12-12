@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>9 · Debounce and throttle</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
+<title>9 · Debounce and throttle</title><link rel="stylesheet" href="../assets/style.css?v=a97d1ffd"><script src="../assets/theme.js?v=a97d1ffd"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 9</span><!--/crumbs--> · answers question 9 ("Explain debouncing and throttling")</p>
 <h1>Debounce and throttle</h1>
@@ -105,6 +105,12 @@ const t = throttle(console.log, 100);   // logs: a (at once), then c (at 100 ms)
 <tr><td>400</td><td>timer</td><td><strong>runs d</strong></td><td></td></tr>
 </table>
 
+<div class="iv"><p>Spot the difference: the same five calls, 40 ms apart, through both (lesson versions, default options). What does each print?</p><pre><code>const d = debounce(console.log, 100);
+const t = throttle(console.log, 100);
+[0, 1, 2, 3, 4].forEach((i) =&gt; setTimeout(() =&gt; d('debounce ' + i), i * 40));
+setTimeout(() =&gt; {
+  [0, 1, 2, 3, 4].forEach((i) =&gt; setTimeout(() =&gt; t('throttle ' + i), i * 40));
+}, 500);</code></pre><details><summary>Show the answer</summary><p><code>debounce 4</code>, then <code>throttle 0</code>, <code>throttle 2</code>, <code>throttle 4</code>. The gaps (40 ms) are shorter than the wait, so the debounce timer keeps restarting and fires once. The throttle runs the first call at once, then the newest value at the end of each 100 ms window.</p></details></div>
 <h2 id="compare"><span class="secno">3. </span>Side by side</h2>
 <table>
 <tr><th></th><th>Debounce</th><th>Throttle</th></tr>
@@ -129,6 +135,12 @@ const t = throttle(console.log, 100);   // logs: a (at once), then c (at 100 ms)
 const onInput = debounce((q: string) =&gt; search(q), 300);</code></pre>
 <p>Then say the gaps yourself before the interviewer does: <code>this</code> is not forwarded (an arrow function has no own <code>this</code>, and <code>fn(...args)</code> is a plain call, see <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>), there is no way to cancel or flush, and no leading edge. The closure over <code>timer</code> is the point of the question (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p>
 
+<div class="iv"><p>Using the five-line debounce above, in strict mode: what is <code>this</code> in <code>save</code>, and what is printed?</p><pre><code>'use strict';
+const user = {
+  name: 'Ann',
+  save: debounce(function (field) { console.log(this?.name, field); }, 100),
+};
+user.save('email');</code></pre><details><summary>Show the answer</summary><p><code>undefined email</code>. <code>user.save(…)</code> calls the arrow wrapper, which cannot receive <code>this</code>, and <code>fn(...args)</code> is a plain call. The arguments survive; the object is lost. The fix is a <code>function</code> wrapper that keeps <code>this</code> and calls <code>fn.apply(ctx, args)</code>.</p></details></div>
 <details class="ask"><summary>Why must the timer variable live in a closure, not inside the returned function?</summary><p>A variable declared inside the returned function is new on every call, so <code>clearTimeout</code> would have nothing to clear and every call would fire. The outer variable is the memory shared between calls (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p></details>
 <details class="ask"><summary>My debounced handler never debounces. What is the usual reason?</summary><p>A new wrapper is created for each event, so each has its own timer: <code>(input)="debounce(search, 300)($event)"</code>, or calling <code>debounce(…)</code> inside a React component body. Create it once (a class field; <code>useMemo</code> or <code>useRef</code> in React).</p></details>
 <details class="ask example"><summary>a new wrapper per event against one wrapper</summary><pre><code>input.addEventListener('input', () =&gt; debounce(search, 300)());   // wrong: every call runs, only delayed
@@ -137,6 +149,18 @@ const debounced = debounce(search, 300);                          // right: one 
 input.addEventListener('input', () =&gt; debounced());</code></pre></details>
 <details class="ask"><summary>Is the function guaranteed to run exactly <code>wait</code> ms later?</summary><p>No, <code>setTimeout</code> gives a minimum delay. A busy main thread postpones it, nested timers are clamped to 4 ms, and background tabs are throttled, often to once a second or less (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout#reasons_for_delays_longer_than_specified">MDN: setTimeout delays</a>).</p></details>
 
+<div class="iv"><p>Find the bug. This "debounce" never calls <code>clearTimeout</code>. What is printed, and when?</p><pre><code>function debounce(fn, wait) {
+  let timer;
+  return (...args) =&gt; {
+    if (timer) return;
+    timer = setTimeout(() =&gt; {
+      timer = undefined;
+      fn(...args);
+    }, wait);
+  };
+}
+const d = debounce(console.log, 100);
+d('a'); d('ab'); d('abc');</code></pre><details><summary>Show the answer</summary><p><code>a</code>, after 100 ms. Later calls are ignored instead of restarting the timer, and the callback still holds the arguments of the first call. A user would get a search for the first letter. Clear and restart on every call.</p></details></div>
 <h3><span class="tier t1">Trivial</span>Timestamp throttle (leading edge only)</h3>
 <pre><code>function throttle&lt;A extends unknown[]&gt;(fn: (...args: A) =&gt; void, wait: number) {
   let last = -Infinity;
@@ -153,6 +177,9 @@ input.addEventListener('input', () =&gt; debounced());</code></pre></details>
 t(10); t(20); t(30);      // within one window
 // logs 10 only: 30, the final position, is never seen</code></pre></details>
 
+<div class="iv"><p>The leading-only throttle above. What is printed?</p><pre><code>const t = throttle(console.log, 100);
+const at = (ms, value) =&gt; setTimeout(() =&gt; t(value), ms);
+at(0, 'a'); at(70, 'b'); at(130, 'c'); at(180, 'd'); at(260, 'e');</code></pre><details><summary>Show the answer</summary><p><code>a c e</code> (one per line). The window is measured from the last <em>run</em>, not the last call. <code>b</code> is 70 ms after <code>a</code>: dropped. <code>c</code> is 130 ms after: runs. <code>d</code> is 50 ms after <code>c</code>: dropped. <code>e</code> is 130 ms after <code>c</code>: runs.</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Debounce with options, <code>this</code>, <code>cancel</code>, <code>flush</code></h3>
 <p class="note">Reminder: <code>fn.apply(ctx, args)</code> calls <code>fn</code> with <code>ctx</code> as <code>this</code> (<a href="0004-this-binding.html#tiers">lesson <span data-ln="0004">3</span></a>). <code>this: This</code> is a TypeScript-only annotation, not a real argument.</p>
 <pre><code>type Timer = ReturnType&lt;typeof setTimeout&gt;;
@@ -211,6 +238,17 @@ form.save.flush();    // logs at once: f1 draft
 form.save('x');
 form.save.cancel();   // nothing is ever logged for x</code></pre></details>
 
+<div class="iv"><p>The options debounce above. What is printed, in order?</p><pre><code>const d = debounce(console.log, 100, { leading: true });
+d('a');
+console.log('one');
+d('b');
+d('c');
+console.log('two');
+d.flush();
+d.flush();
+d('d');
+d.cancel();
+console.log('three');</code></pre><details><summary>Show the answer</summary><p><code>a one two c three d</code> is the tempting answer. The real one is <code>a one two c d three</code>. <code>a</code> runs at once (leading). <code>b</code> is replaced by <code>c</code>, which the first <code>flush</code> runs; the second has nothing to do. The flush ended the burst, so <code>d</code> starts a new one and runs on the leading edge <em>before</em> <code>cancel</code>, which only drops pending calls.</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Throttle with leading and trailing edges</h3>
 <pre><code>export function throttle&lt;This, A extends unknown[]&gt;(
   fn: (this: This, ...args: A) =&gt; void,
@@ -284,6 +322,18 @@ const onPointerMove = rafThrottle((e: PointerEvent) =&gt; {
 el.addEventListener('pointermove', onPointerMove, { passive: true });</code></pre>
 <p>Adapts to the screen's refresh rate, pauses in background tabs, and runs right before style/layout/paint, so reads and writes land in the right phase (<a href="0001-event-loop.html#tiers">lesson <span data-ln="0001">7</span></a>; layout thrashing in <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>).</p>
 
+<div class="iv"><p>Find the bug (browser code): the handle moves once and then never again. Why?</p><pre><code>function rafThrottle(fn) {
+  let frame = 0;
+  let lastArgs;
+  return (...args) =&gt; {
+    lastArgs = args;
+    if (frame) return;
+    frame = requestAnimationFrame(() =&gt; fn(...lastArgs));
+  };
+}
+const move = rafThrottle((x) =&gt; console.log(x));
+move(1); move(2);                  // same frame
+setTimeout(() =&gt; move(3), 100);    // a later frame</code></pre><details><summary>Show the answer</summary><p>Only <code>2</code> is logged. <code>frame</code> is never reset to <code>0</code>, so every later call thinks a frame is already booked. Set <code>frame = 0</code> inside the callback. (<code>requestAnimationFrame</code> exists only in the browser.)</p></details></div>
 <h3><span class="tier t3">Advanced</span>Debounced search that also drops stale responses</h3>
 <p class="note">Reminder: <code>AbortController</code> cancels a <code>fetch</code>, which then rejects with an <code>AbortError</code> (<a href="0002-promises-async-await.html#tiers">lesson <span data-ln="0002">8</span></a>). A <em>stale</em> response is an answer to a question the user has already changed.</p>
 <pre><code>function createSearch(
@@ -303,6 +353,23 @@ el.addEventListener('pointermove', onPointerMove, { passive: true });</code></pr
 }
 // Verified: typing "a", "an", "ang" (slow response) then "angular" renders only ANGULAR.</code></pre>
 <p>Debounce alone is not enough: a slow response for an old query can arrive after a fast one for the new query and overwrite it. That is the second half of question 10, answered for React in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">90</span></a> and for promises in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>.</p>
+<div class="iv"><p>Find the bug. The search should cancel the previous request, yet it never shows anything.</p><pre><code>const fakeFetch = (q, signal) =&gt; new Promise((resolve, reject) =&gt; {
+  if (signal.aborted) return reject(signal.reason);
+  setTimeout(() =&gt; resolve('results for ' + q), 10);
+});
+
+const controller = new AbortController();
+const search = debounce(async (q) =&gt; {
+  controller.abort();
+  try {
+    console.log(await fakeFetch(q, controller.signal));
+  } catch (e) {
+    console.log(q, e.name);
+  }
+}, 100);
+
+search('angular');
+setTimeout(() =&gt; search('rxjs'), 200);</code></pre><details><summary>Show the answer</summary><p><code>angular AbortError</code>, then <code>rxjs AbortError</code>. There is one controller, and an aborted signal stays aborted for good, so even the first request is rejected. Keep the controller in a <code>let</code>: abort the old one, then create a new one for each request.</p></details></div>
 <figure id="stale-picture">
 <svg viewBox="0 0 400 450" role="img" aria-label="Two timelines. Without abort, the request for ang is sent, then the request for angular. The angular response arrives first and is rendered, then the slow ang response arrives and overwrites it. With abort, sending angular aborts ang, so only the angular response is rendered." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
   <defs><marker id="st7-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
@@ -502,7 +569,7 @@ at(150, () =&gt; s.next('d')); at(400, () =&gt; s.next('e'));</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "time me writing throttle with leading and trailing" or "give me three marble diagrams to predict".</p>
 
-<script src="../assets/quiz.js?v=b2e11eaf"></script>
-<script src="../assets/predict.js?v=b2e11eaf"></script>
-<script src="../assets/nav.js?v=b2e11eaf"></script>
+<script src="../assets/quiz.js?v=a97d1ffd"></script>
+<script src="../assets/predict.js?v=a97d1ffd"></script>
+<script src="../assets/nav.js?v=a97d1ffd"></script>
 </main></body></html>

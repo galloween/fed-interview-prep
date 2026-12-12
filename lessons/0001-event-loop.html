@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>7 · The event loop: tasks, microtasks, rendering</title><link rel="stylesheet" href="../assets/style.css?v=b2e11eaf"><script src="../assets/theme.js?v=b2e11eaf"></script></head>
+<title>7 · The event loop: tasks, microtasks, rendering</title><link rel="stylesheet" href="../assets/style.css?v=a97d1ffd"><script src="../assets/theme.js?v=a97d1ffd"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 7</span><!--/crumbs--> · answers question 4 ("Explain Event Loop, Microtasks, and Macrotasks")</p>
 <h1>The event loop: tasks, microtasks and rendering</h1>
@@ -99,6 +99,14 @@ setTimeout(render, 0);                  // host holds `render`; later it queues 
 <details class="ask"><summary>Is the task queue really FIFO?</summary><p>Each task <em>source</em> (timers, user interaction, messaging, networking) is FIFO, but there are several task queues and the browser chooses which one to serve next, for example giving input priority. So two timers with the same delay keep their order, while a timer and a message queued together have no guaranteed order (<a href="https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model">HTML spec</a>). The microtask queue is a single, strict FIFO.</p></details>
 <details class="ask"><summary>Is there one heap and one stack for the whole app?</summary><p>One per <em>agent</em>, roughly one per thread: the page's main thread has its own stack, heap and queues, and every Web Worker has another set. That is why workers communicate by sending messages (copies) instead of sharing objects (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: agents</a>).</p></details>
 
+<div class="iv"><p>In what order does this print, and why?</p><pre><code>function c() { console.log('c'); }
+function b() { console.log('b in'); c(); console.log('b out'); }
+function a() {
+  setTimeout(() =&gt; console.log('timer'), 0);
+  b();
+  console.log('a out');
+}
+a();</code></pre><details><summary>Show the answer</summary><p><code>b in, c, b out, a out, timer</code>. Calls push frames and returns pop them, last in first out, so <code>b</code> cannot finish before <code>c</code> has. The timer was asked for first, but its callback waits in a queue until the stack is completely empty.</p></details></div>
 <h2 id="model"><span class="secno">3. </span>The model in one picture</h2>
 <figure>
 <svg viewBox="0 0 400 630" role="img" aria-label="Event loop diagram: pick one task, run it on the call stack, drain all microtasks, then if a frame is due run rAF callbacks, style, layout and paint, then loop." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
@@ -156,6 +164,13 @@ const end = Date.now() + 100;
 while (Date.now() &lt; end) {}     // the timer expires, but has to wait
 console.log('loop done');
 // loop done, timer</code></pre></details>
+<div class="iv"><p>Spot the difference. In what order do these lines appear?</p><pre><code>const log = (s) =&gt; () =&gt; console.log(s);
+
+setTimeout(log('A: passed'), 0);
+Promise.resolve().then(log('B: passed'));
+Promise.resolve().then(log('C: called')());
+queueMicrotask(log('D: passed'));
+console.log('E: end');</code></pre><details><summary>Show the answer</summary><p><code>C, E, B, D, A</code>. <code>log('B')</code> only builds a function. <code>log('C')()</code> calls it at once, during the script, and <code>then</code> receives <code>undefined</code>, which it ignores. The same slip with a timer, <code>setTimeout(fn(), 0)</code>, also runs <code>fn</code> at once; Node then throws a <code>TypeError</code> if <code>fn</code> returned no function, while browsers accept it silently.</p></details></div>
 <p class="note">Reminder: <em>change detection</em> is Angular's pass that updates the DOM to match component data; <em>patching</em> means replacing a built-in function with a wrapper.</p>
 <div class="angular"><p>You already depend on this every day. zone.js patches <code>setTimeout</code>, <code>addEventListener</code>, <code>Promise</code> and friends so Angular knows when a task starts and ends; <code>NgZone.onMicrotaskEmpty</code> fires when the microtask queue drains after a task, and that is when zone-based Angular runs change detection. Zoneless Angular (signals plus explicit scheduling) removes the patching but still schedules its change detection through the same task/microtask machinery. In React the equivalent question is "when does React flush updates?", which the <a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span></a> (batching) covers.</p></div>
 
@@ -194,6 +209,17 @@ queueMicrotask(() =&gt; {
 
 <p class="note">One refinement on <code>IntersectionObserver</code>: the browser <em>computes</em> intersections during "update the rendering", but it then <strong>queues a task</strong> to call your callback, so the callback itself runs later, as a task (<a href="https://w3c.github.io/IntersectionObserver/">Intersection Observer spec</a>). <code>ResizeObserver</code> callbacks really are called inside the rendering step, after layout and before paint.</p>
 
+<div class="iv"><p>In what order does this print?</p><pre><code>setTimeout(() =&gt; console.log('slow timer'), 20);
+setTimeout(() =&gt; console.log('fast timer'), 0);
+
+Promise.resolve()
+  .then(() =&gt; console.log('a1'))
+  .then(() =&gt; console.log('a2'));
+Promise.resolve()
+  .then(() =&gt; console.log('b1'))
+  .then(() =&gt; console.log('b2'));
+
+console.log('sync');</code></pre><details><summary>Show the answer</summary><p><code>sync, a1, b1, a2, b2, fast timer, slow timer</code>. The two chains interleave: each <code>then</code> is queued only when the step before it has finished, so <code>a2</code> lines up behind <code>b1</code>. Timers are ordered by when they expire, not by the order of the calls.</p></details></div>
 <h2 id="tiers"><span class="secno">6. </span>Code, from trivial to advanced</h2>
 <p class="note">Reminder: a <em>closure</em> is a function that remembers the variables around it (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>); <code>new Promise(fn)</code> runs <code>fn</code> at once (<a href="0002-promises-async-await.html#model">lesson <span data-ln="0002">8</span></a>).</p>
 <h3><span class="tier t1">Trivial</span>The canonical four-liner</h3>
@@ -229,6 +255,23 @@ console.log('2 sync after call');
 load(); console.log('2 sync after call');
 // 1, 2, 3</code></pre></details>
 
+<div class="iv"><p>The classic. In what order does this print, and why?</p><pre><code>async function async1() {
+  console.log('async1 start');
+  await async2();
+  console.log('async1 end');
+}
+async function async2() {
+  console.log('async2');
+}
+
+console.log('script start');
+setTimeout(() =&gt; console.log('timeout'), 0);
+async1();
+new Promise((resolve) =&gt; {
+  console.log('executor');
+  resolve();
+}).then(() =&gt; console.log('then'));
+console.log('script end');</code></pre><details><summary>Show the answer</summary><p><code>script start, async1 start, async2, executor, script end, async1 end, then, timeout</code>. Everything up to the first <code>await</code>, including the call of <code>async2</code>, and the executor are synchronous. Microtasks then run in the order they were queued: the rest of <code>async1</code> was queued before <code>then</code>. The timer is a task, so it is last.</p></details></div>
 <h3><span class="tier t3">Advanced</span>Starving the page</h3>
 <pre><code>// Freezes the tab: the microtask queue never empties, so no task and no frame ever runs
 function spin() { Promise.resolve().then(spin); }
@@ -239,6 +282,20 @@ function tick() { setTimeout(tick, 0); }
 tick();</code></pre>
 <p>Microtasks are "run until empty", so a self-refilling microtask is effectively an infinite loop. Tasks are "one per iteration", so a self-refilling task leaves room for everything else.</p>
 
+<div class="iv"><p>Spot the difference. Both functions re-queue themselves three times. What is printed?</p><pre><code>function micro(n) {
+  if (n &gt; 3) return;
+  console.log('micro', n);
+  queueMicrotask(() =&gt; micro(n + 1));
+}
+function task(n) {
+  if (n &gt; 3) return;
+  console.log('task', n);
+  setTimeout(() =&gt; task(n + 1), 0);
+}
+
+setTimeout(() =&gt; console.log('someone else'), 0);
+task(1);
+micro(1);</code></pre><details><summary>Show the answer</summary><p><code>task 1, micro 1, micro 2, micro 3, someone else, task 2, task 3</code>. The first call of each is synchronous. All the microtasks run in one checkpoint, so nothing gets between them. Each timer goes to the back of the line, so <code>someone else</code> runs before <code>task 2</code>. Remove the limit on <code>micro</code> and nothing else ever runs.</p></details></div>
 <h3><span class="tier t3">Advanced</span>Breaking up a long task (yielding)</h3>
 <pre><code>// One 600 ms task: clicks are ignored and nothing paints until it ends (bad INP)
 items.forEach(processItem);
@@ -265,6 +322,17 @@ async function processAll(items: Item[]) {
 <details class="ask"><summary>How long may a task be before users notice?</summary><p>50 ms is the "long task" threshold. A click that arrives during a 600 ms task waits for the rest of it, and that wait counts towards INP (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>). At 60 Hz a frame is about 16.7 ms, so smooth animation needs far shorter work per frame.</p></details>
 <details class="ask"><summary>When is yielding the wrong tool?</summary><p>Yielding keeps the page responsive but does not make the work faster, and other code can now change data between your chunks. For heavy pure computation move it to a Web Worker. For updates that must appear atomically, do not split them at all.</p></details>
 
+<div class="iv"><p>Find the bug: this is meant to let the &ldquo;Cancel&rdquo; click (faked here by a timer) stop the loop. What is printed?</p><pre><code>let cancelled = false;
+setTimeout(() =&gt; { cancelled = true; console.log('cancel clicked'); }, 0);
+
+async function processAll(items) {
+  for (const item of items) {
+    if (cancelled) return console.log('stopped');
+    console.log('processed', item);
+    await Promise.resolve();          // "yield"
+  }
+}
+processAll([1, 2, 3]);</code></pre><details><summary>Show the answer</summary><p><code>processed 1, processed 2, processed 3, cancel clicked</code>. Awaiting a resolved promise only queues a microtask, so the loop never hands over to the timer. Yield with a new task instead: <code>await new Promise((r) =&gt; setTimeout(r, 0))</code> or <code>scheduler.yield()</code>.</p></details></div>
 <h3><span class="tier t3">Advanced</span>rAF for visual work, and reading layout safely</h3>
 <pre><code>// Wrong: a style change in a timer may land mid-frame, or several times per frame
 setTimeout(() =&gt; (box.style.transform = `translateX(${x}px)`), 16);
@@ -306,6 +374,14 @@ showSpinner();
 afterNextPaint(doHeavyWork);   // calling doHeavyWork() directly would freeze before the spinner paints</code></pre>
 <details class="ask"><summary>Why is one <code>requestAnimationFrame</code> not enough to run something after a paint?</summary><p>Its callback runs <em>before</em> style, layout and paint of that frame. Heavy work inside it delays the very paint you were waiting for. You need one more hop, a new task, which the loop can only pick after the rendering step has finished.</p></details>
 
+<div class="iv"><p>Find the bug: <code>save</code> should run after the current code has finished. What is printed?</p><pre><code>const state = { total: 0 };
+const save = () =&gt; console.log('saved', state.total);
+const later = (fn) =&gt; new Promise((resolve) =&gt; resolve(fn()));
+
+state.total = 1;
+later(save);
+state.total = 2;
+console.log('done');</code></pre><details><summary>Show the answer</summary><p><code>saved 1, done</code>. A promise executor runs synchronously, so wrapping a call in <code>new Promise</code> defers nothing. Use <code>queueMicrotask(save)</code> or <code>Promise.resolve().then(save)</code>: both print <code>done</code>, then <code>saved 2</code>.</p></details></div>
 <h2 id="macrotask"><span class="secno">8. </span>How do I schedule a macrotask?</h2>
 <p class="note">Reminder: <code>AbortController</code> is the standard "please cancel" switch (<a href="0002-promises-async-await.html#tiers">lesson <span data-ln="0002">8</span></a>); <code>?.</code> calls or reads only if the value is not <code>null</code> or <code>undefined</code>.</p>
 <div class="plain"><p>A <strong>macrotask</strong> is just the informal name for a <strong>task</strong>. Scheduling one means "run this later, after you have finished what you are doing <em>and</em> given the browser a chance to do other things". There is no <code>queueMacrotask()</code>; you use an API that happens to queue a task.</p></div>
@@ -356,6 +432,22 @@ async function processInChunks(chunks: (() =&gt; void)[]) {
 <details class="ask"><summary>Why do libraries use <code>MessageChannel</code> instead of <code>setTimeout(fn, 0)</code>?</summary><p>A scheduler that yields thousands of times would hit the nesting clamp and waste at least 4 ms on every hop. 200 chunks would lose most of a second doing nothing. A message is a task with no timer attached.</p></details>
 <details class="ask"><summary>When would you still choose <code>setTimeout</code>?</summary><p>When you actually want a delay, when a few milliseconds do not matter, or when the code must run everywhere with the least explanation. Fake clocks in test tools, such as <code>jasmine.clock()</code>, control it directly.</p></details>
 
+<div class="iv"><p>In what order does this print?</p><pre><code>const nextMacrotask = () =&gt; new Promise((resolve) =&gt; {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () =&gt; { port1.close(); resolve(); };
+  port2.postMessage(null);
+});
+
+async function run() {
+  console.log('1');
+  await nextMacrotask();
+  console.log('4');
+}
+
+run();
+Promise.resolve()
+  .then(() =&gt; console.log('2'))
+  .then(() =&gt; console.log('3'));</code></pre><details><summary>Show the answer</summary><p><code>1, 2, 3, 4</code>. <code>run</code> is waiting for a message, which is a task. The whole promise chain, however long, is made of microtasks and drains first.</p></details></div>
 <h2 id="after-stack"><span class="secno">9. </span>How do I run something immediately after the current stack?</h2>
 <div class="plain"><p>"As soon as I am done, before anyone else gets a turn." That is a <strong>microtask</strong>. It is immediate compared with a timer, but it is still <em>later</em> than the next line of your code.</p></div>
 <details class="ask example"><summary>batching: three calls, one flush</summary><pre><code>let queued = false;
@@ -397,6 +489,24 @@ function flush() {
 <details class="ask"><summary>Two microtask APIs: does it matter which I use?</summary><p>They share one FIFO queue, so ordering follows the order of queuing. <code>queueMicrotask</code> says what you mean, allocates no promise, and reports errors as ordinary exceptions. Use a promise when you want the result or the error to flow to someone.</p></details>
 <details class="ask"><summary>Can a try/catch around <code>queueMicrotask</code> catch what the callback throws?</summary><p>No. The <code>try</code> block has finished, and its frame has left the stack, before the callback runs. The same is true for <code>setTimeout</code>. Only <code>await</code> brings an asynchronous error back into a <code>try</code> (<a href="0002-promises-async-await.html#async">lesson <span data-ln="0002">8</span></a>).</p></details>
 
+<div class="iv"><p>Find the bug: this batches calls into one flush. What is printed?</p><pre><code>let queue = [];
+let scheduled = false;
+function add(x) {
+  queue.push(x);
+  if (scheduled) return;
+  scheduled = true;
+  queueMicrotask(() =&gt; {
+    console.log('flush', queue.join());
+    queue = [];
+  });
+}
+
+add('a');
+add('b');
+setTimeout(() =&gt; {
+  add('c');
+  setTimeout(() =&gt; console.log('left over:', queue.join()), 0);
+}, 0);</code></pre><details><summary>Show the answer</summary><p><code>flush a,b</code> then <code>left over: c</code>. <code>scheduled</code> is never set back to <code>false</code>, so after the first flush nothing is scheduled again. Reset it at the start of the flush.</p></details></div>
 <h2 id="set-immediate"><span class="secno">10. </span><code>setImmediate</code> ("queueImmediate"), and how to reproduce it</h2>
 <div class="plain"><p>There is no <code>queueImmediate()</code>. The name people mean is <code>setImmediate(fn)</code>: "run <code>fn</code> as a <strong>new task</strong>, as soon as possible, with no timer delay". Node has it. Standard browsers do not (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/setImmediate">MDN</a>: non-standard), so you build it from a message.</p></div>
 <p>Do not mix up the names: <code>queueMicrotask</code> runs <em>before</em> the current task is over; <code>setImmediate</code> runs in a <em>later</em> one.</p>
@@ -577,6 +687,18 @@ console.log('sync');
 <details class="ask"><summary><code>nextTick</code>, <code>setImmediate</code>, <code>setTimeout(0)</code>: order them.</summary><p>Inside an I/O callback: <code>nextTick</code>, then promise microtasks, then <code>setImmediate</code> (check phase, same iteration), then the timer. At the top level of a script, <code>setImmediate</code> against <code>setTimeout(0)</code> can go either way, because it depends on whether 1 ms has passed when the loop first checks timers.</p></details>
 <details class="ask"><summary>What if a microtask calls <code>process.nextTick</code>?</summary><p>It does not cut in. Node finishes the microtask queue it is draining, including newly added microtasks, and runs the new <code>nextTick</code> callback afterwards.</p></details>
 
+<div class="iv"><p>Node, CommonJS file. In what order does this print?</p><pre><code>const fs = require('node:fs');
+
+fs.readFile(__filename, () =&gt; {
+  setTimeout(() =&gt; console.log('timeout'), 0);
+  setImmediate(() =&gt; {
+    console.log('immediate');
+    process.nextTick(() =&gt; console.log('tick 2'));
+    Promise.resolve().then(() =&gt; console.log('promise 2'));
+  });
+  Promise.resolve().then(() =&gt; console.log('promise 1'));
+  process.nextTick(() =&gt; console.log('tick 1'));
+});</code></pre><details><summary>Show the answer</summary><p><code>tick 1, promise 1, immediate, tick 2, promise 2, timeout</code>. After each callback Node empties the <code>nextTick</code> queue, then the promise microtasks. We are in the poll (I/O) phase, so the check phase (<code>setImmediate</code>) comes before the next timers phase.</p></details></div>
 <h2 id="answer"><span class="secno">15. </span>Your spoken answer (60 seconds)</h2>
 <p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
 <details><summary>Show the model answer</summary>
@@ -662,8 +784,8 @@ window.LOOP_SCENARIOS = {
   },
 };
 </script>
-<script src="../assets/loop-sim.js?v=b2e11eaf"></script>
-<script src="../assets/quiz.js?v=b2e11eaf"></script>
-<script src="../assets/predict.js?v=b2e11eaf"></script>
-<script src="../assets/nav.js?v=b2e11eaf"></script>
+<script src="../assets/loop-sim.js?v=a97d1ffd"></script>
+<script src="../assets/quiz.js?v=a97d1ffd"></script>
+<script src="../assets/predict.js?v=a97d1ffd"></script>
+<script src="../assets/nav.js?v=a97d1ffd"></script>
 </main></body></html>
