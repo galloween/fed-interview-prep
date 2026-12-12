@@ -114,7 +114,11 @@
 
   if (file.startsWith('glossary')) return;
 
-  const names = [...byName.keys()].sort((a, b) => b.length - a.length);
+  // Everyday words a working developer knows are not underlined: the hint would only distract. Their definitions stay
+  // in the glossary and under vocabulary titles, and a hand-placed data-tip still works.
+  const COMMON = new Set(['component', 'state', 'call', 'value', 'function', 'type', 'object', 'server', 'key', 'request', 'event', 'browser', 'dom', 'api', 'array', 'array element', 'element', 'node', 'tree node', 'tree', 'listener', 'reference', 'client', 'timer', 'copy', 'wrapper', 'class', 'css class', 'node.js', 'build', 'module', 'handler', 'string', 'callback', 'library', 'html', 'javascript', 'typescript', 'css', 'layout', 'method', 'response', 'instance', 'property', 'record', 'stack', 'queue', 'variable', 'url', 'global', 'runtime', 'argument', 'exception', 'declaration', 'compiler', 'http', 'database', 'json', 'statement', 'assignment', 'parameter', 'import', 'interface', 'inheritance', 'package', 'operator', 'null', 'literal', 'iterate', 'graph', 'attribute', 'constructor', 'header', 'session', 'cookie', 'thread', 'bundle', 'parse', 'framework', 'template', 'query', 'front end', 'backend', 'asynchronous', 'synchronous', 'promise', 'await', 'validate', 'retry', 'pending', 'spread syntax', 'host', 'caller', 'consumer', 'dependency', 'test mock', 'mock', 'account', 'balance', 'quote', 'engine', 'task', 'cache']);
+  const common = (name) => COMMON.has(name) || COMMON.has(byName.get(name).term.toLowerCase());
+  const names = [...byName.keys()].filter((name) => !common(name)).sort((a, b) => b.length - a.length);
   if (!names.length) return;
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp('(?<![\\w-])(' + names.map(esc).join('|') + ')(?![\\w-])', 'i');
