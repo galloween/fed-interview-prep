@@ -1,6 +1,6 @@
 # Senior Front-End interview prep
 
-A free course for preparing for senior front-end interviews, written for readers who can jump in anywhere.
+A course for preparing for senior front-end interviews, written for readers who can jump in anywhere.
 
 **Read it here: https://galloween.github.io/fed-interview-prep/**
 
