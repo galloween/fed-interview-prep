@@ -27,7 +27,7 @@
   let loading = null;
   const load = () => loading || (loading = new Promise((resolve, reject) => {
     const s = document.createElement('script');
-    s.src = assets + 'search-index.js';
+    s.src = assets + 'search-index.js' + (window.ASSET_V || '');
     s.onload = resolve;
     s.onerror = () => { loading = null; reject(new Error('index')); };
     document.body.appendChild(s);

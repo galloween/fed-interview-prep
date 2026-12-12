@@ -102,6 +102,8 @@
   ];
   const src = document.currentScript && document.currentScript.src;
   const root = new URL('../', src || location.href).href;
+  // The published pages load this file as nav.js?v=…; pass the same version on, so no stale copy is mixed in.
+  window.ASSET_V = src && src.includes('?') ? src.slice(src.indexOf('?')) : '';
   const here = location.href.split('#')[0].split('?')[0];
   const url = (p) => new URL(p, root).href;
   // Some hosts serve pages without ".html", so compare both addresses without it.
@@ -270,7 +272,7 @@
     let sectionData = null;
     const loadSections = () => sectionData || (sectionData = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = root + 'assets/sections.js';
+      s.src = root + 'assets/sections.js' + window.ASSET_V;
       s.onload = () => resolve(window.PAGE_SECTIONS || {});
       s.onerror = () => { sectionData = null; reject(new Error('sections')); };
       document.body.appendChild(s);
@@ -324,7 +326,7 @@
 
     // Banner, part colour and code highlighting.
     const looks = document.createElement('script');
-    looks.src = root + 'assets/pretty.js';
+    looks.src = root + 'assets/pretty.js' + window.ASSET_V;
     document.body.appendChild(looks);
 
     // Wide drawings scroll sideways on a phone instead of shrinking until the labels cannot be read.
@@ -367,7 +369,7 @@
     // Tags and search build on the menu, so they load after it.
     ['tags.js', 'search.js'].forEach((f) => {
       const s = document.createElement('script');
-      s.src = root + 'assets/' + f;
+      s.src = root + 'assets/' + f + window.ASSET_V;
       s.async = false;
       document.body.appendChild(s);
     });
@@ -382,7 +384,7 @@
   window.addEventListener('DOMContentLoaded', () => {
     [...files, 'tips.js'].forEach((f, i, all) => {
       const s = document.createElement('script');
-      s.src = base + f;
+      s.src = base + f + (window.ASSET_V || '');
       s.async = false;
       if (i === all.length - 1) s.onload = () => window.dispatchEvent(new Event('glossary-ready'));
       document.body.appendChild(s);
