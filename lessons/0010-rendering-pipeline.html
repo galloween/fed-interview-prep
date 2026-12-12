@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>11 · The rendering pipeline</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>11 · The rendering pipeline</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 11</span><!--/crumbs--> · supports "what happens when you type a URL", "reflow vs repaint", "why is my animation janky"</p>
 <h1>The rendering pipeline: from bytes to pixels</h1>
@@ -183,7 +183,7 @@ document.body.append(drawer);
 drawer.offsetWidth;                          // without this line: it just appears
 drawer.style.transform = 'translateX(0)';    // with it: it slides in</code></pre></details>
 <details class="ask" id="q-77fbcdc3"><summary>Why are <code>transform</code> and <code>opacity</code> so cheap?</summary><p>They change how an already painted layer is <em>placed or blended</em>, not what is in it and not where other boxes sit. A translated element still occupies its original space in layout, which is exactly why no neighbour has to move.</p></details>
-<details class="ask" id="q-595f7c4d"><summary>What creates a new layer, and why not put everything on one?</summary><p>Browsers decide: typical causes are a 3D transform, <code>will-change: transform</code> or <code>opacity</code>, an active transform/opacity animation, video and canvas. Each layer needs GPU memory (roughly width × height × 4 bytes of pixels, more on high-density screens) and the compositor has more to assemble. Promote only what will move, and check the Layers panel.</p></details>
+<details class="ask" id="q-595f7c4d"><summary>What creates a new compositing layer, and why not give every element its own?</summary><p>Browsers decide: typical causes are a 3D transform, <code>will-change: transform</code> or <code>opacity</code>, an active transform/opacity animation, video and canvas. Each layer needs GPU memory (roughly width × height × 4 bytes of pixels, more on high-density screens) and the compositor has more to assemble. Promote only what will move, and check the Layers panel.</p></details>
 <details class="ask" id="q-239d48c3"><summary>You must animate a change of height or position. What do you do?</summary><p>Use <strong>FLIP</strong> (First, Last, Invert, Play): measure the element, apply the final layout once, measure again, offset it back with <code>transform</code>, then animate the transform to zero. One layout instead of one per frame (<a href="https://aerotwist.com/blog/flip-your-animations/">Paul Lewis: FLIP</a>). View transitions and layout-animation libraries build on the same idea.</p></details>
 <details class="ask example"><summary>FLIP for a card that jumps to the top of a list</summary><pre><code>const first = card.getBoundingClientRect().top;
 list.prepend(card);                                   // final layout, once
@@ -243,7 +243,7 @@ document.addEventListener('DOMContentLoaded', () =&gt; console.log('DOM ready'))
 window.addEventListener('load', () =&gt; console.log('load'));
 console.log('script');
 // script, DOM ready, load</code></pre></details>
-<details class="ask" id="q-d361cf74"><summary>Why not put every script at the end of <code>body</code> instead?</summary><p>It does stop them blocking the content above, but the browser only discovers them late. <code>defer</code> in the head starts the download early <em>and</em> runs after parsing.</p></details>
+<details class="ask" id="q-d361cf74"><summary>Why not put every script at the end of <code>body</code> instead of using <code>defer</code>?</summary><p>It does stop them blocking the content above, but the browser only discovers them late. <code>defer</code> in the head starts the download early <em>and</em> runs after parsing.</p></details>
 <h3 id="many-scripts">Several <code>&lt;script&gt;</code> tags on one page</h3>
 <p class="note"><strong>Reminder:</strong> <code>let</code> and <code>const</code> cannot be read before their line runs; how scopes and declarations work is in <a href="0003-scope-closures.html#decl">lesson <span data-ln="0003">2</span></a>.</p>
 <div class="plain"><p>Classic scripts run <strong>one at a time, in the order the parser meets them</strong>, and they all share one global scope. A script in <code>&lt;head&gt;</code> and one at the bottom of <code>&lt;body&gt;</code> differ mainly in <em>how much of the page exists</em> when they run.</p></div>
@@ -347,7 +347,7 @@ box.style.background = 'green';</code></pre><details><summary>Show the answer</s
 <tr><td>total</td><td>3 layouts</td><td>1 layout</td></tr>
 </table>
 <details class="ask" id="q-01d730d9"><summary>Is reading <code>offsetWidth</code> always expensive?</summary><p>No. If nothing has changed since the last layout, the value is already known and the read is cheap (two clean reads in a row added no layout in the same test). The cost is the <em>write before the read</em>.</p></details>
-<details class="ask" id="q-18220708"><summary>Would <code>setTimeout</code> or <code>await</code> between write and read fix it?</summary><p>It can let the browser do the layout in its normal rendering step, but that is not guaranteed for a <code>setTimeout</code> of 0, and microtasks run before rendering, so <code>await Promise.resolve()</code> changes nothing. Order the reads before the writes, or read inside <code>requestAnimationFrame</code> before writing (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>).</p></details>
+<details class="ask" id="q-18220708"><summary>A loop writes a style, then reads a size, again and again. Would <code>setTimeout</code> or <code>await</code> between the write and the read fix it?</summary><p>It can let the browser do the layout in its normal rendering step, but that is not guaranteed for a <code>setTimeout</code> of 0, and microtasks run before rendering, so <code>await Promise.resolve()</code> changes nothing. Order the reads before the writes, or read inside <code>requestAnimationFrame</code> before writing (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>).</p></details>
 <h3><span class="tier t2">Intermediate</span>Animate on the compositor</h3>
 <pre><code>/* Janky: layout + paint every frame, on the main thread */
 .drawer         { left: -320px; transition: left 300ms; }
@@ -433,8 +433,8 @@ export class TooltipComponent {
   }
 }</code></pre>
 
-<details class="ask" id="q-da880549"><summary>Containment, <code>content-visibility</code> or virtualisation?</summary><table><tr><th>Technique</th><th>DOM nodes</th><th>Saves</th><th>Cost</th></tr><tr><td><code>contain</code></td><td>All exist</td><td>Scope of layout and paint</td><td>The box cannot size or overflow as freely</td></tr><tr><td><code>content-visibility: auto</code></td><td>All exist</td><td>Rendering of off-screen parts</td><td>Needs a placeholder size</td></tr><tr><td>Virtualisation</td><td>Only visible ones</td><td>Rendering, memory, framework work</td><td>Find-in-page and accessibility need care</td></tr></table></details>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Get a DOM node</td><td><code>viewChild()</code> with <code>ElementRef</code></td><td><code>useRef</code> with <code>ref={…}</code></td></tr><tr><td>Measure and adjust before paint</td><td><code>afterNextRender</code>, <code>afterEveryRender</code> phases</td><td><code>useLayoutEffect</code></td></tr><tr><td>Non-visual work after render</td><td><code>afterNextRender</code>, <code>effect()</code></td><td><code>useEffect</code></td></tr></table>
+<details class="ask" id="q-da880549"><summary>To skip work on content the user cannot see: CSS containment, <code>content-visibility</code> or virtualisation?</summary><table><tr><th>Technique</th><th>DOM nodes</th><th>Saves</th><th>Cost</th></tr><tr><td><code>contain</code></td><td>All exist</td><td>Scope of layout and paint</td><td>The box cannot size or overflow as freely</td></tr><tr><td><code>content-visibility: auto</code></td><td>All exist</td><td>Rendering of off-screen parts</td><td>Needs a placeholder size</td></tr><tr><td>Virtualisation</td><td>Only visible ones</td><td>Rendering, memory, framework work</td><td>Find-in-page and accessibility need care</td></tr></table></details>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Get a DOM node</th><td><code>viewChild()</code> with <code>ElementRef</code></td><td><code>useRef</code> with <code>ref={…}</code></td></tr><tr><th scope="row">Measure and adjust before paint</th><td><code>afterNextRender</code>, <code>afterEveryRender</code> phases</td><td><code>useLayoutEffect</code></td></tr><tr><th scope="row">Non-visual work after render</th><td><code>afterNextRender</code>, <code>effect()</code></td><td><code>useEffect</code></td></tr></table>
 <p>The bite: <code>useLayoutEffect</code> blocks painting, so keep it for measurement; Angular's phases also order writes before reads across components, React's Effects do not.</p>
 
 <h2 id="predict"><span class="secno">5. </span>Predict the pipeline</h2>
@@ -536,9 +536,8 @@ for (const el of [a, b, c]) {
 <li>Related: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (where rendering sits in the loop)</a>, <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span> (events)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span> (SSR, streaming, hydration)</a>.</li>
 <li>Next lesson: <a href="0015-css-layout.html"><span data-ln="0015">12</span> · CSS layout</a>. Part cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a janky component to diagnose" or "quiz me on which properties trigger layout".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

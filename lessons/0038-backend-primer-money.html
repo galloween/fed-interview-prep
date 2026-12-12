@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>43 · Back-end primer: money is hard</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>43 · Back-end primer: money is hard</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 43</span><!--/crumbs--> · answers "How would you model money and balances?" and supplies the vocabulary for SD1–SD6 and BE1–BE5</p>
 <h1>Back-end primer: money is hard</h1>
@@ -22,8 +22,6 @@
 <dt>Idempotency key</dt><dd>A client-generated unique ID per operation, sent with the request, so a retry returns the original result instead of repeating the side effect (<a href="https://stripe.com/blog/idempotency">Stripe</a>).</dd>
 <dt>At-least-once delivery</dt><dd>The messaging default: no message lost, but duplicates possible (<a href="https://docs.confluent.io/kafka/design/delivery-semantics.html">Confluent: Kafka delivery semantics</a>). Therefore consumers must be idempotent (<a href="https://microservices.io/patterns/communication-style/idempotent-consumer.html">microservices.io: Idempotent Consumer</a>).</dd>
 <dt>Transactional outbox</dt><dd>Write the business change and the outgoing message into the same database transaction (an <code>outbox</code> table); a relay publishes it later (<a href="https://microservices.io/patterns/data/transactional-outbox.html">microservices.io</a>).</dd>
-<dt>Saga</dt><dd>A business transaction across services as a sequence of local transactions; if a step fails, <strong>compensating</strong> transactions undo earlier steps (<a href="https://microservices.io/patterns/data/saga.html">microservices.io</a>).</dd>
-<dt>Event sourcing</dt><dd>Store every change as an event; current state is a fold over the events. Fowler notes an account is itself an example (<a href="https://martinfowler.com/eaaDev/EventSourcing.html">Fowler: Event Sourcing</a>).</dd>
 <dt>Reconciliation</dt><dd>Comparing two records of the same money (our ledger vs a bank statement, card network file, partner API) and resolving breaks. Clearing accounts that should return to zero make breaks visible (<a href="https://stripe.dev/blog/ledger-stripe-system-for-tracking-and-validating-money-movement">Stripe: Ledger</a>).</dd>
 </dl>
 
@@ -41,6 +39,17 @@
 <details class="ask" id="q-e4fbff62"><summary>Where does the money come from when a user first tops up?</summary><p>From outside the ledger, so the entry uses an account that stands for the outside: debit <code>cash at partner bank</code> (our asset rises), credit <code>customer:alice:EUR</code> (what we owe rises). There is always a second side.</p></details>
 
 <h2 id="model"><span class="secno">2. </span>The model in one picture: a EUR→GBP exchange as one journal entry</h2>
+<p>Read this first. Every account has a kind, and the kind decides which column makes it grow. A <strong>debit-normal</strong> account (assets, expenses) goes up with a debit and normally shows a debit balance. A <strong>credit-normal</strong> account (liabilities, equity, revenue) goes up with a credit. So debiting a customer&rsquo;s balance, which is a liability, <em>lowers</em> it.</p>
+<table>
+<tr><th>Account kind</th><th>Normal balance</th><th>Debit means</th><th>Credit means</th><th>Example</th></tr>
+<tr><td>Asset</td><td>Debit</td><td>increase</td><td>decrease</td><td>Our cash at a partner bank (a "nostro")</td></tr>
+<tr><td>Liability</td><td>Credit</td><td>decrease</td><td>increase</td><td>Customer balances</td></tr>
+<tr><td>Revenue</td><td>Credit</td><td>decrease</td><td>increase</td><td>FX fees, card interchange</td></tr>
+<tr><td>Expense</td><td>Debit</td><td>increase</td><td>decrease</td><td>Network fees, fraud losses</td></tr>
+<tr><td>Equity</td><td>Credit</td><td>decrease</td><td>increase</td><td>Capital</td></tr>
+</table>
+<p class="note">Many engineering ledgers drop the words and store one signed integer per posting (debit = positive, credit = negative). The invariant becomes "for each entry and currency, <code>SUM(amount) = 0</code>". You still need the normal-balance idea to display a liability's balance with the right sign.</p>
+
 <p>Illustrative numbers: mid-market rate 1 EUR = 0.8600 GBP, an explicit fee of EUR 0.50, so EUR 99.50 is converted into GBP 85.57. (Real products often take their margin as a spread in the rate instead; the ledger shape is the same.)</p>
 <figure>
 <svg viewBox="0 0 760 410" width="100%" role="img" aria-label="Journal entry JE-7001 for Alice exchanging EUR 100.00 into GBP 85.57. EUR postings: debit Alice EUR 100.00; credit treasury FX position EUR 99.50; credit FX fee revenue EUR 0.50. EUR debits equal credits. GBP postings: debit treasury FX position GBP 85.57; credit Alice GBP 85.57. GBP debits equal credits. Each currency balances separately.">
@@ -76,25 +85,15 @@
 <figcaption>One journal entry, five postings, two currencies, each balanced on its own. The two <code>treasury:fx-position</code> accounts are the bridge between currencies (the "currency trading account" idea from <a href="https://www.mathstat.dal.ca/~selinger/accounting/tutorial.html">Selinger's tutorial on multiple-currency accounting</a>; Modern Treasury makes the same point that a conversion needs at least four accounts, not two entries and a rate). Account names are illustrative, not any company's chart of accounts.</figcaption>
 </figure>
 <p>Read it as a front-end engineer: the user sees two numbers change (EUR down 100.00, GBP up 85.57). Underneath, the system wrote <em>one</em> atomic record with five lines that must all exist or none. That atomicity is exactly what BE1 is about when it goes wrong (<a href="0039-concurrency-consistency.html#be1-walk">lesson <span data-ln="0039">44</span></a>).</p>
-<table>
-<tr><th>Account kind</th><th>Normal balance</th><th>Debit means</th><th>Credit means</th><th>Example</th></tr>
-<tr><td>Asset</td><td>Debit</td><td>increase</td><td>decrease</td><td>Our cash at a partner bank (a "nostro")</td></tr>
-<tr><td>Liability</td><td>Credit</td><td>decrease</td><td>increase</td><td>Customer balances</td></tr>
-<tr><td>Revenue</td><td>Credit</td><td>decrease</td><td>increase</td><td>FX fees, card interchange</td></tr>
-<tr><td>Expense</td><td>Debit</td><td>increase</td><td>decrease</td><td>Network fees, fraud losses</td></tr>
-<tr><td>Equity</td><td>Credit</td><td>decrease</td><td>increase</td><td>Capital</td></tr>
-</table>
-<p class="note">Many engineering ledgers drop the words and store one signed integer per posting (debit = positive, credit = negative). The invariant becomes "for each entry and currency, <code>SUM(amount) = 0</code>". You still need the normal-balance idea to display a liability's balance with the right sign.</p>
-
 <details class="ask" id="q-7caa57b6"><summary>Why not two postings and an exchange rate? Why five lines?</summary><p>A rate is not money and cannot "balance" anything. With postings per currency, each currency closes on its own, and the company's exposure (what it now holds of each) is visible in an account rather than hidden in a rate column. The fifth line separates fee income so it can be reported.</p></details>
-<details class="ask example"><summary>each currency sums to zero</summary><pre><code>// signed minor units: debit +, credit -
+<div class="iv" id="q-62556c4d"><p>Each currency must sum to zero on its own. What does this log for the exchange above?</p><pre><code>// signed minor units: debit +, credit -
 const entry: [string, number][] = [
   ['EUR', 10000], ['EUR', -50], ['EUR', -9950],  // Alice, fee, FX position
   ['GBP', 8557], ['GBP', -8557],                 // FX position, Alice
 ];
 const sums: Record&lt;string, number&gt; = {};
 for (const [ccy, amount] of entry) sums[ccy] = (sums[ccy] ?? 0) + amount;
-console.log(sums); // { EUR: 0, GBP: 0 }</code></pre></details>
+console.log(sums);</code></pre><details><summary>Show the answer</summary><p><code>{ EUR: 0, GBP: 0 }</code>. Debits are positive and credits negative, so each currency closes by itself; one total across both would mean nothing.</p></details></div>
 <details class="ask" id="q-5d1e1a5e"><summary>What is the difference between "posted", "pending" and "available"?</summary><p>Posted: final entries. Pending: reserved but not final, such as a card hold. Available = posted − holds, which is what you can spend now. Example: posted 100, hold 30, available 70.</p></details>
 <details class="ask" id="q-bc9973c9"><summary>A posting is wrong. Why not just fix the row?</summary><p>Other things were already built from it: statements, reports, the other side of a reconciliation. Editing changes the past silently. A reversal plus a new entry keeps the history and the explanation (see Prompt C in <a href="#yourturn">Your turn</a>).</p></details>
 
@@ -128,10 +127,6 @@ console.log(sums); // { EUR: 0, GBP: 0 }</code></pre></details>
 <figcaption>The journal entry is a business record inside the database transaction, not the same thing. Fee posting left out here.</figcaption>
 </figure>
 
-<details class="ask example"><summary>What does &ldquo;current state is a fold over the events&rdquo; mean?</summary><p>&ldquo;Fold&rdquo; is what JavaScript calls <code>reduce</code>: start from nothing and apply each event in order. A <em>projection</em> is the stored result of doing that.</p><pre><code>const events = [{ type: 'deposit', minor: 100 }, { type: 'spend', minor: 30 }];
-const balance = events.reduce(
-  (total, e) =&gt; total + (e.type === 'deposit' ? e.minor : -e.minor), 0);
-balance; // 70</code></pre></details>
 
 <h2 id="money"><span class="secno">3. </span>Representing money</h2>
 <ul>
@@ -147,10 +142,9 @@ balance; // 70</code></pre></details>
 <tr><td>Half even ("banker's")</td><td>2.34</td><td>Ties go to the even digit; drift cancels out</td></tr>
 <tr><td>Down (truncate)</td><td>2.34</td><td>Predictable; say who keeps the remainder</td></tr>
 </table>
-<details class="ask" id="q-0a938d49"><summary>Show me why floats break money</summary><p><code>0.1 + 0.2</code> is <code>0.30000000000000004</code>, and <code>1.005.toFixed(2)</code> gives <code>"1.00"</code> because the stored binary value is slightly below 1.005. Errors are tiny but they accumulate and make "sum must equal zero" fail.</p></details>
-<details class="ask example"><summary>floats against integer cents</summary><pre><code>console.log(0.1 + 0.2 === 0.3);   // false
-console.log((1.005).toFixed(2));  // '1.00'
-console.log(10 + 20 === 30);      // true: cents are exact</code></pre></details>
+<div class="iv" id="q-0a938d49"><p>Show me why floats break money. What do the three lines log?</p><pre><code>console.log(0.1 + 0.2 === 0.3);
+console.log((1.005).toFixed(2));
+console.log(10 + 20 === 30);</code></pre><details><summary>Show the answer</summary><p><code>false</code>, <code>1.00</code>, <code>true</code>. <code>0.1 + 0.2</code> is <code>0.30000000000000004</code>, and <code>1.005.toFixed(2)</code> gives <code>"1.00"</code> because the stored binary value is slightly below 1.005. Errors are tiny but they accumulate and make "sum must equal zero" fail. Integer cents are exact.</p></details></div>
 <details class="ask" id="q-d95c1585"><summary>Why can <code>JSON.stringify</code> not send a <code>bigint</code>?</summary><p>It throws a <code>TypeError</code>. Convert to a string on the way out and back with <code>BigInt()</code> on the way in; that also avoids silent precision loss in clients that parse numbers as doubles.</p></details>
 <details class="ask example"><summary>sending a bigint</summary><pre><code>JSON.stringify({ minor: 1234n });            // TypeError
 JSON.stringify({ minor: String(1234n) });    // '{"minor":"1234"}'
@@ -311,7 +305,15 @@ COMMIT;                                         -- key, money and outbox message
 </svg>
 <figcaption>What an idempotency key buys: retrying becomes safe, because the second request is recognised.</figcaption>
 </figure>
-<details class="ask" id="q-59fb6b4f"><summary>Two identical requests arrive at the same instant. What happens?</summary><p>Both try to insert the same key. PostgreSQL makes the second wait until the first transaction ends (<a href="https://www.postgresql.org/docs/current/index-unique-checks.html">uniqueness checks</a>); if the first committed, the second inserts nothing and reads the stored response; if it rolled back, the second proceeds. Because the key is claimed and completed in one transaction here, others never see the <code>started</code> state; the 409 "in progress" answer belongs to designs that commit the claim first and do the work afterwards (for example around a slow external call).</p></details>
+<div class="iv" id="q-59fb6b4f"><p>Two identical requests arrive at the same instant. What happens? The handler below checks the key first and writes later: what is the balance?</p><pre><code>const keys = new Set&lt;string&gt;();
+let balance = 100;
+async function spend(key: string) {
+  const seen = keys.has(key);
+  await null;                       // a round trip to the database
+  if (!seen) { keys.add(key); balance -= 30; }
+}
+await Promise.all([spend('k1'), spend('k1')]);
+console.log(balance);</code></pre><details><summary>Show the answer</summary><p><code>40</code>: the money moved twice. Both calls read &ldquo;not seen&rdquo; before either wrote. The fix is to let the database decide: claim the key with a unique constraint in the same transaction as the postings.</p><p>Both try to insert the same key. PostgreSQL makes the second wait until the first transaction ends (<a href="https://www.postgresql.org/docs/current/index-unique-checks.html">uniqueness checks</a>); if the first committed, the second inserts nothing and reads the stored response; if it rolled back, the second proceeds. Because the key is claimed and completed in one transaction here, others never see the <code>started</code> state; the 409 "in progress" answer belongs to designs that commit the claim first and do the work afterwards (for example around a slow external call).</p></details></div>
 <details class="ask" id="q-7864b4c3"><summary>How long are keys kept?</summary><p>Long enough to cover every possible retry. Stripe's API may remove keys once they are at least 24 hours old, and it errors if a reused key arrives with different parameters (<a href="https://docs.stripe.com/api/idempotent_requests">Stripe API: idempotent requests</a>).</p></details>
 <details class="ask" id="q-df7dc340"><summary>Is a <code>GET</code> or <code>DELETE</code> already idempotent?</summary><p>HTTP defines <code>GET</code>, <code>PUT</code> and <code>DELETE</code> as idempotent: repeating them has the same intended effect. <code>POST</code> is not, which is why money-creating calls need the explicit key (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Idempotent">MDN: idempotent</a>).</p></details>
 
@@ -319,6 +321,14 @@ COMMIT;                                         -- key, money and outbox message
 
 <h2 id="distributed"><span class="secno">6. </span>When one database is not enough</h2>
 <div class="plain"><p>Words for this section. A <strong>message broker</strong> is a post office for programs (Kafka, RabbitMQ, SQS). A <strong>consumer</strong> is a program that reads the post. The <strong>dual-write problem</strong>: saving to your database and posting a letter are two separate actions, and a crash between them leaves one done and not the other. The outbox fixes it by writing the letter into the database, in the same transaction, for a postman to collect.</p></div>
+<dl class="vocab">
+<dt>Saga</dt><dd>A business transaction across services as a sequence of local transactions; if a step fails, <strong>compensating</strong> transactions undo earlier steps (<a href="https://microservices.io/patterns/data/saga.html">microservices.io</a>).</dd>
+<dt>Event sourcing</dt><dd>Store every change as an event; current state is a fold over the events. Fowler notes an account is itself an example (<a href="https://martinfowler.com/eaaDev/EventSourcing.html">Fowler: Event Sourcing</a>).</dd>
+</dl>
+<details class="ask example"><summary>What does &ldquo;current state is a fold over the events&rdquo; mean?</summary><p>&ldquo;Fold&rdquo; is what JavaScript calls <code>reduce</code>: start from nothing and apply each event in order. A <em>projection</em> is the stored result of doing that.</p><pre><code>const events = [{ type: 'deposit', minor: 100 }, { type: 'spend', minor: 30 }];
+const balance = events.reduce(
+  (total, e) =&gt; total + (e.type === 'deposit' ? e.minor : -e.minor), 0);
+balance; // 70</code></pre></details>
 <figure>
 <svg viewBox="0 0 760 356" width="100%" role="img" aria-label="Transactional outbox: the service commits the business row and the outbox row together; a relay reads the outbox, publishes to the broker, crashes before marking it sent, publishes again; the consumer ignores the duplicate.">
 <defs><marker id="sq38b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -460,8 +470,7 @@ COMMIT;                                         -- key, money and outbox message
 <li>Back: <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span></a>. Next: <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span>, concurrency and consistency (BE5, BE1)</a>, then <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">45</span>, multi-currency and FX</a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five ledger scenarios and I'll write the postings".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

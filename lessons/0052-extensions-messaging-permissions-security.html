@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>100 · Message passing, permissions and security</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>100 · Messaging, permissions, security</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 100</span><!--/crumbs--> · answers questions E6 ("Message passing") and E7 ("Permissions and security")</p>
 <h1>Message passing, permissions and security</h1>
@@ -163,6 +163,12 @@ console.log(JSON.parse(JSON.stringify(sent)));
 console.log(listener() === true);            // false
 console.log(listener() instanceof Promise);  // true</code></pre></details>
 <details class="ask" id="q-006f91ea"><summary>Can I send a function, a class instance or a DOM node?</summary><p>No. Data is serialised and rebuilt on the other side: methods and prototypes are gone, and a node has no meaning in another document. Send ids and plain fields; look things up where they live.</p></details>
+<div class="iv" id="q-30969a0d"><p>The content script awaits a reply. The author did return <code>true</code>. Why does the reply not arrive in a Chrome without promise support?</p><pre><code>chrome.runtime.onMessage.addListener((msg, sender, sendResponse) =&gt; {
+  chrome.storage.local.get('theme').then((value) =&gt; {
+    sendResponse(value);
+    return true;
+  });
+});</code></pre><details><summary>Show the answer</summary><p>The <code>true</code> is returned by the <code>then</code> callback, not by the listener. The listener itself returns <code>undefined</code>, so the channel closes before storage answers. Move <code>return true;</code> to the last line of the listener, after the <code>then</code> call (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">Chrome: messaging</a>).</p></details></div>
 <h3 id="typed"><span class="tier t2">Intermediate</span>A typed protocol with discriminated unions</h3>
 <p>One union for requests, one map from request type to response type, one dispatcher. The compiler then rejects a missing handler. Types vanish at runtime, so the guard is still required (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span></a>).</p>
 <pre><code data-tc="protocol">export type Request =
@@ -322,6 +328,10 @@ chrome.runtime.onMessageExternal.addListener((message: unknown, sender, sendResp
 </ul>
 
 <details class="ask" id="q-0d4a103d"><summary>postMessage bridge or externally_connectable?</summary><table><tr><th></th><th>Bridge</th><th>externally_connectable</th></tr><tr><td>Who can send</td><td>Any script on the page</td><td>Any script on a listed origin</td></tr><tr><td>Origin proven by</td><td>Your check in the page's window</td><td>The browser (<code>sender</code>)</td></tr><tr><td>Firefox web pages</td><td>Works</td><td>Not supported</td></tr></table><p>An XSS on your own site can use either, so keep the commands harmless.</p></details>
+<div class="iv" id="q-7688c60a"><p>Only your web app should get the token. Which page can get round this check?</p><pre><code>chrome.runtime.onMessageExternal.addListener((msg, sender, sendResponse) =&gt; {
+  if (!sender.url?.startsWith('https://app.example.com')) return;
+  sendResponse({ token });
+});</code></pre><details><summary>Show the answer</summary><p>For example <code>https://app.example.com.evil.test/</code>: the string starts with the trusted text but is another site. The manifest's <code>matches</code> would refuse it today, but the check adds no protection once that list is widened. Compare the whole origin: <code>sender.origin === 'https://app.example.com'</code>. Better still, do not hand a token to a page at all.</p></details></div>
 <h3 id="native"><span class="tier t3">Advanced</span>Native messaging</h3>
 <p>For things the browser cannot do (hardware, OS keychain, a local scanner). Needs the <code>nativeMessaging</code> permission and a host manifest installed by a native installer; content scripts cannot call it (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging">Chrome docs</a>).</p>
 <ul>
@@ -403,6 +413,12 @@ el.innerHTML = title;     // creates an &lt;img&gt; element from them</code></pr
 <p>Chrome's guidance: assume a content-script message may be attacker-crafted, and that anything you send to a content script may leak to the page (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">security considerations</a>). Check <code>sender</code>, validate the shape, and design commands so the worst forged one is harmless. A worker that fetches whatever URL a content script names is a confused deputy with your host permissions.</p>
 
 <details class="ask" id="q-e93a449e"><summary>Walk me through an attack on a badly written worker.</summary><ol><li>The worker handles <code>{ type: "fetch", url }</code> and returns the body.</li><li>An attacker compromises the renderer of a page the extension runs on and speaks as your content script.</li><li>It asks for <code>https://mail.example/inbox</code>.</li><li>The worker has host permission, so the request succeeds with no CORS barrier and the body goes back to the attacker.</li></ol><p>Fix: accept <code>{ type: "getRate", currency: "EUR" }</code> and build the URL yourself.</p></details>
+<div class="iv" id="q-bc63b62d"><p>A content script asks the worker for settings. What can an attacker who controls that content script get?</p><pre><code>// worker
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) =&gt; {
+  if (msg.type !== 'getSetting') return false;
+  chrome.storage.local.get(msg.key).then(sendResponse);
+  return true;
+});</code></pre><details><summary>Show the answer</summary><p>Everything in <code>storage.local</code>. Send <code>{ type: 'getSetting', key: null }</code>, or leave <code>key</code> out: <code>get</code> with <code>null</code> or <code>undefined</code> returns the whole storage area (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage/StorageArea/get">StorageArea.get</a>). This holds even if content scripts are barred from reading storage directly, because the worker reads it for them. Check the key against an allow-list.</p></details></div>
 <h3 id="war">web_accessible_resources and fingerprinting</h3>
 <div class="plain"><p>Your files are private to the extension. Listing one here opens a window in the wall: the named sites can load it, and therefore also tell that you are installed.</p></div>
 <pre><code>"web_accessible_resources": [{
@@ -500,7 +516,6 @@ export async function rememberToken(token: string): Promise&lt;void&gt; {
 
 <h2 id="next">What next</h2>
 <p>Primary source again: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">message passing</a>, then <a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>. Previous: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">99</span> content scripts, worlds and iframes</a>. Next: <a href="0053-extensions-design-exercise.html"><span data-ln="0053">101</span> design exercise and mock</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>. Demo extension to load unpacked: <a href="../examples/mv3-demo/manifest.json">examples/mv3-demo</a>. Related: <a href="0013-frontend-security.html">front-end security</a>, <a href="0009-dom-events.html">DOM events</a>.</p>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: a permission list to critique, or a message flow to draw.</p>
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

@@ -138,7 +138,7 @@
     button.setAttribute('aria-label', 'Search');
     button.addEventListener('click', () => open(''));
     let corner = document.querySelector('.top-right');
-    if (!corner) { corner = mk('div', 'top-right'); document.body.appendChild(corner); }
+    if (!corner) { corner = mk('div', 'top-right'); document.body.insertBefore(corner, document.querySelector('main')); }
     corner.prepend(button);
   }
   const key = location.pathname.split('/').pop().replace(/\.html$/, '');

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>59 · Refs, the DOM and layout effects</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>59 · Refs, DOM and layout effects</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 59</span><!--/crumbs--></p>
 <h1>Refs, DOM access and layout effects</h1>
@@ -53,7 +53,7 @@
 <tr><td>Typical content</td><td>Anything shown on screen</td><td>Timer ids, DOM nodes, third-party instances</td></tr>
 </table>
 <div class="angular"><p>A ref plays two Angular roles. As a mutable field it is like a plain class property that no template reads (a <code>setTimeout</code> id, a chart instance). As a DOM handle it is like <code>viewChild()</code> plus <code>ElementRef</code>. In Angular every class field survives between change detection runs, so you never need a special box. A React component is a function that runs again from the top, so ordinary local variables are lost.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Keep a timer id</td><td>A class field</td><td><code>useRef</code></td></tr><tr><td>Get a DOM node</td><td><code>viewChild&lt;ElementRef&gt;('box')</code> with <code>#box</code></td><td><code>useRef</code> with <code>ref={boxRef}</code></td></tr><tr><td>Read the node</td><td><code>this.box()?.nativeElement</code></td><td><code>boxRef.current</code></td></tr><tr><td>React to it appearing</td><td>The query is a signal: use it in <code>computed</code> or an effect</td><td>A ref callback; a ref object notifies nobody</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Keep a timer id</th><td>A class field</td><td><code>useRef</code></td></tr><tr><th scope="row">Get a DOM node</th><td><code>viewChild&lt;ElementRef&gt;('box')</code> with <code>#box</code></td><td><code>useRef</code> with <code>ref={boxRef}</code></td></tr><tr><th scope="row">Read the node</th><td><code>this.box()?.nativeElement</code></td><td><code>boxRef.current</code></td></tr><tr><th scope="row">React to it appearing</th><td>The query is a signal: use it in <code>computed</code> or an effect</td><td>A ref callback; a ref object notifies nobody</td></tr></table>
 <details class="ask" id="q-45ca1591"><summary>Why not just use a variable outside the component?</summary><p>A module-level variable is <em>shared by every instance</em> of the component, and on a server by every request. A ref belongs to one instance and disappears with it (<a href="https://react.dev/reference/react/useRef">useRef</a>). See <a href="0067-react-context-di.html#ssr">the server-side singleton leak</a>.</p></details>
 
 <h2 id="useref"><span class="secno">3. </span>useRef: values that are not for display</h2>
@@ -225,7 +225,7 @@ function Form() {
 }</code></pre>
 <details class="ask" id="q-bf7d9d6c"><summary>What happened to forwardRef?</summary><p>Before React 19, <code>ref</code> was not a prop, so you wrapped the component in <code>forwardRef((props, ref) =&gt; …)</code>. New code does not need it, and React says it will be deprecated in a future release (<a href="https://react.dev/reference/react/forwardRef">forwardRef</a>). You will still meet it in existing code and libraries. For class components a <code>ref</code> still gives the class instance and is not passed as a prop.</p></details>
 <div class="angular"><p>In Angular the parent can take the child <em>component instance</em> with <code>viewChild(ChildComponent)</code> and call any public member. A React function component has no instance to hand out. The child decides what the parent gets: a DOM node, a small object, or nothing.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Parent gets hold of the child</td><td><code>viewChild(Composer)</code></td><td><code>&lt;Composer ref={r} /&gt;</code></td></tr><tr><td>Child's part</td><td>Nothing: public members are reachable</td><td>Accept <code>ref</code> and choose what goes in it</td></tr><tr><td>Narrow the API</td><td><code>private</code> members</td><td><code>useImperativeHandle</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Parent gets hold of the child</th><td><code>viewChild(Composer)</code></td><td><code>&lt;Composer ref={r} /&gt;</code></td></tr><tr><th scope="row">Child's part</th><td>Nothing: public members are reachable</td><td>Accept <code>ref</code> and choose what goes in it</td></tr><tr><th scope="row">Narrow the API</th><td><code>private</code> members</td><td><code>useImperativeHandle</code></td></tr></table>
 
 <div class="iv" id="q-774e098f"><p>The parent clicks its Focus button. What happens?</p><pre><code>function Child({ ref }: { ref?: Ref&lt;HTMLInputElement&gt; }) {
   const input = useRef&lt;HTMLInputElement&gt;(null);
@@ -291,7 +291,7 @@ function Composer({ ref }: { ref?: Ref&lt;ComposerHandle&gt; }) {
 <li>There is also <code>useInsertionEffect</code>, which exists for CSS-in-JS library authors; application code rarely needs it.</li>
 </ul>
 <div class="angular"><p>The nearest Angular hooks are <code>afterNextRender</code> and <code>afterRenderEffect</code>, where you read layout after the DOM has been written. <code>ngAfterViewInit</code> is the older equivalent for "the child nodes exist now".</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Once, after the first render</td><td><code>afterNextRender</code></td><td><code>useLayoutEffect(fn, [])</code></td></tr><tr><td>Again when values change</td><td><code>afterRenderEffect</code> (tracks signals)</td><td><code>useLayoutEffect(fn, [a])</code></td></tr><tr><td>Avoid layout thrashing</td><td><code>earlyRead</code>, <code>write</code>, <code>read</code> phases</td><td>No phases: order reads and writes yourself</td></tr><tr><td>Server rendering</td><td>Does not run</td><td>Does not run</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Once, after the first render</th><td><code>afterNextRender</code></td><td><code>useLayoutEffect(fn, [])</code></td></tr><tr><th scope="row">Again when values change</th><td><code>afterRenderEffect</code> (tracks signals)</td><td><code>useLayoutEffect(fn, [a])</code></td></tr><tr><th scope="row">Avoid layout thrashing</th><td><code>earlyRead</code>, <code>write</code>, <code>read</code> phases</td><td>No phases: order reads and writes yourself</td></tr><tr><th scope="row">Server rendering</th><td>Does not run</td><td>Does not run</td></tr></table>
 <details class="ask example"><summary>keep a chat scrolled to the bottom without a jump</summary><pre><code>useLayoutEffect(() =&gt; {
   const el = listRef.current!;
   el.scrollTop = el.scrollHeight;     // before paint: no visible jump
@@ -410,7 +410,6 @@ function onSubmit(event: SubmitEvent&lt;HTMLFormElement&gt;) {
 <li>react.dev: <a href="https://react.dev/learn/referencing-values-with-refs">Referencing Values with Refs</a>, <a href="https://react.dev/learn/manipulating-the-dom-with-refs">Manipulating the DOM with Refs</a>, <a href="https://react.dev/reference/react/useLayoutEffect">useLayoutEffect</a>.</li>
 <li>Previous: <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span>: effects</a>. Next: <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">60</span>: stale closures and Effect Events</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, including "why" questions about anything that still feels like magic.</p>
 </main>
-<script src="../assets/quiz.js?v=b35bc8f1"></script><script src="../assets/predict.js?v=b35bc8f1"></script><script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script><script src="../assets/predict.js?v=0be51f0d"></script><script src="../assets/nav.js?v=0be51f0d"></script>
 </body></html>

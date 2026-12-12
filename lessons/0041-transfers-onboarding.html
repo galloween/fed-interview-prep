@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>46 · Instant P2P transfers and onboarding at scale</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>46 · Transfers and onboarding at scale</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 46</span><!--/crumbs--> · answers SD3 (instant cross-border P2P) and BE4 (KYC backlog)</p>
 <h1>Instant P2P transfers, and onboarding that survives a viral spike</h1>
 <p><strong>Today's win:</strong> you can design a peer-to-peer transfer that <em>feels</em> instant while sanctions, fraud and per-country limit checks still run, explaining exactly which checks sit on the critical path, which run asynchronously behind a hold, and what the user sees in each state. You can also answer the "KYC backlog" incident question without ever saying "we skip checks for a while".</p>
 <p class="muted">Time: about 45 minutes. Primary sources: <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>, <a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">UK Money Laundering Regulations 2017, regulation 30 (timing of verification)</a>, <a href="https://ofac.treasury.gov/faqs/topic/1501">OFAC FAQs on sanctions basics</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Builds on <a href="0038-backend-primer-money.html#ledger">lesson <span data-ln="0038">43</span> (ledger)</a>, <a href="0039-concurrency-consistency.html"><span data-ln="0039">44</span> (concurrency)</a> and <a href="0040-multi-currency-fx.html"><span data-ln="0040">45</span> (FX quotes)</a>.</p>
+<p class="note"><strong>This page has 2 cases.</strong> <a href="#sd3-walkthrough">SD3: instant cross-border transfers</a> &middot; <a href="#be4-design">BE4: the KYC backlog after a viral spike</a>.</p>
 <p class="note">Honesty note: nothing here describes Revolut's (or any bank's) real internals. It is <strong>a reasonable design</strong> that a Senior/Staff interviewer would accept, with the regulatory facts linked to their sources. Say "a reasonable design is…" in the interview too: it signals judgement, not insider knowledge.</p>
 
 <div class="plain"><p>If you and your friend keep money with the same cloakroom, "sending" it is the attendant moving a line in one notebook from your name to theirs: no van, no other bank. That is why it can be instant. The checks are the attendant's glance at a wanted list and your daily allowance. If something looks odd, the coins go into a locked drawer while someone takes a closer look: neither of you has lost them, neither can spend them.</p></div>
@@ -135,7 +136,7 @@
 <tr><td>When</td><td>every transfer</td><td>only the risky ones, in this design</td></tr>
 </table><p>A <strong>corridor</strong>, used for limits here, is one sender country and recipient country pair, such as GB to PL.</p></details>
 
-<h2 id="sd3-walkthrough"><span class="secno">3. </span>SD3 worked walkthrough</h2>
+<h2 id="sd3-walkthrough"><span class="secno">3. </span>SD3 instant transfers: worked walkthrough</h2>
 <p class="muted"><strong>Quick reminder:</strong> postings and journal entries are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">43</span>)</a>, the balance race (BE5) in <a href="0039-concurrency-consistency.html#race">concurrency and consistency (lesson <span data-ln="0039">44</span>)</a>, and quotes with an expiry in <a href="0040-multi-currency-fx.html#sd2-data">multi-currency and FX (lesson <span data-ln="0040">45</span>)</a>.</p>
 <h3><span class="secno">3.1 </span>Clarifying questions (ask 4–6, then state assumptions)</h3>
 <ul>
@@ -187,9 +188,19 @@ event transfer.updated              # pushed via WebSocket/SSE/push notification
 
 <details class="ask" id="q-6de2b6d2"><summary>Why must the client treat push events as hints?</summary><p>Pushes can be lost, duplicated or arrive out of order (the connection drops, the app was closed). On reconnect or on receiving one, fetch <code>GET /transfers/:id</code> and render that.</p></details>
 <details class="ask" id="q-75663d4e"><summary>Why 409 for the same key with a different body?</summary><p>It signals a client bug. Returning the old result would tell the caller that a transfer of the new amount succeeded when it did not.</p></details>
-<details class="ask example"><summary>one key, three requests</summary><pre><code>POST /v1/transfers  Idempotency-Key: k1  { amount: 5000 }  -&gt; 201 t_77
+<div class="iv" id="q-42fd09f4"><p>One key, three requests: what does each call return?</p><pre><code>const saved = new Map&lt;string, { body: string; id: string }&gt;();
+function post(key: string, amount: number) {
+  const body = JSON.stringify({ amount });
+  const earlier = saved.get(key);
+  if (earlier) return earlier.body === body ? `201 ${earlier.id}` : '409';
+  saved.set(key, { body, id: `t_${saved.size + 77}` });
+  return `201 ${saved.get(key)!.id}`;
+}
+console.log(post('k1', 5000));
+console.log(post('k1', 5000));
+console.log(post('k1', 9000));</code></pre><details><summary>Show the answer</summary><p><code>201 t_77</code>, <code>201 t_77</code>, <code>409</code>. The repeat replays the stored result without creating anything; the same key with a different body is a client bug. On the wire:</p><pre><code>POST /v1/transfers  Idempotency-Key: k1  { amount: 5000 }  -&gt; 201 t_77
 POST /v1/transfers  Idempotency-Key: k1  { amount: 5000 }  -&gt; 201 t_77 (replay)
-POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre></details>
+POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre></details></div>
 
 <h3><span class="secno">3.5 </span>Deep dives</h3>
 <h4>Latency budget (illustrative)</h4>
@@ -241,13 +252,13 @@ POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre
 <p>Limits are configuration keyed by (sender country, recipient country, account tier, currency), owned by compliance and versioned. The check must be <strong>atomic</strong>: <code>UPDATE limit_usage SET used = used + :amt WHERE … AND used + :amt &lt;= :cap</code> (or an atomic counter in a key-value store), decremented again if the transfer is later declined. Read-then-write here is the BE5 race in disguise.</p>
 
 <details class="ask" id="q-f169d554"><summary>A rolling 24-hour limit: how is that different from a daily limit?</summary><p>A calendar day resets at midnight, so someone can send the cap at 23:59 and again at 00:01. A rolling window looks back 24 hours from now; implement with per-hour buckets or a list of recent transfers, still updated atomically.</p></details>
-<details class="ask example"><summary>rolling window against calendar day</summary><pre><code>const cap = 100;
+<div class="iv" id="q-c835a975"><p>A limit of &pound;100 per 24 hours. &pound;100 left at 23:59; another &pound;100 is tried at 00:01. Rolling window against calendar day: what is logged?</p><pre><code>const cap = 100;
 const sent = [{ at: Date.parse('2026-01-01T23:59Z'), gbp: 100 }];
 const now = Date.parse('2026-01-02T00:01Z');
 
 const used = sent.filter((s) =&gt; now - s.at &lt; 86_400_000)
   .reduce((sum, s) =&gt; sum + s.gbp, 0);
-console.log(used + 100 &lt;= cap); // false: a calendar-day cap would allow it</code></pre></details>
+console.log(used + 100 &lt;= cap);</code></pre><details><summary>Show the answer</summary><p><code>false</code>: the first transfer is only two minutes old, so it still counts. A calendar-day cap would allow it and let &pound;200 leave in two minutes.</p></details></div>
 <details class="ask" id="q-7ef6852d"><summary>Reserved limit, then the transaction fails. What happens?</summary><p>The allowance is used up by a transfer that never happened. Keep the counter in the same database transaction if you can; otherwise give reservations an expiry and reconcile counters from the transfers table.</p></details>
 
 <h4>Compliance</h4>
@@ -363,7 +374,7 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 }</code></pre>
 <p>Points to narrate: the unique constraint, not the first <code>find</code>, is what stops two concurrent retries; sanctions fail closed; fraud fails to a safer path; nothing is published outside the transaction (outbox). This is a sketch: a real system would also handle the case where the limit reservation succeeds and the transaction then fails.</p>
 
-<h2 id="drills-sd3"><span class="secno">5. </span>Your turn: drills</h2>
+<h2 id="drills-sd3"><span class="secno">5. </span>Your turn: drills on SD3 transfers</h2>
 <p class="score" id="score"></p>
 <div class="q"><p>1. Why can an on-us P2P transfer be truly instant?</p>
 <button>The card network settles it within one second</button>
@@ -395,7 +406,7 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 
 <details class="ask" id="q-e74b7a33"><summary>In the server sketch, what does the <code>UNIQUE</code> violation look like to the losing request?</summary><p>The insert throws. Catch it, roll back, read the stored response and return it (after comparing fingerprints). Do not surface a 500: from the user's point of view their transfer succeeded.</p></details>
 
-<h2 id="answer-sd3"><span class="secno">6. </span>Your spoken answer: SD3</h2>
+<h2 id="answer-sd3"><span class="secno">6. </span>Your spoken answer: SD3 instant transfers</h2>
 <p>Say yours out loud first, timed at 5 minutes for the summary, as you would open the deep-dive part of the round.</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="sd3">
@@ -417,7 +428,7 @@ async function sendTransfer(body: TransferRequest, key: string, attempts = 4): P
 <details><summary>"How do you measure whether the fast path is fast enough?"</summary>
 <p>SLOs on server-side decision latency (p50/p99), the share of transfers held, median hold duration, and client-side tap-to-confirmed time from real user monitoring. Alert on held share rising, since it usually means a dependency is degraded.</p></details>
 
-<h2 id="be4-design"><span class="secno">7. </span>BE4: the viral referral spike and the KYC backlog</h2>
+<h2 id="be4-design"><span class="secno">7. </span>BE4 KYC backlog: the viral referral spike</h2>
 <p>The question: sign-ups triple overnight, identity verification backs up for hours. Keep onboarding moving without weakening compliance. The interviewer wants three things: you decouple sign-up from verification, you scale and prioritise the bottleneck honestly, and you state plainly that checks are never skipped or weakened.</p>
 
 <div class="plain"><p>An airport when three flights land at once. You do not wave people past passport control. You form a queue that loses nobody, open more desks where you can, let families with complete papers through first, tell everyone the waiting time, and stop touts sending in fake travellers. <strong>Identity verification</strong> here is passport control; a <strong>vendor</strong> is a company you pay to check documents and faces through its API.</p></div>
@@ -530,7 +541,7 @@ const tryCall = () =&gt; tokens &gt; 0 &amp;&amp; (tokens--, true);
 <button>opened only once a human has reviewed documents</button>
 <div class="why">The account-opening exception requires adequate safeguards so that no transactions are carried out before verification is complete. Other jurisdictions differ; check with compliance.</div></div>
 
-<h2 id="answer-be4"><span class="secno">8. </span>Your spoken answer: BE4</h2>
+<h2 id="answer-be4"><span class="secno">8. </span>Your spoken answer: BE4 KYC backlog</h2>
 <p>Say yours out loud first (3 minutes).</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="be4">
@@ -566,8 +577,7 @@ const tryCall = () =&gt; tokens &gt; 0 &amp;&amp; (tokens--, true);
 <li>Previous: <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">45</span>, multi-currency and FX</a>. Next: <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span>, card authorisation, fraud and settlement</a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Method refresher: <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">41</span></a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "play the interviewer for SD3 and push me on cross-entity settlement" or "grill me on BE4 for ten minutes".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

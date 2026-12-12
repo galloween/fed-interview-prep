@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>42 · Front-end system design case: a real-time portfolio dashboard</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>42 · Front-end system design case</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 42</span><!--/crumbs--> · answers "Design a real-time trading / portfolio dashboard" (front-end system design), plus autocomplete as "your turn"</p>
 <h1>Front-end system design: a real-time portfolio dashboard</h1>
@@ -144,7 +144,7 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <tr><th>Kind</th><th>Examples</th><th>Home</th><th>Why</th></tr>
 <tr><td>Server cache</td><td>Positions, order history, instrument metadata</td><td>Query layer (TanStack Query / RTK Query / Apollo; in Angular a service with signals or NgRx)</td><td>Caching, de-duplication, refetch on focus, invalidation after an order</td></tr>
 <tr><td>Stream state</td><td>Latest quote per symbol, connection status</td><td>Store slice written only by the stream manager</td><td>Single writer, conflated, readable by selectors</td></tr>
-<tr><td>URL state</td><td>Selected tab, chart range, filters</td><td>Router query params</td><td>Shareable, survives reload, back button works (covered later in <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span></a>)</td></tr>
+<tr><td>URL state</td><td>Selected tab, chart range, filters</td><td>Router query params</td><td>Shareable, survives reload, back button works (read filters from the query string, write changes back to it; optional, in the React track: <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span></a>)</td></tr>
 <tr><td>Local UI state</td><td>Open dialog, hover, sort column</td><td>Component</td><td>Nobody else cares</td></tr>
 <tr><td>Form state</td><td>Order ticket inputs and validation</td><td>Form library / reactive forms</td><td>Validation, dirty tracking, server errors per field</td></tr>
 </table>
@@ -230,17 +230,20 @@ WSS  /stream
 <details class="ask example"><summary>discarding the overlap</summary><pre><code>const snapshotSeq = 102;
 const buffered = [101, 102, 103, 104];         // arrived while fetching
 buffered.filter((seq) =&gt; seq &gt; snapshotSeq);   // [103, 104]</code></pre></details>
-<details class="ask" id="q-68535bb5"><summary>What if the server restarts and sequence numbers start again from 1?</summary><p>Plain "greater than" logic would drop everything as old. Send an epoch or stream ID with each message; when it changes, discard local sequence state and re-snapshot.</p></details>
-<details class="ask" id="q-c36c06dc"><summary>Why add jitter to reconnect backoff?</summary><p>After a gateway restart, thousands of clients disconnect at the same moment. With identical delays they all return together and knock it over again. Random delays spread them out (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>).</p></details>
-<details class="ask example"><summary>backoff with jitter</summary><pre><code>const delay = (attempt: number) =&gt;
+<p>Three things that still go wrong with a correct order:</p>
+<ul>
+<li id="q-68535bb5"><strong>The server restarts and numbering begins again at 1.</strong> Plain "greater than" logic would drop everything as old. Send an epoch or stream ID with each message; when it changes, discard local sequence state and re-snapshot.</li>
+<li id="q-c36c06dc"><strong>Every client reconnects at once.</strong> After a gateway restart, thousands of clients disconnect at the same moment. With identical delays they all return together and knock it over again. Random delays spread them out (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>); the backoff with jitter is the code below.</li>
+<li id="q-2d457505"><strong>You fall behind.</strong> The browser does not slow the sender down. The <code>WebSocket</code> interface has no backpressure: messages keep arriving and queue up in memory (<a href="https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API">MDN: WebSockets API</a>). Your defences are subscribing to less, conflating, and asking the server to send less often.</li>
+</ul>
+<pre><code>const delay = (attempt: number) =&gt;
   Math.random() * Math.min(30_000, 500 * 2 ** attempt);
-// attempt 0: 0-500 ms, attempt 3: 0-4 s, attempt 10: 0-30 s</code></pre></details>
-<details class="ask" id="q-2d457505"><summary>Does the browser slow the sender down if you fall behind?</summary><p>No. The <code>WebSocket</code> interface has no backpressure: messages keep arriving and queue up in memory (<a href="https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API">MDN: WebSockets API</a>). Your defences are subscribing to less, conflating, and asking the server to send less often.</p></details>
+// attempt 0: 0-500 ms, attempt 3: 0-4 s, attempt 10: 0-30 s</code></pre>
 
 <h3><span class="secno">9.2 </span>Rendering at frame rate</h3>
 <ul>
 <li><strong>Conflate</strong> in the stream manager: a <code>Map&lt;id, Quote&gt;</code> of pending updates; flush once per <code>requestAnimationFrame</code> (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>). 2,000 messages/s becomes at most 60 store writes/s.</li>
-<li><strong>Granular subscriptions</strong>: each row selects its own quote, so one tick re-renders one row (Angular: signals or <code>OnPush</code> with per-row inputs; React: memoised rows plus selector equality, see the <a href="0060-react-render-commit.html">lesson <span data-ln="0060">55</span></a> (re-renders)).</li>
+<li><strong>Granular subscriptions</strong>: each row selects its own quote, so one tick re-renders one row (Angular: signals or <code>OnPush</code> with per-row inputs; React: memoised rows, each selecting a value whose reference changes only when its own quote does; optional background, in the React track: <a href="0060-react-render-commit.html">lesson <span data-ln="0060">55</span></a>).</li>
 <li><strong>Virtualise</strong> long lists; draw the chart on <code>&lt;canvas&gt;</code>, not thousands of SVG nodes.</li>
 <li><strong>Animate cheaply</strong>: a price flash uses <code>opacity</code>/<code>background-color</code> on a small element, respects <code>prefers-reduced-motion</code>, never triggers layout (<a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>).</li>
 <li>Heavy work (indicators over long histories) goes to a Web Worker.</li>
@@ -297,7 +300,7 @@ for (const d of arrived) {
   if (d.seq !== seq + 1) gap = true;
   seq = d.seq;
 }
-console.log(gap, seq);</code></pre><details><summary>Show the answer</summary><p><code>false</code>, then <code>false 105</code>. A sees only the last message and believes two are missing, so it would re-fetch the snapshot on every busy frame. So do not feed the output of <code>quotes$</code> below, which is already conflated, into <code>applyDeltas</code>: run the gap check on each message before the <code>scan</code>.</p></details></div>
+console.log(gap, seq);</code></pre><details><summary>Show the answer</summary><p><code>false</code>, then <code>false 105</code>. A sees only the last message and believes two are missing, so it would re-fetch the snapshot on every busy frame. That is why <code>quotes$</code> below runs <code>applyDeltas</code> on each message and conflates only afterwards.</p></details></div>
 
 <h3><span class="secno">9.3 </span>Offline, stale and degraded</h3>
 <table>
@@ -386,16 +389,19 @@ function applyDeltas(quotes: Record&lt;string, Quote&gt;, deltas: Quote[]): Appl
   const _resync = new Set&lt;string&gt;();
   for (const d of deltas) {
     const _cur = _next[d.instrumentId];
-    if (!_cur || d.seq === _cur.seq + 1) _next[d.instrumentId] = d;   // in order: apply
-    else if (d.seq &lt;= _cur.seq) continue;                              // duplicate or old: ignore
+    if (!_cur) continue;                                              // no snapshot yet: nothing to change
+    if (d.seq &lt;= _cur.seq) continue;                                   // duplicate or old: ignore
+    if (d.seq === _cur.seq + 1) _next[d.instrumentId] = d;            // in order: apply
     else _resync.add(d.instrumentId);                                 // gap: we missed something
   }
   return { quotes: _next, resync: _resync };
 }</code></pre>
+<p>A delta is a change to something you already have, so without a snapshot it is ignored here. The caller must not lose it: the stream manager below holds such deltas and replays them when the snapshot arrives.</p>
 
-<h3><span class="tier t3">Advanced</span>RxJS stream manager: multiplexed subscription, backoff, one paint per frame</h3>
-<pre><code>import { animationFrameScheduler, type Observable, timer } from 'rxjs';
-import { auditTime, filter, map, retry, scan, share } from 'rxjs/operators';
+<h3><span class="tier t3">Advanced</span>RxJS stream manager: snapshot, gap check, resync, then one paint per frame</h3>
+<p>The order of the pipeline is the point: every message goes through the sequence check first, and only the resulting state is conflated.</p>
+<pre><code>import { animationFrameScheduler, concat, defer, merge, type Observable, Subject, throwError, timer } from 'rxjs';
+import { auditTime, filter, map, mergeMap, retry, scan, share, startWith, tap } from 'rxjs/operators';
 import { webSocket } from 'rxjs/webSocket';
 
 type ServerMsg = ({ type: 'quote' } &amp; Quote) | { type: 'heartbeat'; ts: number };
@@ -405,25 +411,67 @@ const socket$ = webSocket&lt;ServerMsg&gt;('wss://stream.example.invalid/stream'
 const backoffMs = (attempt: number) =&gt;
   Math.random() * Math.min(30_000, 500 * 2 ** attempt);              // "full jitter" (lesson <span data-ln="0021">30</span>)
 
-export function quotes$(ids: string[]): Observable&lt;ReadonlyMap&lt;string, Quote&gt;&gt; {
-  return socket$
-    .multiplex(
-      () =&gt; ({ type: 'sub', topics: ids.map((id) =&gt; `quote:${id}`) }),   // sent on subscribe
-      () =&gt; ({ type: 'unsub', topics: ids.map((id) =&gt; `quote:${id}`) }), // sent on unsubscribe
-      (m) =&gt; m.type === 'quote' &amp;&amp; ids.includes(m.instrumentId),
-    )
-    .pipe(
-      filter((m): m is { type: 'quote' } &amp; Quote =&gt; m.type === 'quote'),
-      retry({ delay: (_err, attempt) =&gt; timer(backoffMs(attempt)), resetOnSuccess: true }),
-      scan((latest, q) =&gt; latest.set(q.instrumentId, q), new Map&lt;string, Quote&gt;()), // conflate: check sequence numbers before this, not after
-      auditTime(0, animationFrameScheduler),                          // at most one emission per frame
-      map((latest) =&gt; new Map(latest)),                               // new reference once per frame
-      share(),
-    );
-}</code></pre>
-<p><code>retry</code> takes <code>{ count?, delay?, resetOnSuccess? }</code> where <code>delay</code> can be a function returning a notifier (<a href="https://github.com/ReactiveX/rxjs/blob/7.x/src/internal/operators/retry.ts">RxJS source: retry</a>). After a reconnect the gap logic from tier 2 still has to trigger a snapshot re-fetch: <code>retry</code> restores the socket, not the data. <code>multiplex</code> sends the subscribe message on subscription and the unsubscribe message on teardown (<a href="https://rxjs.dev/api/webSocket/webSocket">RxJS: webSocket</a>).</p>
+interface Feed {
+  quotes: Record&lt;string, Quote&gt;;   // only instruments that have a usable snapshot
+  held: Quote[];                   // deltas waiting for their instrument's snapshot
+  need: string[];                  // instruments to fetch again because of this event
+}
+type FeedEvent = { delta: Quote } | { snapshot: Quote[] };
 
-<div class="angular"><p>This is home ground for you. In Angular, the stream manager is a root-provided service exposing signals (<code>toSignal(quotes$(ids))</code>) or an NgRx feature fed by an effect; rows are <code>OnPush</code> or signal-based components keyed with <code>track instrument.id</code>; <code>@angular/cdk/scrolling</code>'s <code>cdk-virtual-scroll-viewport</code> is the virtualiser; an HTTP interceptor adds the <code>Idempotency-Key</code>. Run the socket outside the zone (<code>NgZone.runOutsideAngular</code>) in zone-based apps so 2,000 messages a second do not trigger 2,000 change-detection passes, and bring results back once per frame. The React translation: an external store read with <code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">64</span></a>) and memoised rows.</p></div>
+export function reduceFeed(feed: Feed, event: FeedEvent): Feed {
+  let _quotes = { ...feed.quotes };
+  if ('snapshot' in event) for (const q of event.snapshot) _quotes[q.instrumentId] = q;
+  const _held: Quote[] = [];
+  const _need: string[] = [];
+  for (const d of 'delta' in event ? [...feed.held, event.delta] : feed.held) {
+    const _id = d.instrumentId;
+    if (!_quotes[_id]) { _held.push(d); continue; }                  // no snapshot yet: hold it
+    const { quotes, resync } = applyDeltas(_quotes, [d]);            // tier 2: check EVERY delta
+    _quotes = quotes;
+    if (resync.has(_id)) { delete _quotes[_id]; _held.push(d); _need.push(_id); }   // gap
+  }
+  return { quotes: _quotes, held: _held, need: _need };
+}
+
+export function quotes$(
+  ids: string[],
+  fetchSnapshot: (ids: string[]) =&gt; Observable&lt;Quote[]&gt;,             // e.g. GET /api/quotes/snapshot
+): Observable&lt;ReadonlyMap&lt;string, Quote&gt;&gt; {
+  const _topics = ids.map((id) =&gt; `quote:${id}`);
+  let _attempt = 0;
+  return defer(() =&gt; {                        // one connection; a retry starts again with an empty Feed
+    const _resync$ = new Subject&lt;string[]&gt;();
+    const _deltas$ = concat(
+      socket$.multiplex(
+        () =&gt; ({ type: 'sub', topics: _topics }),                    // sent on subscribe
+        () =&gt; ({ type: 'unsub', topics: _topics }),                  // sent on unsubscribe
+        (m) =&gt; m.type === 'quote' &amp;&amp; ids.includes(m.instrumentId),
+      ).pipe(
+        filter((m): m is { type: 'quote' } &amp; Quote =&gt; m.type === 'quote'),
+        tap(() =&gt; (_attempt = 0)),                                   // live again: reset the backoff
+        map((delta): FeedEvent =&gt; ({ delta })),
+      ),
+      throwError(() =&gt; new Error('socket closed')),                  // a clean close must reconnect too
+    );
+    const _snapshots$ = _resync$.pipe(
+      startWith(ids),
+      mergeMap((wanted) =&gt; fetchSnapshot(wanted)),
+      map((snapshot): FeedEvent =&gt; ({ snapshot })),
+    );
+    return merge(_deltas$, _snapshots$).pipe(                        // left to right: subscribe, then fetch
+      scan(reduceFeed, { quotes: {}, held: [], need: [] } as Feed),
+      tap((feed) =&gt; { if (feed.need.length) _resync$.next(feed.need); }),
+    );
+  }).pipe(
+    retry({ delay: () =&gt; timer(backoffMs(++_attempt)) }),
+    auditTime(0, animationFrameScheduler),                           // conflate only now: at most once a frame
+    map((feed) =&gt; new Map(Object.entries(feed.quotes))),
+    share(),
+  );
+}</code></pre>
+<p>An instrument that is being re-fetched is left out of the map, so the store should <em>merge</em> each emission into what it has and keep showing the old value (greyed, if it takes long). <code>merge</code> subscribes to its inputs in the order given, so the socket subscription is in place before the snapshot request starts. A retry builds a new connection with an empty <code>Feed</code>, which forces a new snapshot: reconnecting restores the socket, not the data. <code>retry</code> takes a <code>delay</code> function that returns a notifier (<a href="https://github.com/ReactiveX/rxjs/blob/7.x/src/internal/operators/retry.ts">RxJS source: retry</a>). <code>multiplex</code> sends the subscribe message on subscription and the unsubscribe message on teardown, and the underlying subject completes, rather than errors, when the socket closes cleanly (<a href="https://github.com/ReactiveX/rxjs/blob/7.x/src/internal/observable/dom/WebSocketSubject.ts">RxJS source: WebSocketSubject</a>).</p>
+
+<div class="angular"><p>This is home ground for you. In Angular, the stream manager is a root-provided service exposing signals (<code>toSignal(quotes$(ids))</code>) or an NgRx feature fed by an effect; rows are <code>OnPush</code> or signal-based components keyed with <code>track instrument.id</code>; <code>@angular/cdk/scrolling</code>'s <code>cdk-virtual-scroll-viewport</code> is the virtualiser; an HTTP interceptor adds the <code>Idempotency-Key</code>. Run the socket outside the zone (<code>NgZone.runOutsideAngular</code>) in zone-based apps so 2,000 messages a second do not trigger 2,000 change-detection passes, and bring results back once per frame. The React translation (optional, React track): an external store read with <code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">64</span></a>) and memoised rows.</p></div>
 
 <details class="ask" id="q-8e56cbb2"><summary>How would polling, SSE and WebSocket differ on the wire?</summary><table>
 <tr><th></th><th>Polling</th><th>Server-sent events</th><th>WebSocket</th></tr>
@@ -526,8 +574,7 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <li>Back: <a href="0036-system-design-method.html">lesson <span data-ln="0036">41</span>, the method</a>. Next: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span>, the back-end primer on money</a>. Trading back end: <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">48</span></a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "interview me on the autocomplete case and push on accessibility".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

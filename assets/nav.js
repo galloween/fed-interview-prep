@@ -81,7 +81,7 @@
       { t: 'Render, commit and re-renders', p: 'lessons/0060-react-render-commit.html' },
       { t: 'Reconciliation, keys, state identity', p: 'lessons/0061-react-reconciliation-keys.html' },
       { t: 'Effects as synchronisation', p: 'lessons/0062-react-effects.html' },
-      { t: 'Mock interview: React fundamentals', p: 'lessons/0063-react-mock-1.html' },
+      { t: 'React mock 1: fundamentals', p: 'lessons/0063-react-mock-1.html' },
     ]},
     { group: 'Track · React: hooks and data flow', seq: true, items: [
       { t: 'Refs, DOM and layout effects', p: 'lessons/0064-react-refs-layout-effects.html' },
@@ -90,7 +90,7 @@
       { t: 'Context, DI and services', p: 'lessons/0067-react-context-di.html' },
       { t: 'Custom hooks and composition', p: 'lessons/0068-react-custom-hooks-composition.html' },
       { t: 'External stores', p: 'lessons/0069-react-external-stores.html' },
-      { t: 'Mock interview 2: state and reuse', p: 'lessons/0070-react-mock-2.html' },
+      { t: 'React mock 2: state and reuse', p: 'lessons/0070-react-mock-2.html' },
     ]},
     { group: 'Track · React: internals and performance', seq: true, items: [
       { t: 'Fiber and the work loop', p: 'lessons/0071-react-fiber.html' },
@@ -99,7 +99,7 @@
       { t: 'memo, useMemo, useCallback', p: 'lessons/0074-react-memoisation.html' },
       { t: 'The React Compiler', p: 'lessons/0075-react-compiler.html' },
       { t: 'Performance: measure, then fix', p: 'lessons/0076-react-performance.html' },
-      { t: 'Mock interview 3', p: 'lessons/0077-react-mock-3.html' },
+      { t: 'React mock 3: internals and performance', p: 'lessons/0077-react-mock-3.html' },
     ]},
     { group: 'Track · React: modern and senior', seq: true, items: [
       { t: 'Suspense and data fetching', p: 'lessons/0078-react-suspense-data.html' },
@@ -124,13 +124,13 @@
       { t: 'Testing tools: Vitest to Playwright', p: 'lessons/0093-react-testing-tools.html' },
       { t: 'Next.js App Router essentials', p: 'lessons/0094-react-nextjs.html' },
       { t: 'Tables, virtual lists, utilities, motion', p: 'lessons/0095-react-tables-virtual-utilities.html' },
-      { t: 'Mock interview 4: final React round', p: 'lessons/0096-react-mock-4.html' },
+      { t: 'React mock 4: the whole track', p: 'lessons/0096-react-mock-4.html' },
     ]},
     { group: 'Track · React and friends', seq: true, items: [
       { t: 'React answers 1: search, re-renders, leaks', p: 'lessons/0030-react-answers-1.html' },
       { t: 'React answers 2: state across navigation, forms', p: 'lessons/0031-react-answers-2-state-across-navigation.html' },
       { t: 'React trade-offs: 14 senior questions', p: 'lessons/0046-react-trade-offs.html' },
-      { t: 'Mock interview: React and frameworks', p: 'lessons/0035-mock-4-frameworks.html' },
+      { t: 'Mock interview: TypeScript, architecture and frameworks', p: 'lessons/0035-mock-4-frameworks.html' },
     ]},
     { group: 'Track · Browser extensions', seq: true, items: [
       { t: 'Architecture, MV3, service worker', p: 'lessons/0050-extensions-architecture-mv3.html' },
@@ -183,10 +183,13 @@
   window.addEventListener('DOMContentLoaded', () => {
     const mk = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html) e.innerHTML = html; return e; };
 
-    const btn = mk('button', 'nav-toggle', '☰ Menu');
+    const btn = mk('button', 'nav-toggle', '<span><span aria-hidden="true">☰</span> Menu</span>');
     btn.type = 'button';
+    btn.setAttribute('aria-controls', 'course-nav');
+    btn.setAttribute('aria-expanded', 'false');
     const veil = mk('div', 'nav-veil');
-    const drawer = mk('aside', 'nav-drawer');
+    const drawer = mk('nav', 'nav-drawer');
+    drawer.id = 'course-nav';
     drawer.setAttribute('aria-label', 'Course navigation');
     // Always top right. On a pinned menu, closing also unpins it.
     const close = mk('button', 'nav-close', '✕');
@@ -210,10 +213,29 @@
       });
       drawer.appendChild(ul);
     });
-    const set = (open) => { drawer.classList.toggle('open', open); veil.classList.toggle('open', open); };
+    // Two shapes: a slide-over menu (closed: out of reach of Tab and screen readers; open: the rest of the page is),
+    // or, pinned on a wide window, a sidebar that is simply part of the page.
+    const wide = matchMedia('(min-width: 1100px)');
+    const isSidebar = () => wide.matches && document.documentElement.classList.contains('nav-pinned');
+    let frozen = [];
+    const set = (open, keepFocus) => {
+      // Focus was in the menu, or nowhere (tabbed past its edge) while the menu was open.
+      const hadFocus = drawer.contains(document.activeElement) || (drawer.classList.contains('open') && document.activeElement === document.body);
+      drawer.classList.toggle('open', open);
+      veil.classList.toggle('open', open);
+      const over = open && !isSidebar();
+      btn.setAttribute('aria-expanded', String(over));
+      drawer.inert = !open && !isSidebar();
+      frozen.forEach((el) => { el.inert = false; });
+      frozen = over ? [...document.body.children].filter((el) => !el.inert && el !== drawer && el !== veil && !/^(SCRIPT|DIALOG)$/.test(el.tagName)) : [];
+      frozen.forEach((el) => { el.inert = true; });
+      if (over) close.focus({ preventScroll: true });
+      else if (hadFocus && !keepFocus && !isSidebar()) btn.focus({ preventScroll: true });
+    };
     btn.addEventListener('click', () => set(!drawer.classList.contains('open')));
-    veil.addEventListener('click', () => set(false));
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') set(false); });
+    veil.addEventListener('click', () => { set(false); btn.focus({ preventScroll: true }); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drawer.classList.contains('open') && !document.querySelector('dialog[open]')) set(false); });
+    wide.addEventListener('change', () => set(false));
     const coffee = mk('a', 'coffee-top', '☕');
     coffee.href = 'https://buymeacoffee.com/galloween';
     coffee.target = '_blank';
@@ -233,12 +255,22 @@
     if (crumbs) { where.innerHTML = '<span class="full">' + crumbs.innerHTML + '</span>'; where.append(mk('span', 'short', 'Lesson ' + (place + 1))); }
     else if (kicker) where.textContent = kicker.textContent;
     header.append(brand, where);
-    document.body.appendChild(header);
-    document.body.append(btn, coffee, veil, drawer);
+    // Everything before <main>, in the order Tab should meet it. The skip link jumps over a pinned menu.
+    const content = document.querySelector('main');
+    const skip = mk('a', 'skip-link', 'Skip to content');
+    skip.href = '#content';
+    skip.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (!content) return;
+      content.tabIndex = -1;
+      scrollTo({ top: 0, behavior: 'instant' });
+      content.focus({ preventScroll: true });
+    });
+    [skip, btn, drawer, coffee, header, veil].forEach((el) => document.body.insertBefore(el, content));
 
     const isPinned = () => document.documentElement.classList.contains('nav-pinned');
     const labelPin = () => {
-      pin.textContent = isPinned() ? 'Unpin menu' : '📌 Pin menu';
+      pin.innerHTML = isPinned() ? 'Unpin menu' : '<span><span aria-hidden="true">📌</span> Pin menu</span>';
       pin.setAttribute('aria-pressed', String(isPinned()));
     };
     pin.addEventListener('click', () => {
@@ -247,10 +279,11 @@
       savePin(next); set(false); labelPin();
     });
     labelPin();
+    set(false);
     close.addEventListener('click', () => {
       // Only a visible sidebar is unpinned: a narrow window keeps the saved choice for later.
       if (isPinned() && getComputedStyle(pin).display !== 'none') pin.click();
-      set(false); btn.focus();
+      set(false); btn.focus({ preventScroll: true });
     });
     // Open the list at the current page instead of at the top.
     const cur = drawer.querySelector('a.cur');
@@ -283,7 +316,8 @@
         const a = mk('a');
         a.textContent = label(h);
         a.href = '#' + h.id;
-        a.addEventListener('click', () => set(false));
+        // The browser moves the reader to the target itself: do not pull focus back to the Menu button.
+        a.addEventListener('click', () => set(false, true));
         li.appendChild(a);
         if (h.tagName === 'H3' && group) {
           if (!group.sub) group.sub = group.li.appendChild(mk('ul'));
@@ -393,9 +427,19 @@
     document.body.appendChild(looks);
 
     // Wide drawings scroll sideways on a phone instead of shrinking until the labels cannot be read.
+    // Narrower drawings get the same treatment only if their smallest text would end up under about 9px.
     document.querySelectorAll('main svg').forEach((svg) => {
       const box = svg.viewBox && svg.viewBox.baseVal;
-      if (!box || box.width < 560 || svg.parentElement.closest('[style*="overflow"]')) return;
+      if (!box || !box.width) return;
+      const sizes = [...svg.querySelectorAll('text')].map((t) => parseFloat(getComputedStyle(t).fontSize)).filter(Boolean);
+      const readable = sizes.length ? Math.ceil((9 * box.width) / Math.min(...sizes)) : 0;
+      if (box.width < 560 && readable <= 320) return;
+      const scrolls = svg.parentElement.closest('[style*="overflow"]');
+      if (readable > (scrolls ? parseFloat(svg.style.minWidth) || 320 : 560)) {
+        svg.style.setProperty('--min-w', readable + 'px');
+        svg.classList.add('min-read');
+      }
+      if (scrolls) return;
       const wrap = mk('div', 'wide-figure');
       svg.before(wrap);
       wrap.appendChild(svg);
@@ -412,6 +456,7 @@
         box.href = last.url;
         const line = (cls, text) => { const e = mk('span', cls); e.textContent = text; box.appendChild(e); };
         line('go', '▶');
+        box.lastChild.setAttribute('aria-hidden', 'true');
         line('label', 'Continue reading');
         line('name', last.title);
         if (last.section) line('at', last.section);
@@ -421,14 +466,15 @@
 
     const idx = seq.findIndex((i) => isHere(i.p));
     const bar = mk('nav', 'pager');
+    bar.setAttribute('aria-label', 'Previous and next lesson');
     const link = (i, label, cls) => { const a = mk('a', cls, label + '<span>' + i.t + '</span>'); a.href = url(i.p); return a; };
-    if (idx > 0) bar.appendChild(link(seq[idx - 1], '← Previous', 'prev'));
-    if (idx >= 0 && idx < seq.length - 1) bar.appendChild(link(seq[idx + 1], 'Next →', 'next'));
+    if (idx > 0) bar.appendChild(link(seq[idx - 1], '<i aria-hidden="true">←</i> Previous', 'prev'));
+    if (idx >= 0 && idx < seq.length - 1) bar.appendChild(link(seq[idx + 1], 'Next <i aria-hidden="true">→</i>', 'next'));
     const quick = mk('p', 'quick');
     quick.innerHTML = ['reference/syllabus.html|Course map', 'reference/question-bank.html|Question bank']
       .map((x) => { const [p, t] = x.split('|'); return '<a href="' + url(p) + '">' + t + '</a>'; }).join(' · ');
     const main = document.querySelector('main') || document.body;
-    const credit = () => mk('p', 'credit', '© 2026 <a href="https://github.com/galloween" rel="author">Pasha Golovin</a> · <a href="https://buymeacoffee.com/galloween" target="_blank" rel="noopener">☕ Buy me a coffee</a>'); // APPROVED-CREDIT
+    const credit = () => mk('p', 'credit', '© 2026 <a href="https://github.com/galloween" rel="author">Pasha Golovin</a> · <a href="https://buymeacoffee.com/galloween" target="_blank" rel="noopener"><span aria-hidden="true">☕</span> Buy me a coffee</a>'); // APPROVED-CREDIT
     main.append(bar, quick, credit());
     drawer.appendChild(credit());
     // Tags and search build on the menu, so they load after it.

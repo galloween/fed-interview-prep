@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>38 · Front-end architecture at scale</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>38 · Front-end architecture at scale</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 38</span><!--/crumbs--> · answers "How would you structure a large front-end codebase for many teams?"</p>
 <h1>Front-end architecture at scale: monorepos, boundaries, micro-frontends, rendering, delivery</h1>
@@ -73,7 +73,7 @@
 <details class="ask" id="q-3da11a47"><summary>Can you use Conway's law on purpose?</summary><p>Yes, the "inverse Conway manoeuvre": shape the teams like the architecture you want, so communication follows the intended seams (<a href="https://martinfowler.com/bliki/ConwaysLaw.html">Fowler</a>).</p></details>
 <details class="ask" id="q-85760e3a"><summary>Splitting the code is cheap, splitting deployment is expensive: why?</summary><p>A library boundary is checked by the compiler and lint in one build. A deployment boundary is checked at runtime, across versions that were never built together, with network failures in between.</p></details>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Lazy feature route</td><td><code>loadChildren</code>, <code>loadComponent</code></td><td>Router <code>lazy</code> or <code>React.lazy</code></td></tr><tr><td>Feature-scoped services or state</td><td>Route <code>providers</code></td><td>A context or store provided by the feature's root component</td></tr><tr><td>Server rendering</td><td><code>@angular/ssr</code> with incremental hydration</td><td>A framework such as Next.js; streaming with selective hydration</td></tr><tr><td>Structure enforced by</td><td>Framework conventions, plus lint rules</td><td>Team conventions, plus lint rules</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Lazy feature route</th><td><code>loadChildren</code>, <code>loadComponent</code></td><td>Router <code>lazy</code> or <code>React.lazy</code></td></tr><tr><th scope="row">Feature-scoped services or state</th><td>Route <code>providers</code></td><td>A context or store provided by the feature's root component</td></tr><tr><th scope="row">Server rendering</th><td><code>@angular/ssr</code> with incremental hydration</td><td>A framework such as Next.js; streaming with selective hydration</td></tr><tr><th scope="row">Structure enforced by</th><td>Framework conventions, plus lint rules</td><td>Team conventions, plus lint rules</td></tr></table>
 <p>The bite: React prescribes no architecture, so boundaries that lint does not enforce drift faster.</p>
 
 <h2 id="monorepo"><span class="secno">3. </span>Monorepo or polyrepo</h2>
@@ -89,25 +89,32 @@
 <p class="note">Versions as of December 2026 (npm): Nx 24, Turborepo 2.11, Vite 8 (now bundling with Rolldown and Oxc rather than esbuild + Rollup, per <a href="https://vite.dev/guide/why">vite.dev: Why Vite</a>). Check the release notes before quoting a version in an interview; the concepts are stable.</p>
 
 <div class="plain"><p><strong>Monorepo</strong>: one big shelf for all the code. It says nothing about how many apps you ship from it.</p><p><strong>Affected</strong>: only rebuild and retest what your change could have broken. <strong>Cache</strong>: if someone already built exactly this input, reuse the result.</p></div>
-<details class="ask" id="q-9e971735"><summary>How does the tool know what is affected?</summary><p>It builds a graph from imports and package dependencies, takes the files changed since a base commit, maps them to projects and walks the graph to everything that depends on them.</p></details>
-<details class="ask" id="q-7ee0fdec"><summary>What makes a cached result wrong?</summary><p>A task input the cache key does not include: an environment variable, a tool version, a file outside the project. You get a green replay of a stale build. Declare all inputs and outputs explicitly.</p></details>
-<details class="ask example"><summary>declaring a hidden input</summary><pre><code>// nx.json: the build reads API_URL, so make it part of the cache key
+<p id="q-9e971735"><strong>How the tool knows what is affected.</strong> It builds a graph from imports and package dependencies, takes the files changed since a base commit, maps them to projects and walks the graph to everything that depends on them.</p>
+<div class="iv" id="q-7ee0fdec"><p>What makes a cached result wrong? The second build targets production: what do the two lines log?</p><pre><code>const cache = new Map&lt;string, string&gt;();
+function build(files: string[], env: { API_URL: string }) {
+  const key = JSON.stringify(files);                 // the declared inputs
+  if (!cache.has(key)) cache.set(key, `bundle for ${env.API_URL}`);
+  return cache.get(key);
+}
+console.log(build(['app.ts'], { API_URL: 'staging' }));
+console.log(build(['app.ts'], { API_URL: 'production' }));</code></pre><details><summary>Show the answer</summary><p><code>bundle for staging</code> twice. A task input the cache key does not include: an environment variable, a tool version, a file outside the project. You get a green replay of a stale build. Declare all inputs and outputs explicitly.</p><p>In Nx, declare the hidden input so that it joins the hash (<a href="https://nx.dev/docs/reference/inputs">Nx: inputs</a>):</p><pre><code>// nx.json: the build reads API_URL, so make it part of the cache key
 { "targetDefaults": { "build": {
   "inputs": ["production", "^production", { "env": "API_URL" }]
 } } }
-// change API_URL: new key, real rebuild (not a stale replay)</code></pre></details>
-<details class="ask" id="q-f3e1a796"><summary>How would you move from polyrepo to monorepo, or retire a legacy app, without a big bang?</summary><p>Move one project at a time, keeping it building, and for a legacy application put the new code around it and shift routes or features across gradually: the <a href="https://martinfowler.com/bliki/StranglerFigApplication.html">strangler fig</a> approach.</p></details>
-
-<details class="ask example"><summary>What does a &ldquo;strangler fig&rdquo; migration look like in code?</summary><p>A router sits in front of both apps and sends each finished route to the new one. The old app shrinks until it can be deleted (named after a fig that grows around its host tree).</p><pre><code>const MIGRATED = ['/settings', '/cards'];          // grows release by release
+// change API_URL: new key, real rebuild (not a stale replay)</code></pre></details></div>
+<p id="q-f3e1a796"><strong>Moving from polyrepo to monorepo, or retiring a legacy app, without a big bang.</strong> Move one project at a time, keeping it building, and for a legacy application put the new code around it and shift routes or features across gradually: the <a href="https://martinfowler.com/bliki/StranglerFigApplication.html">strangler fig</a> approach.</p>
+<div class="iv" id="q-faeb0caf"><p>What does a &ldquo;strangler fig&rdquo; migration look like in code? What do the three lines log?</p><pre><code>const MIGRATED = ['/settings', '/cards'];          // grows release by release
 const appFor = (path: string) =&gt;
   MIGRATED.some((route) =&gt; path.startsWith(route)) ? 'new' : 'legacy';
-appFor('/cards/42');   // 'new'
-appFor('/transfers');  // 'legacy'</code></pre></details>
 
-<details class="ask" id="q-dc9e337f"><summary>What is a &ldquo;diamond dependency&rdquo; conflict?</summary><p>Your app uses libraries A and B, and both use library C, but in versions that do not agree. The four form a diamond.</p><pre><code>app
+console.log(appFor('/cards/42'));
+console.log(appFor('/transfers'));
+console.log(appFor('/cards-archive'));</code></pre><details><summary>Show the answer</summary><p><code>new</code>, <code>legacy</code>, <code>new</code>. The last one is the bug: <code>startsWith('/cards')</code> also matches <code>/cards-archive</code>, which nobody has migrated. Match whole path segments. The idea itself: a router sits in front of both apps and sends each finished route to the new one; the old app shrinks until it can be deleted (named after a fig that grows around its host tree).</p></details></div>
+<p id="q-dc9e337f"><strong>A &ldquo;diamond dependency&rdquo; conflict.</strong> Your app uses libraries A and B, and both use library C, but in versions that do not agree. The four form a diamond.</p><pre><code>app
 ├─ @acme/payments  needs  @acme/money@2
 └─ @acme/cards     needs  @acme/money@3
-// two copies are shipped, or the install fails</code></pre><p>In a monorepo with one version of each third-party package and libraries used from source, there is only one <code>money</code> to agree on.</p></details>
+// two copies are shipped, or the install fails</code></pre><p>In a monorepo with one version of each third-party package and libraries used from source, there is only one <code>money</code> to agree on.</p>
+
 
 <h2 id="boundaries"><span class="secno">4. </span>Module boundaries: the part most answers skip</h2>
 <p>A monorepo without enforced boundaries is a monolith with extra steps. Three mechanisms, weakest to strongest:</p>
@@ -520,8 +527,7 @@ window.addEventListener('unhandledrejection', (e) =&gt; reportError(e.reason, { 
 <li>Back: <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span>, design patterns</a> (Facade and Adapter at module boundaries, Mediator as event bus). Forward: <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">39</span>, testing strategy and Storybook</a>, and the system-design method in <a href="0036-system-design-method.html">lesson <span data-ln="0036">41</span></a>.</li>
 <li>Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>. React-side architecture (state placement, error boundaries): <a href="0084-react-architecture.html">lesson <span data-ln="0084">79</span></a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "grill me on micro-frontend trade-offs as a Staff interviewer" or "draw the boundaries for a trading app with five teams".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

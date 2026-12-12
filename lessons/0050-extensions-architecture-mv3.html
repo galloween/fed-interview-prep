@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>98 · Extension architecture, Manifest V3 and the service worker</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>98 · Architecture, MV3, service worker</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 98</span><!--/crumbs--> · answers e1 (Manifest V2 vs V3), e2 (architecture and components), e3 (service worker lifecycle)</p>
 <h1>Extension architecture, Manifest V3 and the service worker</h1>
@@ -177,6 +177,11 @@ img.src = chrome.runtime.getURL('icon.png');   // chrome-extension://&lt;id&gt;/
 "host_permissions": ["https://shop.example.com/*"]   // ...on this site
 // executeScript into a https://bank.example tab is refused: no host access</code></pre></details>
 <details class="ask" id="q-f0b15f88"><summary>What breaks if the popup holds the state?</summary><p>Everything is lost as soon as the user clicks elsewhere: the popup closes and its document is destroyed. Write to <code>chrome.storage</code> as the user acts, and read it back when the popup opens.</p></details>
+<div class="iv" id="q-c195dfe3"><p>The user presses <em>Save</em> and at once clicks back into the page. The server answers two seconds later. Is the result stored?</p><pre><code>// popup.js
+saveButton.addEventListener('click', async () =&gt; {
+  const res = await fetch('https://api.example.com/save', { method: 'POST' });
+  await chrome.storage.local.set({ savedId: (await res.json()).id });
+});</code></pre><details><summary>Show the answer</summary><p>Do not count on it: normally it is not. Clicking outside closes the popup, and its document is unloaded together with the code that was waiting for the reply (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/user_interface/Popups">MDN: popups</a>). The server may well have saved, but nothing records the id. Send a message and let the service worker do the request and the write.</p></details></div>
 <h3><span class="tier t1">Trivial</span>A manifest that shows the shape</h3>
 <pre><code>{
   "manifest_version": 3,
@@ -270,6 +275,12 @@ chrome.action.onClicked.addListener(async (tab) =&gt; { // fires only with no de
 // blocked:      https://cdn.tracker.example/t.js
 // not blocked:  https://nottracker.example/t.js</code></pre></details>
 
+<div class="iv" id="q-b1509a33"><p>This popup worked in Manifest V2 with a relaxed policy. In MV3, what happens when the button is clicked?</p><pre><code>&lt;!-- popup.html --&gt;
+&lt;button onclick="save()"&gt;Save&lt;/button&gt;
+&lt;script src="popup.js"&gt;&lt;/script&gt;
+
+// popup.js
+function save() { console.log('saved'); }</code></pre><details><summary>Show the answer</summary><p>Nothing is saved: the console shows a Content Security Policy error. MV3 extension pages do not run inline JavaScript, and an <code>onclick</code> attribute is inline script; the policy cannot be loosened to allow it (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy">Chrome: CSP</a>). Attach the listener in <code>popup.js</code> with <code>addEventListener</code>.</p></details></div>
 <h2 id="sw"><span class="secno">4. </span>Service worker lifecycle</h2>
 <div class="plain"><p>Think of a serverless function inside the browser: an event arrives, a fresh process runs your file from the top, handles the event, and is thrown away when quiet. Anything you only kept in a variable is gone.</p></div>
 <figure>
@@ -397,6 +408,13 @@ export async function ensureOffscreen(): Promise&lt;void&gt; {
 <p><strong>Keep-alive pitfalls:</strong> heartbeat timers and self-messaging loops waste resources and depend on rules that have changed between versions; an idle port is not enough since Chrome 114; DevTools open on the worker can stop it from terminating, hiding restart bugs during development. Test by stopping it from <code>chrome://serviceworker-internals</code> or closing its DevTools and waiting.</p>
 <p class="muted">Reminder: <strong>IndexedDB</strong> is the browser's asynchronous database for larger structured data (<a href="0012-networking-storage.html#storage">lesson <span data-ln="0012">17</span></a>).</p>
 
+<div class="iv" id="q-0e9d354d"><p>The user has turned the feature off, so storage holds <code>enabled: false</code>. The worker was stopped, and a message from a content script wakes it. What is the reply?</p><pre><code>// sw.js
+let enabled = true;
+chrome.storage.local.get('enabled').then((r) =&gt; { enabled = r.enabled; });
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) =&gt; {
+  sendResponse(enabled);
+});</code></pre><details><summary>Show the answer</summary><p><code>true</code>, which is wrong. The listener is registered in time, but the waking message is delivered before the storage read has finished, so it sees the default. Later messages get <code>false</code>, which makes the bug hard to reproduce. Keep the promise, reply from its <code>then</code> inside the listener and return <code>true</code> (<a href="0052-extensions-messaging-permissions-security.html#async-response">asynchronous replies</a>).</p></details></div>
 <h2 id="update"><span class="secno">5. </span>Update flow</h2>
 <div class="plain"><p>Installed extensions update themselves. The awkward part: tabs that were already open still contain the <em>old</em> content script, which has lost its line back to the extension.</p></div>
 <ol>
@@ -492,8 +510,7 @@ export async function ensureOffscreen(): Promise&lt;void&gt; {
 <li>Re-read the <a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">lifecycle page</a>; cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>.</li>
 <li>Previous: <a href="0035-mock-4-frameworks.html">lesson <span data-ln="0035">97</span>, the frameworks mock</a>. Next: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">99</span>: content scripts, worlds and iframes</a>, then <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">100</span></a> and the <a href="0053-extensions-design-exercise.html">design exercise</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, for example "quiz me on service worker termination".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>57 · Effects as synchronisation</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>57 · Effects as synchronisation</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 57</span><!--/crumbs--></p>
 <h1>Effects: keeping the outside world in sync, and when not to use them</h1>
@@ -39,7 +39,7 @@ useEffect(() =&gt; subscribe(roomId, onMsg), [roomId]);</code></pre></details></
 </figure>
 <p>Three steps (<a href="https://react.dev/learn/synchronizing-with-effects">Synchronizing with Effects</a>): <strong>declare</strong> the effect, <strong>specify dependencies</strong>, <strong>add cleanup</strong> if needed.</p>
 <div class="angular"><p>Closest Angular things: <code>ngOnInit</code>+<code>ngOnDestroy</code>, <code>ngOnChanges</code> and the signals <code>effect()</code> with <code>onCleanup</code>. Key differences: (1) Angular's <code>effect()</code> <em>auto-tracks</em> signals it reads; React makes you <em>list</em> dependencies, and a linter checks your list. (2) React's Effect re-runs whenever a dependency changes, so the same cleanup/setup cycle repeats while mounted, unlike <code>ngOnInit</code>'s one-shot. (3) Angular warns you off <code>effect()</code> for state propagation; React says the same about <code>useEffect</code> (section <span data-sec="no-effect">5</span>).</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Declare</td><td><code>effect(fn)</code> in an injection context, such as the constructor</td><td><code>useEffect(fn, deps)</code> in the component body</td></tr><tr><td>What re-runs it</td><td>Signals read in the last run</td><td>Items in the dependency array</td></tr><tr><td>When it runs</td><td>Asynchronously, during change detection</td><td>After the commit</td></tr><tr><td>Cleanup</td><td><code>onCleanup(…)</code></td><td>Return a function</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Declare</th><td><code>effect(fn)</code> in an injection context, such as the constructor</td><td><code>useEffect(fn, deps)</code> in the component body</td></tr><tr><th scope="row">What re-runs it</th><td>Signals read in the last run</td><td>Items in the dependency array</td></tr><tr><th scope="row">When it runs</th><td>Asynchronously, during change detection</td><td>After the commit</td></tr><tr><th scope="row">Cleanup</th><td><code>onCleanup(…)</code></td><td>Return a function</td></tr></table>
 <p>A value you read but forget to list gives no error at run time, only a stale value; keep the hooks lint rule on.</p>
 
 <div class="iv" id="iv-resync-order"><p>No Strict Mode. <code>roomId</code> changes from <code>general</code> to <code>music</code>. What is logged, in order?</p><pre><code>console.log('render', roomId);
@@ -114,7 +114,7 @@ useEffect(() =&gt; {
   return () =&gt; controller.abort();
 }, [id]);</code></pre>
 <p>Without cleanup, typing quickly can show results for an earlier query that arrived last. React's docs list this as the reason fetching in Effects needs an <code>ignore</code> flag; they recommend a framework or a query library (TanStack Query, <a href="0088-react-tanstack-query.html#problem">lesson <span data-ln="0088">83</span></a>) over hand-rolled fetching.</p>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Load when an id changes</td><td><code>httpResource(() =&gt; url)</code></td><td>Effect with <code>fetch</code>, or a query library</td></tr><tr><td>Drop the outdated request</td><td>The resource cancels it</td><td>Abort or ignore it in the cleanup</td></tr><tr><td>Loading and error</td><td><code>isLoading()</code>, <code>error()</code></td><td>Your own state, or the library's</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Load when an id changes</th><td><code>httpResource(() =&gt; url)</code></td><td>Effect with <code>fetch</code>, or a query library</td></tr><tr><th scope="row">Drop the outdated request</th><td>The resource cancels it</td><td>Abort or ignore it in the cleanup</td></tr><tr><th scope="row">Loading and error</th><td><code>isLoading()</code>, <code>error()</code></td><td>Your own state, or the library's</td></tr></table>
 <details class="ask" id="ask-async-effect"><summary>Why can the Effect callback not be <code>async</code>?</summary><p>An <code>async</code> function returns a promise, and React expects either nothing or a cleanup function. Declare an <code>async</code> function inside the Effect and call it, and keep the <code>ignore</code> flag or abort in the returned cleanup (<a href="https://react.dev/reference/react/useEffect#fetching-data-with-effects">fetching data with Effects</a>).</p><pre><code>useEffect(() =&gt; {
   let ignore = false;
   async function load() {
@@ -168,7 +168,7 @@ useEffect(() =&gt; { setFullName(first + ' ' + last); }, [first, last]);
 // GOOD
 const fullName = first + ' ' + last;</code></pre>
 <div class="angular"><p>This is <code>computed()</code> vs <code>effect()</code>, nearly word for word. In Angular you already know "do not use <code>effect()</code> to set another signal". In React the rule is the same and the first thing a reviewer looks for.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Derived value</td><td><code>computed()</code></td><td>Calculate during render</td></tr><tr><td>Writable, reset when the source changes</td><td><code>linkedSignal()</code></td><td><code>key</code>, or store an id and derive</td></tr><tr><td>React to a user action</td><td>Handler method</td><td>Handler function</td></tr><tr><td>Follow an outside source</td><td><code>toSignal()</code></td><td><code>useSyncExternalStore</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Derived value</th><td><code>computed()</code></td><td>Calculate during render</td></tr><tr><th scope="row">Writable, reset when the source changes</th><td><code>linkedSignal()</code></td><td><code>key</code>, or store an id and derive</td></tr><tr><th scope="row">React to a user action</th><td>Handler method</td><td>Handler function</td></tr><tr><th scope="row">Follow an outside source</th><td><code>toSignal()</code></td><td><code>useSyncExternalStore</code></td></tr></table>
 
 <div class="iv" id="iv-derived-renders"><p>No Strict Mode. What is logged on mount? <code>first</code> is "Ada" and <code>last</code> is "Lovelace".</p><pre><code>const [full, setFull] = useState('');
 useEffect(() =&gt; { setFull(first + ' ' + last); }, [first, last]);
@@ -199,7 +199,7 @@ const onUp = useEffectEvent(() =&gt; { if (!muted) notify(); });
 useEffect(() =&gt; connect(roomId, onUp), [roomId]);</code></pre><details><summary>Show the answer</summary><p>A does not reconnect but reads the old <code>muted</code>: wrong decision. B decides correctly but reconnects on every toggle. C does neither: the connection depends only on <code>roomId</code>, and the Effect Event reads the latest <code>muted</code> when it is called.</p></details></div>
 <details class="ask" id="ask-effect-event-callback"><summary>Is an Effect Event just <code>useCallback</code> with no dependencies?</summary><p>No. <code>useCallback(fn, [])</code> keeps the first render's closure, so its values go stale. An Effect Event sees the latest committed values, and it may only be called from Effects (or other Effect Events); do not pass it around (<a href="https://react.dev/reference/react/useEffectEvent">reference</a>; <a href="0065-react-stale-closures-effect-events.html#effect-event">in depth</a>).</p></details>
 
-<h2 id="practice"><span class="secno">7. </span>Retrieval practice (8 questions)</h2>
+<h2 id="practice"><span class="secno">7. </span>Concept check</h2>
 <div class="q"><p>1. When do Effects run relative to render and commit?</p>
 <button data-correct>After the commit updates the DOM</button>
 <button>Before the component function runs</button>
@@ -257,7 +257,7 @@ useEffect(() =&gt; connect(roomId, onUp), [roomId]);</code></pre><details><summa
 <div class="why">The array is manual, and the lint rule verifies it is complete.</div></div>
 <p class="score" id="score"></p>
 
-<h2 id="drills"><span class="secno">8. </span>Interview drills</h2>
+<h2 id="drills"><span class="secno">8. </span>Your turn: drills</h2>
 <ol>
 <li><strong>Refactor (5 min).</strong> Remove every unnecessary Effect:
 <pre><code>function Results({ items, query, onSelect }) {
@@ -279,13 +279,12 @@ useEffect(() =&gt; connect(roomId, onUp), [roomId]);</code></pre><details><summa
 <p>2: <code>useDocumentTitle</code> is a legitimate Effect (<code>document.title = title</code>). <code>useOnlineStatus</code> should use <code>useSyncExternalStore</code> (subscribe to <code>online</code>/<code>offline</code> events).</p>
 <p>3: Updater form <code>setCount(c =&gt; c + 1)</code> (no dependency on <code>count</code>), or list <code>count</code> as a dependency so the interval is recreated each time, or read it via a ref / Effect Event.</p></details>
 
-<h2 id="next"><span class="secno">9. </span>Read next (primary sources)</h2>
+<h2 id="next"><span class="secno">9. </span>What next</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/synchronizing-with-effects">Synchronizing with Effects</a>, <a href="https://react.dev/learn/lifecycle-of-reactive-effects">Lifecycle of Reactive Effects</a>, <a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>.</li>
 <li>Dan Abramov, <a href="https://overreacted.io/a-complete-guide-to-useeffect/">A Complete Guide to useEffect</a>: each render has its own props, state and effects.</li>
 <li>Next: <a href="0063-react-mock-1.html">lesson <span data-ln="0063">58</span>: Mock interview 1</a>.</li>
 </ul>
-<p class="note">Questions? Ask me. This topic recurs on lessons <a href="0065-react-stale-closures-effect-events.html"><span data-ln="0065">60</span></a> and <a href="0069-react-external-stores.html"><span data-ln="0069">64</span></a>; flag any case that still feels like magic.</p>
 </main>
-<script src="../assets/quiz.js?v=b35bc8f1"></script><script src="../assets/react-sims.js?v=b35bc8f1"></script><script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script><script src="../assets/react-sims.js?v=0be51f0d"></script><script src="../assets/nav.js?v=0be51f0d"></script>
 </body></html>

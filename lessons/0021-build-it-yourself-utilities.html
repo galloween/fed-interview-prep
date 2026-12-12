@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>30 · Build-it-yourself utilities</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>30 · Build-it-yourself utilities</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 30</span><!--/crumbs--> · the "implement this library function" round</p>
 <h1>Build it yourself: EventEmitter, memoize, curry, Promise.all, retry, async pool and friends</h1>
@@ -98,7 +98,7 @@ const stop = auth.on('login', (user) =&gt; console.log('hello', user));
 auth.emit('login', 'ana');   // hello ana
 stop();</code></pre>
 <p><strong>Design decisions to say:</strong> listeners in a <code>Set</code> (O(1) add/remove, insertion order); emit iterates a <em>snapshot</em>, which matches Node: "any <code>removeListener()</code>… calls after emitting and before the last listener finishes execution will not remove them from <code>emit()</code> in progress" (<a href="https://nodejs.org/api/events.html">Node docs</a>); <code>on</code> returns an unsubscribe function (like RxJS <code>Subscription</code> and Angular's <code>DestroyRef.onDestroy</code>), which makes leaks easy to avoid (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>). <strong>Follow-ups:</strong> error isolation (wrap each call in <code>try/catch</code> and report, so one bad listener does not stop the rest; Node instead throws on an unhandled <code>'error'</code> event), a max-listeners warning for leak detection (Node defaults to 10), wildcard events, async <code>emit</code> that awaits listeners.</p></details>
-<details class="ask" id="q-aac84d12"><summary>Are the listeners called synchronously or asynchronously?</summary>
+<details class="ask" id="q-aac84d12"><summary>Does an event emitter's <code>emit</code> call the listeners synchronously or asynchronously?</summary>
 <p>Synchronously: <code>emit</code> does not return until every listener has run, so an exception in one stops the rest unless you catch it. A listener that is <code>async</code> returns a promise that <code>emit</code> ignores, and its rejection goes unhandled.</p></details>
 <details class="ask" id="q-88d81747"><summary>How does an emitter leak memory?</summary>
 <p>The emitter holds a reference to every listener, and the listener's closure holds whatever it uses, often a whole component. If a long-lived emitter is never told to remove it, none of that can be collected (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</p></details>
@@ -180,6 +180,17 @@ function f(this: unknown, x: number) {}   // function f(x) {}</code></pre>
 <details class="ask" id="q-943afd71"><summary>Why does the recursive Fibonacci drop from exponential to linear?</summary>
 <p>Plain <code>fib(n)</code> recalculates the same smaller values over and over. With a cache each value from 0 to n is computed once. (Past about <code>fib(78)</code> the result exceeds <code>Number.MAX_SAFE_INTEGER</code>, so it is approximate; use <code>bigint</code> if exactness matters.)</p></details>
 
+<div class="iv" id="q-e1e8bd28"><p>An async function is memoised. The first request fails, the server recovers, and the caller tries again. What is printed?</p><pre><code>const memo = (fn, cache = new Map()) =&gt; (key) =&gt;
+  cache.get(key) ?? cache.set(key, fn(key)).get(key);
+
+let calls = 0;
+const load = memo(async () =&gt; {
+  if (++calls === 1) throw new Error('offline');
+  return 'data';
+});
+await load('a').catch((e) =&gt; console.log(e.message));
+await load('a').catch((e) =&gt; console.log(e.message));
+console.log(calls);</code></pre><details><summary>Show the answer</summary><p><code>offline</code>, <code>offline</code>, <code>1</code>. The cache holds the promise, and a rejected promise stays rejected, so the failure is remembered for ever. Caching the promise is still right (concurrent callers share one request), but evict it on failure: <code>const p = fn(key).catch((e) => { cache.delete(key); throw e; });</code>.</p></details></div>
 <h2 id="curry"><span class="secno">5. </span>curry, compose and pipe</h2>
 <p class="muted">Reminder: <code>fn.apply(this, args)</code> calls <code>fn</code> with a chosen <code>this</code> and an array of arguments (<a href="0004-this-binding.html#model">this binding, lesson <span data-ln="0004">3</span></a>).</p>
 <div class="plain"><p><strong>Currying</strong> lets a function take its arguments a few at a time: each call returns a new function still waiting for the rest. <strong>pipe</strong> chains functions so the output of one feeds the next.</p></div>
@@ -389,7 +400,7 @@ async function retry&lt;T&gt;(task: (attempt: number) =&gt; Promise&lt;T&gt;, op
 <tr><td>2</td><td>800 ms</td></tr>
 <tr><td>3</td><td>no wait: the error is thrown</td></tr>
 </table>
-<details class="ask" id="q-adbda0eb"><summary>What does the abort listener leave behind, and how would you tidy it?</summary>
+<details class="ask" id="q-adbda0eb"><summary>A retry helper waits between attempts and listens on an <code>AbortSignal</code> while waiting. What does that listener leave behind, and how would you tidy it?</summary>
 <p>Each wait adds a listener to the signal and, when the timer fires normally, never removes it. With <code>retries = 3</code> that is harmless; with a long-lived signal and many calls it accumulates. Call <code>removeEventListener</code> in the timer callback. Note too that the signal is only checked between attempts: to cancel a request in flight, pass the signal into <code>task</code> as well.</p></details>
 
 <h2 id="pool"><span class="secno">9. </span>Concurrency-limited async pool</h2>
@@ -450,7 +461,7 @@ async function retry&lt;T&gt;(task: (attempt: number) =&gt; Promise&lt;T&gt;, op
 <figcaption>The same run as the table. A worker takes the next item the moment it is free, so neither waits for the other.</figcaption>
 </figure>
 <p>(At 30 ms both workers are free; which one takes item 3 does not matter.) Total 40 ms instead of 70 ms one at a time. Results are still <code>[0, 1, 2, 3]</code> by index.</p>
-<details class="ask" id="q-6fcbbdc1"><summary>Why not split the items into chunks of <code>limit</code> and await each chunk?</summary>
+<details class="ask" id="q-6fcbbdc1"><summary>To run at most <code>limit</code> async tasks at once, why not split the items into chunks of <code>limit</code> and await each chunk?</summary>
 <p>Each chunk waits for its slowest member while the other slots sit idle. The worker pool refills a slot as soon as it frees up.</p></details>
 
 <h2 id="classnames"><span class="secno">10. </span>classnames</h2>
@@ -484,6 +495,19 @@ function cx(...args: ClassValue[]): string {
 }</code></pre>
 <p>Leading/trailing options, <code>flush</code>, <code>this</code> forwarding, throttle, rAF throttle and the RxJS mapping are all in <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>; the search-box use (debounce plus cancelling stale responses) comes later, in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a>.</p>
 
+<div class="iv" id="q-e41b861c"><p>This debounce is applied to a method. What does the script print?</p><pre><code>'use strict';
+function debounce(fn, ms) {
+  let timer;
+  return (...args) =&gt; {
+    clearTimeout(timer);
+    timer = setTimeout(() =&gt; fn(...args), ms);
+  };
+}
+const draft = {
+  title: 'Q3 report',
+  save: debounce(function () { console.log(this?.title); }, 10),
+};
+draft.save();</code></pre><details><summary>Show the answer</summary><p><code>undefined</code>. The returned wrapper is an arrow and it calls <code>fn(...args)</code> as a plain function, so <code>this</code> is <code>undefined</code> in strict mode: <code>draft</code> is lost on the way. Return a normal <code>function</code> and forward both: <code>return function (...args) { … timer = setTimeout(() => fn.apply(this, args), ms); }</code>.</p></details></div>
 <h2 id="signal"><span class="secno">12. </span>A tiny signal (and why Angular's is smarter)</h2>
 <div class="plain"><p>A <strong>signal</strong> is a value that remembers who reads it and tells them when it changes, like a spreadsheet cell: change A1 and every formula using A1 updates.</p></div>
 
@@ -528,7 +552,7 @@ count.set(2);                                          // doubled is 4
 count.set(2);                                          // (nothing: same value)</code></pre>
 <p><strong>What this toy lacks, and Angular's signals do</strong> (<a href="https://angular.dev/guide/signals">angular.dev</a>): computed values are lazy and memoised (recomputed only when read after a dependency changed); dependencies are re-tracked on every run, so stale subscriptions from an <code>if</code> branch are dropped (ours only ever adds); updates are glitch-free in diamonds (A → B, A → C, B + C → D never sees a half-updated state), because the graph is evaluated in a consistent order (topological sort, <a href="0019-stacks-queues-graphs.html#topo">lesson <span data-ln="0019">28</span></a>); and effects are scheduled rather than run synchronously, so several <code>set</code>s produce one effect run. Naming those four gaps is the senior answer to "build a signal".</p></details>
 
-<details class="ask" id="q-49efc215"><summary>How does the toy know which signals an effect depends on?</summary>
+<details class="ask" id="q-49efc215"><summary>In a tiny hand-written signal library, how does an <code>effect</code> know which signals it depends on?</summary>
 <p>While an effect runs it is stored in <code>activeEffect</code>. Every signal that is read during that time adds it to its subscriber set. Reading is subscribing; there is no list of dependencies to declare.</p></details>
 <h2 id="subject"><span class="secno">13. </span>A tiny Subject (observable push)</h2>
 <div class="plain"><p>A <strong>Subject</strong> is a live broadcast: whoever is tuned in when a value is sent receives it; anyone who joins later has missed it. A <strong>BehaviorSubject</strong> also replays the latest value to newcomers.</p></div>
@@ -657,9 +681,8 @@ console.log(add3(1)(2)(3), add3(1, 2)(3), addDefault(1));</code></pre>
 <li>Related lessons: <a href="0002-promises-async-await.html"><span data-ln="0002">8</span> (promises)</a>, <a href="0003-scope-closures.html"><span data-ln="0003">2</span> (closures, memoize, once)</a>, <a href="0004-this-binding.html"><span data-ln="0004">3</span> (<code>this</code> forwarding)</a>, <a href="0007-debounce-throttle.html"><span data-ln="0007">9</span> (debounce/throttle)</a>, <a href="0027-design-patterns.html"><span data-ln="0027">36</span> (observer, command)</a>.</li>
 <li>Previous: <a href="0020-algorithm-patterns.html">lesson <span data-ln="0020">29</span>, algorithm patterns</a>. Next: <a href="0022-mock-3-live-coding.html">mock 3, live coding</a>. Cheat sheet: <a href="../reference/algorithms.html#utilities">algorithms reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review my EventEmitter" or "give me a utility I have not seen and time me".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

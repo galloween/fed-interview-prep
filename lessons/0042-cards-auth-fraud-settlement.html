@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>47 · Card authorisation, fraud and settlement</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>47 · Cards: authorisation, fraud, settlement</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 47</span><!--/crumbs--> · answers SD4 (card authorisation), BE2 (auth vs settlement), BE3 (fraud gap)</p>
 <h1>Card authorisation in milliseconds, then reconciling what actually settles</h1>
 <p><strong>Today's win:</strong> you can draw the card authorisation path from the terminal to the issuer and back, give the issuer's decision a latency budget with a fallback for every dependency, explain why the amount that clears days later is different from the amount you authorised, design the matching engine that reconciles them, and say precisely where a "two countries in ten minutes" fraud gap comes from and how to close it.</p>
 <p class="muted">Time: about 50 minutes. Primary sources: <a href="https://docs.stripe.com/issuing/purchases/authorizations">Stripe Issuing: authorizations</a> and <a href="https://docs.stripe.com/issuing/purchases/transactions">transactions</a> (issuer side), <a href="https://docs.stripe.com/payments/place-a-hold-on-a-payment-method">Stripe: place a hold</a> (merchant side), <a href="https://developer.paymentology.com/docs/txn-clearing-settlement-reconciliation">Paymentology: clearing, settlement and reconciliation</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
+<p class="note"><strong>This page has 3 cases.</strong> <a href="#sd4-design">SD4: authorising a tap abroad</a> &middot; <a href="#be2-design">BE2: reconciliation</a> &middot; <a href="#be3-design">BE3: the two-countries fraud gap</a>.</p>
 <p class="note">You are designing the <strong>issuer</strong> side (the app that gave the user the card). Everything about a specific company's internals is out of scope; what follows is a reasonable design grounded in how processors document the flow. Scheme rules (Visa, Mastercard) are detailed and change; quote the principle, not a number you can't source.</p>
 
 <div class="plain"><p>Checking into a hotel. They do not take your money yet; they ask your bank to <em>set some aside</em> (authorisation and hold). When you leave they send the real bill, which may include the minibar (clearing). Later the banks actually move the money between themselves (settlement). Three moments, possibly three different numbers, and your app has to make sense of all of them.</p></div>
@@ -121,7 +122,7 @@ clearing 34.50 held  0.00  posted 65.50, available 65.50  // tip added</code></p
 <tr><td>3. Settlement</td><td>n/a</td><td>money moves between the banks, in net totals</td></tr>
 </table><p>So &ldquo;pending&rdquo; in the app is step 1 and &ldquo;completed&rdquo; is step 2; the user never sees step 3.</p></details>
 
-<h2 id="sd4-design"><span class="secno">3. </span>SD4 worked walkthrough: authorising a tap abroad</h2>
+<h2 id="sd4-design"><span class="secno">3. </span>SD4 card authorisation: a tap abroad, worked through</h2>
 <p class="muted"><strong>Quick reminder:</strong> <em>idempotent</em> (a repeat has no extra effect) and <em>outbox</em> are taught in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">43</span>)</a>; a <em>single writer</em> and conditional updates in <a href="0039-concurrency-consistency.html#fixes">concurrency and consistency (lesson <span data-ln="0039">44</span>)</a>.</p>
 <h3><span class="secno">3.1 </span>Clarifying questions</h3>
 <ul>
@@ -225,7 +226,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 
 <details class="ask" id="q-49c9f98f"><summary>Why does the app show "Freezing…" rather than flipping the switch at once?</summary><p>A freeze protects only if the authorisation service has it. An optimistic toggle could tell a user with a stolen card that they are safe when the request never arrived. Confirm, then show; on failure say so loudly.</p></details>
 
-<h3 id="sd4-model"><span class="secno">3.9 </span>Model answer for SD4</h3>
+<h3 id="sd4-model"><span class="secno">3.9 </span>Model answer for SD4 card authorisation</h3>
 <p>Say yours out loud first (5 minutes).</p>
 <details><summary>Show the model answer (SD4)</summary>
 <div class="answer" id="sd4">
@@ -333,7 +334,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <button data-correct>post it, then review it and dispute if needed</button>
 <div class="why">Force captures exist (offline terminals) and the money will settle regardless. Post it so the ledger matches reality, then investigate; the remedy for an illegitimate one is a dispute.</div></div>
 
-<h3><span class="secno">4.3 </span>Model answer for BE2</h3>
+<h3><span class="secno">4.3 </span>Model answer for BE2 reconciliation</h3>
 <p>Say yours out loud first (4 minutes).</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="be2">
@@ -392,11 +393,11 @@ function matchClearing(c: Clearing, openHolds: Hold[]): Hold | null {
 <p>Compare amounts in the <strong>merchant's currency</strong> first: the billing-currency amount differs simply because the exchange rate at clearing is not the rate you used for the hold. Then post in the billing currency.</p>
 
 <details class="ask" id="q-7ad5dda3"><summary>Is there a trap in the fallback match on authorisation code?</summary><p>Yes: if the code is missing on both sides, <code>undefined === undefined</code> matches. Require the key to be present before using it, and only auto-match when exactly one candidate fits.</p></details>
-<details class="ask example"><summary>undefined matches undefined</summary><pre><code>const hold: { authCode?: string } = {};
+<div class="iv" id="q-40332000"><p>The fallback match compares authorisation codes, and neither record has one. What do the two lines log?</p><pre><code>const hold: { authCode?: string } = {};
 const clearing: { authCode?: string } = {};
 
-console.log(hold.authCode === clearing.authCode); // true: false match
-console.log(!!clearing.authCode &amp;&amp; hold.authCode === clearing.authCode); // false</code></pre></details>
+console.log(hold.authCode === clearing.authCode);
+console.log(!!clearing.authCode &amp;&amp; hold.authCode === clearing.authCode);</code></pre><details><summary>Show the answer</summary><p><code>true</code>, then <code>false</code>. <code>undefined === undefined</code>, so the first version marries unrelated records. Require the value to exist before comparing it.</p></details></div>
 
 <h2 id="be3-design"><span class="secno">6. </span>BE3: two countries in ten minutes</h2>
 <p>The question: a card is used in two countries within 10 minutes, the fraud service flags it, but the second payment was already approved. Where is the gap, and how do you close it?</p>
@@ -426,8 +427,12 @@ console.log(!!clearing.authCode &amp;&amp; hold.authCode === clearing.authCode);
 </figure>
 <details class="ask" id="q-48ab9288"><summary>How would you tell which of the three gaps you have?</summary><p>Look at the stored decision record: the timestamps of both authorisations and of the score, and the feature values used. Score created after the reply: async. Old location value used: feature lag. Both decided in overlapping windows: concurrency. This is why you store the inputs.</p></details>
 <details class="ask" id="q-02bebc2e"><summary>Two countries in ten minutes: is that always fraud?</summary><p>No. An online purchase from a foreign merchant while you stand at a shop at home, a digital wallet, or location data from the acquirer can all look like it. Use card-present to card-present as the strong signal and step up rather than block when unsure.</p></details>
-<details class="ask example"><summary>the speed calculation</summary><pre><code>const km = 5570, minutes = 10;     // London to New York, roughly
-console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocket</code></pre></details>
+<div class="iv" id="q-33feea02"><p>A card is tapped in London and used online with a New York shop ten minutes later. Should a speed rule fire? What is logged?</p><pre><code>const km = 5570, minutes = 10;     // London to New York, roughly
+const kmh = Math.round(km / (minutes / 60));
+const cardPresent = { first: true, second: false };   // the second was online
+
+console.log(kmh);
+console.log(kmh &gt; 1000 &amp;&amp; cardPresent.first &amp;&amp; cardPresent.second);</code></pre><details><summary>Show the answer</summary><p><code>33420</code>, then <code>false</code>. No card travels at that speed, but an online purchase says nothing about where the card or its owner is. Compare locations only for card-present uses.</p></details></div>
 
 <h3><span class="secno">6.2 </span>Close it, without wrecking legitimate use</h3>
 <ul>
@@ -455,7 +460,7 @@ console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocke
 <button>Ask the acquirer to refund the cardholder immediately</button>
 <div class="why">An approved authorisation stays with the merchant. The issuer controls future authorisations (freeze) and recovers via the scheme's dispute/chargeback process after confirming with the cardholder.</div></div>
 
-<h3><span class="secno">6.3 </span>Model answer for BE3</h3>
+<h3><span class="secno">6.3 </span>Model answer for BE3 fraud gap</h3>
 <p>Say yours out loud first (3 minutes).</p>
 <details><summary>Show the model answer (BE3)</summary>
 <div class="answer" id="be3">
@@ -490,8 +495,7 @@ console.log(km / (minutes / 60));  // about 33,420 km/h: not one card in a pocke
 <li>Previous: <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">46</span>, transfers and onboarding</a>. Next: <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">48</span>, scam detection and trading</a>.</li>
 <li>Related: <a href="0039-concurrency-consistency.html#be5">BE5 concurrency</a>, <a href="0040-multi-currency-fx.html#sd1">SD1 balance selection</a>, <a href="0038-backend-primer-money.html#ledger">ledger primer</a>, cheat sheet <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "quiz me on auth vs clearing" or "be the interviewer and push on STIP".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

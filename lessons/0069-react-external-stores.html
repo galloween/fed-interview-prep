@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>64 · External stores and useSyncExternalStore</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>64 · External stores</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 64</span><!--/crumbs--></p>
 <h1>External stores, useSyncExternalStore and how Redux and Zustand work</h1>
@@ -54,7 +54,7 @@ function useOnlineStatus() {
 }</code></pre>
 <p>Compared with <code>useState</code> plus <code>useEffect</code>, there is no first render with a guessed value, no missed event between render and subscribe, and a defined server answer.</p>
 <div class="angular"><p>This is what <code>toSignal(observable$)</code> or the <code>async</code> pipe do for you: subscribe, keep the latest value, mark the view for checking, unsubscribe on destroy.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Source you connect</td><td>An Observable</td><td><code>subscribe</code> + <code>getSnapshot</code></td></tr><tr><td>Connect</td><td><code>toSignal(obs$)</code></td><td><code>useSyncExternalStore(…)</code></td></tr><tr><td>Value before the first event</td><td><code>initialValue</code>, else <code>undefined</code></td><td><code>getSnapshot()</code> reads it at once</td></tr><tr><td>Stop listening</td><td>Automatic on destroy</td><td>React calls your unsubscribe</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Source you connect</th><td>An Observable</td><td><code>subscribe</code> + <code>getSnapshot</code></td></tr><tr><th scope="row">Connect</th><td><code>toSignal(obs$)</code></td><td><code>useSyncExternalStore(…)</code></td></tr><tr><th scope="row">Value before the first event</th><td><code>initialValue</code>, else <code>undefined</code></td><td><code>getSnapshot()</code> reads it at once</td></tr><tr><th scope="row">Stop listening</th><td>Automatic on destroy</td><td>React calls your unsubscribe</td></tr></table>
 <p>The React hook pulls the current value on demand; an Observable only pushes, so you cannot plug one in without keeping its latest value.</p>
 
 <div class="iv" id="q-27d9df05"><p>The component re-renders because of its own state. What is logged by that re-render?</p><pre><code>function Online() {
@@ -116,7 +116,7 @@ cart.setState({ count: 1 });             // callable from anywhere, including ou
 const coupon = useStore(cart, (s) =&gt; s.coupon);</code></pre>
 <p>All listeners are called on every change, but a component re-renders only if its <em>selected</em> value changed. That is the advantage over context, which re-renders every consumer (<a href="0067-react-context-di.html#rerender">context cost</a>).</p>
 <div class="angular"><p>A selector plays the role of <code>computed()</code> over a signal store: dependants update only when the computed result changes. NgRx selectors are the same idea with memoisation.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Hold shared state</td><td>A service with a <code>signal</code></td><td>A store with <code>subscribe</code></td></tr><tr><td>Select a part</td><td><code>computed(() =&gt; state().count)</code></td><td><code>useStore(store, s =&gt; s.count)</code></td></tr><tr><td>Selecting a new object each time</td><td>Dependants are notified; set <code>equal</code> to stop it</td><td>Loop and error, unless cached or <code>useShallow</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Hold shared state</th><td>A service with a <code>signal</code></td><td>A store with <code>subscribe</code></td></tr><tr><th scope="row">Select a part</th><td><code>computed(() =&gt; state().count)</code></td><td><code>useStore(store, s =&gt; s.count)</code></td></tr><tr><th scope="row">Selecting a new object each time</th><td>Dependants are notified; set <code>equal</code> to stop it</td><td>Loop and error, unless cached or <code>useShallow</code></td></tr></table>
 
 <div class="iv" id="q-5e0df1a1"><p><code>count</code> goes from 1 to 2. Does this component re-render?</p><pre><code>const hasItems = useStore(cart, (s) =&gt; s.count &gt; 0);</code></pre><details><summary>Show the answer</summary><p>No. The selector returns <code>true</code> before and after, and <code>Object.is(true, true)</code> holds. Select the smallest value the component needs.</p></details></div>
 <h3 id="stability"><span class="tier t3">Advanced</span>getSnapshot stability: the infinite loop</h3>
@@ -189,7 +189,7 @@ return &lt;Panel tab={tab} /&gt;;</code></pre><details><summary>Show the answer<
 </ul>
 <p>So "context versus Redux" is slightly the wrong question: Redux <em>uses</em> context for delivery and subscriptions for updates.</p>
 <div class="angular"><p>NgRx Store is the same shape: a state observable, reducers, actions and selectors, delivered by DI instead of context.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular (NgRx Store)</th><th>React (Redux)</th></tr><tr><td>Set up</td><td><code>provideStore(reducers)</code></td><td><code>&lt;Provider store={store}&gt;</code></td></tr><tr><td>Read</td><td><code>inject(Store).select(selector)</code></td><td><code>useSelector(selector)</code></td></tr><tr><td>Send</td><td><code>store.dispatch(action)</code></td><td><code>useDispatch()(action)</code></td></tr><tr><td>Async work</td><td>NgRx Effects</td><td>Thunks, listeners, RTK Query</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular (NgRx Store)</th><th>React (Redux)</th></tr><tr><th scope="row">Set up</th><td><code>provideStore(reducers)</code></td><td><code>&lt;Provider store={store}&gt;</code></td></tr><tr><th scope="row">Read</th><td><code>inject(Store).select(selector)</code></td><td><code>useSelector(selector)</code></td></tr><tr><th scope="row">Send</th><td><code>store.dispatch(action)</code></td><td><code>useDispatch()(action)</code></td></tr><tr><th scope="row">Async work</th><td>NgRx Effects</td><td>Thunks, listeners, RTK Query</td></tr></table>
 
 <div class="iv" id="q-60feef34"><p>A Redux app uses this hand-written reducer. What does <code>useSelector((s) =&gt; s.count)</code> show after <code>inc</code>?</p><pre><code>function counter(state = { count: 0 }, action) {
   if (action.type === 'inc') state.count++;
@@ -298,7 +298,6 @@ function useLocalStorage(key: string) {
 <li>react.dev: <a href="https://react.dev/reference/react/useSyncExternalStore">useSyncExternalStore</a>. Source worth reading: <a href="https://github.com/pmndrs/zustand/blob/main/src/vanilla.ts">Zustand's vanilla store</a>.</li>
 <li>Previous: <a href="0068-react-custom-hooks-composition.html">custom hooks</a>. Next: <a href="0070-react-mock-2.html">lesson <span data-ln="0070">65</span>: mock interview 2</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=b35bc8f1"></script><script src="../assets/predict.js?v=b35bc8f1"></script><script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script><script src="../assets/predict.js?v=0be51f0d"></script><script src="../assets/nav.js?v=0be51f0d"></script>
 </body></html>

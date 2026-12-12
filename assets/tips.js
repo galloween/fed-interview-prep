@@ -30,7 +30,17 @@
   if (!main) return;
 
   let pop = null, owner = null, timer = null;
-  const hide = () => { if (pop) pop.remove(); if (owner) owner.setAttribute('aria-expanded', 'false'); pop = owner = null; };
+  // One popup at a time. It holds links, so it is a small non-modal dialog, not a tooltip.
+  const hide = () => {
+    clearTimeout(timer);
+    if (pop) pop.remove();
+    if (owner) {
+      owner.setAttribute('aria-expanded', 'false');
+      owner.removeAttribute('aria-describedby');
+      owner.removeAttribute('aria-controls');
+    }
+    pop = owner = null;
+  };
   const show = (el, g) => {
     clearTimeout(timer);
     if (owner === el) return;
@@ -38,7 +48,9 @@
     pop = document.createElement('div');
     pop.className = 'tip-pop';
     pop.id = 'tip-pop';
-    pop.setAttribute('role', 'tooltip');
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', g.term);
+    pop.tabIndex = -1;
     const b = document.createElement('strong'); b.textContent = g.term;
     const p = document.createElement('p'); p.textContent = g.def;
     const links = document.createElement('p');
@@ -55,6 +67,15 @@
     pop.append(links);
     pop.addEventListener('mouseenter', () => clearTimeout(timer));
     pop.addEventListener('mouseleave', later);
+    pop.addEventListener('focusin', () => clearTimeout(timer));
+    pop.addEventListener('focusout', (e) => { if (!pop || (!pop.contains(e.relatedTarget) && e.relatedTarget !== owner)) later(); });
+    // Tab leaves the popup as if it sat right after its term: back to the term, or on to whatever follows it.
+    pop.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || !owner) return;
+      const inside = [...pop.querySelectorAll('a')];
+      if (e.shiftKey && (document.activeElement === inside[0] || document.activeElement === pop)) { e.preventDefault(); owner.focus(); }
+      else if (!e.shiftKey && document.activeElement === inside[inside.length - 1]) { owner.focus(); hide(); }
+    });
     document.body.appendChild(pop);
     const r = el.getBoundingClientRect();
     const w = Math.min(g.code ? 460 : 320, document.documentElement.clientWidth - 16);
@@ -63,23 +84,32 @@
     const below = r.bottom + pop.offsetHeight + 8 < window.innerHeight || r.top < pop.offsetHeight + 8;
     pop.style.top = (below ? r.bottom + 6 : r.top - pop.offsetHeight - 6) + window.scrollY + 'px';
     el.setAttribute('aria-expanded', 'true');
+    el.setAttribute('aria-controls', 'tip-pop');
+    el.setAttribute('aria-describedby', 'tip-pop');
     owner = el;
   };
-  const later = () => { clearTimeout(timer); timer = setTimeout(hide, 250); };
+  const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (!pop || !pop.contains(document.activeElement)) hide(); }, 250); };
+  // Enter or Space steps into the popup, where its links are.
+  const enter = (el, g) => { show(el, g); pop.focus({ preventScroll: true }); };
   const wire = (el, g) => {
     el.classList.add('tip');
     el.tabIndex = 0;
     el.setAttribute('role', 'button');
     el.setAttribute('aria-expanded', 'false');
-    el.setAttribute('aria-describedby', 'tip-pop');
     el.addEventListener('mouseenter', () => show(el, g));
     el.addEventListener('mouseleave', later);
     el.addEventListener('focus', () => show(el, g));
     el.addEventListener('blur', later);
-    el.addEventListener('click', () => show(el, g));
+    // A click with no pointer behind it comes from a keyboard or screen reader.
+    el.addEventListener('click', (e) => (e.detail ? show(el, g) : enter(el, g)));
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); enter(el, g); } });
   };
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
-  document.addEventListener('click', (e) => { if (pop && !pop.contains(e.target) && e.target !== owner) hide(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !pop) return;
+    if (pop.contains(document.activeElement)) owner.focus({ preventScroll: true });
+    hide();
+  });
+  document.addEventListener('click', (e) => { if (pop && !pop.contains(e.target) && !owner.contains(e.target)) hide(); });
 
   // Which terms are already marked, per section.
   const heads = [...main.querySelectorAll('h2')];

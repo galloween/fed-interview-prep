@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>9 · Debounce and throttle</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>9 · Debounce and throttle</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 9</span><!--/crumbs--> · answers question 9 ("Explain debouncing and throttling")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 9</span><!--/crumbs--> · answers the interview question ("Explain debouncing and throttling")</p>
 <h1>Debounce and throttle</h1>
 <p><strong>Today's win:</strong> you can draw the difference between debounce and throttle on a timeline, implement both in TypeScript from memory (leading/trailing edges, <code>this</code> and argument forwarding, <code>cancel</code>/<code>flush</code>), pick the right one for search, resize, scroll, autosave and drag, and map them to RxJS <code>debounceTime</code>, <code>throttleTime</code> and <code>auditTime</code>. This is one of the most common live-coding tasks in front-end interviews.</p>
 <p class="muted">Time: about 40 minutes. Primary sources: <a href="https://lodash.com/docs/4.17.15#debounce">lodash: debounce</a> / <a href="https://lodash.com/docs/4.17.15#throttle">throttle</a> (the reference semantics) and the RxJS docs for <a href="https://rxjs.dev/api/operators/debounceTime">debounceTime</a>, <a href="https://rxjs.dev/api/operators/throttleTime">throttleTime</a>, <a href="https://rxjs.dev/api/operators/auditTime">auditTime</a>. Cheat sheet: <a href="../reference/javascript-core.html#debounce">JavaScript core reference</a>. Uses closures (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>), <code>this</code> (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>) and timers (<a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>).</p>
@@ -135,7 +135,7 @@ setTimeout(() =&gt; {
 const onInput = debounce((q: string) =&gt; search(q), 300);</code></pre>
 <p>Then say the gaps yourself before the interviewer does: <code>this</code> is not forwarded (an arrow function has no own <code>this</code>, and <code>fn(...args)</code> is a plain call, see <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>), there is no way to cancel or flush, and no leading edge. The closure over <code>timer</code> is the point of the question (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p>
 
-<div class="iv" id="q-4af2dfb8"><p>Using the five-line debounce above, in strict mode: what is <code>this</code> in <code>save</code>, and what is printed?</p><pre><code>'use strict';
+<div class="iv" id="q-4af2dfb8"><p>A minimal <code>debounce</code> returns an arrow function that restarts a timer and later calls <code>fn(...args)</code>. In strict mode, what is <code>this</code> in <code>save</code>, and what is printed?</p><pre><code>'use strict';
 const user = {
   name: 'Ann',
   save: debounce(function (field) { console.log(this?.name, field); }, 100),
@@ -189,7 +189,7 @@ d('a'); d('ab'); d('abc');</code></pre><details><summary>Show the answer</summar
 t(10); t(20); t(30);      // within one window
 // logs 10 only: 30, the final position, is never seen</code></pre></details>
 
-<div class="iv" id="q-e89b58e8"><p>The leading-only throttle above. What is printed?</p><pre><code>const t = throttle(console.log, 100);
+<div class="iv" id="q-e89b58e8"><p>A leading-only <code>throttle</code> runs a call if at least <code>wait</code> ms have passed since the last run, and drops it otherwise. What is printed?</p><pre><code>const t = throttle(console.log, 100);
 const at = (ms, value) =&gt; setTimeout(() =&gt; t(value), ms);
 at(0, 'a'); at(70, 'b'); at(130, 'c'); at(180, 'd'); at(260, 'e');</code></pre><details><summary>Show the answer</summary><p><code>a c e</code> (one per line). The window is measured from the last <em>run</em>, not the last call. <code>b</code> is 70 ms after <code>a</code>: dropped. <code>c</code> is 130 ms after: runs. <code>d</code> is 50 ms after <code>c</code>: dropped. <code>e</code> is 130 ms after <code>c</code>: runs.</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Debounce with options, <code>this</code>, <code>cancel</code>, <code>flush</code></h3>
@@ -250,7 +250,7 @@ form.save.flush();    // logs at once: f1 draft
 form.save('x');
 form.save.cancel();   // nothing is ever logged for x</code></pre></details>
 
-<div class="iv" id="q-b4ce8d3c"><p>The options debounce above. What is printed, in order?</p><pre><code>const d = debounce(console.log, 100, { leading: true });
+<div class="iv" id="q-b4ce8d3c"><p>This <code>debounce</code> runs on the leading and (by default) trailing edge; <code>flush()</code> runs a pending call now, <code>cancel()</code> drops it. What is printed, in order?</p><pre><code>const d = debounce(console.log, 100, { leading: true });
 d('a');
 console.log('one');
 d('b');
@@ -364,7 +364,7 @@ setTimeout(() =&gt; move(3), 100);    // a later frame</code></pre><details><sum
   }, 300);
 }
 // Verified: typing "a", "an", "ang" (slow response) then "angular" renders only ANGULAR.</code></pre>
-<p>Debounce alone is not enough: a slow response for an old query can arrive after a fast one for the new query and overwrite it. That is the second half of question 10, answered for React in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a> and for promises in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>.</p>
+<p>Debounce alone is not enough: a slow response for an old query can arrive after a fast one for the new query and overwrite it. That is the second half of building search as you type (cancel stale responses), answered for React in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a> and for promises in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>.</p>
 <div class="iv" id="q-aa770afa"><p>Find the bug. The search should cancel the previous request, yet it never shows anything.</p><pre><code>const fakeFetch = (q, signal) =&gt; new Promise((resolve, reject) =&gt; {
   if (signal.aborted) return reject(signal.reason);
   setTimeout(() =&gt; resolve('results for ' + q), 10);
@@ -459,7 +459,7 @@ export class SearchComponent {
 }</code></pre>
 <p>For scroll or pointer streams, avoid running change detection on every event in zone-based apps: subscribe inside <code>NgZone.runOutsideAngular</code> with <code>fromEvent(window, 'scroll', { passive: true }).pipe(auditTime(0, animationFrameScheduler))</code>, and re-enter (<code>zone.run</code>) or set a signal only when the derived value actually changes. In React the same ideas appear as a <code>useDebouncedValue</code> hook or <code>useDeferredValue</code>: see <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a> and the <a href="../reference/syllabus.html#react-mental-model">the React lessons</a> (<a href="0073-react-concurrent.html">lesson <span data-ln="0073">68</span></a>, concurrent rendering).</p></div>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Debounce typed input</td><td><code>debounceTime(300)</code></td><td>Timer in an Effect, cleared by its cleanup</td></tr><tr><td>Drop stale requests</td><td><code>switchMap</code></td><td><code>AbortController</code> aborted in cleanup, or a query library</td></tr><tr><td>Keep a throttled or debounced function</td><td>A class field</td><td><code>useRef</code> or <code>useMemo</code>, cancelled in an Effect cleanup</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Debounce typed input</th><td><code>debounceTime(300)</code></td><td>Timer in an Effect, cleared by its cleanup</td></tr><tr><th scope="row">Drop stale requests</th><td><code>switchMap</code></td><td><code>AbortController</code> aborted in cleanup, or a query library</td></tr><tr><th scope="row">Keep a throttled or debounced function</th><td>A class field</td><td><code>useRef</code> or <code>useMemo</code>, cancelled in an Effect cleanup</td></tr></table>
 <p>The bite in React: <code>debounce(fn, 300)</code> written in the component body makes a new timer on every render, so nothing is debounced.</p>
 
 <h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
@@ -577,11 +577,10 @@ at(150, () =&gt; s.next('d')); at(400, () =&gt; s.next('e'));</code></pre>
 <ul>
 <li>Primary sources: <a href="https://lodash.com/docs/4.17.15#debounce">lodash debounce</a> and <a href="https://lodash.com/docs/4.17.15#throttle">throttle</a> docs; RxJS <a href="https://rxjs.dev/api/operators/debounceTime">debounceTime</a>, <a href="https://rxjs.dev/api/operators/throttleTime">throttleTime</a>, <a href="https://rxjs.dev/api/operators/auditTime">auditTime</a>. Visual playground: <a href="https://rxmarbles.com/#debounceTime">RxMarbles</a>.</li>
 <li>Extra practice: <a href="https://javascript.info/task/debounce">javascript.info: debounce decorator</a> and <a href="https://javascript.info/task/throttle">throttle decorator</a>.</li>
-<li>Previous: <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span>, promises and async/await</a>. Next: <a href="0008-mock-1-javascript.html">mock interview 1: JavaScript</a>. Forward links: search with stale-response handling (Q10) in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a>; a debounce recap among build-it-yourself utilities in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>. Cheat sheet: <a href="../reference/javascript-core.html#debounce">JavaScript core reference</a>.</li>
+<li>Previous: <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span>, promises and async/await</a>. Next: <a href="0008-mock-1-javascript.html">mock interview 1: JavaScript</a>. Forward links: search with stale-response handling in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a>; a debounce recap among build-it-yourself utilities in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span></a>. Cheat sheet: <a href="../reference/javascript-core.html#debounce">JavaScript core reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "time me writing throttle with leading and trailing" or "give me three marble diagrams to predict".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

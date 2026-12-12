@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>32 · TypeScript generics</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>32 · TypeScript generics</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#typescript">Part 4: TypeScript</a> · Lesson 32</span><!--/crumbs--> · answers question 21 ("How do you use generics to build reusable code?")</p>
 <h1>TypeScript generics: reusable code that keeps its types</h1>
-<p><strong>Today's win:</strong> you can write and explain a generic function, class and service with the right constraints, predict what TypeScript infers at a call site, and say when a generic is overkill. You leave with a 90-second answer to Q21 built around a typed repository/API client, plus the senior follow-ups: <code>satisfies</code>, <code>const</code> type parameters, <code>NoInfer</code> and variance.</p>
+<p><strong>Today's win:</strong> you can write and explain a generic function, class and service with the right constraints, predict what TypeScript infers at a call site, and say when a generic is overkill. You leave with a 90-second answer on generics and reusability, built around a typed repository/API client, plus the senior follow-ups: <code>satisfies</code>, <code>const</code> type parameters, <code>NoInfer</code> and variance.</p>
 <p class="muted">Time: about 40 minutes. Primary source: <a href="https://www.typescriptlang.org/docs/handbook/2/generics.html">TypeScript Handbook: Generics</a> and <a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#guidelines-for-writing-good-generic-functions">Guidelines for writing good generic functions</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>.</p>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
@@ -106,6 +106,11 @@ getProp(user, 'email');    // error: '"email"' is not assignable to '"id" | "nam
 </table>
 <details class="ask" id="q-ba34a495"><summary>What is <code>keyof</code> of a union?</summary><p>Only the keys every member has, because only those are safe to read before narrowing: <code>keyof ({ a: 1; b: 2 } | { b: 3; c: 4 })</code> is <code>"b"</code>. Narrowing is covered in <a href="0024-discriminated-unions-typed-apis.html#narrowing">lesson <span data-ln="0024">33</span></a>.</p></details>
 
+<div class="iv" id="q-17229513"><p>Which line does the compiler reject?</p><pre><code>const prices = { apple: 1, pear: 2 };
+
+for (const key in prices) {
+  console.log(prices[key]);
+}</code></pre><details><summary>Show the answer</summary><p><code>prices[key]</code>, under <code>strict</code>. <code>key</code> is typed <code>string</code>, not <code>'apple' | 'pear'</code>, because types are structural: an object of this type may carry more keys at run time (<code>Object.keys</code> returns <code>string[]</code> for the same reason). Iterate <code>Object.entries(prices)</code> or <code>Object.values(prices)</code>. Casting to <code>keyof typeof prices</code> compiles, but it is a promise the compiler cannot check.</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Constraints: rely on the minimum</h3>
 <div class="plain"><p>A <strong>constraint</strong> is a minimum requirement: "any type you like, as long as it has an <code>id</code>". It does two jobs at once: it rejects bad arguments, and it tells the function body what it may safely touch.</p></div>
 <pre><code>interface Entity { id: string }
@@ -133,7 +138,10 @@ new Emitter&lt;EvT&gt;();   // OK
 // If interfaces must be accepted, constrain with `E extends object` instead.</code></pre></details>
 <details class="ask" id="q-8b5dc37a"><summary>Can a generic class use its <code>T</code> in a <code>static</code> member?</summary><p>No. <code>T</code> belongs to an instance (<code>new HttpRepository&lt;Account&gt;()</code>), while a static member exists once on the class itself. A static method can declare its own type parameter.</p></details>
 
-<h3><span class="tier t2">Intermediate</span>Generic repository and API client (the Q21 showcase)</h3>
+<div class="iv" id="q-44ecddfd"><p>Why does this not compile, although the returned object has an <code>id</code>?</p><pre><code>function reset&lt;T extends { id: string }&gt;(item: T): T {
+  return { id: item.id };
+}</code></pre><details><summary>Show the answer</summary><p><code>T</code> is whatever the caller passes, possibly <code>{ id: string; name: string }</code>, and the function promises to return that same type. An object with only <code>id</code> satisfies the constraint but not <code>T</code>. A constraint is a lower bound on <code>T</code>, not another name for it. Return <code>{ ...item, id: item.id }</code>, or declare the return type as <code>Pick&lt;T, 'id'&gt;</code>.</p></details></div>
+<h3><span class="tier t2">Intermediate</span>Generic repository and API client (the showcase for the "generics and reusability" question)</h3>
 <p class="muted">Reminders: a <code>Promise</code> is a result that arrives later (<a href="0002-promises-async-await.html#model">promises, lesson <span data-ln="0002">8</span></a>); <code>Omit&lt;T, 'id'&gt;</code> is "T without <code>id</code>" and <code>Partial&lt;T&gt;</code> is "every field optional" (<a href="0025-utility-mapped-conditional-types.html#table">utility types, lesson <span data-ln="0025">34</span></a>).</p>
 <pre><code>interface Repository&lt;T extends Entity, TCreate = Omit&lt;T, 'id'&gt;&gt; {
   getAll(): Promise&lt;T[]&gt;;
@@ -490,11 +498,10 @@ make(Cart).items; // []  and T is inferred as Cart</code></pre></details></detai
 <ul>
 <li>Primary source: <a href="https://www.typescriptlang.org/docs/handbook/2/generics.html">Handbook: Generics</a>, then <a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#guidelines-for-writing-good-generic-functions">generic function guidelines</a>. Release notes for <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html">4.9 (satisfies)</a> and <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html">5.0 (const type parameters)</a>.</li>
 <li>React side: <a href="0083-react-typescript.html">lesson <span data-ln="0083">78</span></a>.</li>
-<li>Next: <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span>, discriminated unions and typed APIs</a> (Q22, Q23). Previous: <a href="0022-mock-3-live-coding.html">mock 3</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>.</li>
+<li>Next: <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span>, discriminated unions and typed APIs</a> (strongly typed API responses, discriminated unions). Previous: <a href="0022-mock-3-live-coding.html">mock 3</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five more predict-the-type puzzles with generics" or "review my generic repository".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

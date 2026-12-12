@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>60 · Stale closures, cleanup and Effect Events</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>60 · Stale closures and Effect Events</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 60</span><!--/crumbs--></p>
 <h1>Stale closures, cleanup, races and useEffectEvent</h1>
@@ -37,7 +37,7 @@
 <figcaption>The callback is tied to the variables of the render that created it, not to "the current count".</figcaption>
 </figure>
 <div class="angular"><p>In an Angular class, a delayed callback reads <code>this.count()</code> and therefore gets the current value: the object stays, the field changes. A React function component has no long-lived <code>this</code>. The values are constants of one call, so a long-lived callback is the thing that ages.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Delayed callback reads a value</td><td><code>this.count()</code>: current</td><td><code>count</code>: from the render that made the callback</td></tr><tr><td>Get the current one</td><td>Nothing to do</td><td>Updater, dependency, Effect Event or ref</td></tr><tr><td>Keep the value as it was</td><td><code>const c = this.count()</code> before the wait</td><td>Nothing to do</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Delayed callback reads a value</th><td><code>this.count()</code>: current</td><td><code>count</code>: from the render that made the callback</td></tr><tr><th scope="row">Get the current one</th><td>Nothing to do</td><td>Updater, dependency, Effect Event or ref</td></tr><tr><th scope="row">Keep the value as it was</th><td><code>const c = this.count()</code> before the wait</td><td>Nothing to do</td></tr></table>
 
 <h2 id="stale"><span class="secno">3. </span>Stale closures, from simple to sneaky</h2>
 <h3 id="stale-interval"><span class="tier t1">Trivial</span>The counter that stops at 1</h3>
@@ -123,7 +123,7 @@ const submit2 = useCallback(() =&gt; api.send(form), [form]);  // correct</code>
 }, []);</code></pre>
 <p>Leaking listeners and timers is interview question material: see <a href="0030-react-answers-1.html#q13">React answers: memory leaks</a> and <a href="0049-browser-memory-leaks.html">browser memory leaks</a>.</p>
 <div class="angular"><p>This is <code>ngOnDestroy</code>, <code>DestroyRef.onDestroy</code> and <code>takeUntilDestroyed()</code>, with one difference: React also runs the cleanup <em>between</em> two runs when inputs change, like the <code>onCleanup</code> of a signals <code>effect()</code>.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Clean up on destroy</td><td><code>DestroyRef.onDestroy</code></td><td>Effect's returned function</td></tr><tr><td>Clean up before the next run</td><td><code>onCleanup</code> in <code>effect()</code></td><td>The same returned function</td></tr><tr><td>End a subscription</td><td><code>takeUntilDestroyed()</code></td><td>Call <code>unsubscribe()</code> in the cleanup</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Clean up on destroy</th><td><code>DestroyRef.onDestroy</code></td><td>Effect's returned function</td></tr><tr><th scope="row">Clean up before the next run</th><td><code>onCleanup</code> in <code>effect()</code></td><td>The same returned function</td></tr><tr><th scope="row">End a subscription</th><td><code>takeUntilDestroyed()</code></td><td>Call <code>unsubscribe()</code> in the cleanup</td></tr></table>
 
 <div class="iv" id="q-c939157a"><p>Find the bug. <code>id</code> changes from 1 to 2 to 3, then the window is resized. What is logged?</p><pre><code>useEffect(() =&gt; {
   window.addEventListener('resize', () =&gt; console.log(id));
@@ -189,7 +189,7 @@ useEffect(() =&gt; {
 <details class="ask" id="q-801f4c1b"><summary>How is it different from useCallback?</summary><p><code>useCallback</code> keeps one function identity between renders while its dependencies are equal, and the function sees the values from when it was created. An Effect Event always sees the latest committed values and has no stable identity. One is for passing callbacks down; the other is a private part of an effect.</p></details>
 <details class="ask" id="q-1d88a488"><summary>Before 19.2, how did people do this?</summary><p>With a "latest ref": <code>const cb = useRef(fn); useLayoutEffect(() =&gt; { cb.current = fn; });</code> and then <code>cb.current()</code> inside the long-lived effect. You will still see it in libraries and older code, and it remains useful when the caller is not an effect (<a href="0064-react-refs-layout-effects.html#useref">refs</a>).</p></details>
 <div class="angular"><p>The closest signals idea is <code>untracked()</code> inside <code>effect()</code>: read a value without becoming dependent on it.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Restart when <code>roomId</code> changes</td><td>Read <code>roomId()</code> in the effect</td><td>List <code>roomId</code> as a dependency</td></tr><tr><td>Read <code>theme</code> without restarting</td><td><code>untracked(this.theme)</code></td><td><code>useEffectEvent</code></td></tr><tr><td>Callback that fires later</td><td>Reading a signal there gives the current value</td><td>Call the Effect Event inside it</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Restart when <code>roomId</code> changes</th><td>Read <code>roomId()</code> in the effect</td><td>List <code>roomId</code> as a dependency</td></tr><tr><th scope="row">Read <code>theme</code> without restarting</th><td><code>untracked(this.theme)</code></td><td><code>useEffectEvent</code></td></tr><tr><th scope="row">Callback that fires later</th><td>Reading a signal there gives the current value</td><td>Call the Effect Event inside it</td></tr></table>
 <p>In Angular you opt one read out of tracking; in React you move the non-reactive code into its own function.</p>
 
 <div class="iv" id="q-6ab25129"><p>One item is in the cart when <code>url</code> changes. A second item is added two seconds later. What length is logged?</p><pre><code>const onVisit = useEffectEvent((url: string) =&gt; {
@@ -257,7 +257,7 @@ useEffect(() =&gt; {
 fetch(url, { signal });</code></pre><p>See <a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static">MDN: AbortSignal.any</a> for support.</p></details>
 <p>In real applications a query library handles cancellation, caching and deduplication (<a href="0088-react-tanstack-query.html">TanStack Query</a>, <a href="0078-react-suspense-data.html">data with Suspense</a>). The interview search question is worked through in <a href="0030-react-answers-1.html#q10">React answers</a>.</p>
 <div class="angular"><p>In RxJS this is <code>switchMap</code>: the new request unsubscribes the old one, and <code>HttpClient</code> aborts it. In React you write the same idea by hand with cleanup.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Latest query wins</td><td><code>switchMap</code>, or <code>httpResource</code></td><td>Ignore flag or <code>AbortController</code> in cleanup</td></tr><tr><td>HTTP 404 or 500</td><td><code>HttpClient</code> reports an error</td><td><code>fetch</code> resolves: check <code>res.ok</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Latest query wins</th><td><code>switchMap</code>, or <code>httpResource</code></td><td>Ignore flag or <code>AbortController</code> in cleanup</td></tr><tr><th scope="row">HTTP 404 or 500</th><td><code>HttpClient</code> reports an error</td><td><code>fetch</code> resolves: check <code>res.ok</code></td></tr></table>
 
 <div class="iv" id="q-3a534e34"><p>Find the bug in this error handling. <code>id</code> changes while a request is still pending.</p><pre><code>useEffect(() =&gt; {
   const controller = new AbortController();
@@ -348,7 +348,6 @@ function onClick() {
 <li>react.dev: <a href="https://react.dev/reference/react/useEffectEvent">useEffectEvent</a>, <a href="https://react.dev/reference/react/StrictMode">StrictMode</a>, <a href="https://react.dev/learn/removing-effect-dependencies">Removing Effect Dependencies</a>.</li>
 <li>Previous: <a href="0064-react-refs-layout-effects.html">refs and layout effects</a>. Next: <a href="0066-react-use-reducer.html">lesson <span data-ln="0066">61</span>: useReducer</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=b35bc8f1"></script><script src="../assets/predict.js?v=b35bc8f1"></script><script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script><script src="../assets/predict.js?v=0be51f0d"></script><script src="../assets/nav.js?v=0be51f0d"></script>
 </body></html>

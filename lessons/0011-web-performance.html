@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>20 · Web performance and Core Web Vitals</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>20 · Web performance and Core Web Vitals</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 20</span><!--/crumbs--> · answers "how would you make a slow page fast?" and "explain Core Web Vitals"</p>
 <h1>Web performance and Core Web Vitals</h1>
@@ -130,9 +130,16 @@ input.addEventListener('input', () =&gt; {
 </svg></div>
 <figcaption>Invented numbers. Total 390 ms is above the 200 ms "good" line.</figcaption>
 </figure>
-<details class="ask" id="q-774f5306"><summary>Would <code>await</code> in the handler fix this?</summary><p>Only if what you await really gives the browser a chance to paint. <code>await Promise.resolve()</code> queues a <strong>microtask</strong>, which runs before the next frame, so nothing is painted. You need a new task (<code>setTimeout</code>, <code>scheduler.yield()</code>) or a worker. And yielding does not reduce input delay caused by <em>other</em> tasks: those must be broken up too.</p></details>
+<details class="ask" id="q-774f5306"><summary>A click handler is slow and the next paint is late. Would adding <code>await</code> inside the handler fix this?</summary><p>Only if what you await really gives the browser a chance to paint. <code>await Promise.resolve()</code> queues a <strong>microtask</strong>, which runs before the next frame, so nothing is painted. You need a new task (<code>setTimeout</code>, <code>scheduler.yield()</code>) or a worker. And yielding does not reduce input delay caused by <em>other</em> tasks: those must be broken up too.</p></details>
 <details class="ask" id="q-30aa4da6"><summary>Debounce or yield: which one improves INP?</summary><p>They solve different things. <strong>Debounce</strong> runs the heavy work less often (once after typing stops). <strong>Yield</strong> lets the browser paint the keystroke before the work starts. A search box usually wants both: paint the typed character, then run a debounced filter (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>).</p></details>
 
+<div class="iv" id="q-ef0c5aed"><p>The handler starts with an <code>await</code> so that the message is painted before the slow work. Does the user ever see “Saving…”?</p><pre><code>button.addEventListener('click', async () =&gt; {
+  status.textContent = 'Saving…';
+  await Promise.resolve();
+  const end = performance.now() + 400;
+  while (performance.now() &lt; end);        // 400 ms of work
+  status.textContent = 'Saved';
+});</code></pre><details><summary>Show the answer</summary><p>No. They see the old text, a frozen page, then “Saved”. Code after <code>await Promise.resolve()</code> resumes as a microtask, and microtasks run before the browser gets a chance to render, so the whole handler is still one long task and INP is just as bad. To let a frame through, end the task: <code>await scheduler.yield()</code> where supported, or a <code>setTimeout</code> wrapped in a promise, ideally after a frame has been requested (<a href="https://web.dev/articles/optimize-long-tasks">optimise long tasks</a>).</p></details></div>
 <h3 id="cls">CLS</h3>
 <ul>
 <li>Always set <code>width</code>/<code>height</code> (or <code>aspect-ratio</code>) on images, video, iframes and ad slots; reserve space for late content with <code>min-height</code> skeletons.</li>
@@ -153,10 +160,15 @@ input.addEventListener('input', () =&gt; {
 <tr><td>Shift score</td><td>0.75 × 0.25 = <strong>0.1875</strong>, already above the 0.1 "good" line</td></tr>
 </table>
 <details class="ask" id="q-d411eaea"><summary>Does every movement count towards CLS?</summary><p>No. Shifts within 500 ms of user input are expected (the user opened an accordion). Animating with <code>transform</code> does not count, because it does not change layout positions (<a href="https://web.dev/articles/cls">web.dev: CLS</a>). And a brand-new element appearing is not a shift by itself; it is what it <em>pushes</em> that is scored.</p></details>
-<details class="ask" id="q-b1ca2205"><summary>The page fetches data after a click, and content jumps 1.5 s later. Excluded?</summary><p>No: the 500 ms window has passed. Reserve the space at click time (a skeleton of the final height) so the arriving data does not move anything.</p></details>
+<details class="ask" id="q-b1ca2205"><summary>A click starts a data fetch, and content jumps 1.5 s later. Is that layout shift excluded from CLS?</summary><p>No: the 500 ms window has passed. Reserve the space at click time (a skeleton of the final height) so the arriving data does not move anything.</p></details>
 
 <p>For optimising the JavaScript itself (data structures, loops, caching), see <a href="0017-big-o-arrays-hashmaps.html#optimise">common optimisation techniques</a> in lesson <span data-ln="0017">26</span> (covered later).</p>
 
+<div class="iv" id="q-62d9cdee"><p>Two banners slide down by 60px a few seconds after load, with no user input. Which one adds to CLS?</p><pre><code>.a { position: relative; top: 0; transition: top 0.3s; }
+.a.open { top: 60px; }
+
+.b { transform: translateY(0); transition: transform 0.3s; }
+.b.open { transform: translateY(60px); }</code></pre><details><summary>Show the answer</summary><p><code>.a</code>. Changing <code>top</code> moves the element’s layout start position between frames, which is what a layout shift is. A <code>transform</code> only changes how the already laid-out box is drawn, so <code>.b</code> is never counted, and it can run on the compositor as well. Animate with <code>transform</code> (<a href="https://web.dev/articles/cls">CLS: animations and transitions</a>).</p></details></div>
 <h2 id="tools"><span class="secno">4. </span>Measuring: lab vs field</h2>
 <table>
 <tr><th>Tool</th><th>Type</th><th>Use it to</th></tr>
@@ -346,7 +358,7 @@ const visible = Math.ceil(560 / 56);     // 10: rows 100 to 109, plus a small bu
 <details class="ask" id="q-6b4ff163"><summary>What is <code>ng build</code> actually measuring in a budget, and is it what users download?</summary><p>The budget checks the size of build output before transfer compression. Users download Brotli or gzip bytes, which are smaller, but the device still parses and executes the uncompressed code. Treat the budget as a guardrail for that CPU cost, not as download size.</p></details>
 <details class="ask" id="q-eda66601"><summary>What is a CDN, and which metric does it help?</summary><p>A <strong>content delivery network</strong> is a set of servers around the world that keep copies of your files close to users. Shorter distance means lower TTFB and faster downloads, so mainly LCP. It does nothing for a slow click handler. Caching rules: <a href="0012-networking-storage.html#caching">lesson <span data-ln="0012">17</span></a>.</p></details>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Split code</td><td><code>@defer</code>, <code>loadComponent</code></td><td><code>lazy()</code> + <code>&lt;Suspense&gt;</code></td></tr><tr><td>Skip re-rendering</td><td><code>OnPush</code>, signals</td><td><code>memo</code>, React Compiler</td></tr><tr><td>Keep input responsive</td><td>Move or split the work yourself</td><td><code>useTransition</code>, <code>useDeferredValue</code></td></tr><tr><td>Long lists</td><td>CDK virtual scroll</td><td>TanStack Virtual (library)</td></tr><tr><td>Images</td><td><code>NgOptimizedImage</code></td><td>Plain <code>&lt;img&gt;</code> attributes; a framework component such as Next.js <code>Image</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Split code</th><td><code>@defer</code>, <code>loadComponent</code></td><td><code>lazy()</code> + <code>&lt;Suspense&gt;</code></td></tr><tr><th scope="row">Skip re-rendering</th><td><code>OnPush</code>, signals</td><td><code>memo</code>, React Compiler</td></tr><tr><th scope="row">Keep input responsive</th><td>Move or split the work yourself</td><td><code>useTransition</code>, <code>useDeferredValue</code></td></tr><tr><th scope="row">Long lists</th><td>CDK virtual scroll</td><td>TanStack Virtual (library)</td></tr><tr><th scope="row">Images</th><td><code>NgOptimizedImage</code></td><td>Plain <code>&lt;img&gt;</code> attributes; a framework component such as Next.js <code>Image</code></td></tr></table>
 <p>The bite: React has no built-in image directive or trigger list like <code>@defer (on viewport)</code>, so you wire those up or take them from a framework.</p>
 
 <h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
@@ -435,8 +447,7 @@ const visible = Math.ceil(560 / 56);     // 10: rows 100 to 109, plus a small bu
 <li>Related: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (long tasks, yielding)</a>, <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span> (rendering)</a>, <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (caching, CDNs, HTTP/2–3)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span> (SSR, SSG, streaming, islands)</a>.</li>
 <li>Next lesson: <a href="0016-mock-2-browser.html"><span data-ln="0016">21</span> · Mock interview 2: browser</a>. Part cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a Lighthouse report to diagnose" or "role-play a performance interview with follow-ups".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

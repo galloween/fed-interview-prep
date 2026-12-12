@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>86 · Redux Toolkit: architecture, selectors, async, persistence</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>86 · Redux Toolkit</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 86</span><!--/crumbs--> · answers questions 17, 18, 19 and 20</p>
 <h1>Redux Toolkit: architecture, selectors, async and persistence</h1>
@@ -109,16 +109,16 @@ console.log(after.fx === before.fx);   // true: untouched branch, same reference
 </ol>
 <p class="muted">Reminder: <strong>immutable update</strong>: build a new object for what changed, keep the old references for the rest (<a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">5</span></a>).</p>
 <div class="angular"><p>NgRx is Redux with RxJS, so you already know the shape. The mapping interviewers like to hear:</p>
-<table>
+<table class="vs">
 <tr><th>NgRx (Angular)</th><th>Redux Toolkit (React)</th></tr>
-<tr><td><code>provideStore</code>, <code>StoreModule.forRoot</code></td><td><code>configureStore</code> + <code>&lt;Provider store&gt;</code></td></tr>
-<tr><td><code>createActionGroup</code> + <code>createReducer</code>/<code>on</code>, <code>createFeature</code></td><td><code>createSlice</code> (actions and reducer generated together)</td></tr>
-<tr><td><code>createSelector</code>, <code>store.select()</code> / <code>selectSignal()</code></td><td>Reselect <code>createSelector</code>, <code>useSelector</code></td></tr>
-<tr><td>Effects (<code>createEffect</code>, <code>switchMap</code>, <code>exhaustMap</code>)</td><td>Thunks for simple async; <code>createListenerMiddleware</code> for reactive flows (debounce, cancel, take); RTK Query for server data</td></tr>
-<tr><td><code>@ngrx/entity</code> <code>createEntityAdapter</code></td><td>RTK <code>createEntityAdapter</code> (same idea, same <code>ids/entities</code> shape)</td></tr>
-<tr><td><code>@ngrx/signals</code> <code>signalStore</code> (<code>withState</code>, <code>withComputed</code>, <code>withMethods</code>, <code>patchState</code>, <code>withEntities</code> from <code>@ngrx/signals/entities</code>; <a href="https://ngrx.io/guide/signals/signal-store">NgRx: SignalStore</a>)</td><td>No direct equivalent; closest are Zustand stores or a slice + hooks. RTK stays action-centric.</td></tr>
-<tr><td><code>ngrx-store-localstorage</code> meta-reducer</td><td>Redux Persist (<code>persistReducer</code> is a reducer enhancer, the same trick as a meta-reducer)</td></tr>
-<tr><td>Store DevTools</td><td>Redux DevTools, enabled by <code>configureStore</code> by default</td></tr>
+<tr><th scope="row"><code>provideStore</code>, <code>StoreModule.forRoot</code></th><td><code>configureStore</code> + <code>&lt;Provider store&gt;</code></td></tr>
+<tr><th scope="row"><code>createActionGroup</code> + <code>createReducer</code>/<code>on</code>, <code>createFeature</code></th><td><code>createSlice</code> (actions and reducer generated together)</td></tr>
+<tr><th scope="row"><code>createSelector</code>, <code>store.select()</code> / <code>selectSignal()</code></th><td>Reselect <code>createSelector</code>, <code>useSelector</code></td></tr>
+<tr><th scope="row">Effects (<code>createEffect</code>, <code>switchMap</code>, <code>exhaustMap</code>)</th><td>Thunks for simple async; <code>createListenerMiddleware</code> for reactive flows (debounce, cancel, take); RTK Query for server data</td></tr>
+<tr><th scope="row"><code>@ngrx/entity</code> <code>createEntityAdapter</code></th><td>RTK <code>createEntityAdapter</code> (same idea, same <code>ids/entities</code> shape)</td></tr>
+<tr><th scope="row"><code>@ngrx/signals</code> <code>signalStore</code> (<code>withState</code>, <code>withComputed</code>, <code>withMethods</code>, <code>patchState</code>, <code>withEntities</code> from <code>@ngrx/signals/entities</code>; <a href="https://ngrx.io/guide/signals/signal-store">NgRx: SignalStore</a>)</th><td>No direct equivalent; closest are Zustand stores or a slice + hooks. RTK stays action-centric.</td></tr>
+<tr><th scope="row"><code>ngrx-store-localstorage</code> meta-reducer</th><td>Redux Persist (<code>persistReducer</code> is a reducer enhancer, the same trick as a meta-reducer)</td></tr>
+<tr><th scope="row">Store DevTools</th><td>Redux DevTools, enabled by <code>configureStore</code> by default</td></tr>
 </table>
 <p>A strong line for the interview: "NgRx effects are RxJS streams of actions; RTK's listener middleware gives the same <code>takeLatest</code>/debounce power with <code>async/await</code> and an <code>AbortSignal</code>, and RTK Query replaces most effects whose only job was fetching and caching."</p></div>
 
@@ -192,6 +192,15 @@ function fxReducer(state = initialState, action) {
   }
 }</code></pre><p><code>amountEntered</code> the reducer function you wrote and <code>amountEntered</code> the action creator you export share a name but are two different functions.</p></details>
 
+<div class="iv" id="q-b538c863"><p>After <code>added('a')</code> and then <code>reset()</code>, what is in the state?</p><pre><code>const initialState = { items: [] };
+const cart = createSlice({
+  name: 'cart',
+  initialState,
+  reducers: {
+    added(state, action) { state.items.push(action.payload); },
+    reset(state) { state = initialState; },
+  },
+});</code></pre><details><summary>Show the answer</summary><p>Still <code>{ items: ['a'] }</code>. Assigning to <code>state</code> only points the local parameter at another object; Immer watches changes to the draft, sees none, and keeps the old state. Return the new value instead: <code>reset: () => initialState</code> (<a href="https://redux-toolkit.js.org/usage/immer-reducers">writing reducers with Immer</a>).</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Entity adapter for normalised collections</h3>
 <div class="plain"><p><strong>Normalised</strong> means: keep each item once, in a dictionary by id, and keep the order as a list of ids. Updating one account then touches one entry, not a whole array, and nobody holds a second copy that can go out of date.</p></div>
 <details class="ask example"><summary>the normalised shape</summary><pre><code>const accounts = {
@@ -232,6 +241,16 @@ export const {
 } = accountsAdapter.getSelectors((state: RootState) =&gt; state.accounts);</code></pre>
 <p>A balance tick for one account now creates a new object for <em>that</em> account and new <code>entities</code>/state containers, while every other account keeps its reference. A row component that selects <code>selectAccountById(state, id)</code> re-renders only when its own account changes.</p>
 
+<div class="iv" id="q-65b96e82"><p>What happens when <code>toggled</code> is dispatched?</p><pre><code>const panel = createSlice({
+  name: 'panel',
+  initialState: { open: false, clicks: 0 },
+  reducers: {
+    toggled: (state) =&gt; {
+      state.clicks += 1;
+      return (state.open = !state.open);
+    },
+  },
+});</code></pre><details><summary>Show the answer</summary><p>It throws. An assignment is an expression, so the reducer returns <code>true</code>; it has also modified the draft, and Immer refuses to guess which of the two you meant. Without the <code>clicks</code> line it would be worse: no error, and the whole slice state would become <code>true</code>. Use a block body that returns nothing.</p></details></div>
 <h3><span class="tier t3">Advanced</span>Listener middleware: debounce and cancel, NgRx-effect style</h3>
 <pre><code>// app/listener.ts
 import { createListenerMiddleware, isAnyOf } from '@reduxjs/toolkit';
@@ -630,9 +649,8 @@ export const persistor = persistStore(store);
 <li>Related here: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span> (immutability)</a>, <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (storage and caching)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span> (typed API responses)</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span> (Observer, Command, Mediator)</a>, <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span> (state across navigation)</a>.</li>
 <li>Next lesson: <a href="0033-graphql-apollo.html">GraphQL and Apollo Client</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "quiz me on RTK Query tags" or "convert this NgRx effect to a listener".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

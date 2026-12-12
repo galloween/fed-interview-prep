@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>37 · Singleton</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>37 · Singleton</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 37</span><!--/crumbs--> · answers questions j7 ("Implement a Singleton") and j8 ("Singleton use cases and disadvantages")</p>
 <h1>Singleton</h1>
@@ -70,6 +70,16 @@ const other = new (logger.constructor as new () =&gt; typeof logger)();
 other === logger;      // false
 other.lines.length;    // 0: a second instance with its own state</code></pre></details>
 
+<div class="iv" id="q-2a5b4858"><p>Run with Node. What is logged?</p><pre><code>// cart.mjs
+console.log('evaluated');
+export const cart = [];
+
+// main.mjs
+import { cart as a } from './cart.mjs';
+import { cart as b } from './cart.mjs?v=2';
+import { cart as c } from './cart.mjs';
+a.push('tea');
+console.log(a === b, a === c, b.length, c.length);</code></pre><details><summary>Show the answer</summary><p><code>evaluated</code> twice, then <code>false true 0 1</code>. A module is cached by its resolved URL, and the query string is part of the URL, so <code>?v=2</code> is a second module with its own array (<a href="https://nodejs.org/api/esm.html#urls">Node: ES module URLs</a>). The two identical specifiers share one instance.</p></details></div>
 <h3 id="class"><span class="tier t2">Intermediate</span>2. <code>static getInstance()</code> with a guarded constructor</h3>
 <pre><code>class Settings {
   static #instance: Settings | undefined;
@@ -93,6 +103,16 @@ Settings.getInstance() === Settings.getInstance();   // true
 new Settings();                                       // TypeError</code></pre>
 <p>JavaScript has no <code>#constructor</code>: the guard is a private static flag. TypeScript's <code>private constructor()</code> is shorter but checked only at compile time, while <code>#</code> fields are enforced by the engine (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_elements">MDN: private elements</a>, <a href="https://www.typescriptlang.org/docs/handbook/2/classes.html#private">TS: private</a>).</p>
 
+<div class="iv" id="q-6eb971a8"><p>Two services inherit the singleton logic from one base class. What is logged?</p><pre><code>class Store {
+  static getInstance() { return (this.instance ??= new this()); }
+}
+class UserStore extends Store {}
+class CartStore extends Store {}
+
+console.log(UserStore.getInstance() === CartStore.getInstance());
+Store.getInstance();
+class RateStore extends Store {}
+console.log(RateStore.getInstance().constructor.name);</code></pre><details><summary>Show the answer</summary><p><code>false</code>, then <code>Store</code>. <code>this</code> is the class the method was called on, so at first each subclass gets its own <code>instance</code> property. Once <code>Store.instance</code> exists, a subclass without its own property reads it through the prototype chain, and <code>??=</code> keeps it: <code>RateStore</code> receives a plain <code>Store</code>. The result depends on call order. Keep the instances in a <code>Map</code> keyed by <code>this</code>, or check <code>Object.hasOwn(this, 'instance')</code>.</p></details></div>
 <h3 id="closure"><span class="tier t2">Intermediate</span>3. A closure</h3>
 <pre><code>function singleton&lt;T&gt;(create: () =&gt; T): () =&gt; T {
   let created = false;
@@ -384,9 +404,8 @@ console.log(A.get() === A.get());</code></pre>
 <li>Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules">MDN: modules</a>.</li>
 <li>Previous: <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span>, design patterns</a>. Next: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span>, front-end architecture at scale</a>. Related: <a href="0021-build-it-yourself-utilities.html">build-it-yourself utilities</a>, <a href="../reference/principles-patterns.html">cheat sheet</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review my singleton" or "grill me on singletons".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

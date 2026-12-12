@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>35 · SOLID and friends</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>35 · SOLID and friends</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 35</span><!--/crumbs--> · answers "How have you applied SOLID?" and "Which design principles do you follow?"</p>
 <h1>SOLID and friends, for people who keep forgetting what SOLID stands for</h1>
@@ -65,8 +65,10 @@ export class TxnApi {                                   // platform team: endpoi
 }
 
 export function formatMoney(amountMinor: number, currency: string, locale = 'en-GB'): string {
-  // finance: a pure function, trivially unit-tested (real code reads minor-unit digits per currency)
-  return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amountMinor / 100);
+  // finance: a pure function, trivially unit-tested
+  const _format = new Intl.NumberFormat(locale, { style: 'currency', currency });
+  const _digits = _format.resolvedOptions().maximumFractionDigits!;   // JPY 0, GBP 2, KWD 3
+  return _format.format(amountMinor / 10 ** _digits);
 }
 
 @Injectable({ providedIn: 'root' })
@@ -77,6 +79,12 @@ export class CsvExporter { download(rows: string[][], filename: string): void { 
   template: `@for (t of txns(); track t.id) { &lt;app-txn-row [txn]="t" /&gt; }`,
 })
 export class StatementComponent { protected txns = toSignal(inject(TxnApi).list(), { initialValue: [] }); }</code></pre>
+<div class="iv" id="q-e6696fa5"><p>A screen shows a yen amount stored in minor units (1500 means &yen;1,500). What do the two <code>console.log</code> lines print?</p><pre><code>const format = (minor: number, ccy: string) =&gt; (minor / 100).toFixed(2) + ' ' + ccy;
+console.log(format(1500, 'JPY'));
+
+const yen = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'JPY' });
+const digits = yen.resolvedOptions().maximumFractionDigits!;
+console.log(digits, yen.format(1500 / 10 ** digits));</code></pre><details><summary>Show the answer</summary><p><code>15.00 JPY</code>, then <code>0 JP¥1,500</code>. The first divides by 100 for every currency, so it shows a hundredth of the money. The yen has no minor digits; for currency style the default number of fraction digits is the ISO&nbsp;4217 minor-unit count (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/NumberFormat/NumberFormat">MDN</a>), so ask the formatter. In a real ledger, keep your own currency table agreed with the back end, because what a browser displays and what a payment system stores can differ.</p></details></div>
 <h3><span class="tier t2">Good</span>React: custom hook for data, presentational component for UI</h3>
 <pre><code>function useTransactions(api: TxnApi) {                  // data + lifecycle (lesson <span data-ln="0030">94</span>, <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span></a>)
   const [state, setState] = useState&lt;RemoteData&lt;Txn[]&gt;&gt;({ status: 'loading' });
@@ -185,6 +193,17 @@ export class CachedQuoteSource extends QuoteSource {
   override getQuote(pair: string) { return of(this.cache.get(pair)!); }    // may return an EXPIRED quote:
 }                                                                           // weakened postcondition</code></pre>
 <p>TypeScript accepts both: the shapes match. The <em>behavioural</em> contract ("save persists", "a quote is valid until <code>expiresAt</code>") is broken. Fix by not pretending: split reader and writer roles (which is ISP), and make the cache honour expiry or not be a <code>QuoteSource</code>. In fintech, LSP violations are bugs about money (<a href="0040-multi-currency-fx.html">quotes with TTLs, lesson <span data-ln="0040">45</span></a>).</p>
+<div class="iv" id="q-b1f5110a"><p><code>persist</code> was written for <code>Store</code>. What do the three lines log, and which principle is broken?</p><pre><code>class Store { save(id: string): string { return 'saved ' + id; } }
+class ReadonlyStore extends Store {
+  override save(_id: string): string { throw new Error('Not supported'); }
+}
+
+function persist(store: Store) {
+  try { return store.save('acc-1'); } catch (e) { return (e as Error).message; }
+}
+console.log(persist(new Store()));
+console.log(persist(new ReadonlyStore()));
+console.log(new ReadonlyStore() instanceof Store);</code></pre><details><summary>Show the answer</summary><p><code>saved acc-1</code>, <code>Not supported</code>, <code>true</code>. The subclass passes every type check and every <code>instanceof</code>, yet a caller that was correct for the base class now fails: that is a Liskov violation. Split the reader role from the writer role instead of inheriting a method you refuse.</p></details></div>
 <div class="angular"><p><strong>Angular ↔ LSP in daily life.</strong> A custom form control implementing <code>ControlValueAccessor</code> claims to be substitutable for a native input inside <code>formControlName</code>. It must call <code>onChange</code> with the declared value type, call <code>onTouched</code> on blur, and implement <code>setDisabledState</code>; skip one and forms behave differently for that control only. Same for a custom <code>ErrorHandler</code>, <code>RouteReuseStrategy</code> or <code>TitleStrategy</code>: you are a subtype of a framework contract.</p></div>
 <h3><span class="tier t2">Good</span>React: wrappers that keep the native contract</h3>
 <pre><code>// Bad: looks like a button, but drops onClick, disabled, aria-*, type…
@@ -305,10 +324,18 @@ function useTxnApi(): TxnApi {
 </div>
 <figcaption>The "inversion": the lower arrows now point upwards, towards an interface owned by the business code.</figcaption>
 </figure>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>The token</td><td>Abstract class or <code>InjectionToken</code></td><td>A context from <code>createContext</code></td></tr><tr><td>Provide an implementation</td><td><code>providers: [{ provide, useClass }]</code></td><td><code>&lt;Context value={impl}&gt;</code></td></tr><tr><td>Consume</td><td><code>inject(Token)</code></td><td><code>useContext(Context)</code></td></tr><tr><td>Who creates the instance</td><td>The injector, lazily</td><td>You do, and pass it in</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">The token</th><td>Abstract class or <code>InjectionToken</code></td><td>A context from <code>createContext</code></td></tr><tr><th scope="row">Provide an implementation</th><td><code>providers: [{ provide, useClass }]</code></td><td><code>&lt;Context value={impl}&gt;</code></td></tr><tr><th scope="row">Consume</th><td><code>inject(Token)</code></td><td><code>useContext(Context)</code></td></tr><tr><th scope="row">Who creates the instance</th><td>The injector, lazily</td><td>You do, and pass it in</td></tr></table>
 <p>The bite: when a provided value changes, every component reading that context re-renders, so keep the object stable.</p>
 <div class="plain"><p><strong>D</strong>: the important code says "I need something that can give me a quote and something that can tell the time". It does not care whether that is HTTP, a WebSocket or a fake in a test.</p></div>
-<details class="ask" id="q-f1c3380d"><summary>Why an abstract class and not an <code>interface</code> for the Angular token?</summary><p>Interfaces are erased at compile time, so there is nothing to use as a lookup key at runtime. An abstract class survives compilation and serves as both type and token.</p></details>
+<div class="iv" id="q-f1c3380d"><p>Why an abstract class and not an <code>interface</code> for the Angular token? What do the two lines log, and what would the commented line do?</p><pre><code>interface ClockShape { now(): Date }
+abstract class Clock { abstract now(): Date }
+
+const providers = new Map&lt;unknown, string&gt;();
+providers.set(Clock, 'SystemClock');
+
+console.log(typeof Clock);
+console.log(providers.get(Clock));
+// providers.set(ClockShape, 'SystemClock');   // what would this line do?</code></pre><details><summary>Show the answer</summary><p><code>function</code>, then <code>SystemClock</code>. The commented line does not compile: an interface is only a type, so there is no value to pass. Interfaces are erased at compile time, so there is nothing to use as a lookup key at runtime. An abstract class survives compilation and serves as both type and token.</p></details></div>
 <details class="ask" id="q-2a36564b"><summary>When is direct <code>fetch</code> fine?</summary><p>In a leaf adapter whose whole job is transport, or a throwaway script. Invert where there is logic worth testing or an implementation that really varies; otherwise the interface is ceremony.</p></details>
 <details class="ask" id="q-562580ae"><summary>Is mocking a module (<code>vi.mock</code>) as good as injecting?</summary><p>It works, but the dependency stays hidden in imports and the test is tied to file paths. An injected dependency is visible in the signature.</p></details>
 
@@ -428,8 +455,7 @@ const canSend = (minor: number) =&gt; minor &lt;= MAX_TRANSFER_MINOR;
 <li>Primary sources: Martin on <a href="https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html">SRP</a> and <a href="https://blog.cleancoder.com/uncle-bob/2014/05/12/TheOpenClosedPrinciple.html">OCP</a>; <a href="https://martinfowler.com/articles/injection.html">Fowler on DI</a>; <a href="https://martinfowler.com/bliki/Yagni.html">Fowler on YAGNI</a>.</li>
 <li>Next: <a href="0027-design-patterns.html">lesson <span data-ln="0027">36</span>, design patterns</a>: most patterns are SOLID applied (Strategy is OCP, Adapter and Facade are DIP/ISP at a boundary). Then <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span>, architecture at scale</a>. Previous: <a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">34</span></a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles and patterns reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review this component of mine against SOLID" or "grill me on Liskov with three more examples".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

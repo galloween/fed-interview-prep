@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>5 · Copying, equality and immutability</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>5 · Copying, equality and immutability</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 5</span><!--/crumbs--> · answers question 8 ("Shallow vs deep copy")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 5</span><!--/crumbs--> · answers the interview question ("Shallow vs deep copy")</p>
 <h1>Copying, equality and immutability</h1>
 <p><strong>Today's win:</strong> for any value you can say exactly what spread, <code>Object.assign</code>, <code>slice</code>, <code>JSON.parse(JSON.stringify())</code> and <code>structuredClone</code> will and will not copy, write a cycle-safe deep clone in TypeScript, explain <code>===</code> vs <code>==</code> vs <code>Object.is</code> vs SameValueZero with the <code>NaN</code> and <code>-0</code> edge cases, and connect all of it to why Angular (OnPush, signals, NgRx) wants immutable updates.</p>
 <p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/structuredClone">MDN: structuredClone()</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness">MDN: Equality comparisons and sameness</a>. Cheat sheet: <a href="../reference/javascript-core.html#copying">JavaScript core reference</a>. Builds on <a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span> (prototypes and descriptors)</a>.</p>
@@ -95,6 +95,12 @@ x.n;                            // 2: one object, two names
 <tr><td><code>Object.create(Object.getPrototypeOf(o), Object.getOwnPropertyDescriptors(o))</code></td><td>Prototype, all own props with descriptors (getters stay getters)</td><td>The most faithful shallow copy; still shares nested objects and cannot copy <code>#private</code> state.</td></tr>
 </table>
 
+<p><strong>Copying an array protects its order, not its items.</strong> You copy an array with <code>[...items]</code> and sort the copy: the original order is safe, because the copy has its own slots. The item objects are shared, so <code>copy[0].name = …</code> changes the original's item too.</p>
+<details class="ask example"><summary>sorting a copy</summary><pre><code>const items = [{ n: 2 }, { n: 1 }];
+const sorted = [...items].sort((a, b) =&gt; a.n - b.n);
+items[0].n;               // 2: original order kept
+sorted[0] === items[1];   // true: same object in both</code></pre></details>
+<h4>Edge cases</h4>
 <details class="ask example"><summary>assign runs setters, spread does not</summary><pre><code>const target = { set v(x) { console.log('setter', x); } };
 Object.assign(target, { v: 1 });   // logs: setter 1
 const merged = { ...target, v: 2 };
@@ -104,11 +110,6 @@ const o = { get v() { return ++n; } };
 const p = { ...o };
 p.v; p.v;   // 1, 1
 o.v;        // 2</code></pre></details>
-<details class="ask" id="q-89c5871e"><summary>You copied an array with <code>[...items]</code> and sorted it. Is the original safe?</summary><p>Its order is, because the copy has its own slots. The item objects are shared, so <code>copy[0].name = …</code> changes the original's item too.</p></details>
-<details class="ask example"><summary>sorting a copy</summary><pre><code>const items = [{ n: 2 }, { n: 1 }];
-const sorted = [...items].sort((a, b) =&gt; a.n - b.n);
-items[0].n;               // 2: original order kept
-sorted[0] === items[1];   // true: same object in both</code></pre></details>
 
 <div class="iv" id="q-fa814e03"><p>Find the bug. This should build a config without touching the defaults.</p><pre><code>const defaults = { theme: 'light', size: 'm' };
 const config = Object.assign(defaults, { theme: 'dark' });
@@ -135,13 +136,7 @@ console.log(config.size, config.theme, size);</code></pre><details><summary>Show
 <td><strong>Prototype</strong> (class instances come back as plain objects), getters/setters (become plain values), property descriptors (read-only becomes writable, frozen becomes unfrozen), <code>#private</code> fields, symbol-keyed properties, <code>RegExp.lastIndex</code></td></tr>
 </table>
 <p><code>transfer</code> moves <code>ArrayBuffer</code>s instead of copying: the original becomes unusable (zero length). That is the trick for sending large binary data to a Web Worker cheaply (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</p>
-<details class="ask example"><summary>a transfer and a function that cannot be cloned</summary><pre><code>const buf = new ArrayBuffer(8);
-const moved = structuredClone(buf, { transfer: [buf] });
-buf.byteLength;      // 0: the original is detached
-moved.byteLength;    // 8
-try { structuredClone({ f() {} }); } catch (e) { e.name; }   // 'DataCloneError'</code></pre></details>
-
-<details class="ask" id="q-5d815e73"><summary>Why does <code>structuredClone</code> drop the class, and how do you get it back?</summary><p>It copies <em>data</em> so that the data can cross to another thread or be stored, where your class and its functions may not exist. Rebuild explicitly, for example with a <code>static from(data)</code> factory on the class. Note that <code>#private</code> state cannot be recovered this way, since it was never copied.</p></details>
+<p><strong>Why does <code>structuredClone</code> drop the class, and how do you get it back?</strong> It copies <em>data</em> so that the data can cross to another thread or be stored, where your class and its functions may not exist. Rebuild explicitly, for example with a <code>static from(data)</code> factory on the class. Note that <code>#private</code> state cannot be recovered this way, since it was never copied.</p>
 <details class="ask example"><summary>rebuilding the class afterwards</summary><pre><code>class Money {
   constructor(minor) { this.minor = minor; }
   static from(data) { return new Money(data.minor); }
@@ -149,6 +144,12 @@ try { structuredClone({ f() {} }); } catch (e) { e.name; }   // 'DataCloneError'
 const copy = structuredClone(new Money(5));
 copy instanceof Money;               // false
 Money.from(copy) instanceof Money;   // true</code></pre></details>
+<h4>Edge cases</h4>
+<details class="ask example"><summary>a transfer and a function that cannot be cloned</summary><pre><code>const buf = new ArrayBuffer(8);
+const moved = structuredClone(buf, { transfer: [buf] });
+buf.byteLength;      // 0: the original is detached
+moved.byteLength;    // 8
+try { structuredClone({ f() {} }); } catch (e) { e.name; }   // 'DataCloneError'</code></pre></details>
 <details class="ask" id="q-7e062e4f"><summary>Two properties point at the same object. What does the clone contain?</summary><p>One new object, referenced twice: <code>structuredClone({ x: s, y: s })</code> gives <code>clone.x === clone.y</code>. The JSON trick would produce two separate copies.</p></details>
 
 <h3 id="s-3b-json-parse-json-stringify-x-know-why-it-is-a-trap"><code>JSON.parse(JSON.stringify(x))</code>: know why it is a trap</h3>
@@ -168,8 +169,8 @@ Money.from(copy) instanceof Money;   // true</code></pre></details>
 copy.at;           // '1970-01-01T00:00:00.000Z' (a string)
 'note' in copy;    // false</code></pre></details>
 
-<h3 id="s-3c-hand-written-recursive-clone-the-interview-task">Hand-written recursive clone: the interview task</h3>
-<p>Interviewers ask for this to see recursion, type dispatch and cycle handling. Key decisions to say out loud: what to do with functions (share them), class instances (keep the prototype), <code>Map</code> keys (share or clone), symbol keys and descriptors (copy them), cycles (a <code>WeakMap</code> from source to clone). Full code in the <a href="#tiers">tiers</a> below; the same recursion powers deep diff in <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a> (question C1). Libraries: lodash <code>cloneDeep</code> covers most cases.</p>
+<h3 id="s-3c-hand-written-recursive-clone-the-interview-task">Hand-written recursive clone: the interview exercise</h3>
+<p>Interviewers ask for this to see recursion, type dispatch and cycle handling. Key decisions to say out loud: what to do with functions (share them), class instances (keep the prototype), <code>Map</code> keys (share or clone), symbol keys and descriptors (copy them), cycles (a <code>WeakMap</code> from source to clone). Full code in the <a href="#tiers">tiers</a> below; the same recursion powers deep diff in <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a> (the deep diff coding question). Libraries: lodash <code>cloneDeep</code> covers most cases.</p>
 <figure id="cycle-clone">
 <svg viewBox="0 0 400 300" role="img" aria-label="Cycle-safe clone. The original object a has a property self pointing back to a. The clone has a property self pointing to the clone. A WeakMap named seen remembers that a maps to the clone." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
   <defs><marker id="cyc6-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker><marker id="cyc6-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -297,7 +298,7 @@ console.log(v1[1] === todos[1], v2[1] === todos[1]);</code></pre><details><summa
 
 <div class="angular"><p><strong>Why Angular cares about references.</strong> With <code>ChangeDetectionStrategy.OnPush</code>, a component is re-checked when an input <em>binding</em> changes, and Angular compares bindings by identity: <code>this.user.name = 'x'</code> on the same object does not mark an OnPush child dirty; <code>this.user = { ...this.user, name: 'x' }</code> does. Signals go further: <code>signal.set(sameRef)</code> is a no-op because the default equality is <code>Object.is</code>, and the docs warn that read-only signals do <strong>not</strong> prevent deep mutation (<a href="https://angular.dev/guide/signals">angular.dev: Signals</a>). So <code>items.update(list =&gt; [...list, item])</code>, never <code>items().push(item)</code>. NgRx enforces the same discipline: in dev mode its <code>strictStateImmutability</code> and <code>strictActionImmutability</code> runtime checks are on by default and deep-freeze state and actions, so an accidental mutation throws (<a href="https://ngrx.io/guide/store/configuration/runtime-checks">NgRx: runtime checks</a>, confirmed in <code>@ngrx/store</code> 22 source). React's <code>useState</code>, <code>memo</code> and Redux selectors rely on the same reference-equality contract: see the <a href="0059-react-state-batching.html">lesson <span data-ln="0059">54</span></a> (state snapshots).</p></div>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Hold a value</td><td><code>signal()</code></td><td><code>useState()</code></td></tr><tr><td>Add to a list</td><td><code>items.update(l =&gt; [...l, x])</code></td><td><code>setItems(l =&gt; [...l, x])</code></td></tr><tr><td>Same reference set again</td><td>Ignored (<code>Object.is</code>)</td><td>Ignored (<code>Object.is</code>)</td></tr><tr><td>Skip a child</td><td><code>OnPush</code>: unchanged input reference</td><td><code>memo</code>: unchanged prop reference</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Hold a value</th><td><code>signal()</code></td><td><code>useState()</code></td></tr><tr><th scope="row">Add to a list</th><td><code>items.update(l =&gt; [...l, x])</code></td><td><code>setItems(l =&gt; [...l, x])</code></td></tr><tr><th scope="row">Same reference set again</th><td>Ignored (<code>Object.is</code>)</td><td>Ignored (<code>Object.is</code>)</td></tr><tr><th scope="row">Skip a child</th><td><code>OnPush</code>: unchanged input reference</td><td><code>memo</code>: unchanged prop reference</td></tr></table>
 <p>The bite: mutate and set the same object, and neither framework sees a change.</p>
 
 <h2 id="collections"><span class="secno">7. </span>Map, Set, WeakMap, WeakSet, WeakRef</h2>
@@ -542,10 +543,10 @@ try { arr.sort(); } catch (e) { console.log(e.name); }</code></pre>
 </div></details>
 
 <h3 id="followups">Follow-ups to rehearse</h3>
+<p><strong>Is JavaScript pass-by-reference?</strong> No. Everything is passed by value; for objects, the value is a reference. You can mutate the object through the parameter, but reassigning the parameter does not affect the caller (the <code>mutate</code> example above). People call this "call by sharing".</p>
+<h4>Edge cases</h4>
 <details><summary>"How would you deep-compare two objects?"</summary>
-<p>Same skeleton as deep clone: if <code>Object.is</code> says equal, done; if types or prototypes differ, not equal; dispatch on Date (compare time), RegExp, Map/Set (sizes then entries), arrays (length then items), plain objects (same own key set, then recurse); track visited pairs for cycles. Question C1 (list the changed paths) is this plus path accumulation, built in <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a>.</p></details>
-<details><summary>"Is JavaScript pass-by-reference?"</summary>
-<p>No. Everything is passed by value; for objects, the value is a reference. You can mutate the object through the parameter, but reassigning the parameter does not affect the caller (the <code>mutate</code> example above). People call this "call by sharing".</p></details>
+<p>Same skeleton as deep clone: if <code>Object.is</code> says equal, done; if types or prototypes differ, not equal; dispatch on Date (compare time), RegExp, Map/Set (sizes then entries), arrays (length then items), plain objects (same own key set, then recurse); track visited pairs for cycles. The deep diff question (list the changed paths) is this plus path accumulation, built in <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a>.</p></details>
 <details><summary>"When would you actually need a deep clone in a front end?"</summary>
 <p>Snapshots for undo/redo or "discard changes" in a form, isolating fixtures between tests, copying data before handing it to code you do not trust to be pure, and implicitly when posting to a Web Worker (structured clone happens for you). Not for routine state updates.</p></details>
 <details><summary>"Is <code>structuredClone</code> fast? Any alternatives for workers?"</summary>
@@ -559,9 +560,8 @@ try { arr.sort(); } catch (e) { console.log(e.name); }</code></pre>
 <li>Extra practice: <a href="https://javascript.info/object-copy">javascript.info: Object references and copying</a>.</li>
 <li>Previous: <a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span>, prototypes and classes</a>. Next: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span>, the event loop</a>. Related: deep diff in <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a>, Redux/Immer in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">86</span></a>. Cheat sheet: <a href="../reference/javascript-core.html#copying">JavaScript core reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me write deepEqual with cycles under a timer" or "quiz me on == coercion".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

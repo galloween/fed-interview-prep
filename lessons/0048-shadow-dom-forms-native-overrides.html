@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>15 · Shadow DOM, form interception and overriding natives</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>15 · Shadow DOM, forms, native overrides</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 15</span><!--/crumbs--> · topics d6 (Shadow DOM), d5 (intercepting form submissions), d7 (overriding native functions)</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 15</span><!--/crumbs--> · topics: Shadow DOM, intercepting form submissions, overriding native functions</p>
 <h1>Shadow DOM, form interception and overriding natives</h1>
 <p><strong>Today's win:</strong> you can inject UI into a hostile stylesheet, stop a payment form before it leaves and release it again, and wrap a native function without breaking the page that depends on it.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN: Using shadow DOM</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals reference</a>.</p>
@@ -74,7 +74,7 @@ x-card::part(trigger) { text-transform: uppercase; }        /* works: needs part
 x-card button { color: red; }                               /* no effect: selectors stop here */</code></pre></details>
 <p>Only some elements can host a shadow root: autonomous custom elements plus a list including <code>div</code>, <code>span</code>, <code>section</code> and <code>body</code>; an <code>&lt;input&gt;</code> throws <code>NotSupportedError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/attachShadow">MDN</a>).</p>
 
-<details class="ask" id="q-2727e884"><summary>Open or closed: which do you pick?</summary><p>Open by default: tests, tooling and accessibility helpers can reach inside. Closed when you inject UI into pages whose scripts should not casually poke at it, such as extension overlays; keep your own reference to the root. Neither stops a script that patched <code>attachShadow</code> before you ran.</p></details>
+<details class="ask" id="q-2727e884"><summary>A shadow root can be open or closed: which do you pick?</summary><p>Open by default: tests, tooling and accessibility helpers can reach inside. Closed when you inject UI into pages whose scripts should not casually poke at it, such as extension overlays; keep your own reference to the root. Neither stops a script that patched <code>attachShadow</code> before you ran.</p></details>
 <details class="ask" id="q-d371451a"><summary>Shadow DOM, CSS Modules, BEM or an iframe: what is different?</summary><table><tr><th>Technique</th><th>Outside styles get in?</th><th>Separate DOM queries?</th><th>Separate JavaScript?</th></tr><tr><td>BEM naming</td><td>Yes</td><td>No</td><td>No</td></tr><tr><td>CSS Modules / scoped styles</td><td>Yes (only your names are unique)</td><td>No</td><td>No</td></tr><tr><td>Shadow DOM</td><td>Only inheritance and custom properties</td><td>Yes</td><td>No</td></tr><tr><td>iframe</td><td>No</td><td>Yes</td><td>Yes</td></tr></table></details>
 <h3><span class="tier t2">Intermediate</span>Slots, custom elements, declarative shadow DOM</h3>
 <div class="plain"><p>A <strong>slot</strong> is a hole in the shadow tree where the host's own children are <em>shown</em>. They are not moved: <code>parentElement</code> of a slotted node is still the host, and the page's CSS, not the shadow style sheet, styles it (except through <code>::slotted</code>).</p></div>
@@ -260,14 +260,14 @@ window.addEventListener('submit', async (e) =&gt; {
 typeof form.submit;                            // "object": the button, not the method
 HTMLFormElement.prototype.submit.call(form);   // the real method</code></pre></details>
 
-<details class="ask" id="q-2f8bce19"><summary>What if the user clicks "Pay" twice while your check is running?</summary><p>The pattern above asks twice: each click fires its own unapproved <code>submit</code> (two confirmations in a Chrome 158 run). Keep a second set for forms being checked:</p><pre><code>const _checking = new WeakSet&lt;HTMLFormElement&gt;();
+<details class="ask" id="q-2f8bce19"><summary>You hold a form submission to run an async check. What if the user clicks "Pay" twice while it runs?</summary><p>The pattern above asks twice: each click fires its own unapproved <code>submit</code> (two confirmations in a Chrome 158 run). Keep a second set for forms being checked:</p><pre><code>const _checking = new WeakSet&lt;HTMLFormElement&gt;();
 // after preventDefault() and stopImmediatePropagation():
 if (_checking.has(_form)) return;          // already asking: swallow the repeat
 _checking.add(_form);
 try { /* await userConfirms(_form), then replay */ }
 finally { _checking.delete(_form); }</code></pre></details>
-<details class="ask" id="q-4542b378"><summary>Why <code>preventDefault</code> <em>and</em> <code>stopImmediatePropagation</code>?</summary><p>They do different jobs. The first stops the browser navigating; the second stops the page's own <code>submit</code> handlers from sending the data by <code>fetch</code> (<a href="0009-dom-events.html#table">who stops what</a>).</p></details>
-<details class="ask" id="q-66ee37fd"><summary>What if the check never answers?</summary><p>Set a timeout and decide in advance whether to fail open (submit anyway) or closed (stay blocked and say why). A silent, dead button is the worst outcome.</p></details>
+<details class="ask" id="q-4542b378"><summary>To hold a form submission for an async check, why call both <code>preventDefault</code> and <code>stopImmediatePropagation</code>?</summary><p>They do different jobs. The first stops the browser navigating; the second stops the page's own <code>submit</code> handlers from sending the data by <code>fetch</code> (<a href="0009-dom-events.html#table">who stops what</a>).</p></details>
+<details class="ask" id="q-66ee37fd"><summary>You hold a form submission until an async check answers. What if it never answers?</summary><p>Set a timeout and decide in advance whether to fail open (submit anyway) or closed (stay blocked and say why). A silent, dead button is the worst outcome.</p></details>
 <h3><span class="tier t2">Intermediate</span><code>formdata</code>: add fields without touching the DOM</h3>
 <pre><code>form.addEventListener('formdata', (e) =&gt; {
   e.formData.set('risk_token', token);       // goes out with the native submission
@@ -574,7 +574,6 @@ saved();</code></pre>
 <li>Extension side, covered later: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">99</span> · worlds and iframes</a>, <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">100</span> · messaging and security</a>.</li>
 <li>Source again: <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN: Using shadow DOM</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "drill me on shadow event order" or "review my fetch patch".</p>
 
 <script>
 (() => {
@@ -589,7 +588,7 @@ saved();</code></pre>
   });
 })();
 </script>
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

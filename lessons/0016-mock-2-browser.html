@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>21 · Mock interview 2: the browser platform</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>21 · Mock interview 2: browser</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 21</span><!--/crumbs--> · mock covering lessons <span data-ln="0010">11</span>–<span data-ln="0011">20</span> (Q13 framework-agnostic half, Q14, Q15)</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 21</span><!--/crumbs--> · mock covering lessons <span data-ln="0010">11</span>–<span data-ln="0011">20</span> (including listener leaks, Flexbox and Grid, and alignment in dynamic forms)</p>
 <h1>Mock interview 2: the browser platform</h1>
 <p><strong>Today's win:</strong> a timed rehearsal of the browser round: events, the rendering pipeline, Core Web Vitals, HTTP caching and CORS, security, accessibility and CSS layout. You will find out which answers are fluent and which are still shaky, with a list of lessons to revisit.</p>
 <p class="muted">Time: about 50 minutes (aim for 2–4 minutes per question, 6–8 for the coding tasks). How to use it: start the timer, read each question, <strong>answer out loud</strong> (or type in a scratch file for coding tasks) before opening the model answer, then rate yourself honestly. The summary at the bottom collects the weak spots with links. Cheat sheet for afterwards: <a href="../reference/browser-platform.html">browser and platform reference</a>.</p>
@@ -18,11 +18,11 @@
 <p>Reminders: event phases, <a href="0009-dom-events.html#model">lesson <span data-ln="0009">13</span></a>; delegation, <a href="0009-dom-events.html#delegation">lesson <span data-ln="0009">13</span></a>; retargeting across shadow roots, <a href="0048-shadow-dom-forms-native-overrides.html#events">lesson <span data-ln="0048">15</span></a>.</p>
 <p><strong>Follow-ups:</strong></p>
 <details class="ask" id="q-ae1bf8fe"><summary><code>target</code> vs <code>currentTarget</code>?</summary><p><code>target</code> is where the event happened; <code>currentTarget</code> is the element whose listener is running. With delegation they usually differ.</p></details>
-<details class="ask" id="q-18cb1f25"><summary>When does delegation not work?</summary><p>For events that do not bubble (use <code>focusin</code> instead of <code>focus</code>), when something in between calls <code>stopPropagation</code>, and across a shadow boundary, where <code>target</code> is retargeted to the host.</p></details>
+<details class="ask" id="q-18cb1f25"><summary>When does event delegation not work?</summary><p>For events that do not bubble (use <code>focusin</code> instead of <code>focus</code>), when something in between calls <code>stopPropagation</code>, and across a shadow boundary, where <code>target</code> is retargeted to the host.</p></details>
 </details></div>
 
-<div class="mq" data-topic="Listener leaks (Q13)" data-link="0009-dom-events.html">
-<p class="qtext">2. (Q13, framework-agnostic) How do event listeners cause memory leaks, how do you find them, and how do you prevent them? Write the modern removal pattern.</p>
+<div class="mq" data-topic="Listener leaks" data-link="0009-dom-events.html">
+<p class="qtext">2. (framework-agnostic) How do event listeners cause memory leaks, how do you find them, and how do you prevent them? Write the modern removal pattern.</p>
 <details><summary>Model answer</summary>
 <p>A listener on a long-lived target (<code>window</code>, <code>document</code>, a global service, a WebSocket) holds a reference to its callback, the callback's closure holds the component and its DOM, so the component and a <strong>detached DOM subtree</strong> can never be garbage-collected after it is removed from the page. Classic causes: <code>addEventListener</code> without a matching remove (often because an inline arrow was passed, so you cannot remove the same reference), <code>setInterval</code> not cleared, RxJS subscriptions not unsubscribed, observers not disconnected.</p>
 <p>Find them: DevTools Memory panel, take a heap snapshot, open and close the component several times, snapshot again, compare, filter by "Detached" to find detached nodes and follow the retainers path to the listener. Performance monitor's "JS event listeners" count climbing is a quick signal.</p>
@@ -63,8 +63,8 @@ cards.forEach((c, i) =&gt; (c.style.height = `${heights[i] + 10}px`)); // writes
 <p>Complexity goes from O(n) layouts to O(1). Better still: can CSS do it (<code>padding-block-end: 10px</code>)? Then no JS at all.</p>
 
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-59bb63ee"><summary>Which other reads force layout?</summary><p><code>offsetWidth/Top</code>, <code>clientHeight</code>, <code>scrollTop</code>, <code>getBoundingClientRect()</code>, and <code>getComputedStyle()</code> for layout-dependent values.</p></details>
-<details class="ask" id="q-ef80de35"><summary>How would you prove it in DevTools?</summary><p>Record in the Performance panel: many small purple Layout blocks inside one task, with a forced reflow warning pointing at the line.</p></details>
+<details class="ask" id="q-59bb63ee"><summary>Which DOM reads force the browser to do layout?</summary><p><code>offsetWidth/Top</code>, <code>clientHeight</code>, <code>scrollTop</code>, <code>getBoundingClientRect()</code>, and <code>getComputedStyle()</code> for layout-dependent values.</p></details>
+<details class="ask" id="q-ef80de35"><summary>How would you prove layout thrashing in DevTools?</summary><p>Record in the Performance panel: many small purple Layout blocks inside one task, with a forced reflow warning pointing at the line.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Core Web Vitals" data-link="0011-web-performance.html">
@@ -79,7 +79,7 @@ cards.forEach((c, i) =&gt; (c.style.height = `${heights[i] + 10}px`)); // writes
 <p>Mention lab (Lighthouse, DevTools) vs field (CrUX, the <code>web-vitals</code> library to your RUM): you optimise against field data.</p>
 
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-1622cf23"><summary>Which of the three can a lab tool not measure properly?</summary><p>INP: it needs real interactions, so Lighthouse reports Total Blocking Time as a proxy. CLS in the lab also misses shifts that happen later in a visit.</p></details>
+<details class="ask" id="q-1622cf23"><summary>Of LCP, INP and CLS, which can a lab tool not measure properly?</summary><p>INP: it needs real interactions, so Lighthouse reports Total Blocking Time as a proxy. CLS in the lab also misses shifts that happen later in a visit.</p></details>
 <details class="ask" id="q-e264674f"><summary>Is a 90+ Lighthouse score "passing"?</summary><p>No. Core Web Vitals are judged on field data at the 75th percentile.</p></details>
 </details></div>
 
@@ -95,8 +95,8 @@ box.addEventListener('input', () =&gt; {
   timer = setTimeout(() =&gt; filterRows(box.value), 200);   // runs after typing pauses
 });</code></pre></details>
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-e33006a8"><summary>It is fast on your laptop. Now what?</summary><p>Use CPU throttling and realistic data volume (the account with 20,000 transactions, not the test one), and look at field attribution for the slow element and interaction.</p></details>
-<details class="ask" id="q-0bee8a97"><summary>Where would a Web Worker help, and where not?</summary><p>Helps for filtering or parsing large arrays. Not for rendering the rows: that is DOM work, which only virtualisation or rendering less will reduce.</p></details>
+<details class="ask" id="q-e33006a8"><summary>A page with a slow list is fast on your laptop but not for users. Now what?</summary><p>Use CPU throttling and realistic data volume (the account with 20,000 transactions, not the test one), and look at field attribution for the slow element and interaction.</p></details>
+<details class="ask" id="q-0bee8a97"><summary>Filtering a large table is slow. Where would a Web Worker help, and where not?</summary><p>Helps for filtering or parsing large arrays. Not for rendering the rows: that is DOM work, which only virtualisation or rendering less will reduce.</p></details>
 </details></div>
 
 <div class="mq" data-topic="HTTP caching" data-link="0012-networking-storage.html">
@@ -122,8 +122,8 @@ box.addEventListener('input', () =&gt; {
 
 <p>Reminder: origin against site, <a href="0012-networking-storage.html#origin-site">lesson <span data-ln="0012">17</span></a>; simple and preflighted requests, <a href="0012-networking-storage.html#cors">lesson <span data-ln="0012">17</span></a>.</p>
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-dd5677c6"><summary>The preflight returns 401. Why?</summary><p>Preflights carry no credentials, so authentication must not be applied to <code>OPTIONS</code>.</p></details>
-<details class="ask" id="q-23529ada"><summary>Why does it work with curl?</summary><p>CORS is enforced by browsers only; curl ignores the headers.</p></details>
+<details class="ask" id="q-dd5677c6"><summary>A CORS preflight returns 401. Why?</summary><p>Preflights carry no credentials, so authentication must not be applied to <code>OPTIONS</code>.</p></details>
+<details class="ask" id="q-23529ada"><summary>A cross-origin request fails in the browser. Why does the same request work with curl?</summary><p>CORS is enforced by browsers only; curl ignores the headers.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Storage choices" data-link="0012-networking-storage.html">
@@ -154,7 +154,7 @@ box.addEventListener('input', () =&gt; {
 <p>Reminder: the forged transfer step by step, <a href="0013-frontend-security.html#csrf-trace">lesson <span data-ln="0013">18</span></a>; <code>SameSite</code>, <a href="0012-networking-storage.html#cookies">lesson <span data-ln="0012">17</span></a>.</p>
 <p><strong>Follow-ups:</strong></p>
 <details class="ask" id="q-17ecf631"><summary>Would CORS have stopped the forged form post?</summary><p>No. A form submission is a navigation; CORS does not apply, and the server executes it unless it checks something.</p></details>
-<details class="ask" id="q-8036fa64"><summary>Would a bearer token in a header be vulnerable?</summary><p>Not to CSRF, because the browser does not add it by itself. It is exposed to theft by XSS if script can read it.</p></details>
+<details class="ask" id="q-8036fa64"><summary>Would a bearer token sent in a header be vulnerable to CSRF?</summary><p>Not to CSRF, because the browser does not add it by itself. It is exposed to theft by XSS if script can read it.</p></details>
 </details></div>
 
 <div class="mq" data-topic="Accessible modal" data-link="0014-accessibility.html#keyboard">
@@ -183,11 +183,11 @@ dialog.addEventListener('close', () =&gt; opener.focus(), { once: true });</code
 
 <p>Reminder: role, name and state, <a href="0014-accessibility.html#role-name-state">lesson <span data-ln="0014">16</span></a>; focus and <code>tabindex</code>, <a href="0014-accessibility.html#keyboard">lesson <span data-ln="0014">16</span></a>.</p>
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-573be80d"><summary>Roving tabindex or <code>aria-activedescendant</code> here?</summary><p>If focus must stay in a text input (combobox), active-descendant. For a standalone list either works; roving is simpler.</p></details>
+<details class="ask" id="q-573be80d"><summary>For a custom listbox or combobox: roving tabindex or <code>aria-activedescendant</code>?</summary><p>If focus must stay in a text input (combobox), active-descendant. For a standalone list either works; roving is simpler.</p></details>
 </details></div>
 
-<div class="mq" data-topic="Flexbox vs Grid (Q14)" data-link="0015-css-layout.html#q14">
-<p class="qtext">14. (Q14) How do you build responsive layouts with Flexbox and Grid? Sketch the CSS for a card gallery that needs no media queries, and a sidebar layout that collapses based on its container.</p>
+<div class="mq" data-topic="Flexbox vs Grid" data-link="0015-css-layout.html#q14">
+<p class="qtext">14. How do you build responsive layouts with Flexbox and Grid? Sketch the CSS for a card gallery that needs no media queries, and a sidebar layout that collapses based on its container.</p>
 <details><summary>Model answer</summary>
 <p>Flexbox for one-dimensional, content-sized things (toolbars, chip lists), Grid for two-dimensional layout-driven things (shells, galleries, forms). Intrinsic first, then container queries for components, media queries for page-level changes.</p>
 <pre><code>.gallery { display: grid; gap: 1rem;
@@ -201,12 +201,12 @@ dialog.addEventListener('close', () =&gt; opener.focus(), { once: true });</code
 <p>Full model answer: <a href="0015-css-layout.html#q14">lesson <span data-ln="0015">12</span></a>.</p>
 
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-b395f85a"><summary><code>auto-fit</code> or <code>auto-fill</code> for your gallery?</summary><p><code>auto-fit</code> stretches the existing cards over empty tracks; <code>auto-fill</code> keeps the empty tracks so two cards stay card-sized.</p></details>
-<details class="ask" id="q-ebb6a564"><summary>Why <code>min(16rem, 100%)</code>?</summary><p>A 16rem minimum would overflow a container narrower than that; this lets the column shrink to the container.</p></details>
+<details class="ask" id="q-b395f85a"><summary><code>auto-fit</code> or <code>auto-fill</code> for a card gallery?</summary><p><code>auto-fit</code> stretches the existing cards over empty tracks; <code>auto-fill</code> keeps the empty tracks so two cards stay card-sized.</p></details>
+<details class="ask" id="q-ebb6a564"><summary>In <code>minmax(min(16rem, 100%), 1fr)</code>, why the <code>min()</code>?</summary><p>A 16rem minimum would overflow a container narrower than that; this lets the column shrink to the container.</p></details>
 </details></div>
 
-<div class="mq" data-topic="Subgrid forms (Q15)" data-link="0015-css-layout.html#q15">
-<p class="qtext">15. (Q15) Fields in a config-driven form are separate components; labels are translated and errors appear dynamically. How do you keep labels, inputs and errors aligned, and accessible?</p>
+<div class="mq" data-topic="Subgrid forms" data-link="0015-css-layout.html#q15">
+<p class="qtext">15. Fields in a config-driven form are separate components; labels are translated and errors appear dynamically. How do you keep labels, inputs and errors aligned, and accessible?</p>
 <details><summary>Model answer</summary>
 <p>Form is a Grid with <code>max-content</code> and <code>minmax(0, 1fr)</code> columns; each field component's host spans both columns with <code>grid-template-columns: subgrid</code>; label in column 1, input/hint/error in column 2. The longest label sizes the column for all rows, errors only grow their own field, and a container query switches to one column when narrow. Accessibility: <code>&lt;label for&gt;</code>, <code>aria-describedby</code> to hint and error, <code>aria-invalid</code> after validation, focus to an error summary on submit.</p>
 <pre><code>.form  { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; }
@@ -216,24 +216,24 @@ dialog.addEventListener('close', () =&gt; opener.focus(), { once: true });</code
 <p>Full model answer and live demo: <a href="0015-css-layout.html#q15">lesson <span data-ln="0015">12</span></a>.</p>
 
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-08a119d4"><summary>Why not fix the label width?</summary><p>Translations and font settings change label length; a fixed width truncates or wastes space.</p></details>
+<details class="ask" id="q-08a119d4"><summary>In a form layout, why not give the labels a fixed width?</summary><p>Translations and font settings change label length; a fixed width truncates or wastes space.</p></details>
 <details class="ask" id="q-e439528f"><summary>Where does the field component put <code>grid-template-columns: subgrid</code> in Angular?</summary><p>On <code>:host</code>, because the host element is the grid item. Projected inputs are styled from the parent stylesheet.</p></details>
 </details></div>
 
-<div class="mq" data-topic="MutationObserver (D2, D9)" data-link="0047-dom-traversal-mutationobserver.html#d9">
+<div class="mq" data-topic="MutationObserver" data-link="0047-dom-traversal-mutationobserver.html#d9">
 <p class="qtext">16. You need to act on elements a single-page app adds later, on a page you do not control. How?</p>
 <details><summary>Model answer</summary><p>If you only need to react to interaction, delegate events from a stable ancestor. Otherwise use a <code>MutationObserver</code> with <code>childList</code> and <code>subtree</code>, check both added nodes and their descendants with <code>matches</code>/<code>querySelectorAll</code>, scan once for elements already present, mark processed nodes to avoid repeats, batch work, and <code>disconnect()</code> when done. Callbacks run as microtasks, and shadow roots need their own observers.</p>
 <p>Reminder: microtasks, <a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>; observer options, <a href="0047-dom-traversal-mutationobserver.html#mo">lesson <span data-ln="0047">14</span></a>.</p>
 <p><strong>Follow-ups:</strong></p>
 <details class="ask" id="q-623d0f68"><summary>Why can a <code>MutationObserver</code> loop forever?</summary><p>If the callback changes the nodes it observes, it triggers itself. Mark processed nodes or disconnect while editing.</p></details>
 </details></div>
-<div class="mq" data-topic="Shadow DOM and forms (D5, D6)" data-link="0048-shadow-dom-forms-native-overrides.html#d5">
+<div class="mq" data-topic="Shadow DOM and forms" data-link="0048-shadow-dom-forms-native-overrides.html#d5">
 <p class="qtext">17. How do you intercept a form submission reliably, and what can bypass your listener?</p>
 <details><summary>Model answer</summary><p>Listen for <code>submit</code> in the capture phase and call <code>preventDefault()</code>. It will not fire for <code>form.submit()</code> (unlike <code>requestSubmit()</code>), for apps that send data with <code>fetch</code> without submitting a form, or be visible from the document for forms inside shadow roots because <code>submit</code> is not composed. Covering those means wrapping natives in the page's own world.</p>
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-51a8d840"><summary><code>preventDefault</code> vs <code>stopPropagation</code> here?</summary><p><code>preventDefault</code> cancels the submission; <code>stopPropagation</code> only hides the event from other listeners and the form still submits.</p></details>
+<details class="ask" id="q-51a8d840"><summary>To hold a form submission: <code>preventDefault</code> or <code>stopPropagation</code>?</summary><p><code>preventDefault</code> cancels the submission; <code>stopPropagation</code> only hides the event from other listeners and the form still submits.</p></details>
 </details></div>
-<div class="mq" data-topic="Overriding natives (D7)" data-link="0048-shadow-dom-forms-native-overrides.html#d7">
+<div class="mq" data-topic="Overriding natives" data-link="0048-shadow-dom-forms-native-overrides.html#d7">
 <p class="qtext">18. How do you override <code>window.fetch</code> safely?</p>
 <details><summary>Model answer</summary><p>Keep a reference to the original, replace it with a wrapper that forwards <code>this</code> and all arguments (<code>Reflect.apply</code>), returns the original result and never swallows errors. Guard against double patching, install before page scripts run, and in an extension do it in the main world. Expect other code to patch it too, so restoring blindly can remove someone else's wrapper.</p>
 <p>Reminder: how <code>this</code> is chosen, <a href="0004-this-binding.html#callbacks">lesson <span data-ln="0004">3</span></a>.</p>
@@ -243,9 +243,9 @@ window.fetch = function (...args) {
   return Reflect.apply(original, this, args);   // same this, arguments and result
 };</code></pre></details>
 <p><strong>Follow-ups:</strong></p>
-<details class="ask" id="q-9ecd6bf1"><summary>What breaks if the wrapper drops <code>this</code>?</summary><p>Native functions check their receiver, so calling the original with the wrong <code>this</code> can throw "Illegal invocation". See <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>.</p></details>
+<details class="ask" id="q-9ecd6bf1"><summary>You wrap <code>window.fetch</code>. What breaks if the wrapper drops <code>this</code>?</summary><p>Native functions check their receiver, so calling the original with the wrong <code>this</code> can throw "Illegal invocation". See <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>.</p></details>
 </details></div>
-<div class="mq" data-topic="Memory leaks (D10)" data-link="0049-browser-memory-leaks.html#d10">
+<div class="mq" data-topic="Memory leaks" data-link="0049-browser-memory-leaks.html#d10">
 <p class="qtext">19. A long-running page gets slower over an hour. How do you find a memory leak?</p>
 <details><summary>Model answer</summary><p>Reproduce with a repeatable action, watch the Performance monitor for heap and DOM node growth, take heap snapshots before and after several repetitions, compare them and filter for detached elements, then follow the retainers to the root: usually a listener, timer, observer, subscription, closure or unbounded cache. Fix the lifetime, not the symptom.</p>
 <p>Reminder: GC roots and retainers, <a href="0049-browser-memory-leaks.html#model">lesson <span data-ln="0049">19</span></a>.</p>
@@ -260,8 +260,7 @@ window.fetch = function (...args) {
 <li>Print the <a href="../reference/browser-platform.html">browser and platform cheat sheet</a> and the <a href="../reference/event-loop.html">event loop cheat sheet</a>.</li>
 <li>Lessons in this part: <a href="0010-rendering-pipeline.html"><span data-ln="0010">11</span> rendering</a> · <a href="0015-css-layout.html"><span data-ln="0015">12</span> CSS layout</a> · <a href="0009-dom-events.html"><span data-ln="0009">13</span> events</a> · <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> traversal and MutationObserver</a> · <a href="0048-shadow-dom-forms-native-overrides.html"><span data-ln="0048">15</span> Shadow DOM and forms</a> · <a href="0014-accessibility.html"><span data-ln="0014">16</span> accessibility</a> · <a href="0012-networking-storage.html"><span data-ln="0012">17</span> networking and storage</a> · <a href="0013-frontend-security.html"><span data-ln="0013">18</span> security</a> · <a href="0049-browser-memory-leaks.html"><span data-ln="0049">19</span> memory leaks</a> · <a href="0011-web-performance.html"><span data-ln="0011">20</span> performance</a>. Previous mock: <a href="0008-mock-1-javascript.html">mock 1, JavaScript</a>. Next part starts with <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">26</span>, Big-O</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "run this mock with me as the interviewer and push back on my answers".</p>
 
-<script src="../assets/mock.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/mock.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

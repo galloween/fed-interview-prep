@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>33 · Discriminated unions and typed APIs</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>33 · Discriminated unions and typed APIs</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#typescript">Part 4: TypeScript</a> · Lesson 33</span><!--/crumbs--> · answers questions 22 ("strongly typed API responses") and 23 ("discriminated unions")</p>
 <h1>Discriminated unions, narrowing and typed API boundaries</h1>
@@ -71,7 +71,7 @@ if (!r.ok) r.error; // 'not a number'</code></pre></details></dd>
   <text x="380" y="185" text-anchor="middle" font-size="12" style="fill:var(--muted)">Everything right of the red box can trust its types; everything left of it cannot.</text>
 </svg>
 </div>
-<figcaption>Q22 and Q23 are one story: the boundary turns <code>unknown</code> into checked data, and discriminated unions make the states of that data explicit so the compiler can enforce that the UI handles all of them.</figcaption>
+<figcaption>Typed API responses and discriminated unions are one story: the boundary turns <code>unknown</code> into checked data, and discriminated unions make the states of that data explicit so the compiler can enforce that the UI handles all of them.</figcaption>
 </figure>
 
 <h2 id="narrowing"><span class="secno">3. </span>The narrowing toolbox</h2>
@@ -112,6 +112,12 @@ a(value); // error: the name a needs a declared type
 function b(x: unknown): asserts x is string {}
 b(value); // OK: a function declaration counts</code></pre></details>
 
+<div class="iv" id="q-6fe546d9"><p>The check looks sensible. Why does the compiler still complain?</p><pre><code>function count(tags: string[] | null): number {
+  if (typeof tags === 'object') {
+    return tags.length;
+  }
+  return 0;
+}</code></pre><details><summary>Show the answer</summary><p><code>typeof null</code> is <code>'object'</code>, so inside the branch <code>tags</code> is still <code>string[] | null</code> and <code>tags.length</code> is an error (with <code>strictNullChecks</code>). Narrow with <code>if (tags)</code>, <code>tags !== null</code> or <code>Array.isArray(tags)</code>.</p></details></div>
 <h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>A tagged union with an exhaustive switch</h3>
 <pre><code>type Shape =
@@ -175,6 +181,21 @@ function area(s: Shape): number {
 
 <details class="ask" id="q-464d7493"><summary>How does <code>assertNever</code> actually work? There is no magic keyword.</summary><code>never</code> is the type with no values. After every case is handled, the narrowed type of <code>s</code> is <code>never</code>, so passing it to a <code>never</code> parameter is legal. Add <code>'triangle'</code> and the leftover is the triangle shape, which is not assignable to <code>never</code>: that line becomes a compile error.</details>
 
+<div class="iv" id="q-94707cdd"><p>Someone adds <code>'refunded'</code> to <code>Status</code>. Which of the two functions does the compiler reject?</p><pre><code>type Status = 'paid' | 'failed' | 'refunded';
+
+function label(s: Status): string {
+  switch (s) {
+    case 'paid': return 'Paid';
+    case 'failed': return 'Failed';
+  }
+}
+
+function colour(s: Status) {
+  switch (s) {
+    case 'paid': return 'green';
+    case 'failed': return 'red';
+  }
+}</code></pre><details><summary>Show the answer</summary><p>Only <code>label</code>: it promises <code>string</code> and one path falls off the end. <code>colour</code> has no declared return type, so TypeScript infers <code>"green" | "red" | undefined</code> and accepts it; the gap shows up only if a caller happens to need a <code>string</code>. Declare return types on such functions, or add a <code>default</code> that assigns to <code>never</code>.</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Make impossible states impossible: the request state</h3>
 <pre><code>// Before: 2^3 = 8 combinations, most of them nonsense (loading AND error AND data?)
 interface BadState&lt;T&gt; { isLoading: boolean; error?: Error; data?: T }
@@ -482,14 +503,14 @@ function isFinal(p: CardPayment): p is Settled | Reversed | Declined {
 
 <h2 id="answer"><span class="secno">8. </span>Your spoken answers</h2>
 <p>Say each out loud first, about 90 seconds each.</p>
-<details><summary>Show the model answer: Q22, strongly typed API responses</summary>
+<details><summary>Show the model answer: strongly typed API responses</summary>
 <div class="answer" id="q22">
 <p>"I treat the network as a trust boundary. TypeScript types are erased, so <code>http.get&lt;User&gt;()</code> or <code>res.json() as User</code> is only an assertion: if the backend changes, the compiler is happy and the app breaks somewhere far away. So the response comes in as <code>unknown</code>, and one layer turns it into trusted types.</p>
 <p>Where the types come from depends on the contract. If there is an OpenAPI spec, I generate types with something like openapi-typescript and regenerate in CI so drift fails the build; for GraphQL, GraphQL Code Generator gives types per operation. For payloads I don't control, or anything touching money, I validate at runtime with a schema library like Zod and derive the static type with <code>z.infer</code>, so the type and the check can't diverge.</p>
 <p>Then I map the DTO, which mirrors the wire (snake_case, ISO strings), into a domain model (Dates, a <code>Money</code> type in integer minor units with currency, branded IDs), so API changes stop in one mapper. Errors get typed too: a union of network, HTTP-status and validation errors, often as a Result type in the data layer. In Angular that lives in a data service with interceptors for auth and error normalisation; in React in the query function of TanStack Query or RTK Query. Components only ever see validated domain types and a discriminated loading/success/error state."</p>
 </div></details>
 
-<details><summary>Show the model answer: Q23, discriminated unions</summary>
+<details><summary>Show the model answer: discriminated unions</summary>
 <div class="answer" id="q23">
 <p>"A discriminated union is a union of object types that share one property with a literal type, the discriminant, like <code>status: 'loading' | 'success' | 'error'</code>. When I check that property in an <code>if</code> or <code>switch</code>, TypeScript narrows to the matching member, so in the <code>success</code> branch <code>data</code> exists and in the <code>error</code> branch <code>error</code> exists.</p>
 <p>I use them to make impossible states unrepresentable. Instead of <code>isLoading</code>, <code>error?</code> and <code>data?</code> flags, which allow nonsense like loading-with-error, I model the request as idle, loading, success or error, each carrying only its own data. Same for domain states: a payment that is pending, settled, declined or reversed; Redux and NgRx actions, which are unions on <code>type</code>; WebSocket messages; and Result types.</p>
@@ -526,9 +547,8 @@ type Value = Obj[Keys];   // 'on' | 'off'</code></pre></details>
 <li>Angular: <a href="https://angular.dev/guide/http/making-requests">HttpClient requests</a>, <a href="https://angular.dev/guide/templates/control-flow">control flow and exhaustive @switch</a>. React: <a href="0083-react-typescript.html">lesson <span data-ln="0083">78</span></a> and <a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">85</span></a>.</li>
 <li>Previous: <a href="0023-typescript-generics.html">lesson <span data-ln="0023">32</span>, generics</a>. Next: <a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">34</span>, utility, mapped and conditional types</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a messy API payload to model with Zod" or "quiz me on narrowing edge cases".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

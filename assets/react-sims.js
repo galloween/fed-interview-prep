@@ -18,7 +18,7 @@
   // ---- Day 2: purity and Strict Mode (the "tea cups" bug) -----------------------------------
   sims.tea = (root) => {
     const st = { pure: false, strict: false };
-    const out = h('div', { class: 'simout' });
+    const out = h('div', { class: 'simout', 'aria-live': 'polite' });
     const draw = () => {
       let guest = 0;
       const calls = [];
@@ -45,6 +45,7 @@
     let base = 0;
     let q = [];
     const out = h('div', { class: 'simout' });
+    const spoken = h('p', { class: 'sr-only', role: 'status' });
     const draw = () => {
       let n = base;
       const rows = q.map((u) => {
@@ -55,15 +56,16 @@
       out.replaceChildren(
         h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'queued update'), h('th', {}, 'n'), h('th', {}, 'returns'))), h('tbody', {}, rows)),
         h('p', {}, h('strong', {}, `Next render's state: ${n}`), '  ', h('span', { class: 'muted' }, `(this render's snapshot: number = ${base})`)));
+      if (spoken.isConnected) spoken.textContent = `${q.length} queued. Next render's state: ${n}`;
     };
     const add = (label, o) => h('button', { type: 'button', onclick: () => { q.push(Object.assign({ label }, o())); draw(); } }, label);
-    const inp = h('input', { type: 'number', value: '0', style: 'width:4rem', oninput: (e) => { base = Number(e.target.value) || 0; q = []; draw(); } });
+    const inp = h('input', { type: 'number', value: '0', 'aria-label': 'Snapshot value of number', style: 'width:4rem', oninput: (e) => { base = Number(e.target.value) || 0; q = []; draw(); } });
     root.append(
       h('p', {}, 'Snapshot value ', code('number'), ' = ', inp, '  ', h('button', { type: 'button', onclick: () => { q = []; draw(); } }, 'Clear queue')),
       h('p', {}, 'Click to queue calls, in order, as in one event handler:'),
       h('p', {}, add('setNumber(number + 1)', () => ({ value: base + 1 })), add('setNumber(number + 5)', () => ({ value: base + 5 })),
         add('setNumber(42)', () => ({ value: 42 })), add('setNumber(n => n + 1)', () => ({ fn: (n) => n + 1 })), add('setNumber(n => n * 2)', () => ({ fn: (n) => n * 2 }))),
-      out);
+      out, spoken);
     draw();
   };
 
@@ -71,7 +73,7 @@
   sims.render = (root) => {
     const tree = { id: 'App', kids: [{ id: 'Header', kids: [] }, { id: 'Counter', kids: [{ id: 'Display', kids: [] }, { id: 'Button', kids: [] }] }, { id: 'Sidebar', kids: [{ id: 'Profile', kids: [] }] }] };
     const memo = {}; const unstable = {}; let hit = new Set(); let count = null;
-    const info = h('p', { class: 'muted' }, 'Click "set state" on a component.');
+    const info = h('p', { class: 'muted', 'aria-live': 'polite' }, 'Click "set state" on a component.');
     const box = h('div', {});
     const run = (node) => {
       hit = new Set([node.id]);
@@ -83,15 +85,18 @@
       const li = h('li', {});
       const row = h('div', { class: 'row' + (hit.has(n.id) ? ' hit' : '') },
         h('strong', {}, n.id), ' ',
-        h('button', { type: 'button', onclick: () => run(n) }, 'set state here'), ' ',
-        h('label', {}, h('input', { type: 'checkbox', ...(memo[n.id] ? { checked: '' } : {}), onchange: (e) => { memo[n.id] = e.target.checked; if (!memo[n.id]) unstable[n.id] = false; hit = new Set(); count = null; draw(); } }), ' memo'), ' ',
-        memo[n.id] ? h('label', {}, h('input', { type: 'checkbox', ...(unstable[n.id] ? { checked: '' } : {}), onchange: (e) => { unstable[n.id] = e.target.checked; hit = new Set(); count = null; draw(); } }), ' parent passes new object/function prop') : '');
+        h('button', { type: 'button', 'data-k': 'set:' + n.id, 'aria-label': 'set state here: ' + n.id, onclick: () => run(n) }, 'set state here'), ' ',
+        h('label', {}, h('input', { type: 'checkbox', 'data-k': 'memo:' + n.id, 'aria-label': 'memo: ' + n.id, ...(memo[n.id] ? { checked: '' } : {}), onchange: (e) => { memo[n.id] = e.target.checked; if (!memo[n.id]) unstable[n.id] = false; hit = new Set(); count = null; draw(); } }), ' memo'), ' ',
+        memo[n.id] ? h('label', {}, h('input', { type: 'checkbox', 'data-k': 'prop:' + n.id, 'aria-label': 'parent passes new object/function prop: ' + n.id, ...(unstable[n.id] ? { checked: '' } : {}), onchange: (e) => { unstable[n.id] = e.target.checked; hit = new Set(); count = null; draw(); } }), ' parent passes new object/function prop') : '');
       li.append(row);
       if (n.kids.length) li.append(h('ul', {}, n.kids.map(nodeEl)));
       return li;
     };
     const draw = () => {
+      // The tree is rebuilt: put the keyboard back on the control that was used.
+      const used = box.contains(document.activeElement) && document.activeElement.dataset.k;
       box.replaceChildren(h('ul', { class: 'tree' }, nodeEl(tree)));
+      if (used) box.querySelector(`[data-k="${used}"]`)?.focus({ preventScroll: true });
       info.textContent = count == null ? 'Click "set state" on a component.' : `${count} component function${count === 1 ? '' : 's'} called (highlighted). Components not highlighted were not re-rendered.`;
     };
     root.append(box, info); draw();
@@ -104,7 +109,7 @@
     let mode = 'id';
     const stateByKey = {}; // component state: typed text, stored per identity
     let created = 3, destroyed = 0; let alive = new Set(['id:1', 'id:2', 'id:3']);
-    const list = h('div', {}); const info = h('p', { class: 'muted' });
+    const list = h('div', {}); const info = h('p', { class: 'muted', 'aria-live': 'polite' });
     const keyOf = (it, i) => (mode === 'id' ? 'id:' + it.id : 'idx:' + i);
     const reconcile = () => {
       const next = new Set(items.map(keyOf));
@@ -115,13 +120,13 @@
     const draw = () => {
       list.replaceChildren(...items.map((it, i) => {
         const k = keyOf(it, i);
-        return h('p', { class: 'row' }, h('strong', {}, it.name), '  note: ', h('input', { type: 'text', value: stateByKey[k] || '', placeholder: 'type here', oninput: (e) => { stateByKey[k] = e.target.value; } }), h('span', { class: 'muted' }, '  key=' + k.split(':')[1] + (mode === 'idx' ? ' (position)' : ' (id)')));
+        return h('p', { class: 'row' }, h('strong', {}, it.name), '  note: ', h('input', { type: 'text', 'aria-label': 'Note for ' + it.name, value: stateByKey[k] || '', placeholder: 'type here', oninput: (e) => { stateByKey[k] = e.target.value; } }), h('span', { class: 'muted' }, '  key=' + k.split(':')[1] + (mode === 'idx' ? ' (position)' : ' (id)')));
       }));
       info.textContent = `Component instances created: ${created}, destroyed: ${destroyed}. Typed text lives in whichever instance has the matching key.`;
     };
     const act = (fn) => () => { fn(); reconcile(); draw(); };
     const reset = () => { items = [{ id: 1, name: 'Ada' }, { id: 2, name: 'Bob' }, { id: 3, name: 'Cy' }]; nextId = 4; Object.keys(stateByKey).forEach((k) => delete stateByKey[k]); created = 3; destroyed = 0; alive = new Set(items.map(keyOf)); draw(); };
-    const modeSel = h('select', { onchange: (e) => { mode = e.target.value; reset(); } }, h('option', { value: 'id' }, 'key = item.id (stable)'), h('option', { value: 'idx' }, 'key = array index'));
+    const modeSel = h('select', { 'aria-label': 'Which key the rows use', onchange: (e) => { mode = e.target.value; reset(); } }, h('option', { value: 'id' }, 'key = item.id (stable)'), h('option', { value: 'idx' }, 'key = array index'));
     root.append(
       h('p', {}, 'Type a note in each row, then reorder. ', modeSel),
       h('p', {}, h('button', { type: 'button', onclick: act(() => items.unshift({ id: nextId++, name: 'New' + (nextId - 1) })) }, 'Add to top'), ' ',
@@ -134,7 +139,7 @@
   // ---- Day 6: effect timeline ---------------------------------------------------------------
   sims.effect = (root) => {
     const st = { count: 0, name: 'a', mode: 'deps-count', strict: false, mounted: false, renders: 0, log: [], cleanupFrom: null, prevDeps: null };
-    const logEl = h('pre', { class: 'log' });
+    const logEl = h('pre', { class: 'log', role: 'log', 'aria-label': 'Effect log' });
     const info = h('p', { class: 'muted' });
     const depsOf = () => ({ none: null, empty: [], 'deps-count': [st.count], 'deps-name': [st.name] }[st.mode]);
     const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
@@ -151,7 +156,7 @@
       if (st.strict) { push('   [Strict Mode dev remount: cleanup then setup again]'); cleanup(); runEffect(1); } };
     const unmount = () => { if (!st.mounted) return; push('UNMOUNT'); cleanup(); st.mounted = false; st.prevDeps = null; };
     const resetAll = () => { st.log = []; st.count = 0; st.name = 'a'; st.mounted = false; st.cleanupFrom = null; st.prevDeps = null; st.renders = 0; logEl.textContent = ''; mount(); };
-    const sel = h('select', { onchange: (e) => { st.mode = e.target.value; resetAll(); } },
+    const sel = h('select', { 'aria-label': 'Effect dependency array', onchange: (e) => { st.mode = e.target.value; resetAll(); } },
       h('option', { value: 'none' }, 'useEffect(fn)  (no array)'), h('option', { value: 'empty' }, 'useEffect(fn, [])'),
       h('option', { value: 'deps-count', selected: '' }, 'useEffect(fn, [count])'), h('option', { value: 'deps-name' }, 'useEffect(fn, [name])'));
     const strict = h('label', {}, h('input', { type: 'checkbox', onchange: (e) => { st.strict = e.target.checked; resetAll(); } }), ' Strict Mode (dev)');

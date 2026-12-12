@@ -1,13 +1,20 @@
 // A small joke: leave the page alone and the "monitor" breaks: RGB splitting, neon tear bands, drawings that slice
 // and bleed down the screen, letters falling off, acid stains, then a fake crash. All effects overlap and grow.
-// Until the crash, any key, click, scroll or movement stops it. Everything is drawn on top, so the page itself survives.
+// Until the crash, any key, click, scroll, movement, focus or selection change stops it. Everything is drawn on top and
+// hidden from screen readers, so the page itself (and its text) survives. A button by the credit line turns it off.
 (function () {
   // Five minutes of idleness before the first time, and five more after every fake crash in the same visit.
   // Adding ?idle=10 to an address shortens the step, to try it out.
   const tried = Number(new URLSearchParams(location.search).get('idle'));
   const STEP_SECONDS = tried > 0 ? tried : 300;
   const crashes = () => { try { return Number(sessionStorage.getItem('idleCrashes')) || 0; } catch (e) { return 0; } };
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  let off = false;
+  try { off = localStorage.getItem('surprises') === 'off'; } catch (e) {}
+  // One shared clock: the parts that switch things on and off all do it on these beats, at most twice a second.
+  const BEAT = 500;
+  let began = 0;
+  const beats = (n) => { const now = performance.now() - began; return (Math.round(now / BEAT) + n) * BEAT - now; };
 
   const random = (min, max) => min + Math.random() * (max - min);
   const NOISE = '#%&@$?!<>/\\{}[]=+*01';
@@ -32,25 +39,32 @@
   const blend = () => BLEND[Math.floor(random(0, BLEND.length))];
   // Things that blend with the page must hang off <body> itself, so they are tracked here to be swept away.
   const live = new Set();
-  const temp = (el, ms) => { live.add(el); if (ms) later(() => { el.remove(); live.delete(el); }, ms); return el; };
+  const temp = (el, ms) => { el.setAttribute('aria-hidden', 'true'); live.add(el); if (ms) later(() => { el.remove(); live.delete(el); }, ms); return el; };
 
   // Torn bands, split colours and rubbish letters. It keeps going, and gets busier, in later stages.
   // Each band picks its own size, place, effect and moment, so no two bursts look alike.
   const EFFECTS = ['invert(1)', 'invert(1)', 'blur(3px)', 'contrast(2.5)', 'brightness(.55)', 'brightness(1.5)'];
-  const band = () => {
+  // Bands of one burst never share a row of the screen: stacked bands would flash that spot several times over.
+  const band = (taken) => {
     const tall = Math.random() < 0.12;
     const width = Math.random() < 0.3 ? 100 : random(12, 85);
     const height = tall ? random(50, 130) : Math.random() < 0.45 ? random(2, 7) : random(10, 36);
     const effect = EFFECTS[Math.floor(random(0, tall ? 2 : EFFECTS.length))];
-    const el = make('div', `position:fixed;left:${width === 100 ? 0 : random(-5, 100 - width + 5)}vw;width:${tall && width > 45 ? width / 2 : width}vw;top:${random(-2, 98)}vh;height:${height}px;`
-      + `z-index:999;pointer-events:none;visibility:hidden;transform:translateX(${random(-40, 40)}px);`
+    let top = 0, free = false;
+    for (let tries = 0; tries < 8 && !free; tries++) {
+      top = random(-0.02, 0.98) * innerHeight;
+      free = taken.every(([from, to]) => top + height < from || top > to);
+    }
+    if (!free) return;
+    taken.push([top, top + height]);
+    const el = make('div', `position:fixed;left:${width === 100 ? 0 : random(-5, 100 - width + 5)}vw;width:${tall && width > 45 ? width / 2 : width}vw;top:${top}px;height:${height}px;`
+      + `z-index:999;pointer-events:none;transform:translateX(${random(-40, 40)}px);`
       // Half the bands bend what is behind them, half paint a neon colour into it.
       + (Math.random() < 0.45 ? `backdrop-filter:${effect};-webkit-backdrop-filter:${effect}`
         : `mix-blend-mode:${blend()};background:linear-gradient(90deg,${neon()},${neon()} ${random(20, 60)}%,transparent ${random(60, 90)}%,${neon()})`), document.body);
-    const show = setTimeout(() => { el.style.visibility = 'visible'; }, random(0, 220));
-    const gone = setTimeout(() => el.remove(), random(260, 620));
+    el.setAttribute('aria-hidden', 'true');
     bands.add(el);
-    timers.push(show, gone);
+    later(() => { el.remove(); bands.delete(el); }, beats(1));
   };
   const shove = (el) => {
     const before = el.style.cssText;
@@ -59,19 +73,33 @@
     if (Math.random() < 0.3) el.style.color = neon();
     undo.push(() => { el.style.cssText = before; });
   };
+  // Rubbish characters are painted over some letters, in the hidden layer: the text itself is never changed.
   const scramble = (el) => {
-    const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
-    if (!node) return;
-    const before = node.data;
-    node.data = before.replace(/\S/g, (c) => (Math.random() < 0.3 ? NOISE[Math.floor(random(0, NOISE.length))] : c));
-    undo.push(() => { node.data = before; });
+    const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.data.trim() ? 1 : 3) }).nextNode();
+    if (!node || !layer) return;
+    const style = getComputedStyle(node.parentElement);
+    const range = document.createRange();
+    for (let i = 0, made = 0; i < node.data.length && made < 60; i++) {
+      if (!node.data[i].trim() || Math.random() >= 0.3) continue;
+      range.setStart(node, i);
+      range.setEnd(node, i + 1);
+      const rect = range.getBoundingClientRect();
+      if (!rect.width || rect.bottom < 0 || rect.top > innerHeight) continue;
+      const over = make('span', `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;overflow:hidden;white-space:pre;`
+        + `background:var(--bg);color:${style.color};font:${style.fontWeight} ${style.fontSize}/${rect.height}px ${style.fontFamily};text-shadow:${style.textShadow}`, layer);
+      over.textContent = NOISE[Math.floor(random(0, NOISE.length))];
+      undo.push(() => over.remove());
+      made++;
+    }
   };
   // The page's drawings are inline SVGs coloured by --art-* variables, so a copy can be repainted in neon.
   const drawings = () => onScreen('svg.soft-banner, svg.section-divider, .cover svg.wide, .cover svg.narrow, main figure svg');
   const ghost = (source, rect, css) => {
     const copy = source.cloneNode(true);
     copy.removeAttribute('id');
-    copy.removeAttribute('class');
+    ['class', 'role', 'aria-label', 'aria-labelledby'].forEach((name) => copy.removeAttribute(name));
+    copy.querySelectorAll('title, desc').forEach((el) => el.remove());
+    copy.setAttribute('aria-hidden', 'true');
     copy.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;margin:0;max-width:none;max-height:none;`
       + `pointer-events:none;z-index:997;background:none;--art-base:transparent;--art-w1:transparent;--art-w3:transparent;`
       + `--art-shape:${neon()};--art-line:${neon()};--art-hot:${neon()};--fg:${neon()};--muted:${neon()};--accent:${neon()};--rule:${neon()};--code-bg:transparent;${css}`;
@@ -82,9 +110,11 @@
   const tear = () => {
     for (const source of drawings()) {
       const rect = source.getBoundingClientRect();
-      for (let i = Math.floor(random(2, 3 + stage * 2)); i > 0; i--) {
-        const top = random(0, 88), tall = random(3, 22);
-        temp(ghost(source, rect, `clip-path:inset(${top}% 0 ${Math.max(0, 100 - top - tall)}% 0);transform:translateX(${random(-60, 60)}px);mix-blend-mode:${blend()}`), random(180, 800));
+      const slices = Math.floor(random(2, 3 + stage * 2));
+      for (let i = 0; i < slices; i++) {
+        // One strip of the drawing per slice, so slices never lie over each other.
+        const part = 100 / slices, top = i * part + random(0, part * 0.3), tall = Math.min(random(3, 22), part * 0.7);
+        temp(ghost(source, rect, `clip-path:inset(${top}% 0 ${Math.max(0, 100 - top - tall)}% 0);transform:translateX(${random(-60, 60)}px);mix-blend-mode:${blend()}`), beats(1));
       }
     }
   };
@@ -128,17 +158,19 @@
     roll.animate([{ transform: 'translateY(-20vh)' }, { transform: 'translateY(110vh)' }], { duration: 3400, iterations: Infinity });
   };
 
-  // Short bursts with calm gaps between them: never more than about two changes a second.
+  // Short bursts with calm gaps. Each starts on one beat and clears on the next, at least two beats apart, and its
+  // bands and slices do not overlap: a spot changes at most about twice a second. Change this with care.
   const burst = () => {
     if (!stage || stage > 3) return;
     const blocks = onScreen('main > *, main h2, main h3, main li, .topbar').sort(() => Math.random() - 0.5);
     blocks.slice(0, Math.floor(random(1, 3 + stage * 2))).forEach(shove);
     blocks.slice(-Math.ceil(random(0, 1 + stage))).forEach(scramble);
     tear();
+    const taken = [];
     const count = Math.floor(random(1, 4 + stage * 3));
-    for (let i = 0; i < count; i++) band();
-    setTimeout(restore, random(90, 380));
-    nextBurst = setTimeout(burst, random(650, 2600 - stage * 500));
+    for (let i = 0; i < count; i++) band(taken);
+    later(restore, beats(1));
+    nextBurst = setTimeout(burst, beats(2 + Math.floor(random(0, 4 - stage))));
   };
 
   // Letters come loose and fall, in waves. A patch hides each original while its copy drops.
@@ -192,7 +224,7 @@
         const y = snap(random(0, screen.height)), h = snap(random(8, 90)) || 8;
         pen.drawImage(screen, 0, y, screen.width, h, snap(random(-90, 90) * (0.3 + k)), y + snap(random(-8, 8) * k), screen.width, h);
       }
-      later(tick, 450);   // at most about two redraws a second: fast flashing can trigger seizures
+      later(tick, beats(1));   // two redraws a second, on the shared beat: fast flashing can trigger seizures
     };
     tick();
   };
@@ -249,16 +281,20 @@
 
   // Stage 4: the "crash". Only the button (or Escape) leaves it, and puts the reader back where they were.
   const crash = () => {
+    const focused = document.activeElement;
     reset();
     stage = 4;
     try { sessionStorage.setItem('idleCrashes', String(crashes() + 1)); } catch (e) {}
     dialog = make('dialog', 'box-sizing:border-box;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;border:0;padding:24px;background:#000;color:#eee;font:14px/1.7 var(--mono);overflow:auto', document.body);
     dialog.setAttribute('aria-label', 'A pretend crash');
+    dialog.setAttribute('aria-describedby', 'crash-note');
     const box = make('div', 'max-width:40rem;margin:14vh auto 0', dialog);
     const [title, trace] = CRASHES[Math.floor(random(0, CRASHES.length))];
     make('p', 'font:800 26px/1.3 var(--display)', box).textContent = title;
     make('div', 'white-space:pre-wrap;color:#9a9aa2', box).textContent = trace;
-    make('p', 'color:#9a9aa2', box).textContent = 'Only joking. Nothing is broken and nothing was lost.';
+    const note = make('p', 'color:#9a9aa2', box);
+    note.id = 'crash-note';
+    note.textContent = 'Only joking. Nothing is broken and nothing was lost.';
     const button = make('button', 'margin-top:16px;font:700 16px var(--display);padding:12px 26px;border-radius:99px;border:0;background:#fff;color:#000;cursor:pointer', box);
     button.type = 'button';
     button.textContent = 'Restart';
@@ -268,6 +304,7 @@
       dialog = null;
       stage = 0;
       scrollTo({ top: scrolledTo, behavior: 'instant' });
+      if (focused && focused.isConnected && focused !== document.body) focused.focus({ preventScroll: true });
       wake();
     };
     button.addEventListener('click', restart);
@@ -278,6 +315,7 @@
 
   const start = () => {
     stage = 1;
+    began = performance.now();
     scrolledTo = scrollY;
     layer = make('div', 'position:fixed;inset:0;z-index:998;pointer-events:none;overflow:hidden', document.body);
     layer.setAttribute('aria-hidden', 'true');
@@ -300,9 +338,31 @@
     if (stage === 4) return;
     clearTimeout(idleTimer);
     if (stage) reset();
-    if (!document.hidden) idleTimer = setTimeout(start, STEP_SECONDS * (crashes() + 1) * 1000);
+    if (!document.hidden && !off && !calm.matches) idleTimer = setTimeout(start, STEP_SECONDS * (crashes() + 1) * 1000);
   };
   ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'scroll', 'resize'].forEach((type) => addEventListener(type, wake, { passive: true }));
-  document.addEventListener('visibilitychange', wake);
+  ['visibilitychange', 'focusin', 'click', 'selectionchange'].forEach((type) => document.addEventListener(type, wake));
+
+  // The off switch, beside the credit lines (page foot, menu, cover). Not shown when motion is reduced anyway.
+  const switches = [...document.querySelectorAll('.credit, .cover .foot')].map((line) => {
+    const wrap = make('span', '', line);
+    wrap.append(' · ');
+    const button = make('button', '', wrap);
+    button.type = 'button';
+    button.className = 'surprise-toggle';
+    button.addEventListener('click', () => {
+      off = !off;
+      try { localStorage.setItem('surprises', off ? 'off' : 'on'); } catch (e) {}
+      paintSwitches();
+      wake();
+    });
+    return { wrap, button };
+  });
+  const paintSwitches = () => switches.forEach(({ wrap, button }) => {
+    wrap.hidden = calm.matches;
+    button.textContent = off ? 'Turn surprises on' : 'Turn surprises off';
+  });
+  paintSwitches();
+  calm.addEventListener('change', () => { paintSwitches(); wake(); });
   wake();
 })();

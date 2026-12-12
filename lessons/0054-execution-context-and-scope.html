@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>1 · What is running?</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>1 · What is running?</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 1</span><!--/crumbs--> · answers question j4 ("Explain execution context and scope")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 1</span><!--/crumbs--> · answers the interview question "Explain execution context and scope"</p>
 <h1>What is running? The call stack and execution contexts</h1>
 <p><strong>Today's win:</strong> for any snippet you can say what is on the call stack at each line, what each entry holds, when it is removed or merely paused, and why a value from another realm can fail an <code>instanceof</code> check.</p>
 <p class="muted">Time: about 30 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: JavaScript execution model</a> (spec companion: <a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html">ECMAScript, executable code and execution contexts</a>). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core</a>.</p>
@@ -14,15 +14,13 @@
 <tr><td>What is <code>this</code>?</td><td>How the function is <em>called</em></td><td><a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a></td></tr>
 </table>
 
-<div class="plain"><p>Think of running code as a pile of open tasks. Each time a function is called, a new task goes on top; when it finishes, it is thrown away and you carry on with the one underneath. The engine's bookmark for one task (which line it is on, and where to look things up) is an <strong>execution context</strong>. The pile of bookmarks is the <strong>call stack</strong>.</p></div>
+<div class="plain"><p>Think of running code as a pile of unfinished calls. Each time a function is called, a new entry goes on top; when the function finishes, its entry is thrown away and you carry on with the one underneath. The engine's bookmark for one entry (which line it is on, and where to look things up) is an <strong>execution context</strong>. The pile of bookmarks is the <strong>call stack</strong>.</p></div>
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
 <dt>Execution context</dt><dd>The spec's record for tracking the evaluation of one piece of code: where it is up to, which function (if any), which realm, which script or module, and where its names are looked up (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-execution-contexts">ECMA-262: execution contexts</a>). MDN equates it with a stack frame.</dd>
 <dt>Execution context stack <span class="d">(call stack)</span></dt><dd>Last-in, first-out stack of contexts. The top one is the <em>running execution context</em>, at most one per agent (thread) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#stack_and_execution_contexts">MDN</a>).</dd>
 <dt>Stack overflow</dt><dd>The call stack has a size limit. Going past it, usually through a function that calls itself without stopping, throws <code>RangeError</code>.</dd>
-<dt>LexicalEnvironment</dt><dd>The part of a context that says where names are looked up right now. It changes as execution enters and leaves blocks (a <em>block</em> is the code between one pair of braces).</dd>
-<dt>VariableEnvironment</dt><dd>The part of a context that receives bindings (name and value pairs) made by <code>var</code> statements. Entering a block does not change it.</dd>
 <dt>Realm</dt><dd>A complete JavaScript world: its own global object and its own built-ins (<code>Array</code>, <code>Object.prototype</code>, ...) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#realms">MDN: realms</a>).</dd>
 </dl>
 
@@ -91,8 +89,7 @@ const later = outer();
 console.log(later());
 console.log(outerNow());</code></pre><details><summary>Show the answer</summary><p><code>no outer</code>, then <code>called by outer</code>. <code>outer</code> has already returned and been popped when <code>later()</code> runs, so it is not on the stack, even though the arrow was written inside it. <code>outerNow</code> is still on the stack while it calls <code>where</code>. The stack records calls, never where code was written.</p></details></div>
 <h2 id="contexts"><span class="secno">3. </span>What a context holds, and which contexts exist</h2>
-<p>Every context carries code evaluation state (so it can be suspended and resumed), <code>Function</code>, <code>Realm</code> and <code>ScriptOrModule</code>. Contexts running JavaScript code add <code>LexicalEnvironment</code>, <code>VariableEnvironment</code> and <code>PrivateEnvironment</code> (for <code>#names</code>) (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-execution-contexts">ECMA-262</a>).</p>
-<p class="note"><strong>Where is <code>this</code>?</strong> Older material (and many interviewers) says a context has three parts: LexicalEnvironment, VariableEnvironment and ThisBinding, the ES5 wording. In the current spec the <code>this</code> value is stored in the <em>environment record</em>: a function record has <code>[[ThisValue]]</code>, and an arrow's record has none, so lookup walks outward (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-function-environment-records">function environment records</a>). Say the simple version, then add this sentence. The rules for choosing the value are in <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>.</p>
+<p>A context is one entry on the stack: it remembers where the code is up to and where to look up names. This table shows which code gets an entry of its own.</p>
 <table>
 <tr><th>Code</th><th>New context on the stack?</th><th><code>this</code> at its top level</th></tr>
 <tr><td>Classic script (global)</td><td>yes</td><td><code>globalThis</code></td></tr>
@@ -109,7 +106,102 @@ console.log(outerNow());</code></pre><details><summary>Show the answer</summary>
   }
 }
 pay(10);</code></pre><details><summary>Show the answer</summary><p>Top first: <code>console.log</code>, <code>pay</code>, then the script. The block adds nothing to the stack. It only gives <code>pay</code>'s context a new list of names for <code>fee</code> (its LexicalEnvironment changes), and that is undone at the closing brace. It prints <code>11</code>.</p></details></div>
-<h2 id="tiers"><span class="secno">4. </span>Paused contexts: generators and async</h2>
+<details><summary>The specification's own names: LexicalEnvironment, VariableEnvironment and the rest</summary><dl class="vocab">
+<dt>LexicalEnvironment</dt><dd>The part of a context that says where names are looked up right now. It changes as execution enters and leaves blocks (a <em>block</em> is the code between one pair of braces).</dd>
+<dt>VariableEnvironment</dt><dd>The part of a context that receives bindings (name and value pairs) made by <code>var</code> statements. Entering a block does not change it.</dd>
+</dl>
+<p>Every context carries code evaluation state (so it can be suspended and resumed), <code>Function</code>, <code>Realm</code> and <code>ScriptOrModule</code>. Contexts running JavaScript code add <code>LexicalEnvironment</code>, <code>VariableEnvironment</code> and <code>PrivateEnvironment</code> (for <code>#names</code>) (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-execution-contexts">ECMA-262</a>).</p>
+<p class="note"><strong>Where is <code>this</code>?</strong> Older material (and many interviewers) says a context has three parts: LexicalEnvironment, VariableEnvironment and ThisBinding, the ES5 wording. In the current spec the <code>this</code> value is stored in the <em>environment record</em>: a function record has <code>[[ThisValue]]</code>, and an arrow's record has none, so lookup walks outward (<a href="https://tc39.es/ecma262/multipage/executable-code-and-execution-contexts.html#sec-function-environment-records">function environment records</a>). Say the simple version, then add this sentence. The rules for choosing the value are in <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>.</p>
+</details>
+<h2 id="predict"><span class="secno">4. </span>Predict the output</h2>
+<p>Treat each snippet as its own classic script. Follow the stack before typing.</p>
+<div class="predict" data-answer="start mid end">
+<pre><code>function inner() { console.log('mid'); }
+function outer() {
+  console.log('start');
+  inner();
+  console.log('end');
+}
+outer();</code></pre>
+<div class="why"><code>outer</code> pauses while <code>inner</code> is on top of it, then carries on from the same line.</div></div>
+
+<div class="predict" data-answer="finally caught after">
+<pre><code>function risky() {
+  try { throw new Error('x'); }
+  finally { console.log('finally'); }
+}
+try { risky(); } catch { console.log('caught'); }
+console.log('after');</code></pre>
+<div class="why">The error pops contexts until it meets a <code>catch</code>. On the way out of <code>risky</code> its <code>finally</code> block still runs.</div></div>
+
+<div class="predict" data-answer="1 3 2">
+<pre><code>async function f() {
+  console.log(1);
+  await null;
+  console.log(2);
+}
+f();
+console.log(3);</code></pre>
+<div class="why">The context of <code>f</code> leaves the stack at <code>await</code> and returns after the script has finished.</div></div>
+
+<h2 id="quiz"><span class="secno">5. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<p class="muted">Questions 3 and 5 draw on <a href="#later">Come back later</a>.</p>
+<div class="q"><p>1. What happens to a context when its function returns?</p>
+<button data-correct>It is popped off the call stack</button>
+<button>It moves to the stack's bottom end</button>
+<button>It is copied into the calling context</button>
+<button>It waits there for the garbage collector</button>
+<div class="why">The context is removed. The variables may still live on if a function refers to them: a closure, see <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>.</div></div>
+
+<div class="q"><p>2. Entering a block containing <code>let</code> does what?</p>
+<button>Pushes a new context onto the stack</button>
+<button>Puts a new record in its VariableEnvironment</button>
+<button data-correct>Puts a new record in its LexicalEnvironment</button>
+<button>Copies each outer binding into the block</button>
+<div class="why">Blocks create environment records (lists of names), not execution contexts, and <code>var</code> still targets the unchanged VariableEnvironment.</div></div>
+
+<div class="q"><p>3. An iframe's array fails <code>instanceof Array</code> because:</p>
+<button data-correct>Each realm has its own Array prototype</button>
+<button>Each iframe runs on a separate thread</button>
+<button>Cross-frame arrays are turned into plain objects</button>
+<button>The operator only works on local variables</button>
+<div class="why"><code>instanceof</code> searches the chain for <em>this</em> realm's <code>Array.prototype</code>. Same-origin frames can share a thread and still be separate realms.</div></div>
+
+<div class="q"><p>4. After a function returns, its locals survive when:</p>
+<button>The context stays on the call stack</button>
+<button data-correct>Something reachable still refers to that record</button>
+<button>They were all declared with var keywords</button>
+<button>The engine still has some queued microtasks</button>
+<div class="why">The context is popped, but a closure keeps the environment record alive on the heap. See <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a> and <a href="0049-browser-memory-leaks.html">memory leaks</a>.</div></div>
+
+<div class="q"><p>5. Where does an <code>async</code> function's context go at <code>await</code>?</p>
+<button>It stays on top and blocks everything</button>
+<button data-correct>Off the stack, to be resumed later</button>
+<button>Into the caller's context, merged with it</button>
+<button>Onto a second thread the engine starts</button>
+<div class="why">It is suspended, not discarded, so its local variables are still there when it resumes.</div></div>
+
+<h2 id="answer"><span class="secno">6. </span>Your spoken answer (90 seconds)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="j4">
+<p>"An execution context is the engine's record of a piece of running code: global script, module, function call or eval. Contexts sit on a stack; the top one is running. Each context has an environment for names, a separate one for <code>var</code>, and a realm. The value of <code>this</code> is stored in the function's environment record; an arrow has none and takes the outer one.</p>
+<p>Scope is different from the stack. Every environment record links to the record that lexically encloses it, so name lookup follows where code was written, not who called it. That link is what makes closures work: the context is popped, the record stays.</p>
+<p>Before code in a scope runs, all its bindings are created. Functions are initialised immediately, <code>var</code> as <code>undefined</code>, while <code>let</code>, <code>const</code> and <code>class</code> stay uninitialised until their line runs: hoisting and the temporal dead zone are just that. Finally, all of this happens inside a realm with its own globals and prototypes, which is why <code>instanceof</code> can fail across iframes and why I use <code>Array.isArray</code>."</p>
+</div></details><h3>Follow-ups to rehearse</h3>
+<details><summary>"LexicalEnvironment versus VariableEnvironment: when do they differ?"</summary>
+<p>Inside a block, <code>catch</code> or <code>for</code> with lexical declarations: LexicalEnvironment points to the inner record, VariableEnvironment stays at the function or global level. Also in functions with default parameter expressions.</p></details>
+<details><summary>"What causes a stack overflow, and how do you avoid it?"</summary>
+<p>Too many nested contexts, usually unbounded recursion. Use iteration with an explicit stack (<a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a>). Do not rely on tail calls: the spec requires them in strict mode, but of the major engines only Safari's implements it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#tail_calls">MDN</a>).</p></details>
+<details><summary>"How do you check types of data arriving from another frame?"</summary>
+<p><code>postMessage</code> delivers a structured clone created in the receiving realm, so built-in checks work, but custom class prototypes are lost. Validate the shape at the boundary and check <code>event.origin</code> (<a href="0051-extensions-content-scripts-worlds-iframes.html">iframes</a>).</p></details>
+
+<details class="ask" id="q-946b49bf"><summary>How would you see all of this in DevTools?</summary><p>Pause on a breakpoint. The <em>Call Stack</em> panel is the execution context stack; the <em>Scope</em> panel is the environment chain of the selected frame (Local, Block, Closure, Script, Global). Clicking a lower frame changes the Scope panel, which shows that the two are separate structures. "Script" is where top-level <code>let</code> and <code>const</code> live.</p></details>
+
+<h2 id="later"><span class="secno">7. </span>Come back later: paused functions and realms</h2>
+<p class="note">These two parts go further than the rest of the lesson and lean on ideas taught later (promises, prototypes). Skip them on a first pass.</p>
+<h3 id="tiers"><span class="secno">7.1 </span>Paused contexts: generators and async</h3>
 <p>Not every context that leaves the stack is thrown away. Two kinds of function can step off the stack half-way and be put back later: a <em>generator</em> (<code>function*</code>, which pauses at <code>yield</code>) and an <code>async</code> function (which pauses at <code>await</code>).</p>
 <pre><code>function* steps() {
   const state = 'kept';
@@ -167,7 +259,7 @@ async function second() {
 }
 first().catch(() =&gt; console.log('first rejected'));
 second();</code></pre><details><summary>Show the answer</summary><p>Only <code>second</code> logs <code>caught</code>: the output is <code>caught in second</code>, then <code>first rejected</code> (as run in Node 24). In <code>first</code>, <code>return fail()</code> leaves the <code>try</code> block before the promise fails, so its <code>catch</code> never runs. <code>await</code> keeps the context inside the <code>try</code> until the failure arrives.</p></details></div>
-<h2 id="realms"><span class="secno">5. </span>Realms: more than one global</h2>
+<h3 id="realms"><span class="secno">7.2 </span>Realms: more than one global</h3>
 <p class="note">Reminder: a <em>prototype</em> is the fallback object that property lookup follows, and <code>instanceof</code> walks that chain. Both are explained in <a href="0005-prototypes-classes.html#instanceof">lesson <span data-ln="0005">4</span></a>.</p>
 <p>A browser tab can hold several realms: each <code>&lt;iframe&gt;</code> and each worker has its own global and its own built-ins; a same-origin iframe can share the thread while remaining a separate realm (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#realms">MDN</a>). Node's <code>vm</code> module creates them too. A function resolves global names in the realm where it was <em>created</em>, not where it is called.</p>
 <pre><code>const frame = document.createElement('iframe');
@@ -198,99 +290,13 @@ console.log(list.length);</code></pre><details><summary>Show the answer</summary
 
 <div class="angular"><p><strong>Injection context is a run-time context, not a lexical scope.</strong> <code>inject()</code> works in a constructor, a field initialiser or a provider factory because Angular sets "the current injector" while those run (<a href="https://angular.dev/guide/di/dependency-injection-context">angular.dev: injection context</a>). Call it in a click handler or after an <code>await</code> and it throws, even though the code is written inside the class: it depends on the call stack, not on the scope chain. Capture the injector and use <code>runInInjectionContext</code>.</p></div>
 
-<h2 id="predict"><span class="secno">6. </span>Predict the output</h2>
-<p>Treat each snippet as its own classic script. Follow the stack before typing.</p>
-<div class="predict" data-answer="start mid end">
-<pre><code>function inner() { console.log('mid'); }
-function outer() {
-  console.log('start');
-  inner();
-  console.log('end');
-}
-outer();</code></pre>
-<div class="why"><code>outer</code> pauses while <code>inner</code> is on top of it, then carries on from the same line.</div></div>
-
-<div class="predict" data-answer="finally caught after">
-<pre><code>function risky() {
-  try { throw new Error('x'); }
-  finally { console.log('finally'); }
-}
-try { risky(); } catch { console.log('caught'); }
-console.log('after');</code></pre>
-<div class="why">The error pops contexts until it meets a <code>catch</code>. On the way out of <code>risky</code> its <code>finally</code> block still runs.</div></div>
-
-<div class="predict" data-answer="1 3 2">
-<pre><code>async function f() {
-  console.log(1);
-  await null;
-  console.log(2);
-}
-f();
-console.log(3);</code></pre>
-<div class="why">The context of <code>f</code> leaves the stack at <code>await</code> and returns after the script has finished.</div></div>
-
-<h2 id="quiz"><span class="secno">7. </span>Concept check</h2>
-<p class="score" id="score"></p>
-<div class="q"><p>1. What happens to a context when its function returns?</p>
-<button data-correct>It is popped off the call stack</button>
-<button>It moves to the stack's bottom end</button>
-<button>It is copied into the calling context</button>
-<button>It waits there for the garbage collector</button>
-<div class="why">The context is removed. The variables may still live on if a function refers to them: a closure, see <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>.</div></div>
-
-<div class="q"><p>2. Entering a block containing <code>let</code> does what?</p>
-<button>Pushes a new context onto the stack</button>
-<button>Puts a new record in its VariableEnvironment</button>
-<button data-correct>Puts a new record in its LexicalEnvironment</button>
-<button>Copies each outer binding into the block</button>
-<div class="why">Blocks create environment records (lists of names), not execution contexts, and <code>var</code> still targets the unchanged VariableEnvironment.</div></div>
-
-<div class="q"><p>3. An iframe's array fails <code>instanceof Array</code> because:</p>
-<button data-correct>Each realm has its own Array prototype</button>
-<button>Each iframe runs on a separate thread</button>
-<button>Cross-frame arrays are turned into plain objects</button>
-<button>The operator only works on local variables</button>
-<div class="why"><code>instanceof</code> searches the chain for <em>this</em> realm's <code>Array.prototype</code>. Same-origin frames can share a thread and still be separate realms.</div></div>
-
-<div class="q"><p>4. After a function returns, its locals survive when:</p>
-<button>The context stays on the call stack</button>
-<button data-correct>Something reachable still refers to that record</button>
-<button>They were all declared with var keywords</button>
-<button>The engine still has some queued microtasks</button>
-<div class="why">The context is popped, but a closure keeps the environment record alive on the heap. See <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a> and <a href="0049-browser-memory-leaks.html">memory leaks</a>.</div></div>
-
-<div class="q"><p>5. Where does an <code>async</code> function's context go at <code>await</code>?</p>
-<button>It stays on top and blocks everything</button>
-<button data-correct>Off the stack, to be resumed later</button>
-<button>Into the caller's context, merged with it</button>
-<button>Onto a second thread the engine starts</button>
-<div class="why">It is suspended, not discarded, so its local variables are still there when it resumes.</div></div>
-
-<h2 id="answer"><span class="secno">8. </span>Your spoken answer (90 seconds)</h2>
-<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
-<details><summary>Show the model answer</summary>
-<div class="answer" id="j4">
-<p>"An execution context is the engine's record of a piece of running code: global script, module, function call or eval. Contexts sit on a stack; the top one is running. Each points to an environment record for resolving names, a separate one for <code>var</code>s, and its realm; <code>this</code> comes from the function's environment record, and arrows take it from outside.</p>
-<p>Scope is different from the stack. Every environment record links to the record that lexically encloses it, so name lookup follows where code was written, not who called it. That link is what makes closures work: the context is popped, the record stays.</p>
-<p>Before code in a scope runs, all its bindings are created. Functions are initialised immediately, <code>var</code> as <code>undefined</code>, while <code>let</code>, <code>const</code> and <code>class</code> stay uninitialised until their line runs: hoisting and the temporal dead zone are just that. Finally, all of this happens inside a realm with its own globals and prototypes, which is why <code>instanceof</code> can fail across iframes and why I use <code>Array.isArray</code>."</p>
-</div></details><h3>Follow-ups to rehearse</h3>
-<details><summary>"LexicalEnvironment versus VariableEnvironment: when do they differ?"</summary>
-<p>Inside a block, <code>catch</code> or <code>for</code> with lexical declarations: LexicalEnvironment points to the inner record, VariableEnvironment stays at the function or global level. Also in functions with default parameter expressions.</p></details>
-<details><summary>"What causes a stack overflow, and how do you avoid it?"</summary>
-<p>Too many nested contexts, usually unbounded recursion. Use iteration with an explicit stack (<a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span></a>). Do not rely on tail calls: the spec requires them in strict mode, but of the major engines only Safari's implements it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model#tail_calls">MDN</a>).</p></details>
-<details><summary>"How do you check types of data arriving from another frame?"</summary>
-<p><code>postMessage</code> delivers a structured clone created in the receiving realm, so built-in checks work, but custom class prototypes are lost. Validate the shape at the boundary and check <code>event.origin</code> (<a href="0051-extensions-content-scripts-worlds-iframes.html">iframes</a>).</p></details>
-
-<details class="ask" id="q-946b49bf"><summary>How would you see all of this in DevTools?</summary><p>Pause on a breakpoint. The <em>Call Stack</em> panel is the execution context stack; the <em>Scope</em> panel is the environment chain of the selected frame (Local, Block, Closure, Script, Global). Clicking a lower frame changes the Scope panel, which shows that the two are separate structures. "Script" is where top-level <code>let</code> and <code>const</code> live.</p></details>
-
 <h2 id="next">What next</h2>
 <ul>
 <li>Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Execution_model">MDN: JavaScript execution model</a>.</li>
 <li>Next: <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>, what does this name mean?</a>, then <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Related: <a href="0055-singleton-and-java-vs-javascript.html"><span data-ln="0055">37</span>, singletons across realms</a> and <a href="../reference/javascript-core.html">the cheat sheet</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me trace the call stack for this snippet".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

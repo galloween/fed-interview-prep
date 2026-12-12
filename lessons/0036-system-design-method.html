@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>41 · How to run a system-design interview</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>41 · How to run a system-design interview</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 41</span><!--/crumbs--> · answers "How do you approach a system-design round?" (the method behind SD1–SD6 and BE1–BE5)</p>
 <h1>How to run a system-design interview</h1>
@@ -113,15 +113,18 @@
 <li><strong>Every choice gets a "because" and a "cost".</strong> A design without stated trade-offs reads as memorised.</li>
 </ol>
 
-<details class="ask" id="q-ed4b5ca6"><summary>What is the difference between synchronous and asynchronous, and how do you decide?</summary><p>Synchronous: the caller waits for the answer (a phone call). Asynchronous: the caller drops a message and carries on (a letter). Keep a step synchronous only when the user needs its result to continue ("do you have the funds?"). Make it asynchronous when it may be slow, may be retried or can fail without blocking the user ("send the receipt e-mail"). The cost of asynchronous: you now need a pending state, retries and duplicate handling.</p></details>
-<details class="ask" id="q-45fc0f59"><summary>Stateless or stateful services: why does it matter?</summary><p>A stateless service keeps nothing important in its own memory between requests, so any copy can serve any request and you can add copies behind a load balancer. State lives in a database, cache or queue. A WebSocket server is stateful (it holds open connections), which is why real-time tiers are harder to scale and deploy.</p></details>
-<details class="ask" id="q-37ff6168"><summary>Latency, throughput, availability: define them</summary><p>Latency is how long one request takes. Throughput is how many requests per second the system completes. Availability is the fraction of time it works when asked; 99.9% allows about 8.8 hours of downtime a year, 99.99% about 53 minutes. You can have high throughput with bad latency (a big queue that always moves).</p></details>
-<details class="ask" id="q-9f4e853d"><summary>Why percentiles rather than the average?</summary><p>If 98 requests take 50 ms and two take 5 s, the average is about 150 ms and looks healthy. p99 (99% of requests are faster than this) exposes the slow one. A page that makes 20 calls hits some call's p99 often: with independent calls, 1 − 0.99<sup>20</sup> ≈ 18% of page loads.</p></details>
-<details class="ask example"><summary>average against percentiles</summary><pre><code>const ms = [...Array(98).fill(50), 5000, 5000];
-const avg = ms.reduce((a, b) =&gt; a + b) / ms.length; // 149
+<p>Four words used all the way through the round:</p>
+<dl class="vocab">
+<dt id="q-ed4b5ca6">Synchronous or asynchronous, and how to decide</dt><dd>Synchronous: the caller waits for the answer (a phone call). Asynchronous: the caller drops a message and carries on (a letter). Keep a step synchronous only when the user needs its result to continue ("do you have the funds?"). Make it asynchronous when it may be slow, may be retried or can fail without blocking the user ("send the receipt e-mail"). The cost of asynchronous: you now need a pending state, retries and duplicate handling.</dd>
+<dt id="q-45fc0f59">Stateless or stateful services</dt><dd>A stateless service keeps nothing important in its own memory between requests, so any copy can serve any request and you can add copies behind a load balancer. State lives in a database, cache or queue. A WebSocket server is stateful (it holds open connections), which is why real-time tiers are harder to scale and deploy.</dd>
+<dt id="q-37ff6168">Latency, throughput, availability</dt><dd>Latency is how long one request takes. Throughput is how many requests per second the system completes. Availability is the fraction of time it works when asked; 99.9% allows about 8.8 hours of downtime a year, 99.99% about 53 minutes. You can have high throughput with bad latency (a big queue that always moves).</dd>
+</dl>
+<div class="iv" id="q-9f4e853d"><p>Why percentiles rather than the average? What does this log?</p><pre><code>const ms = [...Array(98).fill(50), 5000, 5000];
+const avg = ms.reduce((a, b) =&gt; a + b) / ms.length;
 const sorted = [...ms].sort((a, b) =&gt; a - b);
 const pct = (p: number) =&gt; sorted[Math.ceil(p * sorted.length / 100) - 1];
-console.log(pct(50), pct(99)); // 50 5000</code></pre></details>
+console.log(avg, pct(50), pct(99));</code></pre><details><summary>Show the answer</summary><p><code>149 50 5000</code>: the average, p50, p99. If 98 requests take 50 ms and two take 5 s, the average is about 150 ms and looks healthy. p99 (99% of requests are faster than this) exposes the slow one. A page that makes 20 calls hits some call's p99 often: with independent calls, 1 − 0.99<sup>20</sup> ≈ 18% of page loads.</p></details></div>
+
 
 <details class="ask" id="q-24ba0af5"><summary>API gateway or BFF: one box or two?</summary><p>The box table above merges them because in a small design one service does both jobs. They are two roles:</p><table>
 <tr><th></th><th>API gateway</th><th>BFF</th></tr>
@@ -160,12 +163,12 @@ console.log(pct(50), pct(99)); // 50 5000</code></pre></details>
 <p>Close the phase by writing the scope and reading it back: "So: in scope are quote, execute and history; out of scope are KYC and statements. NFRs: no lost or duplicated money, p99 execute under 1 s, 99.95% availability. Good?"</p>
 
 <details class="ask" id="q-82cd53db"><summary>What if the interviewer will not give you any numbers?</summary><p>State your own and move on: "I will assume 10 million users and a 5× peak; stop me if that is wrong." The method, not the figure, is being assessed. Then say which design decision the number affects; if none, do not estimate it.</p></details>
-<details class="ask" id="q-cbdcc171"><summary>Fail closed or fail open: what do those mean?</summary><p>When a dependency is unreachable, <em>fail closed</em> refuses the action (a locked door when the badge reader is dead); <em>fail open</em> lets it through. Money and legal checks normally fail closed or hold; a recommendation widget can fail open. A third option is to degrade: use a simpler rule or queue for later (<a href="0041-transfers-onboarding.html#sd3-walkthrough">lesson <span data-ln="0041">46</span></a>).</p></details>
-<details class="ask example"><summary>both in code</summary><pre><code>// fail closed: no screening answer, so no release
-const status = await screen(payment).catch(() =&gt; 'held');
+<div class="iv" id="q-cbdcc171"><p>Fail closed or fail open: what do those mean? Both calls time out here: what does this log, and which line is which?</p><pre><code>const down = () =&gt; Promise.reject(new Error('timeout'));
+const screen = down, fetchTips = down;
 
-// fail open: a nice-to-have may simply be missing
-const tips = await fetchTips(user).catch(() =&gt; []);</code></pre></details>
+const status = await screen().catch(() =&gt; 'held');
+const tips = await fetchTips().catch(() =&gt; []);
+console.log(status, tips.length);</code></pre><details><summary>Show the answer</summary><p><code>held 0</code>. The screening line fails closed (no answer, so no release); the tips line fails open (a nice-to-have is simply missing).</p><p>When a dependency is unreachable, <em>fail closed</em> refuses the action (a locked door when the badge reader is dead); <em>fail open</em> lets it through. Money and legal checks normally fail closed or hold; a recommendation widget can fail open. A third option is to degrade: use a simpler rule or queue for later (<a href="0041-transfers-onboarding.html#sd3-walkthrough">lesson <span data-ln="0041">46</span></a>).</p></details></div>
 
 <h2 id="scale"><span class="secno">5. </span>Estimating scale without inventing statistics</h2>
 <p>You are not expected to know a company's numbers. You are expected to <em>state</em> assumptions and do the arithmetic cleanly. Label every number "assume".</p>
@@ -231,6 +234,19 @@ const TRANSITIONS: Record&lt;TransferState, readonly TransferState[]&gt; = {
 function canMove(from: TransferState, to: TransferState): boolean {
   return TRANSITIONS[from].includes(to);
 }</code></pre>
+<div class="iv" id="q-5fbeafc3"><p>A late webhook tries to move a transfer backwards. With the same table, cut to five states, what do these calls return?</p><pre><code>type TransferState = 'created' | 'pending' | 'completed' | 'failed' | 'reversed';
+const TRANSITIONS: Record&lt;TransferState, readonly TransferState[]&gt; = {
+  created: ['pending', 'failed'],
+  pending: ['completed', 'failed'],
+  completed: ['reversed'],
+  failed: [],
+  reversed: [],
+};
+const canMove = (from: TransferState, to: TransferState) =&gt; TRANSITIONS[from].includes(to);
+
+console.log(canMove('pending', 'completed'));
+console.log(canMove('completed', 'pending'));
+console.log(canMove('failed', 'pending'));</code></pre><details><summary>Show the answer</summary><p><code>true</code>, <code>false</code>, <code>false</code>. A completed transfer cannot return to pending, and a failed one is final: a late or repeated message is ignored (and logged), not applied.</p></details></div>
 <p>Saying "completed can only become reversed, through a new ledger entry" in one line shows you know ledgers are append-only, which is exactly what the fintech rounds probe.</p>
 
 <div class="angular"><p>RADIO's "Architecture" for a front end maps cleanly to what you already do in Angular: route-level lazy-loaded feature areas, smart (container) components that talk to services and dumb (presentational) components with inputs and outputs, services as stores (signals or NgRx), interceptors for auth, retries and idempotency headers. In a React-flavoured round, say "container and presentational components, a server-state cache such as TanStack Query, and local state for UI", and link to the <a href="../reference/syllabus.html#react-mental-model">the React lessons</a> (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">73</span></a> and <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">83</span></a> for server state).</p></div>
@@ -294,6 +310,14 @@ GET /screens/home  -&gt;  { balances: [...], cards: [...], recent: [...] }</code
 <p>In a back-end-flavoured round, finish every deep dive with a sentence on what the user sees. "The exchange is pending, so the UI shows the GBP amount greyed with 'Processing', and polls the operation by ID" turns a back-end answer into a front-end engineer's answer. Lessons <a href="0037-frontend-system-design-case.html"><span data-ln="0037">42</span></a> to <a href="0040-multi-currency-fx.html"><span data-ln="0040">45</span></a> do this on every case.</p>
 
 <h2 id="walkthrough"><span class="secno">11. </span>Worked walkthrough: "Design the transaction history screen" in 45 minutes</h2>
+<p>Read the four terms first. The money ideas behind them are taught later, in <a href="0038-backend-primer-money.html">the money primer (lesson <span data-ln="0038">43</span>)</a> and the lessons after it; this table is enough to follow the example.</p>
+<table>
+<tr><th>Term in the steps</th><th>Plain meaning in this walkthrough</th></tr>
+<tr><td>Read model / projection</td><td>A second copy of ledger data arranged for this screen, updated shortly after the ledger. Like a library catalogue built from the shelves.</td></tr>
+<tr><td>Cursor pagination</td><td>"Give me 50 items after this one" rather than "page 3"; see <a href="0037-frontend-system-design-case.html#vocab">lesson <span data-ln="0037">42</span></a>.</td></tr>
+<tr><td>SSE / WebSocket</td><td>A connection the server can push down; comparison in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</td></tr>
+<tr><td>Pending hold</td><td>Money reserved for a card payment that has not finished (<a href="0042-cards-auth-fraud-settlement.html#model">lesson <span data-ln="0042">47</span></a>).</td></tr>
+</table>
 <ol>
 <li><strong>Clarify (5).</strong> All currencies or one? Search and filters? Real-time new items? Pending vs posted transactions? Export? Scope: list with infinite scroll, filters by currency and type, pending items at the top, detail view. Out of scope: export, disputes.</li>
 <li><strong>Scale (3).</strong> Assume a heavy user has 10,000 transactions; median far fewer. A page of 50 rows is ~10 KB of JSON. Reads only; new items arrive a few times a day per user.</li>
@@ -304,13 +328,6 @@ GET /screens/home  -&gt;  { balances: [...], cards: [...], recent: [...] }</code
 <li><strong>Trade-offs (5).</strong> Cursor vs offset; push vs poll on focus; how stale a cached page may be; what breaks at 100× (the read model, not the UI).</li>
 </ol>
 
-<table>
-<tr><th>Term in step</th><th>Plain meaning in this walkthrough</th></tr>
-<tr><td>Read model / projection</td><td>A second copy of ledger data arranged for this screen, updated shortly after the ledger. Like a library catalogue built from the shelves.</td></tr>
-<tr><td>Cursor pagination</td><td>"Give me 50 items after this one" rather than "page 3"; see <a href="0037-frontend-system-design-case.html#vocab">lesson <span data-ln="0037">42</span></a>.</td></tr>
-<tr><td>SSE / WebSocket</td><td>A connection the server can push down; comparison in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</td></tr>
-<tr><td>Pending hold</td><td>Money reserved for a card payment that has not finished (<a href="0042-cards-auth-fraud-settlement.html#model">lesson <span data-ln="0042">47</span></a>).</td></tr>
-</table>
 <details class="ask" id="q-beaa23af"><summary>Why build a separate read model instead of querying the ledger?</summary><p>The ledger is shaped for correct writes (many small postings). The screen wants one row per thing the user recognises, with merchant name, category and filters. Precomputing that keeps the screen fast and keeps heavy searches away from the tables that move money. The cost is a short delay, so the UI must tolerate "not there yet".</p></details>
 <details class="ask" id="q-3ff1590b"><summary>The user has just paid and the history does not show it. What broke?</summary><p>Probably nothing: the read model lags (eventual consistency). Options: have the create call return the new item so the client inserts it into its cache; push an event; or read that one item from the source of truth ("read your own writes").</p></details>
 
@@ -396,8 +413,7 @@ GET /screens/home  -&gt;  { balances: [...], cards: [...], recent: [...] }</code
 <li>Back to <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">40</span>, multi-CMS front end</a>. Next: <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span>, a full front-end case</a>, then the back-end primer in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Course map: <a href="../reference/syllabus.html">syllabus</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "play the interviewer for a 45-minute round on SD3 and stop me when I overrun a phase".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

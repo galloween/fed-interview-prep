@@ -109,6 +109,8 @@
     button.innerHTML = ICON;
     button.dataset.hint = 'Copy link to this section';
     button.setAttribute('aria-label', button.dataset.hint);
+    // The button sits inside the heading: name the heading explicitly, or its name would end in "Copy link…".
+    h.setAttribute('aria-label', h.textContent.replace(/\s+/g, ' ').trim());
     button.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -122,6 +124,33 @@
     });
     h.appendChild(button);
   });
+
+  // Whatever scrolls sideways or up and down must be reachable by keyboard; whatever does not is left alone.
+  const SCROLLERS = 'pre, table, figure, figure > div, .wide-figure';
+  const reach = (el) => {
+    const style = getComputedStyle(el);
+    const over = (/auto|scroll/.test(style.overflowX) && el.scrollWidth > el.clientWidth + 1) ||
+      (/auto|scroll/.test(style.overflowY) && el.scrollHeight > el.clientHeight + 1);
+    if (over && !el.hasAttribute('tabindex')) {
+      el.dataset.scrolls = '';
+      el.tabIndex = 0;
+      // A table keeps its own role; the others become a named group.
+      if (el.tagName !== 'TABLE') el.setAttribute('role', 'group');
+      el.setAttribute('aria-label', el.tagName === 'PRE' ? 'Code sample, scrollable' : el.tagName === 'TABLE' ? 'Table, scrollable' : 'Diagram, scrollable');
+    } else if (!over && 'scrolls' in el.dataset) {
+      delete el.dataset.scrolls;
+      ['tabindex', 'role', 'aria-label'].forEach((name) => el.removeAttribute(name));
+    }
+  };
+  // Observed sizes cover window resizing and folded boxes being opened; new nodes come from the interactive widgets.
+  const sizes = new ResizeObserver((entries) => entries.forEach((e) => { const el = e.target.closest(SCROLLERS); if (el) reach(el); }));
+  const watch = (el) => { reach(el); sizes.observe(el); if (el.firstElementChild) sizes.observe(el.firstElementChild); };
+  main.querySelectorAll(SCROLLERS).forEach(watch);
+  new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => {
+    if (n.nodeType !== 1) return;
+    if (n.matches(SCROLLERS)) watch(n);
+    n.querySelectorAll(SCROLLERS).forEach(watch);
+  }))).observe(main, { childList: true, subtree: true });
 
   // Emoji stay black and white: wrap each one, wherever it turns up (menu, examples, highlighted code).
   const EMOJI = /((?![©®™])\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier})?(?:‍\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier})?)*)/gu;
@@ -163,7 +192,7 @@
     box.appendChild(home);
     const theme = document.querySelector('.theme-toggle');
     if (theme) box.appendChild(theme);
-    document.body.appendChild(box);
+    document.body.insertBefore(box, main);
   };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', corner);
   else corner();
@@ -198,7 +227,7 @@
     bar.appendChild(a);
     return a;
   });
-  document.body.appendChild(bar);
+  document.body.insertBefore(bar, main);
   const titleOf = (h) => { const c = h.cloneNode(true); c.querySelectorAll('.tier').forEach((t) => t.remove()); return c.textContent.trim(); };
   const update = () => {
     const header = document.querySelector('.topbar');

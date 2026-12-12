@@ -1,11 +1,16 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>45 · Multi-currency accounts and FX</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>45 · Multi-currency accounts and FX</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 45</span><!--/crumbs--> · answers SD1 (multi-currency accounts) and SD2 (real-time exchange on weekends)</p>
 <h1>Multi-currency accounts and FX</h1>
 <p><strong>Today's win:</strong> you can design multi-currency balances that pick the right pocket for a card spend, convert on the fly with a correct per-currency ledger entry, and you can design an exchange that keeps quoting when FX markets are closed: where the rate comes from, how a quote with a TTL is issued and re-validated, how weekend markups, limits and exposure monitoring protect against a Monday gap, and how the UI shows a quote countdown honestly.</p>
 <p class="muted">Time: about 50 minutes. Primary sources: <a href="https://www.moderntreasury.com/journal/how-to-scale-a-ledger-part-v">Modern Treasury: How to Scale a Ledger, Part V (per-currency double entry)</a> and <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>. Prerequisites: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>, <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span></a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
+<p class="note"><strong>This page has 2 cases.</strong></p>
+<ul>
+<li><a href="#sd1-req">SD1 multi-currency accounts</a>: <em>"Design multi-currency accounts, where one user holds balances in 30+ currencies and spends from whichever matches the purchase. How do you pick the right balance, convert on the fly, and keep every currency's ledger correct?"</em></li>
+<li><a href="#sd2-req">SD2 weekend FX</a>: <em>"Design real-time currency exchange that keeps working on weekends when FX markets are closed. How do you quote a rate, protect against the market gapping on Monday, and stop users from exploiting stale prices?"</em></li>
+</ul>
 <p class="note">Everything below is <em>a reasonable design</em> for interview purposes, built from public engineering patterns. It does not describe any specific company's internal systems; where a company's public help page is cited, it is an example of a product policy, not of its architecture.</p>
 
 <div class="plain"><p>A traveller's wallet with a separate pouch per currency. Paying in dollars, you use the dollar pouch; if it is short, you go to the exchange desk and swap euros. The desk quotes a price that is good for a few seconds and earns a bit on the difference. At the weekend the wholesale market is shut, so the desk does not know what dollars will cost on Monday, and charges extra for that risk.</p></div>
@@ -13,10 +18,12 @@
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
 <dt>Pocket <span class="d">(sub-account, currency balance)</span></dt><dd>One ledger account per (user, currency). A user with 30 currencies has 30 customer accounts; "total balance in GBP" is a derived, indicative number.</dd>
-<dt>Currency pair, base and quote</dt><dd>In EUR/GBP = 0.8600, EUR is the base and GBP the quote currency: 1 EUR buys 0.86 GBP. Always say which direction a rate is in; half of FX bugs are inverted rates.</dd>
-<dt>Mid-market rate, bid, ask, spread</dt><dd>Mid is halfway between what the market pays (bid) and charges (ask). A provider's customer rate is mid adjusted by a <strong>spread</strong> or <strong>markup</strong>, usually stated in basis points (1 bp = 0.01%).</dd>
+<dt>Currency pair, base and quote</dt><dd>In EUR/GBP = 0.8600, EUR is the base and GBP the quote currency: 1 EUR buys 0.86 GBP. Always say which direction a rate is in; half of FX bugs are inverted rates. Plainly: the base is the thing being priced, the quote is the currency of the price.</dd>
+<dt>Mid-market rate, bid, ask, spread</dt><dd>Mid is halfway between what the market pays (bid) and charges (ask). A provider's customer rate is mid adjusted by a <strong>spread</strong> or <strong>markup</strong>, usually stated in basis points (1 bp = 0.01%). Example: bid 0.8598, ask 0.8602, mid 0.8600; 50 bp = 0.5%. The spread is the provider&rsquo;s cut, built into the rate: 0.8600 &minus; 0.5% = 0.8557.</dd>
 <dt>Liquidity provider (LP)</dt><dd>A bank or market maker the institution trades with to obtain the currency it has promised customers.</dd>
 <dt>FX position / exposure</dt><dd>The net amount of each currency the institution is long or short after customer conversions (the <code>treasury:fx-position</code> accounts in <a href="0038-backend-primer-money.html#model">lesson <span data-ln="0038">43</span></a>). Unhedged exposure is what a market move hurts.</dd>
+<dt>Long / short</dt><dd>Holding more of a currency, or having promised what you do not hold. Sold pounds to users before buying them: short GBP.</dd>
+<dt>Hedge</dt><dd>A trade that cancels the risk you hold, for example buying those pounds from a liquidity provider.</dd>
 <dt>Market hours and the weekend gap</dt><dd>The interbank FX market trades around the clock on weekdays and largely closes from Friday evening to Sunday evening New York time. Prices at Sunday's reopening can differ from Friday's close: the <strong>gap</strong>.</dd>
 <dt>Weekend markup</dt><dd>An extra spread some providers add while markets are closed, to cover gap risk. Revolut's help centre, for example, states that it charges an extra exchange fee while markets are closed, Friday 5pm to Sunday 6pm New York time; the amount and which plans pay it have varied by country and over time, so check the current page (<a href="https://help.revolut.com/help/card-payments-withdrawals/getting-started-with-card-payments/spending-in-different-currencies/what-are-revolut-weekend-fees">Revolut Help: weekend fees</a>); OFX states that "an additional markup may apply" when markets are closed (<a href="https://www.ofx.com/en-gb/faqs/does-ofx-offer-the-same-exchange-rates-on-weekends/">OFX FAQ</a>). Other providers choose to absorb the risk instead.</dd>
 <dt>Quote</dt><dd>A server-issued, single-use promise: "you may sell up to X EUR at rate R until time T". Identified by an ID, stored server-side, re-validated at execution.</dd>
@@ -24,16 +31,6 @@
 </dl>
 
 <!-- ============================ SD1 ============================ -->
-<table>
-<tr><th>Term</th><th>Plain meaning</th><th>Illustrative example</th></tr>
-<tr><td>Base / quote</td><td>The thing being priced / the currency of the price</td><td>EUR/GBP 0.86: one euro costs 86 pence</td></tr>
-<tr><td>Bid / ask</td><td>What the market pays you / charges you</td><td>0.8598 / 0.8602</td></tr>
-<tr><td>Mid</td><td>Halfway between them</td><td>0.8600</td></tr>
-<tr><td>Basis point</td><td>One hundredth of one per cent</td><td>50 bp = 0.5%</td></tr>
-<tr><td>Spread or markup</td><td>The provider's cut, built into the rate</td><td>0.8600 − 0.5% = 0.8557</td></tr>
-<tr><td>Long / short</td><td>Holding more of a currency / having promised what you do not hold</td><td>Sold pounds to users before buying them: short GBP</td></tr>
-<tr><td>Hedge</td><td>A trade that cancels the risk you hold</td><td>Buy those pounds from an LP</td></tr>
-</table>
 <details class="ask" id="q-7d32ed4a"><summary>Why does a provider lose money if it "just converts"?</summary><p>It does not convert at the market for each user. It credits you pounds immediately from its own books and buys pounds later. If pounds get dearer in between, the difference is its loss. The spread pays for that risk and the operating cost.</p></details>
 
 <div class="iv" id="q-305d239b"><p>EUR/GBP is 0.86. A user has GBP 100 and wants euros. What do these lines log, and which is right?</p><pre><code>const eurGbp = 0.86;            // 1 EUR = 0.86 GBP
@@ -41,7 +38,7 @@
 console.log(100 * eurGbp);
 console.log((100 / eurGbp).toFixed(2));</code></pre><details><summary>Show the answer</summary><p><code>86</code>, then <code>116.28</code>. The second is right: the rate is in pounds per euro, so going from pounds to euros you divide. The first answers a different question (what EUR 100 buys in pounds). This is the inverted-rate bug; name the unit of every rate (&ldquo;GBP per EUR&rdquo;). Real code uses scaled integers, not floats, as further down.</p></details></div>
 
-<h2 id="sd1-req"><span class="secno">2. </span>SD1: requirements and clarifying questions</h2>
+<h2 id="sd1-req"><span class="secno">2. </span>SD1 accounts: requirements and clarifying questions</h2>
 <p><em>"Design multi-currency accounts, where one user holds balances in 30+ currencies and spends from whichever matches the purchase. How do you pick the right balance, convert on the fly, and keep every currency's ledger correct?"</em></p>
 <table>
 <tr><th>Ask</th><th>Assume</th><th>Consequence</th></tr>
@@ -55,7 +52,7 @@ console.log((100 / eurGbp).toFixed(2));</code></pre><details><summary>Show the a
 <p><strong>Non-functional:</strong> per-currency ledgers always balance; card decision within a few tens of milliseconds of our own budget (the network's overall timeout is out of our control); no double spend across concurrent authorisations; full audit of rates used.</p>
 <p><strong>Scale (assumptions):</strong> 10 M active users × 2 card payments/day ≈ 230 auths/s average, maybe 2,000/s peak; 30–40 currencies ⇒ ~1,500 pairs, but rates can be derived through a pivot (e.g. USD) from ~40 rates. Rate updates: many per second per major pair from LPs, conflated to what we need.</p>
 
-<h2 id="sd1-arch"><span class="secno">3. </span>SD1: architecture</h2>
+<h2 id="sd1-arch"><span class="secno">3. </span>SD1 accounts: architecture</h2>
 <figure>
 <svg viewBox="0 0 760 360" width="100%" role="img" aria-label="SD1 architecture. Card network calls the card authorisation service. It asks the funding selector, which reads the in-memory rates cache and the user's pocket balances and fallback order, and then places a guarded hold in the ledger with per-currency accounts. The rate engine feeds the rates cache from liquidity providers. The ledger writes events through an outbox to a stream consumed by treasury exposure and by the read model for the app. The app reads balances through a BFF.">
   <defs><marker id="ar40a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -123,7 +120,7 @@ console.log((100 / eurGbp).toFixed(2));</code></pre><details><summary>Show the a
 <details class="ask" id="q-1ab2451e"><summary>Why one account per currency rather than one balance converted on display?</summary><p>You owe the user specific currencies, not a value. A single converted balance would change with the market, lose or gain money silently, and be impossible to reconcile against the bank accounts that hold each currency.</p></details>
 <details class="ask" id="q-d856643b"><summary>What is the "balances read model" for?</summary><p>A copy arranged for screens: available and pending per currency, plus an approximate total. It can lag the ledger slightly, so the authorisation path never decides from it (<a href="0036-system-design-method.html#walkthrough">read models</a>).</p></details>
 
-<h2 id="sd1-data"><span class="secno">4. </span>SD1: data model and API</h2>
+<h2 id="sd1-data"><span class="secno">4. </span>SD1 accounts: data model and API</h2>
 <p class="muted"><strong>Quick reminder:</strong> a <em>hold</em> reserves money without moving it, and a <em>journal entry</em> is a set of postings that balances per currency; both are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">43</span>)</a>. An <em>idempotency key</em> makes a retry return the first result.</p>
 <pre><code>-- One customer account per (user, currency); internal accounts per currency (fx-position, fees, card clearing)
 accounts(id, owner_id, currency, kind, allow_negative)
@@ -145,7 +142,7 @@ PUT  /funding-preferences    { fallbackOrder: ["GBP","EUR","USD"], autoConvert: 
 
 <details class="ask" id="q-46664180"><summary>Why does the internal API need <code>idempotencyKey: authId</code>?</summary><p>The card processor or your own service may repeat the same authorisation after a timeout. Using the authorisation ID as key means the repeat returns the first decision instead of placing a second hold (<a href="0042-cards-auth-fraud-settlement.html#sd4-design">lesson <span data-ln="0042">47</span></a>).</p></details>
 
-<h2 id="sd1-deep"><span class="secno">5. </span>SD1: deep dives</h2>
+<h2 id="sd1-deep"><span class="secno">5. </span>SD1 accounts: deep dives</h2>
 <h3><span class="secno">5.1 </span>Picking the balance</h3>
 <ol>
 <li>If the pocket in the purchase currency has enough <em>available</em> balance (posted − held), use it. No FX.</li>
@@ -238,7 +235,7 @@ const customer = mid * (1 - 0.005);     // spread applied once: about 38.69</cod
 <!-- ============================ SD2 ============================ -->
 <details class="ask" id="q-1d7dd011"><summary>What is a nostro statement and why reconcile per currency?</summary><p>It is the other bank's list of what happened on your account with them. Your USD nostro should match what your ledger says about real dollars. Differences in one currency cannot be offset by another.</p></details>
 
-<h2 id="sd2-req"><span class="secno">6. </span>SD2: requirements and clarifying questions</h2>
+<h2 id="sd2-req"><span class="secno">6. </span>SD2 weekend FX: requirements and clarifying questions</h2>
 <div class="plain"><p>A shop that stays open while its supplier is closed. It can keep selling at Friday's price plus a margin, but only limited quantities, and it stops if the news says the wholesale price is about to jump. A <strong>quote</strong> is a price tag with an expiry time and your name on it. <strong>TTL</strong> (time to live) is how long it stays valid. <strong>Arbitrage</strong> is buying where something is cheap and selling where it is dear for a near-certain profit.</p></div>
 
 <p><em>"Design real-time currency exchange that keeps working on weekends when FX markets are closed. How do you quote a rate, protect against the market gapping on Monday, and stop users from exploiting stale prices?"</em></p>
@@ -252,7 +249,7 @@ const customer = mid * (1 - 0.005);     // spread applied once: about 38.69</cod
 </table>
 <p><strong>Non-functional:</strong> quote in tens of milliseconds; execution atomic and idempotent; no execution at a rate other than the one the user confirmed; bounded loss from a weekend gap.</p>
 
-<h2 id="sd2-arch"><span class="secno">7. </span>SD2: architecture</h2>
+<h2 id="sd2-arch"><span class="secno">7. </span>SD2 weekend FX: architecture</h2>
 <figure>
 <svg viewBox="0 0 760 380" width="100%" role="img" aria-label="SD2 architecture. Liquidity providers and market data feed the rate engine, which applies the market-hours calendar, spreads and weekend markup, and kill switches. The quote service issues single-use quotes with a TTL, stored in a fast store. The app requests a quote via the BFF and shows a countdown. On confirm, the exchange service validates the quote, checks drift against the latest rate, checks limits, and posts one journal entry to the ledger. Ledger events flow via an outbox to the exposure monitor, which hedges with liquidity providers at reopen and feeds back spread and limit adjustments.">
   <defs><marker id="ar40b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -342,7 +339,7 @@ const customer = mid * (1 - 0.005);     // spread applied once: about 38.69</cod
 <details class="ask" id="q-b164a99e"><summary>Why store the quote on the server instead of signing it and sending it to the client?</summary><p>A signed token proves the price was yours and has not been altered, and expiry can be inside it. It cannot by itself guarantee single use: you still need a server-side record of used IDs. Storing the quote gives both, plus revocation (kill switch).</p></details>
 <details class="ask" id="q-22e7b99f"><summary>What does the kill switch look like in practice?</summary><p>A per-pair flag that both the quote service and the execute path check, set by treasury without a deployment. Execution must check it too, or quotes already issued would still go through.</p></details>
 
-<h2 id="sd2-data"><span class="secno">8. </span>SD2: data model and API</h2>
+<h2 id="sd2-data"><span class="secno">8. </span>SD2 weekend FX: data model and API</h2>
 <pre><code>quotes(
   id uuid PK, user_id, sell_ccy, buy_ccy,
   rate numeric(20,10),            -- customer rate shown and promised
@@ -363,7 +360,7 @@ POST /exchanges  Idempotency-Key: &lt;uuid per confirm&gt;  { quoteId, sellAmoun
 → 409 { code: "QUOTE_EXPIRED" | "QUOTE_USED" | "RATE_MOVED" | "SESSION_CHANGED" }   // client re-quotes
 → 422 { code: "LIMIT_EXCEEDED", remaining: "…" }</code></pre>
 
-<h2 id="sd2-deep"><span class="secno">9. </span>SD2: deep dives</h2>
+<h2 id="sd2-deep"><span class="secno">9. </span>SD2 weekend FX: deep dives</h2>
 <h3><span class="secno">9.1 </span>Where the rate comes from when markets are closed</h3>
 <ul>
 <li>Weekdays: a reference mid from LP streams (conflated, sanity-checked across sources, outliers rejected), plus the product spread.</li>
@@ -625,8 +622,7 @@ console.log((expiresAt - receivedAt) / 1000);            // -150: looks expired<
 <li>Back: <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span></a>. Next: <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">46</span>, transfers and onboarding (SD3, BE4)</a>; then <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">47</span>, card authorisation and settlement</a> and <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">48</span>, scams and trading</a>.</li>
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "run SD2 as a mock and interrupt me with a peg break on Saturday".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

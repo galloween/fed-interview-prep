@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>39 · Testing strategy and Storybook</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>39 · Testing strategy and Storybook</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 39</span><!--/crumbs--> · answers question 16 ("How do you test reusable components with Storybook?")</p>
 <h1>Testing strategy: pyramid vs trophy, Testing Library, MSW, Storybook</h1>
@@ -78,17 +78,40 @@ expect(onChange).toHaveBeenCalledWith(200);</code></pre></details>
 <details class="ask" id="q-9bc2cd50"><summary>Is 100% coverage a good goal?</summary><p>No. Coverage shows which lines ran, not whether anything was checked. Chasing the last part buys brittle tests; Kent C. Dodds notes diminishing returns well above roughly 70%, and says himself the figure is made up (<a href="https://kentcdodds.com/blog/write-tests">Write tests</a>). Cover risky logic thoroughly, especially money.</p></details>
 <details class="ask" id="q-9cbc0df0"><summary>What should you not test?</summary><p>The framework, private methods, and implementation details such as internal state or CSS class names. If a refactor that keeps behaviour breaks the test, the test is looking at the wrong thing.</p></details>
 
-<details class="ask example"><summary>What does a contract test look like?</summary><p>The consumer writes down what it relies on; the provider&rsquo;s build replays that against its real code. Neither needs the other one running. In outline:</p><pre><code>// written by the front end (consumer)
+<div class="iv" id="q-968157ab"><p>What does a contract test look like? The consumer wrote down what it relies on. What does this log for the two replies?</p><pre><code>const contract: Record&lt;string, string&gt; = { rate: 'number', expiresAt: 'number' };
+const broken = (body: Record&lt;string, unknown&gt;) =&gt;
+  Object.keys(contract).filter((key) =&gt; typeof body[key] !== contract[key]);
+
+console.log(broken({ rate: 1.17, expiresAt: 1800, fee: 0 }));
+console.log(broken({ price: 1.17, expiresAt: '2027-01-01' }));</code></pre><details><summary>Show the answer</summary><p><code>[]</code>, then <code>[ 'rate', 'expiresAt' ]</code>. An extra field is harmless; a renamed field and a changed type break the consumer, so the provider&rsquo;s build must fail.</p><p>The consumer writes down what it relies on; the provider&rsquo;s build replays that against its real code. Neither needs the other one running. In outline:</p><pre><code>// written by the front end (consumer)
 const contract = {
   request:  { method: 'GET', path: '/api/fx/quote?to=EUR' },
   response: { status: 200, body: { rate: 'a number', expiresAt: 'a number' } },
 };
 // run in the back end's CI: send the request, check that the reply still has this shape
-// rename `rate` to `price` and the back end's build fails, before anything is deployed</code></pre><p>Pact is a tool that does this: the consumer test produces the contract file, and the provider test verifies it.</p></details>
+// rename `rate` to `price` and the back end's build fails, before anything is deployed</code></pre><p>Pact is a tool that does this: the consumer test produces the contract file, and the provider test verifies it.</p></details></div>
 
-<h2 id="rtl"><span class="secno">3. </span>Testing Library in one screen</h2>
+<h2 id="mapping"><span class="secno">3. </span>Jasmine/Karma ↔ Vitest/Jest cheat sheet</h2>
+<table>
+<tr><th>Jasmine (Karma)</th><th>Vitest (Jest is the same with <code>jest.</code>)</th></tr>
+<tr><td><code>describe</code>, <code>it</code>, <code>beforeEach</code>, <code>afterEach</code></td><td>Same (Vitest needs imports or <code>globals: true</code>)</td></tr>
+<tr><td><code>jasmine.createSpy('cb')</code></td><td><code>vi.fn()</code></td></tr>
+<tr><td><code>spyOn(svc, 'load').and.returnValue(of(x))</code></td><td><code>vi.spyOn(svc, 'load').mockReturnValue(of(x))</code></td></tr>
+<tr><td><code>.and.callFake(fn)</code> / <code>.and.throwError(e)</code></td><td><code>.mockImplementation(fn)</code> / <code>.mockImplementation(() =&gt; { throw e; })</code></td></tr>
+<tr><td><code>.and.resolveTo(v)</code> / <code>.and.rejectWith(e)</code></td><td><code>.mockResolvedValue(v)</code> / <code>.mockRejectedValue(e)</code></td></tr>
+<tr><td><code>spy.calls.count()</code>, <code>spy.calls.mostRecent().args</code></td><td><code>spy.mock.calls.length</code>, <code>spy.mock.lastCall</code></td></tr>
+<tr><td><code>jasmine.objectContaining({...})</code>, <code>jasmine.any(Number)</code></td><td><code>expect.objectContaining({...})</code>, <code>expect.any(Number)</code></td></tr>
+<tr><td><code>jasmine.clock().install(); jasmine.clock().tick(300)</code></td><td><code>vi.useFakeTimers(); vi.advanceTimersByTime(300)</code></td></tr>
+<tr><td><code>await expectAsync(p).toBeRejectedWithError(/x/)</code></td><td><code>await expect(p).rejects.toThrow(/x/)</code></td></tr>
+<tr><td><code>toBeTrue()</code>, <code>toHaveBeenCalledOnceWith(a)</code></td><td><code>toBe(true)</code>, <code>toHaveBeenCalledExactlyOnceWith(a)</code> (<a href="https://vitest.dev/api/expect">Vitest</a>) or <code>toHaveBeenCalledTimes(1)</code> + <code>toHaveBeenCalledWith(a)</code></td></tr>
+<tr><td>Real browser via Karma launcher</td><td>jsdom/happy-dom by default; real browser via Vitest browser mode (Playwright provider)</td></tr>
+<tr><td>Angular <code>fakeAsync</code> + <code>tick</code></td><td>Still works with zone-based tests; with Vitest/zoneless prefer fake timers + <code>await fixture.whenStable()</code></td></tr>
+</table>
+<p>The same debounce test written both ways is in <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>; the vocabulary maps one to one, so say "I'm fluent in Jasmine; the Vitest equivalents are mechanical" in the interview.</p>
+
+<h2 id="rtl"><span class="secno">4. </span>Testing Library in one screen</h2>
 <p>Query priority, from the <a href="https://testing-library.com/docs/queries/about">docs</a>: <code>getByRole</code> (with <code>{ name }</code>) → <code>getByLabelText</code> → <code>getByPlaceholderText</code> → <code>getByText</code> → <code>getByDisplayValue</code> → <code>getByAltText</code>/<code>getByTitle</code> → <code>getByTestId</code> last. <code>getBy</code> throws if absent, <code>queryBy</code> returns <code>null</code> (for "is not there"), <code>findBy</code> returns a promise that retries (default 1000 ms) for things that appear asynchronously. Using role queries doubles as a cheap accessibility check: if you cannot find the button by role and name, neither can a screen reader (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</p>
-<div class="angular"><p>Angular ↔ testing: Testing Library has an Angular flavour (<a href="https://testing-library.com/docs/angular-testing-library/intro">@testing-library/angular</a>) that wraps <code>TestBed</code>, and Angular Material's component harnesses follow the same "test through the public surface" idea. Since Angular 21 the CLI's default unit-test runner for new projects is Vitest; Karma is deprecated upstream and remains a choice (<a href="https://angular.dev/guide/testing/migrating-to-vitest">angular.dev: migrating to Vitest</a>). The syntax map is in <a href="#mapping">section <span data-sec="mapping">7</span></a>. For Storybook, Angular ≥ 21 projects can use <code>@storybook/angular-vite</code>, which is what unlocks the Vitest addon; the webpack-based <code>@storybook/angular</code> still exists (<a href="https://storybook.js.org/docs/get-started/frameworks/angular">Storybook for Angular</a>).</p></div>
+<div class="angular"><p>Angular ↔ testing: Testing Library has an Angular flavour (<a href="https://testing-library.com/docs/angular-testing-library/intro">@testing-library/angular</a>) that wraps <code>TestBed</code>, and Angular Material's component harnesses follow the same "test through the public surface" idea. Since Angular 21 the CLI's default unit-test runner for new projects is Vitest; Karma is deprecated upstream and remains a choice (<a href="https://angular.dev/guide/testing/migrating-to-vitest">angular.dev: migrating to Vitest</a>). The syntax map is in <a href="#mapping">section <span data-sec="mapping">3</span></a>. For Storybook, Angular ≥ 21 projects can use <code>@storybook/angular-vite</code>, which is what unlocks the Vitest addon; the webpack-based <code>@storybook/angular</code> still exists (<a href="https://storybook.js.org/docs/get-started/frameworks/angular">Storybook for Angular</a>).</p></div>
 
 <div class="plain"><p><strong>Testing Library</strong>: find things the way a person would ("the button called Send"), then do what a person would do.</p></div>
 <table>
@@ -105,14 +128,14 @@ expect(screen.queryByText('Saved')).toBeNull();  // the way to assert absence
 await screen.findByText('Saved');                // retries until it appears</code></pre></details>
 <p class="muted"><strong>Quick reminder:</strong> <code>await</code> and promises: <a href="0002-promises-async-await.html#model">promises and async/await (lesson <span data-ln="0002">8</span>)</a>. "By role" queries rely on accessible names, see <a href="0014-accessibility.html#role-name-state">role, name and state (lesson <span data-ln="0014">16</span>)</a>.</p>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Render under test</td><td><code>TestBed.createComponent</code> or Testing Library <code>render</code></td><td>Testing Library <code>render(&lt;Panel /&gt;)</code></td></tr><tr><td>Replace a dependency</td><td>Override <code>providers</code></td><td>Wrap in a provider with a fake value, or mock the module</td></tr><tr><td>Fake HTTP</td><td><code>HttpTestingController</code></td><td>MSW</td></tr><tr><td>Wait for the UI</td><td><code>await fixture.whenStable()</code></td><td><code>await screen.findByRole(…)</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Render under test</th><td><code>TestBed.createComponent</code> or Testing Library <code>render</code></td><td>Testing Library <code>render(&lt;Panel /&gt;)</code></td></tr><tr><th scope="row">Replace a dependency</th><td>Override <code>providers</code></td><td>Wrap in a provider with a fake value, or mock the module</td></tr><tr><th scope="row">Fake HTTP</th><td><code>HttpTestingController</code></td><td>MSW</td></tr><tr><th scope="row">Wait for the UI</th><td><code>await fixture.whenStable()</code></td><td><code>await screen.findByRole(…)</code></td></tr></table>
 
 <details class="ask example"><summary>What is an Angular &ldquo;component harness&rdquo;?</summary><p>An object that a component library ships so that tests can drive its component without knowing its HTML.</p><pre><code>const loader = TestbedHarnessEnvironment.loader(fixture);
 const send = await loader.getHarness(MatButtonHarness.with({ text: 'Send' }));
 await send.click();                 // no CSS selectors: the markup may change freely
 expect(await send.isDisabled()).toBeTrue();</code></pre></details>
 
-<h2 id="storybook"><span class="secno">4. </span>Storybook as a test bench for reusable components</h2>
+<h2 id="storybook"><span class="secno">5. </span>Storybook as a test bench for reusable components</h2>
 <p>For a design-system component the story file <em>is</em> the specification: one story per meaningful state (default, disabled, loading, error, long text, RTL, dark theme), each rendered in isolation with controlled args. From Storybook's docs, that one file feeds several kinds of test (<a href="https://storybook.js.org/docs/writing-tests">writing tests</a>):</p>
 <ul>
 <li><strong>Render (smoke) tests:</strong> every story is a test that fails if rendering throws.</li>
@@ -167,7 +190,7 @@ expect(await send.isDisabled()).toBeTrue();</code></pre></details>
 <tr><td>Design patterns</td><td>Any wrapper that keeps the interface and adds behaviour</td><td><code>withRetry(fetchRates)</code></td></tr>
 </table><p>The Storybook one is the design pattern applied to a story, and has nothing to do with <code>@</code> syntax:</p><pre><code>decorators: [(Story) =&gt; &lt;ThemeProvider theme="dark"&gt;&lt;Story /&gt;&lt;/ThemeProvider&gt;]</code></pre></details>
 
-<h2 id="tiers"><span class="secno">5. </span>Code, from trivial to advanced</h2>
+<h2 id="tiers"><span class="secno">6. </span>Code, from trivial to advanced</h2>
 <p>The component under test: a reusable <code>AmountInput</code> (currency-aware money field) from a fintech design system. Props: <code>currency</code>, <code>value</code> (minor units), <code>onChange</code>, <code>max</code>, <code>label</code>, <code>disabled</code>.</p>
 
 <h3><span class="tier t1">Trivial</span>Stories with args (CSF 3, the format most codebases still use)</h3>
@@ -339,7 +362,7 @@ test('over-limit story renders the error', async () =&gt; {
 });</code></pre>
 <p>The generated config differs a little between versions (the provider import changed with Vitest 4); let <code>storybook add</code> write it rather than copying by hand. The CI pipeline then has three story-driven gates: interaction + a11y (Vitest project), visual (Chromatic or Playwright screenshots on the built Storybook), and coverage from stories (<a href="https://storybook.js.org/docs/writing-tests/in-ci">testing in CI</a>).</p>
 
-<h2 id="strategy"><span class="secno">6. </span>A strategy you can say out loud</h2>
+<h2 id="strategy"><span class="secno">7. </span>A strategy you can say out loud</h2>
 <details class="ask example"><summary>a table-driven test for money logic</summary><pre><code>it.each([
   ['12.34', 1234],
   ['0.05', 5],
@@ -358,33 +381,20 @@ test('over-limit story renders the error', async () =&gt; {
 <p><strong>Playwright vs Cypress</strong>, briefly: Playwright drives Chromium, Firefox and WebKit out of process, has auto-waiting locators, parallel workers and trace viewer, and is free to parallelise; Cypress runs in the browser alongside your app, has an excellent interactive runner, and parallelisation and recording are tied to its cloud service. Either is a defensible answer; Playwright is the more common default for new projects in 2026, and Vitest browser mode uses it under the hood (<a href="https://playwright.dev/docs/intro">Playwright docs</a>).</p>
 <p><strong>Flakiness rules:</strong> no fixed sleeps (use <code>findBy</code>/auto-waiting); control time (<code>vi.useFakeTimers()</code>, fixed dates), randomness and network (MSW); isolate data per test; quarantine and fix flaky tests rather than retrying forever.</p>
 
-<details class="ask" id="q-a09d2f01"><summary>A test passes alone and fails in the suite. What do you check?</summary><p>Shared state: module singletons, handlers or spies not restored, fake timers left installed, storage not cleared, or an un-awaited promise finishing inside the next test.</p></details>
-<details class="ask example"><summary>cleaning up shared state</summary><pre><code>afterEach(() =&gt; {
+<div class="iv" id="q-a09d2f01"><p>A test passes alone and fails in the suite. What do you check? Here both tests import the same module: what does the second line log?</p><pre><code>const cache = new Map&lt;string, number&gt;();
+function getRate(pair: string, fetchRate: () =&gt; number) {
+  if (!cache.has(pair)) cache.set(pair, fetchRate());
+  return cache.get(pair);
+}
+console.log(getRate('EURGBP', () =&gt; 0.86));   // test 1 stubs 0.86
+console.log(getRate('EURGBP', () =&gt; 2));      // test 2 stubs 2</code></pre><details><summary>Show the answer</summary><p><code>0.86</code> twice. The second test expected <code>2</code>, but the module-level cache outlived the first test, so its stub is never called. Run alone it passes, because the cache starts empty.</p><p>Shared state: module singletons, handlers or spies not restored, fake timers left installed, storage not cleared, or an un-awaited promise finishing inside the next test.</p><p>Undo shared state after every test:</p><pre><code>afterEach(() =&gt; {
   vi.useRealTimers();      // undo fake timers
   vi.restoreAllMocks();    // undo spies
   server.resetHandlers();  // undo per-test MSW overrides
   localStorage.clear();
-});</code></pre></details>
+});</code></pre></details></div>
 <details class="ask" id="q-d1038f45"><summary>E2E tests are flaky and slow the team. What do you do?</summary><p>Count them: most probably check things a cheaper level could. Keep the critical journeys, seed data per test, remove sleeps, quarantine flaky ones with an owner and a deadline.</p></details>
 <details class="ask" id="q-2e63df14"><summary>What runs on each pull request, and what nightly?</summary><p>On each PR: static checks, unit, integration and story tests for affected projects, plus a short smoke E2E. Nightly or before release: the broad cross-browser E2E and slow suites (<a href="0028-frontend-architecture-at-scale.html#delivery">CI/CD, lesson <span data-ln="0028">38</span></a>).</p></details>
-
-<h2 id="mapping"><span class="secno">7. </span>Jasmine/Karma ↔ Vitest/Jest cheat sheet</h2>
-<table>
-<tr><th>Jasmine (Karma)</th><th>Vitest (Jest is the same with <code>jest.</code>)</th></tr>
-<tr><td><code>describe</code>, <code>it</code>, <code>beforeEach</code>, <code>afterEach</code></td><td>Same (Vitest needs imports or <code>globals: true</code>)</td></tr>
-<tr><td><code>jasmine.createSpy('cb')</code></td><td><code>vi.fn()</code></td></tr>
-<tr><td><code>spyOn(svc, 'load').and.returnValue(of(x))</code></td><td><code>vi.spyOn(svc, 'load').mockReturnValue(of(x))</code></td></tr>
-<tr><td><code>.and.callFake(fn)</code> / <code>.and.throwError(e)</code></td><td><code>.mockImplementation(fn)</code> / <code>.mockImplementation(() =&gt; { throw e; })</code></td></tr>
-<tr><td><code>.and.resolveTo(v)</code> / <code>.and.rejectWith(e)</code></td><td><code>.mockResolvedValue(v)</code> / <code>.mockRejectedValue(e)</code></td></tr>
-<tr><td><code>spy.calls.count()</code>, <code>spy.calls.mostRecent().args</code></td><td><code>spy.mock.calls.length</code>, <code>spy.mock.lastCall</code></td></tr>
-<tr><td><code>jasmine.objectContaining({...})</code>, <code>jasmine.any(Number)</code></td><td><code>expect.objectContaining({...})</code>, <code>expect.any(Number)</code></td></tr>
-<tr><td><code>jasmine.clock().install(); jasmine.clock().tick(300)</code></td><td><code>vi.useFakeTimers(); vi.advanceTimersByTime(300)</code></td></tr>
-<tr><td><code>await expectAsync(p).toBeRejectedWithError(/x/)</code></td><td><code>await expect(p).rejects.toThrow(/x/)</code></td></tr>
-<tr><td><code>toBeTrue()</code>, <code>toHaveBeenCalledOnceWith(a)</code></td><td><code>toBe(true)</code>, <code>toHaveBeenCalledExactlyOnceWith(a)</code> (<a href="https://vitest.dev/api/expect">Vitest</a>) or <code>toHaveBeenCalledTimes(1)</code> + <code>toHaveBeenCalledWith(a)</code></td></tr>
-<tr><td>Real browser via Karma launcher</td><td>jsdom/happy-dom by default; real browser via Vitest browser mode (Playwright provider)</td></tr>
-<tr><td>Angular <code>fakeAsync</code> + <code>tick</code></td><td>Still works with zone-based tests; with Vitest/zoneless prefer fake timers + <code>await fixture.whenStable()</code></td></tr>
-</table>
-<p>The same debounce test written both ways is in <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>; the vocabulary maps one to one, so say "I'm fluent in Jasmine; the Vitest equivalents are mechanical" in the interview.</p>
 
 <h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
 <p class="score" id="score"></p>
@@ -451,8 +461,7 @@ test('over-limit story renders the error', async () =&gt; {
 <li>Back: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span>, architecture at scale</a>. Forward: <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">40</span>, multi-CMS front end</a>. React interview answers come later, in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a>.</li>
 <li>Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "convert this Jasmine spec of mine to Vitest" or "write the stories and play functions for my date-picker".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

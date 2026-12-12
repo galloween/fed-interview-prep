@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>18 · Front-end security: XSS, CSP, CSRF, tokens</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>18 · Front-end security</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 18</span><!--/crumbs--> · security round staple (no tagged question; asked in every fintech loop)</p>
 <h1>Front-end security: XSS, CSP, CSRF and where tokens live</h1>
@@ -100,7 +100,7 @@ el.innerHTML = v;     // harmless here (no markup), dangerous once it contains a
 <details class="ask" id="q-0fa96f83"><summary>Is server-side rendering or a JSON API enough to be safe from DOM XSS?</summary><p>No. DOM XSS happens entirely in the browser: the server may never see the payload (everything after <code>#</code> is not sent). Only the client code, or Trusted Types, can stop it.</p></details>
 <details class="ask" id="q-24127874"><summary>If Angular escapes everything, how does XSS still happen in Angular apps?</summary><p>Through the ways around the template: <code>bypassSecurityTrust*</code>, <code>nativeElement.innerHTML</code>, third-party DOM libraries, building templates from user input on the server, and unsafe URLs passed to <code>window.open</code> or <code>location</code> from your own code.</p></details>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Text binding</td><td><code>{{ value }}</code>, escaped</td><td><code>{value}</code>, escaped</td></tr><tr><td>Raw HTML</td><td><code>[innerHTML]</code>, sanitised</td><td><code>dangerouslySetInnerHTML</code>, not sanitised</td></tr><tr><td><code>javascript:</code> URL in <code>href</code></td><td>Sanitised</td><td>Blocked in React 19</td></tr><tr><td>Opt out of protection</td><td><code>DomSanitizer.bypassSecurityTrust…</code></td><td>There is nothing to opt out of for raw HTML: sanitise first (e.g. DOMPurify)</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Text binding</th><td><code>{{ value }}</code>, escaped</td><td><code>{value}</code>, escaped</td></tr><tr><th scope="row">Raw HTML</th><td><code>[innerHTML]</code>, sanitised</td><td><code>dangerouslySetInnerHTML</code>, not sanitised</td></tr><tr><th scope="row"><code>javascript:</code> URL in <code>href</code></th><td>Sanitised</td><td>Blocked in React 19</td></tr><tr><th scope="row">Opt out of protection</th><td><code>DomSanitizer.bypassSecurityTrust…</code></td><td>There is nothing to opt out of for raw HTML: sanitise first (e.g. DOMPurify)</td></tr></table>
 <p>The bite for an Angular developer: <code>dangerouslySetInnerHTML</code> looks like <code>[innerHTML]</code> and does none of its cleaning.</p>
 
 <h2 id="csp"><span class="secno">4. </span>CSP and Trusted Types: the seatbelts</h2>
@@ -168,7 +168,7 @@ fetch('https://bank.com/transfer', { method: 'POST', credentials: 'include' });
 <tr><td>CORS only</td><td><strong>No effect</strong>: a form post is not subject to CORS</td></tr>
 </table>
 <details class="ask" id="q-69a3ea93"><summary>Why does double-submit work if the cookie is sent automatically anyway?</summary><p>The server requires the value <em>twice</em>: in the cookie (automatic) and in a header (needs JavaScript that can read the cookie, which only your origin's pages can). The signature tied to the session stops an attacker who can plant a cookie from a sibling subdomain.</p></details>
-<details class="ask" id="q-c54fd05f"><summary>What about <code>Sec-Fetch-Site: same-site</code>?</summary><p>OWASP: allow it only if your threat model trusts sibling subdomains; otherwise require extra validation (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>). Note that the middleware in section <span data-sec="tiers">9</span> rejects <code>same-site</code>, so an SPA on <code>app.bank.com</code> calling <code>api.bank.com</code> would need that origin explicitly allowed.</p></details>
+<details class="ask" id="q-c54fd05f"><summary>A CSRF check reads the <code>Sec-Fetch-Site</code> header. Should it allow <code>same-site</code> requests?</summary><p>OWASP: allow it only if your threat model trusts sibling subdomains; otherwise require extra validation (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>). Note that the middleware in section <span data-sec="tiers">9</span> rejects <code>same-site</code>, so an SPA on <code>app.bank.com</code> calling <code>api.bank.com</code> would need that origin explicitly allowed.</p></details>
 <details class="ask" id="q-520e7978"><summary>Does <code>SameSite=Lax</code> protect against a subdomain takeover?</summary><p>No. A request from <code>evil.bank.com</code> is same-site, so cookies flow. That is one reason SameSite is only a backup. Also, when <code>SameSite</code> is left unset, Chrome has applied a temporary mitigation that still lets some cookies go on top-level POSTs (<a href="https://web.dev/articles/samesite-cookies-explained">web.dev</a>): set the attribute explicitly.</p></details>
 <details class="ask" id="q-0a239c16"><summary>Can the login form itself be a CSRF target?</summary><p>Yes: <strong>login CSRF</strong> logs the victim into the <em>attacker's</em> account, so the victim types card details there. OWASP suggests a pre-session with its own token, replaced by a new session after sign-in.</p></details>
 
@@ -391,9 +391,8 @@ fetch(api + '/e', { method: 'DELETE' });                                // 5</co
 <li>Previous: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span>, networking and storage</a> (CORS mechanics, cookies, storage). Next: <a href="0049-browser-memory-leaks.html">lesson <span data-ln="0049">19</span>, memory leaks</a>. Mock: <a href="0016-mock-2-browser.html">mock 2</a>. Cheat sheet: <a href="../reference/browser-platform.html#security">browser and platform</a>.</li>
 <li>Later: idempotency and payment safety in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">43</span></a>; security in a system-design answer in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span></a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "red-team my token storage design" or "give me five CSP bypass scenarios to explain".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

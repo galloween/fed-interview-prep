@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>99 · Content scripts, injection timing, worlds and iframes</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>99 · Content scripts, worlds, iframes</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 99</span><!--/crumbs--> · answers e4 (script injection and timing), e5 (isolated vs main world), e8 (iframes)</p>
 <h1>Content scripts, injection timing, worlds and iframes</h1>
@@ -75,12 +75,15 @@ results.forEach((r) =&gt; console.log(r.frameId, r.documentId, r.result));</code
 <details class="ask" id="q-f0ac4436"><summary>Why does func lose my variables?</summary><p>The function is turned into source text and rebuilt in the tab, a different program, so the closure does not travel (<a href="0003-scope-closures.html">closures</a>).</p><pre><code>const selector = 'a';
 func: () =&gt; document.querySelectorAll(selector).length        // ReferenceError in the tab
 func: (s) =&gt; document.querySelectorAll(s).length, args: [selector] // works</code></pre></details>
-<details class="ask" id="q-ad87ad84"><summary>What happens if the same script is injected twice?</summary><p>With <code>executeScript</code> it simply runs again, so you can get duplicate listeners and two panels. Make it idempotent: set a flag on <code>window</code> in the isolated world and return early if it is already set.</p></details>
+<details class="ask" id="q-ad87ad84"><summary>What happens if the same script is injected twice?</summary><p>With <code>executeScript</code> it runs again, so you can get duplicate listeners and two panels (or a <code>SyntaxError</code> if the file declares a top-level <code>const</code> or <code>let</code>). Make it idempotent: set a flag on <code>window</code> in the isolated world and return early if it is already set.</p></details>
 <details class="ask example"><summary>a run-once guard</summary><pre><code>// content.js
 if (!window.__panelLoaded) {
   window.__panelLoaded = true;   // isolated world: the page cannot see it
   mountPanel();
 }</code></pre></details>
+<div class="iv" id="q-8616f472"><p>The toolbar button injects this file into the current tab. What happens on the second click on the same page?</p><pre><code>// content.js, run by chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] })
+const panel = document.createElement('div');
+document.body.append(panel);</code></pre><details><summary>Show the answer</summary><p>A <code>SyntaxError</code>: <code>panel</code> has already been declared, and no second panel appears. Both runs share the isolated world's global scope, where a top-level <code>const</code> cannot be declared twice (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/const">MDN: const</a>). With only function calls or <code>var</code> at the top level it would run again and duplicate the work. Wrap the file in a function or block and add a run-once flag on <code>window</code>.</p></details></div>
 <h2 id="timing"><span class="secno">3. </span>run_at: what exists when your code runs</h2>
 <div class="plain"><p><code>run_at</code> answers "how much of the page exists when my first line runs?" Nothing yet, the whole HTML, or "whenever the browser is not busy".</p></div>
 <figure>
@@ -246,6 +249,11 @@ console.log('B');</code></pre>
 
 <details class="ask" id="q-61ab5960"><summary>What does confused deputy mean here?</summary><p>A party with power is tricked into using it for someone without. The page cannot fetch your bank API with your extension's permissions, but if your relay accepts <code>{ fetch: url }</code>, the page just asks and your extension does it (<a href="0052-extensions-messaging-permissions-security.html#confused-deputy"><span data-ln="0052">100</span></a>).</p></details>
 <details class="ask" id="q-e2c90612"><summary>postMessage or CustomEvent?</summary><table><tr><th></th><th>postMessage</th><th>CustomEvent</th></tr><tr><td>Delivery</td><td>Later, as a task</td><td>Immediately, inside <code>dispatchEvent</code></td></tr><tr><td>Data</td><td>Structured clone</td><td>Send a string</td></tr><tr><td>Sender check</td><td><code>source</code>, <code>origin</code></td><td>None available</td></tr></table><p>Neither is private.</p></details>
+<div class="iv" id="q-e3dde04a"><p>An isolated content script announces itself to the MAIN-world script and listens for its messages. Only the content script is running. What does it log?</p><pre><code>addEventListener('message', (e) =&gt; {
+  if (e.source !== window || e.data?.channel !== 'ext') return;
+  console.log('got', e.data.type);
+});
+postMessage({ channel: 'ext', type: 'ready' }, window.origin);</code></pre><details><summary>Show the answer</summary><p><code>got ready</code>: it receives its own message. <code>postMessage</code> dispatches to every <code>message</code> listener on that window, including the sender's, and <code>source</code> is that same window. Give each direction its own <code>type</code> or a <code>direction</code> field, otherwise a relay that replies on the same channel can loop for ever.</p></details></div>
 <h2 id="iframes"><span class="secno">6. </span>Iframes</h2>
 <div class="plain"><p>A page is often several documents nested like boxes: an advert, a video player, a payment form, each possibly from a different company. Your content script is not one program for the tab: it is one copy per document it was allowed into.</p></div>
 <details class="ask example"><summary>top frame or child</summary><pre><code>window === window.top;   // true in the top frame, false inside an &lt;iframe&gt;
@@ -308,6 +316,9 @@ addEventListener('message', (e) =&gt; {
 // Sandboxed child without allow-same-origin: e.origin is "null" and cannot be
 // used as targetOrigin, so identity comes from e.source and the data stays non-secret.
 sandboxed.contentWindow!.postMessage({ type: 'init' }, '*');</code></pre>
+<div class="iv" id="q-9531fe78"><p>The widget in the frame is served from <code>https://widget.example</code>, but the parent script has a typo. Does the call throw, and does the widget get the message?</p><pre><code>// parent page; the frame has already loaded
+frame.contentWindow.postMessage({ type: 'init' }, 'https://widgets.example');
+console.log('sent');</code></pre><details><summary>Show the answer</summary><p>It does not throw: <code>sent</code> is logged, and the widget gets nothing. The message is dispatched only if the target's origin matches <code>targetOrigin</code> exactly (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage">MDN: postMessage</a>). Do not repair it with <code>'*'</code>, which would hand the data to whatever page is in the frame now.</p></details></div>
 <p><a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe">Sandbox warning</a>: <code>allow-scripts</code> plus <code>allow-same-origin</code> on same-origin content lets the frame remove its own sandbox. Extension pages may also use a <code>sandbox</code> manifest key to run <code>eval</code> in an isolated page without extension APIs.</p>
 <p>Seen in the demo run (Chrome 158): with both keys set, the script ran in the same-origin, cross-origin, <code>srcdoc</code> and sandboxed frames, and also once in the initial <code>about:blank</code> of a frame whose <code>src</code> was assigned later. Do not assume one injection per <code>&lt;iframe&gt;</code> element.</p>
 
@@ -385,9 +396,8 @@ sandboxed.contentWindow!.postMessage({ type: 'init' }, '*');</code></pre>
 <li>Re-read <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">Chrome's content script guide</a>; cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>.</li>
 <li>Previous: <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">98</span>: architecture and MV3</a>. Next: <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">100</span>: messaging, permissions and security</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, for example "give me three injection-timing puzzles".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

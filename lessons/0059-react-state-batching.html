@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>54 · State as a snapshot, batching and immutability</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>54 · State snapshots and batching</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 54</span><!--/crumbs--></p>
 <h1>State is a snapshot, not a variable</h1>
@@ -32,7 +32,7 @@ function Counter() {
 }</code></pre>
 <p><code>useState(0)</code> returns the state <em>for this render</em> and a setter. Calling the setter asks React to re-render the component with a new value. Hooks must be called at the top level of a component, never in conditions or loops (<a href="../reference/react-vocabulary.html">why: how hooks are stored</a>).</p>
 <div class="angular"><p>Closest Angular thing: <code>count = signal(0)</code>. But signals are <em>mutable cells</em>: <code>count.set(1); count()</code> immediately gives <code>1</code>. React's <code>count</code> is a plain <code>const</code> number inside one function call. It can never change; the setter schedules a <em>new call</em> of your function with a new number. Everything in this lesson follows from that.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Declare state</td><td><code>count = signal(0)</code></td><td><code>const [count, setCount] = useState(0)</code></td></tr><tr><td>Read</td><td><code>count()</code></td><td><code>count</code></td></tr><tr><td>Replace</td><td><code>count.set(5)</code></td><td><code>setCount(5)</code></td></tr><tr><td>Compute from previous</td><td><code>count.update(n =&gt; n + 1)</code></td><td><code>setCount(n =&gt; n + 1)</code></td></tr><tr><td>Read just after writing</td><td>New value</td><td>Old value until the next render</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Declare state</th><td><code>count = signal(0)</code></td><td><code>const [count, setCount] = useState(0)</code></td></tr><tr><th scope="row">Read</th><td><code>count()</code></td><td><code>count</code></td></tr><tr><th scope="row">Replace</th><td><code>count.set(5)</code></td><td><code>setCount(5)</code></td></tr><tr><th scope="row">Compute from previous</th><td><code>count.update(n =&gt; n + 1)</code></td><td><code>setCount(n =&gt; n + 1)</code></td></tr><tr><th scope="row">Read just after writing</th><td>New value</td><td>Old value until the next render</td></tr></table>
 
 <details class="ask" id="q-a32d37b2"><summary>Why not just use a <code>let</code> variable in the component?</summary><p>Two reasons: a local variable is created afresh on every call, so the value is lost, and changing it does not tell React to render. State solves both (<a href="https://react.dev/learn/state-a-components-memory">State: a component’s memory</a>).</p></details>
 <h3 id="typing-state"><span class="tier t1">Trivial</span>Typing state</h3>
@@ -115,7 +115,7 @@ setNumber(n =&gt; n + 1);        // result: 3</code></pre>
 <li>Queue three <code>setNumber(number + 1)</code>: result 1. Then replace them with three <code>n =&gt; n + 1</code>: result 3.</li>
 </ol>
 <p><strong>Rule of thumb:</strong> if the next value depends on the previous value, use an updater (<code>setCount(c =&gt; c + 1)</code>). If it comes from the event or props, pass a value.</p>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Three writes of "current + 1"</td><td><code>n.set(n() + 1)</code> three times gives 3</td><td><code>setN(n + 1)</code> three times gives 1</td></tr><tr><td>When the value changes</td><td>At once, on each <code>set</code></td><td>Queued, applied in the next render</td></tr><tr><td>Updating the screen</td><td>Later, in a change detection pass</td><td>One re-render after the handler finishes</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Three writes of "current + 1"</th><td><code>n.set(n() + 1)</code> three times gives 3</td><td><code>setN(n + 1)</code> three times gives 1</td></tr><tr><th scope="row">When the value changes</th><td>At once, on each <code>set</code></td><td>Queued, applied in the next render</td></tr><tr><th scope="row">Updating the screen</th><td>Later, in a change detection pass</td><td>One re-render after the handler finishes</td></tr></table>
 <p>So signal-style code that writes, then reads, then writes again must become one calculation or a chain of updaters.</p>
 
 <div class="iv" id="q-029e2a1b"><p><code>n</code> is 0. What is it after one click, and why?</p><pre><code>onClick={() =&gt; {
@@ -193,7 +193,7 @@ const [person, update] = useImmer({ address: { city: 'London' } });
 update((draft) =&gt; { draft.address.city = 'Paris'; });</code></pre>
 <p>Why immutability? React compares references (<code>Object.is</code>) to decide whether anything changed: for the bail-out above, for <code>memo</code>, and for dependency arrays. Reasons listed by react.dev: accurate debugging logs, <code>memo</code> optimisations, and undo/redo (<a href="https://react.dev/learn/updating-objects-in-state">Updating Objects in State</a>). Redux Toolkit uses Immer internally for the same reason (Track B, <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">86</span></a>).</p>
 <div class="angular"><p>Signals with <code>.update(v =&gt; ({...v, x: 1}))</code> require the same discipline (default equality is <code>Object.is</code>), and NgRx demands immutable reducers. If you are comfortable with OnPush plus immutable inputs, you already live in this world.</p></div>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Change one field</td><td><code>p.update(v =&gt; ({ ...v, name }))</code></td><td><code>setP({ ...p, name })</code></td></tr><tr><td>Mutate, then write the same object</td><td>No notification (<code>Object.is</code> by default)</td><td>No re-render (<code>Object.is</code>)</td></tr><tr><td>Custom comparison</td><td><code>signal(v, { equal })</code></td><td>Not an option of <code>useState</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Change one field</th><td><code>p.update(v =&gt; ({ ...v, name }))</code></td><td><code>setP({ ...p, name })</code></td></tr><tr><th scope="row">Mutate, then write the same object</th><td>No notification (<code>Object.is</code> by default)</td><td>No re-render (<code>Object.is</code>)</td></tr><tr><th scope="row">Custom comparison</th><td><code>signal(v, { equal })</code></td><td>Not an option of <code>useState</code></td></tr></table>
 
 <details class="ask" id="q-a8e4766b"><summary>Is a deep copy a safer way to update state?</summary><p>It gives a new reference to everything, including parts that did not change, so memoised children and dependency arrays treat them all as new, and it costs more. Copy the path to the change and reuse the rest.</p></details>
 
@@ -214,11 +214,11 @@ update((draft) =&gt; { draft.address.city = 'Paris'; });</code></pre>
 <li><strong>Controlled input:</strong> the input's <code>value</code> comes from state and <code>onChange</code> updates it; React is the source of truth. An <em>uncontrolled</em> input keeps its value in the DOM (read through a ref; <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">59</span></a>). Note that react.dev also uses "controlled/uncontrolled" for any component driven by props vs its own state.</li>
 <li><strong>Derive, don't duplicate:</strong> <code>visible</code> is computed in render. Storing it in state creates two sources of truth that drift (<a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">57</span></a>).</li>
 </ul>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Bind a text box</td><td><code>[(ngModel)]="query"</code></td><td><code>value={query}</code> + <code>onChange</code></td></tr><tr><td>Child edits parent's value</td><td><code>model()</code> with <code>[(query)]</code></td><td>Pass <code>value</code> and the setter</td></tr><tr><td>Share between siblings</td><td>Parent signal or a service</td><td>State in the common parent (or context, a store)</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Bind a text box</th><td><code>[(ngModel)]="query"</code></td><td><code>value={query}</code> + <code>onChange</code></td></tr><tr><th scope="row">Child edits parent's value</th><td><code>model()</code> with <code>[(query)]</code></td><td>Pass <code>value</code> and the setter</td></tr><tr><th scope="row">Share between siblings</th><td>Parent signal or a service</td><td>State in the common parent (or context, a store)</td></tr></table>
 
 <details class="ask" id="q-6b948096"><summary>Should all state be lifted to the top, to be safe?</summary><p>No. Put it in the closest common parent of the components that need it. State higher than necessary makes more of the tree render on each change, and more components pass props they do not use (<a href="0067-react-context-di.html">prop drilling and context</a>).</p></details>
 
-<h2 id="check"><span class="secno">7. </span>Retrieval practice (8 questions)</h2>
+<h2 id="check"><span class="secno">7. </span>Concept check</h2>
 <div class="q"><p>1. With <code>number = 0</code>, a handler runs <code>setNumber(number + 1)</code> three times. Final state?</p>
 <button>Three, because updates stack up</button>
 <button data-correct>One, because each call replaces</button>
@@ -276,7 +276,7 @@ update((draft) =&gt; { draft.address.city = 'Paris'; });</code></pre>
 <div class="why">A signal is a mutable cell you read through a function. A React state variable is an immutable value for that render; the setter triggers a fresh render with a new value.</div></div>
 <p class="score" id="score"></p>
 
-<h2 id="drills"><span class="secno">8. </span>Interview drills</h2>
+<h2 id="drills"><span class="secno">8. </span>Your turn: drills</h2>
 <ol>
 <li><strong>Predict (2 min).</strong> <code>count = 0</code>. Handler: <code>setCount(count + 1); setCount(c =&gt; c + 1); setCount(count + 10); setCount(c =&gt; c * 2);</code>. Final value? (Use the simulator to verify.)</li>
 <li><strong>Fix the bug (3 min).</strong> The "Add" button sometimes loses items when clicked twice quickly inside an <code>async</code> function after <code>await</code>:
@@ -292,12 +292,11 @@ Why can it lose items, and what is the fix?</li>
 <p>1: queue is replace 1; +1 → 2; replace 10; ×2 → <strong>20</strong>.</p>
 <p>2: <code>items</code> is captured when the handler's render ran, before the <code>await</code>. Two overlapping calls both spread the same stale array and the second overwrites the first. Fix: <code>setItems(prev =&gt; [...prev, item])</code>. This captured-snapshot behaviour returns in <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">60</span></a> (stale closures in effects).</p></details>
 
-<h2 id="next"><span class="secno">9. </span>Read next (primary sources)</h2>
+<h2 id="next"><span class="secno">9. </span>What next</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/state-as-a-snapshot">State as a Snapshot</a>, <a href="https://react.dev/learn/queueing-a-series-of-state-updates">Queueing a Series of State Updates</a>, <a href="https://react.dev/learn/updating-objects-in-state">Updating Objects in State</a>.</li>
 <li>Next lesson: <a href="0060-react-render-commit.html">lesson <span data-ln="0060">55</span>: Render and commit, and what triggers a re-render</a>.</li>
 </ul>
-<p class="note">Questions? Ask me. If the queue simulator did not click, tell me which case surprised you and I will build a variant.</p>
 </main>
-<script src="../assets/quiz.js?v=b35bc8f1"></script><script src="../assets/react-sims.js?v=b35bc8f1"></script><script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script><script src="../assets/react-sims.js?v=0be51f0d"></script><script src="../assets/nav.js?v=0be51f0d"></script>
 </body></html>

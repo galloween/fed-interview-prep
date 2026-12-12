@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>27 · Recursion, trees and deep diff</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>27 · Recursion, trees and deep diff</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 27</span><!--/crumbs--> · answers C1 ("compare two nested objects and identify changed properties")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 27</span><!--/crumbs--> · answers "compare two nested objects and identify changed properties"</p>
 <h1>Recursion, trees and deep diff</h1>
 <p><strong>Today's win:</strong> you can write a deep object diff live, out loud, that reports added, removed and changed paths through nested objects and arrays, treats <code>Date</code>, <code>NaN</code> and <code>-0</code> correctly and survives circular references. On the way you get the recursive toolkit the same round draws from: deep equal, deep clone, flatten, tree from a flat list, DFS/BFS, DOM walking, and when to swap recursion for an explicit stack.</p>
 <p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Too_much_recursion">MDN: too much recursion</a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</p>
@@ -76,6 +76,14 @@ function countFiles(folder: Folder): number {
 <details class="ask" id="q-cbc1e09d"><summary>Is recursion slower than a loop?</summary>
 <p>Each call costs a stack frame, so a tight loop is often somewhat faster and cannot overflow. For tree-shaped data the recursive version is shorter and the difference rarely matters. Choose by depth and clarity: <a href="#iterative">section <span data-sec="iterative">6</span></a>.</p></details>
 
+<div class="iv" id="q-289bddf1"><p>The folder with id 3 is in the tree. What does this print, and what is the fix?</p><pre><code>function find(node, id) {
+  if (node.id === id) return node;
+  node.children.forEach((child) =&gt; {
+    return find(child, id);
+  });
+}
+const tree = { id: 1, children: [{ id: 2, children: [{ id: 3, children: [] }] }] };
+console.log(find(tree, 3));</code></pre><details><summary>Show the answer</summary><p><code>undefined</code>. The <code>return</code> inside the callback returns from the callback only, and <code>forEach</code> throws that value away. The match is found and then lost. Use a loop that can return from <code>find</code> itself and stop early: <code>for (const child of node.children) { const hit = find(child, id); if (hit) return hit; }</code>.</p></details></div>
 <h2 id="model"><span class="secno">3. </span>The model: a diff is a simultaneous walk of two trees</h2>
 <figure>
 <div style="overflow-x:auto" tabindex="0">
@@ -175,6 +183,11 @@ function flattenObject(obj: Record&lt;string, unknown&gt;, prefix = '', out: Rec
 Object.getPrototypeOf(new Date()) === Object.prototype;  // false
 Object.getPrototypeOf([]) === Object.prototype;          // false (Array.prototype)</code></pre></details>
 
+<div class="iv" id="q-736fa1f6"><p>This should count the leaves of a settings object. What happens?</p><pre><code>function countLeaves(value) {
+  if (typeof value !== 'object') return 1;
+  return Object.values(value).reduce((sum, v) =&gt; sum + countLeaves(v), 0);
+}
+console.log(countLeaves({ theme: 'dark', proxy: null }));</code></pre><details><summary>Show the answer</summary><p>It throws a <code>TypeError</code>. <code>typeof null</code> is <code>'object'</code>, so <code>null</code> gets past the base case and <code>Object.values(null)</code> fails. The base case must be <code>value === null || typeof value !== 'object'</code>. A <code>Date</code> or a <code>Map</code> would also slip through, silently counting as 0: say which types the function supports.</p></details></div>
 <h3><span class="tier t2">Intermediate</span>Deep equal (the boolean cousin of diff)</h3>
 <div class="plain"><p><strong>Deep equal</strong> asks "do these two look the same all the way down?". <code>===</code> only asks "are these the very same object?".</p></div>
 <pre><code>function deepEqual(a: unknown, b: unknown, seen = new WeakMap&lt;object, WeakSet&lt;object&gt;&gt;()): boolean {
@@ -202,7 +215,7 @@ JSON.stringify(new Date(0)); // '"1970-01-01T00:00:00.000Z"' (a string now)</cod
 <p>Prototypes stop a class instance or <code>Date</code> passing as a plain object with the same keys. The key count stops <code>b</code> having extra keys that the loop over <code>a</code> would never look at.</p></details>
 <details class="ask" id="q-7554511d"><summary>What does this <code>deepEqual</code> get wrong?</summary>
 <code>Map</code> and <code>Set</code> have no own enumerable keys, so two different Maps compare as <strong>equal</strong>. Symbol keys are ignored too. Say the limits out loud, or add the Map and Set branches from the follow-up at the end of the lesson.</details>
-<details class="ask" id="seen-pairs"><summary>Why does <code>seen</code> store a set of partners for each object, not just one?</summary>
+<details class="ask" id="seen-pairs"><summary>In a cycle-safe <code>deepEqual</code>, why does <code>seen</code> store a set of partners for each object, not just one?</summary>
 <p>One object can be compared with several others. If only the latest partner were remembered, two loops of different lengths would keep overwriting each other and the recursion would never stop:</p>
 <pre><code>const a: any = {};  a.self = a;                      // loop of length 1
 const b: any = {}, c: any = {}; b.self = c; c.self = b; // loop of length 2
@@ -341,7 +354,7 @@ const texts: string[] = [];
 while (walker.nextNode()) texts.push(walker.currentNode.textContent ?? '');</code></pre>
 <p><code>document.createTreeWalker(root, whatToShow, filter)</code> iterates in document order; a filter returning <code>FILTER_REJECT</code> skips a whole subtree, <code>FILTER_SKIP</code> only the node (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Document/createTreeWalker">MDN</a>). <code>querySelectorAll('*')</code> also returns elements in document order (pre-order DFS). Use these for "count all text nodes", "find all focusable elements" (focus traps, <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>) and "highlight search matches".</p>
 
-<h2 id="c1-problem"><span class="secno">5. </span>C1: compare two nested objects and list what changed</h2>
+<h2 id="c1-problem"><span class="secno">5. </span>Compare two nested objects and list what changed</h2>
 <p class="note"><strong>Prompt:</strong> "Write a function that compares two nested objects and identifies the changed properties." Set a 20-minute timer. Clarify, write examples, then code. Solution below.</p>
 <h3>Clarifying questions worth asking</h3>
 <ul>
@@ -437,7 +450,7 @@ diff(before, after);
 //   { kind: 'added',   path: 'tags[2]',     after: 'oncall' },
 //   { kind: 'added',   path: 'manager',     after: { id: 3 } } ]</code></pre>
 <p><strong>Complexity:</strong> O(n + m) time over the nodes of both inputs for tree-shaped data (the visited map only stops cycles; a sub-object shared by several keys is walked again under each path, so that every change gets its path), O(d) call-stack depth plus O(n) for the key sets and results. <strong>Design choices to name:</strong> <code>Object.is</code> for leaves (NaN, -0), <code>Date</code> by timestamp, type changes reported at the parent path without recursing, added/removed subtrees reported once rather than leaf by leaf, cycles tracked per <em>pair</em> (not per object, because the same object can legitimately be compared against two different partners).</p>
-<details class="ask" id="q-bb001887"><summary>Why remove the pair from <code>visited</code> after walking it?</summary>
+<details class="ask" id="q-bb001887"><summary>A recursive diff records visited pairs of objects to survive cycles. Why remove a pair after walking it?</summary>
 <p>The guard exists only to stop a loop, so it needs to remember the pairs on the <em>current path</em>. If pairs stayed marked for ever, <code>{ x: s1, y: s1 }</code> against <code>{ x: s2, y: s2 }</code> would report the difference under <code>x</code> and silently skip <code>y</code>. The price: heavily shared structures can be walked many times.</p></details>
 
 </details>
@@ -472,7 +485,7 @@ diff(before, after);
 <details><summary>"Only report leaf paths, never whole subtrees"</summary>
 <p>When a key exists on one side only and its value is a container, recurse against an empty container of the same type (<code>{}</code> or <code>[]</code>) instead of emitting one change. The output gets longer but is directly usable as a list of form fields.</p></details>
 
-<div class="angular"><p>Diffing is the core of every UI framework, which is why interviewers like C1. Angular's <code>KeyValueDiffers</code> and <code>IterableDiffers</code> are "repositories of diffing strategies" used by <code>NgClass</code>, <code>NgStyle</code> and the old <code>NgFor</code> (<a href="https://angular.dev/api/core/KeyValueDiffers">Angular API</a>); the built-in <code>@for</code> block's <code>track</code> expression is the keyed diff above. Change detection compares template bindings by <em>reference</em>. <code>OnPush</code>, the default since Angular 22, checks a component only when an input reference changes, an event fires in it, or a signal it reads changes; the older behaviour is now called <code>Eager</code> (<a href="https://angular.dev/best-practices/skipping-subtrees">angular.dev</a>). Either way, mutating an object in place gives no new reference, which is why immutable updates matter (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>): a deep diff on every cycle would be O(size of state) each time. React does the same with a virtual tree: its reconciliation compares element types and keys level by level instead of a full tree diff, see the <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">56</span></a> (reconciliation, keys and state identity). Practical Angular uses of a deep diff: "unsaved changes?" guards on reactive forms (compare <code>form.getRawValue()</code> with the loaded model), sending minimal PATCH payloads, and audit trails.</p></div>
+<div class="angular"><p>Diffing is the core of every UI framework, which is why interviewers like this task. Angular's <code>KeyValueDiffers</code> and <code>IterableDiffers</code> are "repositories of diffing strategies" used by <code>NgClass</code>, <code>NgStyle</code> and the old <code>NgFor</code> (<a href="https://angular.dev/api/core/KeyValueDiffers">Angular API</a>); the built-in <code>@for</code> block's <code>track</code> expression is the keyed diff above. Change detection compares template bindings by <em>reference</em>. <code>OnPush</code>, the default since Angular 22, checks a component only when an input reference changes, an event fires in it, or a signal it reads changes; the older behaviour is now called <code>Eager</code> (<a href="https://angular.dev/best-practices/skipping-subtrees">angular.dev</a>). Either way, mutating an object in place gives no new reference, which is why immutable updates matter (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>): a deep diff on every cycle would be O(size of state) each time. React does the same with a virtual tree: its reconciliation compares element types and keys level by level instead of a full tree diff, see the <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">56</span></a> (reconciliation, keys and state identity). Practical Angular uses of a deep diff: "unsaved changes?" guards on reactive forms (compare <code>form.getRawValue()</code> with the loaded model), sending minimal PATCH payloads, and audit trails.</p></div>
 
 <h2 id="iterative"><span class="secno">6. </span>Recursive or iterative?</h2>
 <table>
@@ -549,7 +562,7 @@ console.log(String(dfs(tree)), String(bfs(tree)));</code></pre>
 
 <h2 id="answer"><span class="secno">9. </span>Your spoken answer</h2>
 <p>Say your version out loud first (three minutes, as if screen-sharing), then compare.</p>
-<details><summary>Show the model answer (C1)</summary>
+<details><summary>Show the model answer: comparing two nested objects</summary>
 <div class="answer" id="c1">
 <p>"Let me agree the output first: I will return a flat list of changes, each with a path like <code>address.zip</code> or <code>tags[1]</code>, a kind (added, removed or changed) and the before/after values. Arrays compared by index unless you want identity-based matching. Dates compare by time, NaN equals NaN. Are cycles possible? I will handle them anyway.</p>
 <p>A quick check like <code>JSON.stringify</code> equality only says equal or not, depends on key order and throws on cycles, so I will do a recursive walk over both objects at once.</p>
@@ -574,9 +587,8 @@ console.log(String(dfs(tree)), String(bfs(tree)));</code></pre>
 <li>Practise: LeetCode 104 (max depth), 102 (level order), 100 (same tree), 339 (nested list weight sum); implement <code>unflattenObject</code> (the inverse of <code>flattenObject</code>).</li>
 <li>Previous: <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">26</span>, Big-O and hash maps</a>. Next: <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">28</span>, stacks, queues and graphs</a>. Copy/equality theory: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">5</span></a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me diff an object with Maps inside" or "time me on C1 again with a twist".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

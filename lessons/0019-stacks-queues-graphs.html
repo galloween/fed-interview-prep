@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>28 · Stacks, queues, LRU and graphs</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>28 · Stacks, queues, graphs, BFS/DFS</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 28</span><!--/crumbs--> · data structures behind "valid brackets", "LRU cache", "build order" and "top-K"</p>
 <h1>Stacks, queues, LRU caches and graphs</h1>
@@ -148,6 +148,17 @@ class LinkedQueue&lt;T&gt; {
   }
 }</code></pre>
 </p></details>
+<div class="iv" id="q-a77bac5c"><p>A colleague’s queue made of two stacks. What does it print?</p><pre><code>const inbox = [], outbox = [];
+const enqueue = (x) =&gt; inbox.push(x);
+function dequeue() {
+  while (inbox.length) outbox.push(inbox.pop());
+  return outbox.pop();
+}
+enqueue(1); enqueue(2);
+console.log(dequeue());
+enqueue(3);
+console.log(dequeue());
+console.log(dequeue());</code></pre><details><summary>Show the answer</summary><p><code>1</code>, <code>3</code>, <code>2</code>: not first in, first out. It moves items across even when <code>outbox</code> still holds older ones, so the newer item lands on top of them. Refill only when <code>outbox</code> is empty: <code>if (outbox.length === 0) { while (…) … }</code>. That also keeps each item to one move, so <code>dequeue</code> stays amortised O(1).</p></details></div>
 <h3 id="def-heap">Heap (the data structure)</h3>
 <p><strong>Definition:</strong> a <em>binary heap</em> is a complete binary tree (every level full except possibly the last, which fills from the left) in which every parent is ordered before its children. In a <em>min-heap</em> each parent is ≤ its children, so the smallest value is always at the root; a <em>max-heap</em> is the mirror image. It is the usual way to build a <strong>priority queue</strong>: a queue where the most important item leaves first, not the oldest.</p>
 <div class="plain"><p>A hospital waiting room. It does not matter who arrived first; the most urgent patient is seen next. A heap keeps that patient at the top without sorting everyone else.</p></div>
@@ -248,7 +259,7 @@ function heapify(a: number[]): number[] {          // any array into a heap, in 
 <tr><td>Graph traversal it gives</td><td>Depth-first</td><td>Breadth-first (fewest edges)</td><td>Cheapest-first (Dijkstra)</td></tr>
 <tr><td>Classic problem</td><td>Valid brackets, undo</td><td>BFS, job queue</td><td>Top-K, merge K lists</td></tr>
 </table>
-<details class="ask" id="q-2ad5b1b1"><summary>A problem says "process the jobs". Which of the three?</summary>
+<details class="ask" id="q-2ad5b1b1"><summary>A problem says "process the jobs". Stack, queue or heap?</summary>
 <p>Ask what decides the order. Arrival order: queue. Most recent first: stack. A priority, deadline or size: heap. Saying that question out loud is what the interviewer is listening for.</p></details>
 
 <h2 id="model"><span class="secno">3. </span>The model: BFS explores in layers</h2>
@@ -332,7 +343,7 @@ function isBalanced(s: string): boolean {
 }
 // O(n) time, O(n) space (all openers). Brute force (repeatedly delete "()" pairs) is O(n²).</code></pre>
 <p>Variants: return the index of the first error (push indices instead of characters); HTML tag matching (push tag names); minimum insertions to balance (count unmatched); evaluate a calculator expression (two stacks, operators and values).</p></details>
-<details class="ask" id="q-4155620e"><summary>Why is a counter not enough instead of a stack?</summary>
+<details class="ask" id="q-4155620e"><summary>To check that brackets are balanced, why is a counter not enough instead of a stack?</summary>
 <p>With one bracket type a counter works: add on open, subtract on close, never negative, zero at the end. With three types <code>([)]</code> gives three correct counts but the wrong nesting; only a stack remembers <em>which</em> opener is innermost.</p></details>
 
 
@@ -485,7 +496,7 @@ m.keys().next().value;              // 'b' is now the one to evict</code></pre><
     if (this.map.size &gt; this.capacity) this.map.delete(this.map.keys().next().value as K);
   }
 }</code></pre></details>
-<details class="ask" id="q-d168213b"><summary>How would the hash map plus doubly linked list version work?</summary>
+<details class="ask" id="q-d168213b"><summary>How would an LRU cache built from a hash map and a doubly linked list work?</summary>
 <p>The map answers "where is this key's node?" in O(1). The list keeps the usage order, and because each node knows both its neighbours, it can be cut out and re-attached at the newest end in O(1). A singly linked list would need an O(n) walk to find the previous node.</p></details>
 <figure id="lru-diagram">
 <svg viewBox="0 0 400 210" width="100%" role="img" aria-label="An LRU cache built from a hash map and a doubly linked list. The map has keys a, b and c, each pointing straight at its node. The nodes are linked in both directions between a head sentinel and a tail sentinel; a next to the head is the oldest, c next to the tail is the newest.">
@@ -582,7 +593,7 @@ function hasCycle&lt;T&gt;(head: ListNode&lt;T&gt; | null): boolean {
 <tr><td>2</td><td>3</td><td>2</td></tr>
 <tr><td>3</td><td>4</td><td>4: they meet, so there is a cycle</td></tr>
 </table>
-<details class="ask" id="q-aa8d13b6"><summary>Why must the fast pointer meet the slow one?</summary>
+<details class="ask" id="q-aa8d13b6"><summary>Detecting a cycle in a linked list with a fast and a slow pointer: why must the two meet?</summary>
 <p>Once both are inside the loop, the gap between them shrinks by exactly one node per turn (fast moves two, slow moves one). A gap that shrinks by one cannot jump over zero.</p></details>
 
 <h3 id="graphs"><span class="tier t2">Intermediate</span>Graphs: BFS shortest path and grid flood fill</h3>
@@ -641,9 +652,21 @@ function countIslands(grid: string[][]): number {
 
 <details class="ask" id="q-8a7b52c9"><summary>How do you read the costs O(V + E)?</summary>
 <p>V is the number of nodes (vertices), E the number of edges. Each node is taken from the queue once and each edge is looked at once (twice if undirected), so the total work is their sum, not their product.</p></details>
-<details class="ask" id="q-cc0a03fe"><summary>What changes if the edges have different costs?</summary>
+<details class="ask" id="q-cc0a03fe"><summary>You find a shortest path with BFS. What changes if the edges have different costs?</summary>
 <p>BFS counts edges, not cost, so it can return an expensive route with few hops. Use Dijkstra: the queue becomes a <a href="#def-heap">min-heap</a> keyed by distance so far, and the cheapest unfinished node is expanded next. It assumes no negative costs.</p></details>
 
+<div class="iv" id="q-46476ae8"><p>The loop adds to the array it is walking. Does it visit the new items, and what is printed?</p><pre><code>const links = { a: ['b', 'c'], b: ['d'], c: ['d'], d: [] };
+const queue = ['a'];
+const seen = new Set(queue);
+for (const node of queue) {
+  for (const next of links[node]) {
+    if (!seen.has(next)) {
+      seen.add(next);
+      queue.push(next);
+    }
+  }
+}
+console.log(queue.join(' '));</code></pre><details><summary>Show the answer</summary><p><code>a b c d</code>. The array iterator reads the current length at every step, so items pushed during the loop are visited too. This is a complete breadth-first search with no <code>shift()</code>: the array is both the queue and the visit order. It relies on only appending; removing items while iterating would skip some. <code>seen</code> stops <code>d</code> being queued twice.</p></details></div>
 <h3 id="topo"><span class="tier t3">Advanced</span>Topological sort: build order with cycle detection</h3>
 <p class="muted">Reminder: a recursive walk is one that calls itself for each neighbour (<a href="0018-recursion-trees-deep-diff.html#basics">recursion and DFS, lesson <span data-ln="0018">27</span></a>).</p>
 <p class="note"><strong>Prompt:</strong> "Given modules and the modules each depends on, return an order in which they can be built (dependencies first). If impossible, say why." Clarify: can a dependency be missing from the keys (treat as a leaf)? Is any valid order fine, or must it be deterministic? What should a cycle produce: an error naming the nodes?</p>
@@ -749,7 +772,7 @@ function buildOrder(deps: Record&lt;string, string[]&gt;): string[] {
 // Post-order of this DFS, reversed, is also a valid topological order.</code></pre></details>
 <details class="ask" id="q-6c736dea"><summary>Is the topological order unique?</summary>
 <p>Usually not: any node whose dependencies are done may come next. It is unique only when every step has exactly one ready node. If a build must be deterministic, sort the ready set, or use a min-heap for it.</p></details>
-<details class="ask" id="q-9690a158"><summary>What can run in parallel?</summary>
+<details class="ask" id="q-9690a158"><summary>In a topological sort of build tasks, what can run in parallel?</summary>
 <p>Everything in the ready queue at the same time. Processing Kahn's queue level by level gives "waves" of independent tasks, which is how task runners parallelise builds. A concurrency pool limits how many of a wave run at once (<a href="0021-build-it-yourself-utilities.html#pool">covered later, lesson <span data-ln="0021">30</span></a>).</p></details>
 
 <div class="angular"><p>Topological order is everywhere in your tooling. Angular's injector resolves providers depth-first and throws <code>NG0200: Circular dependency in DI</code> when a service depends, directly or indirectly, on itself (<a href="https://angular.dev/errors/NG0200">angular.dev/errors/NG0200</a>): that is the grey-node check above. ES module loading evaluates dependencies before dependents and tolerates cycles by exposing uninitialised bindings (the TDZ errors you see with circular imports, <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>). Nx "uses the project graph of your workspace to determine the order in which to run tasks" (<a href="https://nx.dev/docs/features/explore-graph">Nx docs</a>) and <code>nx affected</code> is a reverse-edge BFS from changed projects (<a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span></a>). Spreadsheet recalculation, signal/computed graphs and RxJS operator chains are dependency graphs evaluated in topological order.</p></div>
@@ -917,9 +940,8 @@ console.log(isBalanced('([)]'), isBalanced('a(b[c]{d}e)f'), isBalanced('(('));</
 <li>Practise: LeetCode 20 (valid parentheses), 146 (LRU cache), 206 (reverse list), 141 (cycle), 200 (islands), 207/210 (course schedule = topological sort), 347 (top-K frequent), 1091 (shortest path in a grid).</li>
 <li>Previous: <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span>, recursion and trees</a>. Next: <a href="0020-algorithm-patterns.html">lesson <span data-ln="0020">29</span>, algorithm patterns</a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "walk me through Kahn's algorithm on my own Nx graph" or "make me implement the linked-list LRU without Map".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

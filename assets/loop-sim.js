@@ -30,9 +30,9 @@
       el.innerHTML =
         '<p class="loop-title">' + esc(sc.title) + '</p>' +
         '<div class="loop-grid"><pre class="loop-code"></pre><div class="loop-lanes"></div></div>' +
-        '<p class="loop-note"></p>' +
-        '<div class="loop-ctl"><button type="button" data-a="first">⏮ Start</button><button type="button" data-a="prev">◀ Back</button>' +
-        '<button type="button" data-a="next">Step ▶</button><button type="button" data-a="last">End ⏭</button>' +
+        '<p class="loop-note"></p><p class="sr-only" role="status"></p>' +
+        '<div class="loop-ctl"><button type="button" data-a="first"><span aria-hidden="true">⏮</span> Start</button><button type="button" data-a="prev"><span aria-hidden="true">◀</span> Back</button>' +
+        '<button type="button" data-a="next">Step <span aria-hidden="true">▶</span></button><button type="button" data-a="last">End <span aria-hidden="true">⏭</span></button>' +
         '<span class="muted loop-count"></span></div>';
       const code = el.querySelector('.loop-code');
       const lanes = el.querySelector('.loop-lanes');
@@ -50,11 +50,17 @@
         note.innerHTML = f.note;
         count.textContent = 'step ' + (i + 1) + ' / ' + frames.length;
       };
-      el.querySelector('.loop-ctl').addEventListener('click', (e) => {
-        const a = e.target.dataset && e.target.dataset.a;
+      const spoken = el.querySelector('[role="status"]');
+      const ctl = el.querySelector('.loop-ctl');
+      ctl.setAttribute('role', 'group');
+      ctl.setAttribute('aria-label', 'Steps: ' + sc.title);
+      ctl.addEventListener('click', (e) => {
+        const button = e.target.closest('button');
+        const a = button && button.dataset.a;
         if (!a) return;
         i = a === 'first' ? 0 : a === 'last' ? frames.length - 1 : a === 'next' ? Math.min(i + 1, frames.length - 1) : Math.max(i - 1, 0);
         paint();
+        spoken.textContent = count.textContent + '. ' + note.textContent;
       });
       paint();
     });

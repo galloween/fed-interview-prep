@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>2 · What does this name mean?</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>2 · What does this name mean?</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 2</span><!--/crumbs--> · answers question 5 ("Closures and practical uses")</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 2</span><!--/crumbs--> · answers the interview question ("Closures and practical uses")</p>
 <h1>What does this name mean? Scope, hoisting and closures</h1>
 <p><strong>Today's win:</strong> for any name in any snippet you can point to the declaration it refers to, say what value it has at that moment, define a closure in one precise sentence, fix the <code>var</code>-in-a-loop bug, and write the closure-based utilities interviewers ask for (counter, <code>once</code>, <code>memoize</code>, partial application, private state).</p>
 <p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Closures">MDN: Closures</a>. Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>. Related: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, <code>this</code></a> (the one thing that is <em>not</em> decided this way).</p>
@@ -471,6 +471,13 @@ live();    // 'GBP'</code></pre></details>
 <tr><td>Indirect <code>(0, eval)(src)</code>, <code>new Function</code></td><td>Global scope</td><td>Cannot see the caller's locals</td><td>Global (when sloppy)</td></tr>
 </table>
 <p>Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval">MDN: eval</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules">MDN: modules</a>. CSP commonly blocks <code>eval</code> and <code>new Function</code> (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p>
+<p><strong>Top-level <code>var</code> and <code>let</code> differ in a classic script.</strong> <code>var x</code> creates a property on the global object, so <code>window.x</code> sees it and it can collide with other scripts. <code>let x</code> is visible to later classic scripts by name, but is not a property of <code>window</code>. In a module neither leaks.</p>
+<details class="ask example"><summary>classic script globals</summary><pre><code>&lt;script&gt;var a = 1; let b = 2;&lt;/script&gt;
+&lt;script&gt;
+  console.log(window.a, window.b);   // 1 undefined
+  console.log(b);                    // 2: visible by name, but not a property
+&lt;/script&gt;</code></pre></details>
+<h4>Edge cases</h4>
 <details class="ask example"><summary>what <code>new Function</code> can see, and a module's live binding</summary><pre><code>function check() {
   const limit = 5;                             // a local
   return new Function('return typeof limit')(); // sees global scope only
@@ -481,13 +488,6 @@ check();   // 'undefined'
 export let count = 0;
 export const inc = () =&gt; count++;
 // main.mjs:  import { count, inc } from './counter.mjs'; inc(); count;   // 1</code></pre></details>
-
-<details class="ask" id="q-05ec81da"><summary>What is the practical difference between a top-level <code>var</code> and a top-level <code>let</code> in a classic script?</summary><p><code>var x</code> creates a property on the global object, so <code>window.x</code> sees it and it can collide with other scripts. <code>let x</code> is visible to later classic scripts by name, but is not a property of <code>window</code>. In a module neither leaks.</p></details>
-<details class="ask example"><summary>classic script globals</summary><pre><code>&lt;script&gt;var a = 1; let b = 2;&lt;/script&gt;
-&lt;script&gt;
-  console.log(window.a, window.b);   // 1 undefined
-  console.log(b);                    // 2: visible by name, but not a property
-&lt;/script&gt;</code></pre></details>
 <details class="ask" id="q-acb11bd7"><summary>Why is <code>eval</code> discouraged, apart from being "unsafe"?</summary><p>Three reasons: it runs strings as code (injection), Content Security Policy commonly forbids it, and direct <code>eval</code> can read any local, so the engine must keep all of them available and optimises that scope poorly. For parsing data use <code>JSON.parse</code>; for dynamic behaviour use a lookup object of functions.</p></details>
 <div class="iv" id="q-e6f0017b"><p>This is a <strong>classic script</strong>, not a module. What is printed?</p><pre><code>var a = 1;
 let b = 2;
@@ -512,10 +512,10 @@ function f(read = () =&gt; x) {
 
 <h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
 <p>Type the logged values in order, then press <em>Check</em>. Treat each snippet as its own classic script. Every snippet was run in Node 24.</p>
-<div class="predict" data-answer="3 3 3 0 1 2">
-<pre><code>for (var i = 0; i &lt; 3; i++) setTimeout(() =&gt; console.log(i));
-for (let j = 0; j &lt; 3; j++) setTimeout(() =&gt; console.log(j));</code></pre>
-<div class="why">One shared function-scoped <code>i</code> (3 by the time timers run) versus a fresh <code>j</code> binding per iteration. Timers fire in registration order.</div></div>
+<div class="predict" data-answer="20 20 5 6">
+<pre><code>for (var i = 0; i &lt; 2; i++) setTimeout(() =&gt; console.log(i * 10));
+for (let j = 5; j &lt; 7; j++) setTimeout(() =&gt; console.log(j));</code></pre>
+<div class="why">One shared function-scoped <code>i</code> (2 by the time timers run, so both print 20) versus a fresh <code>j</code> binding per iteration. Timers fire in registration order.</div></div>
 
 <div class="predict" data-answer="function undefined">
 <pre><code>console.log(typeof hoisted, typeof notYet);
@@ -541,16 +541,16 @@ try { f(); } catch (e) { console.log(e.name); }</code></pre>
 })();</code></pre>
 <div class="why">Same shadowing, but with <code>var</code>: the inner <code>name</code> exists from the top of the function as <code>undefined</code>, so the first log does not see <code>'global'</code>.</div></div>
 
-<div class="predict" data-answer="3 1 4">
-<pre><code>function makeCounter() {
-  let n = 0;
-  return () =&gt; ++n;
+<div class="predict" data-answer="A102 B101 A103">
+<pre><code>function makeTicket(prefix) {
+  let n = 100;
+  return () =&gt; prefix + ++n;
 }
-const a = makeCounter();
-const b = makeCounter();
-a(); a();
+const a = makeTicket('A');
+const b = makeTicket('B');
+a();
 console.log(a(), b(), a());</code></pre>
-<div class="why">Each call to <code>makeCounter</code> creates a new environment. <code>a</code> has been called twice, so its third call gives 3; <code>b</code> has its own <code>n</code>; then <code>a</code> again gives 4. Arguments are evaluated left to right.</div></div>
+<div class="why">Each call to <code>makeTicket</code> creates a new environment with its own <code>prefix</code> and <code>n</code>. <code>a</code> has been called once, so it gives A102, <code>b</code> starts at B101, then <code>a</code> gives A103. Arguments are evaluated left to right.</div></div>
 
 <div class="predict" data-answer="3 1">
 <pre><code>function make() {
@@ -703,8 +703,9 @@ console.log(globalThis.p === p);</code></pre>
 </div></details>
 
 <h3>Follow-ups to rehearse</h3>
-<details><summary>"What is hoisting, really?"</summary>
-<p>Before a scope's code runs, the engine creates bindings for all declarations in it. <code>function</code> declarations are initialised with the function, <code>var</code> with <code>undefined</code>, and <code>let</code>/<code>const</code>/<code>class</code> are left uninitialised (TDZ). Nothing is physically moved; "hoisting" is shorthand for that creation phase.</p></details>
+<p><strong>What is hoisting, really?</strong> Before a scope's code runs, the engine creates bindings for all declarations in it. <code>function</code> declarations are initialised with the function, <code>var</code> with <code>undefined</code>, and <code>let</code>/<code>const</code>/<code>class</code> are left uninitialised (TDZ). Nothing is physically moved; "hoisting" is shorthand for that creation phase.</p>
+<p><strong>Is the scope chain the same as the prototype chain?</strong> No. The scope chain links environment records and resolves identifiers; a miss is a <code>ReferenceError</code>. The prototype chain links objects and resolves properties; a miss is <code>undefined</code> (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>). They meet only at the global object record.</p>
+<h4>Edge cases</h4>
 <details><summary>"Why does the TDZ exist?"</summary>
 <p>Reading a variable before it has a value is nearly always a bug, and <code>var</code> hides it behind <code>undefined</code>. The TDZ exists to make use-before-declaration an error, to give <code>const</code> a single, observable initialisation, and so that shadowing is consistent (the inner name is in scope for the whole block, it just cannot be read yet).</p></details>
 <details><summary>"Fix the <code>var</code> loop without changing <code>var</code> to <code>let</code>."</summary>
@@ -715,8 +716,6 @@ console.log(globalThis.p === p);</code></pre>
 <p>DevTools Memory panel: take a heap snapshot, perform the action several times (open/close the modal), take another, and compare. Look for growing counts of detached DOM nodes or components, then follow the retainers path; closures show up as <code>(closure)</code> and <code>context</code> entries. Covered with DOM leaks in <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>.</p></details>
 <details><summary>"Closures vs classes vs ES modules for encapsulation?"</summary>
 <p>Modules: one private scope per module, evaluated once, so singletons. Closures: per-instance privacy with no <code>this</code>, at the cost of per-instance functions. Classes with <code>#private</code>: per-instance privacy with shared prototype methods, but methods depend on <code>this</code> (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>) and <code>#</code> fields are hard-private even to proxies and subclasses (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>).</p></details>
-<details><summary>"Is the scope chain the same as the prototype chain?"</summary>
-<p>No. The scope chain links environment records and resolves identifiers; a miss is a <code>ReferenceError</code>. The prototype chain links objects and resolves properties; a miss is <code>undefined</code> (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>). They meet only at the global object record.</p></details>
 <details><summary>"Why can mutually recursive ES modules call each other's functions?"</summary>
 <p>Imports are live bindings, and function declarations are initialised when the module is linked, before any module body runs. A <code>const</code> or <code>class</code> imported through a cycle can still be in its TDZ.</p></details>
 
@@ -726,10 +725,9 @@ console.log(globalThis.p === p);</code></pre>
 <li>Extra practice: <a href="https://javascript.info/closure">javascript.info: Variable scope, closure</a> (has good exercises with lexical-environment diagrams).</li>
 <li>Previous: <a href="0054-execution-context-and-scope.html">lesson <span data-ln="0054">1</span>, what is running?</a>. Next: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, what is <code>this</code>?</a> Closures applied: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span>, debounce and throttle</a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">30</span>, memoize/curry/once</a>. Stale closures in React: <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span></a> (effects). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five more hoisting and TDZ puzzles" or "make me implement memoize with a WeakMap and an LRU bound".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>
 

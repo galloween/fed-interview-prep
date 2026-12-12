@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>71 · Performance: measure, then fix</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>71 · Performance: measure, then fix</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 71</span><!--/crumbs--></p>
 <h1>React performance: measure first, then fix the right thing</h1>
@@ -78,7 +78,7 @@ const report: ProfilerOnRenderCallback = (id, phase, actualDuration, baseDuratio
 <p><code>actualDuration</code> is the time spent rendering this subtree for this update. <code>baseDuration</code> estimates the cost with nothing skipped. If after the first mount the two stay close, memoisation is not helping. Profiling is off in normal production builds (<a href="https://react.dev/reference/react/Profiler">Profiler reference</a>).</p>
 <details class="ask" id="q-393ba8ed"><summary>The Profiler says a component rendered 40 times. Is that the bug?</summary><p>Not necessarily. Forty renders of 0.1 ms cost 4 ms in total; one render of 300 ms is a visible freeze. Sort by time, not by count, and tie it to the action the user complained about.</p></details>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Which components did work, and for how long</td><td>Angular DevTools Profiler</td><td>React DevTools Profiler</td></tr><tr><td>Framework track in the Chrome Performance panel</td><td><code>enableProfiling()</code>, development mode only</td><td>React Performance tracks (19.2)</td></tr><tr><td>Timings from code</td><td>No direct twin of <code>&lt;Profiler&gt;</code></td><td><code>&lt;Profiler onRender&gt;</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Which components did work, and for how long</th><td>Angular DevTools Profiler</td><td>React DevTools Profiler</td></tr><tr><th scope="row">Framework track in the Chrome Performance panel</th><td><code>enableProfiling()</code>, development mode only</td><td>React Performance tracks (19.2)</td></tr><tr><th scope="row">Timings from code</th><td>No direct twin of <code>&lt;Profiler&gt;</code></td><td><code>&lt;Profiler onRender&gt;</code></td></tr></table>
 <div class="iv" id="q-23145951"><p>A normal production build. What is logged on mount and after later updates?</p><pre><code>&lt;Profiler id="Orders" onRender={(id, phase) =&gt; console.log(id, phase)}&gt;
   &lt;Orders /&gt;
 &lt;/Profiler&gt;</code></pre><details><summary>Show the answer</summary><p>Nothing. Profiling is switched off in ordinary production builds. In a development or profiling build you would see <code>Orders mount</code> first and <code>Orders update</code> for later renders (<a href="https://react.dev/reference/react/Profiler">Profiler</a>).</p></details></div>
@@ -267,7 +267,7 @@ const Reports = lazy(loadReports);
 <details class="ask" id="q-3a4cde17"><summary>Why not make every component lazy?</summary><p>Each chunk is another request, and nested lazy components can form a waterfall: the child's code is requested only after the parent's arrives and renders. Split at boundaries the user perceives (routes, dialogs, heavy widgets such as editors and charts), not at every button.</p></details>
 <div class="angular"><p>This is <code>loadComponent</code> / <code>loadChildren</code> in routes and <code>@defer</code> in templates. <code>@defer</code> has built-in triggers such as viewport and hover; in React you write the trigger yourself or rely on the router.</p></div>
 
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Lazy route</td><td><code>loadComponent</code>, <code>loadChildren</code></td><td><code>lazy</code> or the router's lazy option</td></tr><tr><td>Lazy part of a view</td><td><code>@defer (on viewport)</code></td><td><code>lazy</code>, rendered when your condition says so</td></tr><tr><td>While loading, and on failure</td><td><code>@loading</code>, <code>@error</code></td><td><code>&lt;Suspense&gt;</code>, an error boundary</td></tr><tr><td>Fetch the code early</td><td><code>@defer (on interaction; prefetch on hover)</code></td><td>Call <code>import()</code> on hover or focus</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Lazy route</th><td><code>loadComponent</code>, <code>loadChildren</code></td><td><code>lazy</code> or the router's lazy option</td></tr><tr><th scope="row">Lazy part of a view</th><td><code>@defer (on viewport)</code></td><td><code>lazy</code>, rendered when your condition says so</td></tr><tr><th scope="row">While loading, and on failure</th><td><code>@loading</code>, <code>@error</code></td><td><code>&lt;Suspense&gt;</code>, an error boundary</td></tr><tr><th scope="row">Fetch the code early</th><td><code>@defer (on interaction; prefetch on hover)</code></td><td>Call <code>import()</code> on hover or focus</td></tr></table>
 <div class="iv" id="q-2213b807"><p><code>Chart.tsx</code> contains <code>export function Chart()</code>. Why does this fail, and how do you fix it without editing that file?</p><pre><code>const Chart = lazy(() =&gt; import('./Chart'));</code></pre><details><summary>Show the answer</summary><p><code>lazy</code> renders the <code>default</code> property of the resolved module, and this module has none. Map it: <code>lazy(() =&gt; import('./Chart').then(m =&gt; ({ default: m.Chart })))</code>.</p></details></div>
 <h2 id="load"><span class="secno">7. </span>Other load-time wins</h2>
 <ul>
@@ -356,8 +356,7 @@ function App() {
 <li>Related: <a href="0046-react-trade-offs.html">React trade-offs</a>, <a href="0086-react-tooling.html">lesson <span data-ln="0086">81</span></a> (DevTools).</li>
 <li>Previous: <a href="0075-react-compiler.html">lesson <span data-ln="0075">70</span></a>. Next: <a href="0077-react-mock-3.html">lesson <span data-ln="0077">72</span></a>, a mock interview.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>

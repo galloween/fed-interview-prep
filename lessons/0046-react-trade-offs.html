@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>96 · React trade-offs: 14 senior questions</title><link rel="stylesheet" href="../assets/style.css?v=b35bc8f1"><script src="../assets/theme.js?v=b35bc8f1"></script></head>
+<title>96 · React trade-offs: 14 senior questions</title><link rel="stylesheet" href="../assets/style.css?v=0be51f0d"><script src="../assets/theme.js?v=0be51f0d"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 96</span><!--/crumbs--> · trade-off questions R1–R14</p>
 <h1>React trade-offs: 14 senior questions</h1>
 <p><strong>Today's win:</strong> for each of fourteen "it depends" React questions you can name the options, the cost of each, the signal that decides between them, and the number you would measure to prove the choice was right. That is what separates a senior answer from a definition.</p>
 <p class="muted">Time: about 60 minutes (two sittings are fine: R1–R7, then R8–R14). Primary sources: <a href="https://react.dev/reference/react">react.dev API reference</a>, <a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/overview">TanStack Query docs</a>, <a href="https://web.dev/articles/inp">web.dev: INP</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux and GraphQL reference</a>. This page assumes <a href="0030-react-answers-1.html">lesson <span data-ln="0030">94</span></a> and <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span></a>; where they already teach a topic, it links there instead of repeating it.</p>
+<p class="note"><strong>Recap and drill.</strong> These questions come back to topics from the <a href="0056-react-elements.html">React track</a>. After the track, use the page as a drill. Instead of the track, it works too: follow the links wherever a term is new.</p>
 
 <h2 id="method"><span class="secno">1. </span>How to answer a trade-off question</h2>
 <div class="plain"><p>A "trade-off" question has no single right answer. You are being asked: what are my choices, what does each cost, and what fact would make me pick one?</p></div>
@@ -234,7 +235,7 @@ export function CurrencyBadge() {
   return &lt;span&gt;{currency}&lt;/span&gt;;
 }</code></pre>
 <p><code>useSyncExternalStore</code> re-renders only "if the returned value is different (as compared by <code>Object.is</code>)", and <code>getSnapshot</code> must return the same value while the store is unchanged or React loops (<a href="https://react.dev/reference/react/useSyncExternalStore">react.dev: useSyncExternalStore</a>). This is roughly what <code>react-redux</code>'s <code>useSelector</code> does internally. Depth: <a href="0067-react-context-di.html">lesson <span data-ln="0067">62</span></a> (context) and <a href="0069-react-external-stores.html">lesson <span data-ln="0069">64</span></a> (<code>useSyncExternalStore</code>).</p>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Share through the tree</td><td>DI service</td><td>Context</td></tr><tr><td>What updates a consumer</td><td>Only the signals it reads</td><td>Any change of the context value</td></tr><tr><td>Fine-grained reads</td><td><code>computed()</code></td><td>Store plus selector (<code>useSyncExternalStore</code>)</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Share through the tree</th><td>DI service</td><td>Context</td></tr><tr><th scope="row">What updates a consumer</th><td>Only the signals it reads</td><td>Any change of the context value</td></tr><tr><th scope="row">Fine-grained reads</th><td><code>computed()</code></td><td>Store plus selector (<code>useSyncExternalStore</code>)</td></tr></table>
 <div class="angular"><p>An Angular service injected via DI is a <em>reference</em> that never changes, so injecting it re-renders nothing; components re-render only for the signals or observables they read. React context is closer to an <code>@Input()</code> that every descendant receives. That's why "context as DI for a store, selectors for reads" is the React idiom that feels most like Angular services with signals.</p></div>
 <figure>
 <svg viewBox="0 0 760 278" width="100%" role="img" aria-label="Context propagation versus store selector">
@@ -244,6 +245,22 @@ export function CurrencyBadge() {
 <figcaption>Theme changes. The component that only shows the currency reacts differently.</figcaption>
 </figure>
 <details class="ask" id="q-00c13ede"><summary>Why does <code>memo</code> not stop it?</summary><code>memo</code> guards against a parent passing the same props. Context arrives by a different route: the component subscribed to it, so React updates it directly.</details>
+<div class="iv" id="q-3edd843e"><p>The theme has just changed from light to dark. Which names are logged, and why?</p><pre><code>const Theme = createContext('light');
+
+function ThemeProvider({ children }) {
+  const [theme, setTheme] = useState('light'); // a button somewhere calls setTheme('dark')
+  console.log('Provider');
+  return &lt;Theme value={theme}&gt;{children}&lt;/Theme&gt;;
+}
+function Header() { console.log('Header'); return null; }
+const Badge = memo(function Badge() {
+  console.log('Badge', useContext(Theme));
+  return null;
+});
+function App() {
+  console.log('App');
+  return &lt;ThemeProvider&gt;&lt;Header /&gt;&lt;Badge /&gt;&lt;/ThemeProvider&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>Provider</code>, then <code>Badge dark</code>. The provider's state changed, so it runs again. <code>children</code> are elements that <code>App</code> created, and <code>App</code> did not run, so React sees the same elements and skips <code>Header</code>. <code>Badge</code> reads the context, so it runs although it is wrapped in <code>memo</code> (<a href="https://react.dev/reference/react/useContext#caveats">useContext caveats</a>). Keeping the state in a component that receives <code>children</code> is what stops the whole tree from re-rendering.</p></details></div>
 <p>Say yours out loud first.</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="r3">
@@ -323,7 +340,7 @@ const theme2 = useSelector((s) =&gt; s.prefs.theme); // re-runs only when theme 
 <tr><td>Team size</td><td>Small, one feature</td><td>Many teams editing shared state: conventions matter</td></tr>
 </table>
 <p>Two corrections interviewers like to hear: context is not a state manager (the state still lives in <code>useState</code>/<code>useReducer</code>; context only transports it), and Redux does not use context to broadcast state values. React-Redux passes the store <em>reference</em> through context and components subscribe with selectors (<a href="https://redux.js.org/react-redux/api/hooks">React-Redux: hooks</a>), which is exactly the R3 fix. Redux selector discipline (<code>createSelector</code>, stable results) is covered later, in <a href="0032-redux-toolkit.html#selectors">lesson <span data-ln="0032">86</span>, Q17</a>.</p>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Small shared state</td><td>Service with signals</td><td>Context + <code>useReducer</code></td></tr><tr><td>Many writers, DevTools</td><td>NgRx Store or SignalStore</td><td>Redux Toolkit or Zustand</td></tr><tr><td>Side effects</td><td>NgRx effects</td><td>Thunks, listener middleware</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Small shared state</th><td>Service with signals</td><td>Context + <code>useReducer</code></td></tr><tr><th scope="row">Many writers, DevTools</th><td>NgRx Store or SignalStore</td><td>Redux Toolkit or Zustand</td></tr><tr><th scope="row">Side effects</th><td>NgRx effects</td><td>Thunks, listener middleware</td></tr></table>
 <div class="angular"><p>The same scale curve exists in Angular: a service with a <code>BehaviorSubject</code> or signals works until many features mutate shared state, then teams adopt NgRx (or the NgRx Signal Store) for one update path, DevTools and effects. Context + <code>useReducer</code> ≈ a service with a signal; Redux Toolkit ≈ NgRx store with <code>createFeature</code>.</p></div>
 <details class="ask" id="q-823da0d4"><summary>Could I just build a store out of context and <code>useReducer</code>?</summary><p>You get the single update path, not the fine-grained subscription: every consumer still re-renders on every change. Splitting contexts helps up to a point; beyond it you are writing a selector library by hand.</p></details>
 <p>Say yours out loud first.</p>
@@ -507,7 +524,7 @@ export function SearchableList({ rows }: { rows: Row[] }) {
   );
 }</code></pre>
 <p>Why <code>memo</code> on <code>Results</code> is required: during the urgent render, <code>deferredQuery</code> still has the old value, so a memoised list can skip; without <code>memo</code> "it would have to re-render anyway, defeating the point of the optimization" (<a href="https://react.dev/reference/react/useDeferredValue">react.dev: useDeferredValue</a>). <code>startTransition</code> "can't be used to control text inputs", which is why the input keeps a normal state and only the list is deferred.</p>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Find the slow part</td><td>Angular DevTools profiler</td><td>React DevTools Profiler</td></tr><tr><td>Skip unchanged rows</td><td><code>OnPush</code>, <code>track</code></td><td><code>memo</code>, <code>key</code></td></tr><tr><td>Cache the filter</td><td><code>computed()</code></td><td><code>useMemo</code></td></tr><tr><td>Virtualise</td><td><code>cdk-virtual-scroll-viewport</code></td><td>TanStack Virtual</td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Find the slow part</th><td>Angular DevTools profiler</td><td>React DevTools Profiler</td></tr><tr><th scope="row">Skip unchanged rows</th><td><code>OnPush</code>, <code>track</code></td><td><code>memo</code>, <code>key</code></td></tr><tr><th scope="row">Cache the filter</th><td><code>computed()</code></td><td><code>useMemo</code></td></tr><tr><th scope="row">Virtualise</th><td><code>cdk-virtual-scroll-viewport</code></td><td>TanStack Virtual</td></tr></table>
 <div class="angular"><p>Same checklist, different names: <code>OnPush</code> ≈ <code>memo</code>; <code>@for (…; track row.id)</code> ≈ <code>key</code>; CDK <code>cdk-virtual-scroll-viewport</code> ≈ TanStack Virtual; a <code>computed()</code> filter ≈ <code>useMemo</code>. Angular has no built-in "deferred render" priority; the closest is <code>debounceTime</code> on the input stream, which is the R8 trade-off.</p></div>
 <figure>
 <svg viewBox="0 0 760 170" width="100%" role="img" aria-label="Work per keystroke: without fixes the input waits for rendering 10000 rows; with deferred value and virtualisation the input paints first and only 30 rows render">
@@ -598,6 +615,12 @@ export function Search() {
 <tr><td>One row that takes 200 ms to render</td><td>still blocks</td><td>still blocks: it cannot interrupt inside a single component</td></tr>
 </table>
 <details class="ask" id="q-266cf886"><summary>Why can a background render be interrupted?</summary><p>React renders component by component and can pause between them to handle a key press. It cannot pause in the middle of one component's own function.</p></details>
+<div class="iv" id="q-094ce95c"><p>The user types <code>a</code> into an empty search box. What is logged after that, and how many renders is it?</p><pre><code>function Search() {
+  const [query, setQuery] = useState(''); // the input's onChange calls setQuery
+  const deferred = useDeferredValue(query);
+  console.log(`[${query}|${deferred}]`);
+  return &lt;input value={query} onChange={(e) =&gt; setQuery(e.target.value)} /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>[a|]</code> then <code>[a|a]</code>: two renders. The urgent one already has the new <code>query</code> but still the old deferred value, so the input can update at once. React then renders again in the background with the new deferred value (<a href="https://react.dev/reference/react/useDeferredValue">useDeferredValue</a>). The deferral only saves work if the slow child receives <code>deferred</code> and is memoised, so that it can skip the first render.</p></details></div>
 <p>Say yours out loud first.</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="r8">
@@ -790,11 +813,23 @@ export async function apiFetch(input: string, init: RequestInit = {}) {
   return res;
 }</code></pre>
 <p>Error boundaries do not catch errors in "event handlers", "server side rendering", "asynchronous code (e.g. <code>setTimeout</code> or <code>requestAnimationFrame</code> callbacks)" or in the boundary itself; there is still no function-component boundary, so use a class or <code>react-error-boundary</code> (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev: error boundaries</a>). The root options are documented under <a href="https://react.dev/reference/react-dom/client/createRoot">react.dev: createRoot</a>. In practice an SDK such as Sentry installs most of this for you; the interview point is knowing what each layer catches. Wider observability (RUM, dashboards, alerts) is in <a href="0028-frontend-architecture-at-scale.html#delivery">lesson <span data-ln="0028">38</span></a>.</p>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Error while rendering</td><td><code>ErrorHandler</code></td><td>Error boundary (shows a fallback)</td></tr><tr><td>Report centrally</td><td><code>ErrorHandler</code></td><td><code>onCaughtError</code>, <code>onUncaughtError</code> on the root</td></tr><tr><td>Error in a handler or timer</td><td><code>ErrorHandler</code> or global listeners</td><td>Window listeners, or <code>try</code>/<code>catch</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Error while rendering</th><td><code>ErrorHandler</code></td><td>Error boundary (shows a fallback)</td></tr><tr><th scope="row">Report centrally</th><td><code>ErrorHandler</code></td><td><code>onCaughtError</code>, <code>onUncaughtError</code> on the root</td></tr><tr><th scope="row">Error in a handler or timer</th><td><code>ErrorHandler</code> or global listeners</td><td>Window listeners, or <code>try</code>/<code>catch</code></td></tr></table>
 <p>The bite: Angular has no built-in per-subtree fallback like an error boundary's; a React boundary does not see click-handler errors.</p>
 <div class="angular"><p>Angular's equivalent of all three React paths is one class: a custom <code>ErrorHandler</code> receives errors from templates and event handlers and, depending on the setup (zone.js or global error listeners in zoneless apps), uncaught async errors. React splits it: boundaries for render, root options for reporting, and window listeners for everything else. HTTP interceptors ≈ the <code>apiFetch</code> wrapper for correlation ids.</p></div>
 <details class="ask" id="q-9ea372b3"><summary>What is a source map, and why does it matter here?</summary><p>Production code is minified: names are shortened and lines merged. A source map translates a position in that file back to your source, so a stack trace names real functions.</p></details>
 <details class="ask" id="q-ca71d433"><summary>An error boundary caught it. Why is the console of no help later?</summary><p>The user saw a fallback and nothing was sent anywhere. Report from the boundary (or <code>onCaughtError</code>), or the failure is invisible to you.</p></details>
+<div class="iv" id="q-aa8e4fa4"><p>The user clicks <em>Pay</em>. What do they see, and does the boundary report anything?</p><pre><code>class Boundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? &lt;p&gt;Something went wrong&lt;/p&gt; : this.props.children;
+  }
+}
+function Pay() {
+  return &lt;button onClick={() =&gt; { throw new Error('card declined'); }}&gt;Pay&lt;/button&gt;;
+}
+
+&lt;Boundary&gt;&lt;Pay /&gt;&lt;/Boundary&gt;</code></pre><details><summary>Show the answer</summary><p>They still see the <em>Pay</em> button, and nothing else happens. Error boundaries do not catch errors thrown in event handlers, because the handler does not run during rendering (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev</a>). The error goes to the global <code>error</code> event, so the error tool has to listen there. To tell the user, catch it in the handler and set state.</p></details></div>
 <p>Say yours out loud first.</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="r11">
@@ -867,7 +902,7 @@ export function AccountPage({ userId }: { userId: string }) {
 console.log(r[0]);                  // { status: 'fulfilled', value: 1 }
 console.log(r[1].status);           // "rejected"
 console.log(r[1].reason.message);   // "down"</code></pre></details>
-<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Parallel calls</td><td><code>forkJoin</code></td><td><code>Promise.all</code>, <code>useSuspenseQueries</code></td></tr><tr><td>Dependent calls</td><td><code>switchMap</code></td><td><code>await</code> in order, or <code>enabled</code> on a query</td></tr><tr><td>Fetch before the page shows</td><td>Route resolver</td><td>Route <code>loader</code></td></tr></table>
+<table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><th scope="row">Parallel calls</th><td><code>forkJoin</code></td><td><code>Promise.all</code>, <code>useSuspenseQueries</code></td></tr><tr><th scope="row">Dependent calls</th><td><code>switchMap</code></td><td><code>await</code> in order, or <code>enabled</code> on a query</td></tr><tr><th scope="row">Fetch before the page shows</th><td>Route resolver</td><td>Route <code>loader</code></td></tr></table>
 <div class="angular"><p>Angular names: <code>forkJoin</code> ≈ <code>Promise.all</code>; a route resolver ≈ a route loader (but resolvers block navigation, while prefetch-and-suspend can render a shell first); <code>switchMap</code> chains ≈ dependent requests. Nested components each calling a service in <code>ngOnInit</code> produce exactly the same waterfall.</p></div>
 <figure>
 <svg viewBox="0 0 760 270" width="100%" role="img" aria-label="Timeline with the R12 numbers: sequential total 750 milliseconds, parallel total 400 milliseconds">
@@ -1151,9 +1186,8 @@ function Show({ count, tick }: { count: number; tick: number }) {
 <li>Related here: <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span> (promises)</a>, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span> (debounce)</a>, <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span> (performance)</a>, <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span> (accessibility)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">33</span> (typed APIs)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">38</span> (observability)</a>, <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">42</span> (FE system design)</a>.</li>
 <li>Back: <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">95</span>, state across navigation</a>. Next: <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">86</span>, Redux Toolkit</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux and GraphQL reference</a>. All questions in one place: <a href="../reference/question-bank.html">question bank</a>.</li>
 </ul>
-<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "grill me on R1–R14 in random order, two minutes each" or "make R7 a live-coding task with a 10,000-row fixture".</p>
 
-<script src="../assets/quiz.js?v=b35bc8f1"></script>
-<script src="../assets/predict.js?v=b35bc8f1"></script>
-<script src="../assets/nav.js?v=b35bc8f1"></script>
+<script src="../assets/quiz.js?v=0be51f0d"></script>
+<script src="../assets/predict.js?v=0be51f0d"></script>
+<script src="../assets/nav.js?v=0be51f0d"></script>
 </main></body></html>
