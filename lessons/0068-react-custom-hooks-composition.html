@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>58 · Custom hooks and composition</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 58</span><!--/crumbs--></p>
+<h1>Custom hooks, composition and component APIs</h1>
+<p><strong>Today's win:</strong> you can extract a clean custom hook, design a component that others can extend without a pile of boolean props, build compound components, offer controlled and uncontrolled modes, and recognise render props and higher-order components in old code.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://react.dev/learn/reusing-logic-with-custom-hooks">react.dev: Reusing Logic with Custom Hooks</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Custom hook</dt><dd>Your own function, named <code>use…</code>, that calls other hooks (<a href="https://react.dev/learn/reusing-logic-with-custom-hooks">custom hooks</a>).</dd>
+<dt>Composition</dt><dd>Building behaviour or UI by putting small pieces together, rather than by inheritance or configuration flags.</dd>
+<dt>children prop</dt><dd>Whatever you put between a component's opening and closing tags, received as a prop (<a href="https://react.dev/learn/passing-props-to-a-component">passing JSX as children</a>).</dd>
+<dt>Compound components</dt><dd>Several components designed to work together and share hidden state, like <code>&lt;select&gt;</code> and <code>&lt;option&gt;</code>.</dd>
+<dt>Controlled component</dt><dd>One whose important value is driven by props. Uncontrolled: it keeps the value itself (<a href="https://react.dev/learn/sharing-state-between-components">sharing state</a>).</dd>
+<dt>Render prop</dt><dd>A prop that is a function returning UI, which the component calls with its data (<a href="https://legacy.reactjs.org/docs/render-props.html">legacy docs</a>).</dd>
+<dt>Higher-order component</dt><dd>A function that takes a component and returns a new one (<a href="https://legacy.reactjs.org/docs/higher-order-components.html">legacy docs</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture: share logic with hooks, share structure with components</h2>
+<div class="plain"><p>Two different things get repeated in an app. <strong>Behaviour</strong> ("know whether we are online") is shared with a function: a custom hook. <strong>Layout and markup</strong> ("a card with a header and actions") is shared with a component that leaves holes for you to fill.</p></div>
+<figure>
+<svg viewBox="0 0 360 240" role="img" aria-label="Left: one hook used by two components, each getting its own separate state. Right: one Card component with holes for header and body filled by the caller." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <g style="fill:var(--code-bg);stroke:var(--accent)"><rect x="30" y="10" width="110" height="40" rx="8"/><rect x="200" y="10" width="150" height="180" rx="8"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="5" y="100" width="75" height="40" rx="8"/><rect x="95" y="100" width="75" height="40" rx="8"/><rect x="5" y="155" width="75" height="35" rx="8"/><rect x="95" y="155" width="75" height="35" rx="8"/></g>
+  <rect x="215" y="45" width="120" height="40" rx="6" style="fill:none;stroke:var(--muted);stroke-dasharray:5 4"/>
+  <rect x="215" y="100" width="120" height="75" rx="6" style="fill:none;stroke:var(--muted);stroke-dasharray:5 4"/>
+  <path d="M85,50L45,100M85,50L130,100M42,140V155M132,140V155" style="stroke:var(--rule);fill:none"/>
+  <g font-size="13" text-anchor="middle" style="fill:var(--fg)"><text x="85" y="35">useThing()</text><text x="42" y="125">Comp A</text><text x="132" y="125">Comp B</text><text x="42" y="177">state A</text><text x="132" y="177">state B</text><text x="275" y="30">Card</text><text x="275" y="70">header hole</text><text x="275" y="142">children hole</text></g>
+  <text x="87" y="222" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">logic reused</text>
+  <text x="275" y="222" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">structure reused</text>
+</svg>
+<figcaption>Hooks copy behaviour, not data. Components with holes reuse structure without knowing the content.</figcaption>
+</figure>
+
+<h2 id="hooks"><span class="secno">3. </span>Custom hooks</h2>
+<h3 id="hooks-trivial"><span class="tier t1">Trivial</span>A toggle</h3>
+<pre><code>function useToggle(initial = false) {
+  const [on, setOn] = useState(initial);
+  const toggle = useCallback(() =&gt; setOn((v) =&gt; !v), []);
+  return [on, toggle] as const;          // 'as const' keeps the tuple types
+}
+
+const [open, toggleOpen] = useToggle();</code></pre>
+<h3 id="hooks-effect"><span class="tier t2">Intermediate</span>Wrapping an effect</h3>
+<pre><code>function useMediaQuery(query: string) {
+  const [matches, setMatches] = useState(() =&gt; window.matchMedia(query).matches);
+  useEffect(() =&gt; {
+    const list = window.matchMedia(query);
+    const update = () =&gt; setMatches(list.matches);
+    update();
+    list.addEventListener('change', update);
+    return () =&gt; list.removeEventListener('change', update);
+  }, [query]);
+  return matches;
+}</code></pre>
+<p>This is client-only. A better version for a browser value uses <code>useSyncExternalStore</code> with a server snapshot (<a href="0069-react-external-stores.html#browser">external stores</a>). The caller does not change when you swap the inside: that is the point of a hook.</p>
+<h3 id="share">Hooks share logic, not state</h3>
+<pre><code>function A() { const [on] = useToggle(); }   // its own state
+function B() { const [on] = useToggle(); }   // a different state</code></pre>
+<p>Each call is independent (<a href="https://react.dev/learn/reusing-logic-with-custom-hooks">react.dev</a>). To share the value, lift state up (<a href="0059-react-state-batching.html#lifting">lifting state</a>), use context (<a href="0067-react-context-di.html#api">context</a>) or a store.</p>
+<h3 id="hooks-rules">Naming and design rules</h3>
+<ul>
+<li>Start with <code>use</code> and a capital letter. The linter then enforces the Rules of Hooks: call at the top level of components or hooks, not in conditions or loops (<a href="0072-react-hooks-internals.html">why</a>).</li>
+<li>A function that calls no hooks should not be named <code>use…</code>: write <code>getSorted</code>, not <code>useSorted</code>.</li>
+<li>Name the job, not the lifecycle. <code>useChatRoom(options)</code> is good; <code>useMount(fn)</code> hides dependencies from the linter (<a href="https://react.dev/learn/reusing-logic-with-custom-hooks">react.dev</a>).</li>
+<li>Code in a custom hook runs on every render of the caller, like component code.</li>
+<li>Functions passed <em>into</em> a hook and used in its effect should be wrapped with <code>useEffectEvent</code> inside the hook (<a href="0065-react-stale-closures-effect-events.html#effect-event">Effect Events</a>).</li>
+</ul>
+<div class="angular"><p>A custom hook covers what you would do with a service provided at component level, a host directive, or a function that calls <code>inject()</code>. Unlike a root service, it never gives two callers the same instance.</p></div>
+<details class="ask"><summary>What should a hook return: a tuple or an object?</summary><p>A tuple for two values that callers will want to rename, like <code>useState</code>. An object for three or more, so order does not matter and fields can be added.</p></details>
+
+<h2 id="composition"><span class="secno">4. </span>Composition: children and slots</h2>
+<h3 id="children"><span class="tier t1">Trivial</span>A wrapper that does not know its content</h3>
+<pre><code>function Card({ children }: { children: ReactNode }) {
+  return &lt;section className="card"&gt;{children}&lt;/section&gt;;
+}
+
+&lt;Card&gt;&lt;h2&gt;Balance&lt;/h2&gt;&lt;Amount value={120} /&gt;&lt;/Card&gt;</code></pre>
+<h3 id="slots"><span class="tier t2">Intermediate</span>Named slots are just props</h3>
+<p>JSX is a value, so you can pass it in any prop. A <strong>slot</strong> is a hole the caller fills.</p>
+<pre><code>function Panel({ title, actions, children }: { title: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  return (
+    &lt;section&gt;
+      &lt;header&gt;&lt;h2&gt;{title}&lt;/h2&gt;{actions}&lt;/header&gt;
+      &lt;div&gt;{children}&lt;/div&gt;
+    &lt;/section&gt;
+  );
+}
+
+&lt;Panel title="Cards" actions={&lt;button onClick={add}&gt;Add&lt;/button&gt;}&gt;
+  &lt;CardList /&gt;
+&lt;/Panel&gt;</code></pre>
+<p>Compare with a flag-driven API: <code>&lt;Panel showAddButton addLabel="Add" onAdd={add} addDisabled /&gt;</code>. Every new need adds props. With a slot, the caller just writes it.</p>
+<p>Composition also removes prop drilling, because the component that has the data creates the element that uses it (<a href="https://react.dev/learn/passing-data-deeply-with-context">before you use context</a>), and it limits re-renders (<a href="0060-react-render-commit.html#children-trick">the children trick</a>).</p>
+<div class="angular"><p><code>children</code> is <code>&lt;ng-content&gt;</code>; a named slot prop is <code>&lt;ng-content select="…"&gt;</code>. In React it is a plain value you can render conditionally, twice or not at all.</p></div>
+<details class="ask"><summary>Can a parent change the props of its children?</summary><p><code>cloneElement</code> and <code>Children.map</code> can, but React calls both uncommon and fragile: it is hidden data flow, and it breaks when a child is wrapped in another component. Prefer a render prop, context, or explicit components (<a href="https://react.dev/reference/react/cloneElement">cloneElement</a>, <a href="https://react.dev/reference/react/Children">Children</a>).</p></details>
+
+<h2 id="compound"><span class="secno">5. </span>Compound components</h2>
+<p>Callers arrange the pieces; a private context connects them. Here is a tabs widget.</p>
+<pre><code>const TabsContext = createContext&lt;{ active: string; select: (id: string) =&gt; void; base: string } | null&gt;(null);
+
+function useTabs() {
+  const ctx = useContext(TabsContext);
+  if (!ctx) throw new Error('Tab parts must be used inside &lt;Tabs&gt;');
+  return ctx;
+}
+
+export function Tabs({ initial, children }: { initial: string; children: ReactNode }) {
+  const [active, select] = useState(initial);
+  const base = useId();                         // unique per instance, for ARIA links
+  return &lt;TabsContext value={{ active, select, base }}&gt;{children}&lt;/TabsContext&gt;;
+}
+
+export function Tab({ id, children }: { id: string; children: ReactNode }) {
+  const { active, select, base } = useTabs();
+  return (
+    &lt;button role="tab" id={`${base}-tab-${id}`} aria-selected={active === id}
+            aria-controls={`${base}-panel-${id}`} onClick={() =&gt; select(id)}&gt;{children}&lt;/button&gt;
+  );
+}
+
+export function TabPanel({ id, children }: { id: string; children: ReactNode }) {
+  const { active, base } = useTabs();
+  return (
+    &lt;div role="tabpanel" id={`${base}-panel-${id}`} aria-labelledby={`${base}-tab-${id}`}
+         hidden={active !== id}&gt;{children}&lt;/div&gt;
+  );
+}</code></pre>
+<pre><code>&lt;Tabs initial="eur"&gt;
+  &lt;div role="tablist" aria-label="Accounts"&gt;
+    &lt;Tab id="eur"&gt;EUR&lt;/Tab&gt;&lt;Tab id="gbp"&gt;GBP&lt;/Tab&gt;
+  &lt;/div&gt;
+  &lt;TabPanel id="eur"&gt;…&lt;/TabPanel&gt;
+  &lt;TabPanel id="gbp"&gt;…&lt;/TabPanel&gt;
+&lt;/Tabs&gt;</code></pre>
+<p><code>useId</code> gives a stable unique string for accessibility attributes; it is not for list keys (<a href="https://react.dev/reference/react/useId">useId</a>). A production tabs widget also needs arrow-key navigation with roving <code>tabindex</code> (<a href="0014-accessibility.html">accessibility</a>), which is why teams often use a headless library (<a href="0091-react-ui-libraries.html">UI libraries</a>). Pattern background: <a href="0027-design-patterns.html#compound">design patterns</a>.</p>
+<div class="angular"><p>Like <code>mat-tab-group</code> with child tabs, where children find the parent through DI or <code>contentChildren</code>. React's version is context only: the parent does not query its children.</p></div>
+
+<h2 id="controlled"><span class="secno">6. </span>Controlled and uncontrolled components</h2>
+<p>You know this from inputs: <code>value</code> plus <code>onChange</code> is controlled, <code>defaultValue</code> is uncontrolled. Your own components can offer both.</p>
+<pre><code>// uncontrolled: keeps its own state
+&lt;Tabs defaultActive="eur" /&gt;
+// controlled: the parent owns the value
+&lt;Tabs active={tab} onActiveChange={setTab} /&gt;</code></pre>
+<h3 id="controllable"><span class="tier t3">Advanced</span>Support both with one hook</h3>
+<pre><code>function useControllable&lt;T&gt;(value: T | undefined, defaultValue: T, onChange?: (next: T) =&gt; void) {
+  const [inner, setInner] = useState(defaultValue);
+  const isControlled = value !== undefined;
+  const current = isControlled ? value : inner;
+
+  const set = useCallback((next: T) =&gt; {
+    if (!isControlled) setInner(next);
+    onChange?.(next);                     // report from the event, not from an effect
+  }, [isControlled, onChange]);
+
+  return [current, set] as const;
+}</code></pre>
+<p>Do not switch a component between the two modes during its life, and do not mirror the prop into state: derive <code>current</code> as above (<a href="0066-react-use-reducer.html#derived">derived state</a>).</p>
+<table>
+<tr><th></th><th>Uncontrolled</th><th>Controlled</th></tr>
+<tr><td>Caller effort</td><td>Little</td><td>Holds state and handler</td></tr>
+<tr><td>Parent can set or reset it</td><td>Only by remounting with a <code>key</code></td><td>Yes</td></tr>
+<tr><td>Sync with URL or siblings</td><td>No</td><td>Yes</td></tr>
+</table>
+<div class="angular"><p>This is <code>model()</code> two-way binding spelled out: a value in, an event out. A <code>ControlValueAccessor</code> solves the form-integration side of the same problem.</p></div>
+<details class="ask"><summary>Why are forms often uncontrolled for performance?</summary><p>A controlled field re-renders its owner on every keystroke. Keeping values in the DOM and reading them on submit avoids that; libraries such as React Hook Form build on it (<a href="0090-react-forms-libraries.html">forms libraries</a>).</p></details>
+
+<h2 id="legacy"><span class="secno">7. </span>Render props and higher-order components</h2>
+<p>Both were the main ways to share logic before hooks. You will read them in older code; hooks replace most uses.</p>
+<h3 id="render-prop">Render prop</h3>
+<pre><code>function MousePosition({ children }: { children: (p: { x: number; y: number }) =&gt; ReactNode }) {
+  const [p, setP] = useState({ x: 0, y: 0 });
+  return &lt;div onPointerMove={(e) =&gt; setP({ x: e.clientX, y: e.clientY })}&gt;{children(p)}&lt;/div&gt;;
+}
+
+&lt;MousePosition&gt;{({ x, y }) =&gt; &lt;p&gt;{x}, {y}&lt;/p&gt;}&lt;/MousePosition&gt;</code></pre>
+<p>Still the right tool when the <em>component</em> owns markup but the caller decides how each item looks: a virtual list's row renderer, a table cell.</p>
+<h3 id="hoc">Higher-order component</h3>
+<pre><code>function withAuth&lt;P extends object&gt;(Wrapped: ComponentType&lt;P&gt;) {
+  return function WithAuth(props: P) {
+    const user = useUser();
+    if (!user) return &lt;Login /&gt;;
+    return &lt;Wrapped {...props} /&gt;;
+  };
+}
+const ProtectedSettings = withAuth(Settings);   // create once, outside any component</code></pre>
+<p>Drawbacks: props appear from nowhere, names can clash, wrappers nest deeply, typing is awkward, and creating one during render makes a new component type each time, which remounts the subtree (<a href="https://legacy.reactjs.org/docs/higher-order-components.html">legacy docs</a>). Examples you may meet: Redux's <code>connect</code>.</p>
+<div class="angular"><p>A render prop is <code>ng-template</code> with a context object and <code>ngTemplateOutlet</code>. A higher-order component is close to a decorator or a wrapper directive.</p></div>
+<table>
+<tr><th>You need to share</th><th>Use</th></tr>
+<tr><td>Stateful logic</td><td>Custom hook</td></tr>
+<tr><td>Layout with holes</td><td><code>children</code> and slot props</td></tr>
+<tr><td>Parts that cooperate</td><td>Compound components</td></tr>
+<tr><td>Caller-defined rendering of your data</td><td>Render prop</td></tr>
+<tr><td>Wrapping many components, legacy APIs</td><td>Higher-order component</td></tr>
+</table>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<p><code>A</code> is clicked twice, <code>B</code> never. What is on screen, A first?</p>
+<div class="predict" data-answer="2 0"><pre><code>function useCounter() {
+  const [n, set] = useState(0);
+  return [n, () =&gt; set((x) =&gt; x + 1)] as const;
+}
+function Button() {
+  const [n, inc] = useCounter();
+  return &lt;button onClick={inc}&gt;{n}&lt;/button&gt;;
+}
+// &lt;&gt;&lt;Button /&gt;&lt;Button /&gt;&lt;/&gt;   the first is A, the second B</code></pre><div class="why">Each component calls the hook itself and gets its own state.</div></div>
+
+<h2 id="check"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>Two components call useOnlineStatus. Do they share state?</p>
+<button data-correct>No, each call is separate</button>
+<button>Yes, hooks are global singletons</button>
+<button>Only when rendered as siblings</button>
+<button>Only inside the same provider</button>
+<div class="why">They may show equal values because they watch the same external source.</div></div>
+<div class="q"><p>Which function should lose its use prefix?</p>
+<button>One that calls useState once</button>
+<button data-correct>One that only sorts arrays</button>
+<button>One that wraps useContext calls</button>
+<button>One composed of custom hooks</button>
+<div class="why">The prefix signals that hooks are called inside.</div></div>
+<div class="q"><p>A panel keeps gaining boolean props for buttons. Better?</p>
+<button>Add one large configuration object</button>
+<button>Copy the panel per screen</button>
+<button data-correct>Accept the buttons as slots</button>
+<button>Read the buttons from context</button>
+<div class="why">The caller writes the content; the panel only places it.</div></div>
+<div class="q"><p>Why define a higher-order component outside render?</p>
+<button>Hooks forbid functions inside render</button>
+<button>JSX cannot reference local functions</button>
+<button>It would skip all props</button>
+<button data-correct>New type, so remounts happen</button>
+<div class="why">React identifies components by type, so state below would be lost on every render.</div></div>
+<div class="q"><p>A component receives value and onChange. It is:</p>
+<button>Uncontrolled, it keeps state inside</button>
+<button data-correct>Controlled, its parent owns value</button>
+<button>A higher-order component wrapping children</button>
+<button>A compound component sharing context</button>
+<div class="why">The value is driven by props and changes are reported upwards.</div></div>
+
+<h2 id="your-turn"><span class="secno">10. </span>Your turn: design a Select</h2>
+<p>Sketch the public API for a searchable select used by 20 teams. Say which parts are hooks, which are components, and what is controlled (10 minutes).</p>
+<details><summary>Show one good answer</summary>
+<pre><code>&lt;Select value={currency} onValueChange={setCurrency} /* or defaultValue */&gt;
+  &lt;Select.Trigger /&gt;
+  &lt;Select.Content&gt;
+    &lt;Select.Search /&gt;
+    {currencies.map((c) =&gt; &lt;Select.Item key={c.code} value={c.code}&gt;{c.name}&lt;/Select.Item&gt;)}
+  &lt;/Select.Content&gt;
+&lt;/Select&gt;</code></pre>
+<p>Compound components for layout freedom; a private context for open state, highlighted item and ids; both controlled and uncontrolled value; keyboard and ARIA behaviour in a hook (<code>useListbox</code>) so it can be tested and reused; a render prop or <code>children</code> for custom item content. Then say you would first evaluate an accessible headless library rather than build the keyboard model yourself.</p></details>
+
+<h2 id="spoken"><span class="secno">11. </span>Your spoken answer (60 seconds): reuse in React</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="spoken-reuse"><p>I reuse logic with custom hooks and structure with composition. A custom hook is a function starting with <code>use</code> that calls hooks; each caller gets its own state. For UI I pass JSX as <code>children</code> or slot props instead of adding flags, and use compound components with a private context when parts must cooperate. I let callers choose controlled or uncontrolled. Render props remain useful for caller-defined rendering; higher-order components are mostly legacy because they hide where props come from.</p></div></details>
+<details class="ask"><summary>How do you test a custom hook?</summary><p>Usually through a component that uses it; React Testing Library also has <code>renderHook</code> for reusable hooks (<a href="0082-react-testing.html">testing</a>).</p></details>
+
+<h2 id="next"><span class="secno">12. </span>What next</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/learn/reusing-logic-with-custom-hooks">custom hooks</a>, <a href="https://react.dev/learn/passing-props-to-a-component">passing props and children</a>, <a href="https://react.dev/learn/sharing-state-between-components">sharing state</a>.</li>
+<li>Previous: <a href="0067-react-context-di.html">context</a>. Next: <a href="0069-react-external-stores.html">lesson <span data-ln="0069">59</span>: external stores</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

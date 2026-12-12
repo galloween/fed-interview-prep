@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>61 · Fiber and the work loop</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 61</span><!--/crumbs--></p>
+<h1>Fiber: how React renders, pauses and commits</h1>
+<p><strong>Today's win:</strong> you can explain, with a picture, what a Fiber is, how the work loop walks the tree, why React keeps two versions of it, and why rendering can be paused but committing cannot.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/render-and-commit">react.dev: Render and Commit</a> and the React source (<a href="https://github.com/facebook/react/tree/main/packages/react-reconciler/src">react-reconciler</a>). Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0060-react-render-commit.html">lesson <span data-ln="0060">50</span></a> and <a href="0061-react-reconciliation-keys.html">lesson <span data-ln="0061">51</span></a>.</p>
+
+<div class="note"><p><strong>Public behaviour versus implementation detail.</strong> React documents that there is a render step and a commit step, that rendering must be pure, and that state belongs to a position in the tree. The word "Fiber", its field names and the functions below are <em>internals</em>: they come from reading the source and can change in any release. Use them to explain behaviour, never to write code that depends on them. In an interview, say which of the two you are talking about.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Element</dt><dd>The small immutable object JSX creates: <code>{ type, props, key }</code>. A description, recreated on every render (<a href="0056-react-elements.html">lesson <span data-ln="0056">46</span></a>).</dd>
+<dt>Fiber <span class="d">(internal)</span></dt><dd>React's long-lived record for one item in the tree: a component, a DOM node, a fragment. It holds state and pending work, and survives between renders (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactInternalTypes.js">source: the <code>Fiber</code> type</a>).</dd>
+<dt>Reconciliation</dt><dd>Comparing the new elements with the existing tree to decide what to keep, create, update or delete (<a href="https://react.dev/learn/preserving-and-resetting-state">Preserving and resetting state</a>).</dd>
+<dt>Work loop <span class="d">(internal)</span></dt><dd>A <code>while</code> loop that processes one Fiber at a time until no work is left, or until it is asked to give the thread back.</dd>
+<dt>Render phase</dt><dd>Calling components and working out what should change. No visible effect. It may be paused, restarted or thrown away.</dd>
+<dt>Commit phase</dt><dd>Applying the result to the real page and running layout Effects. It runs without interruption.</dd>
+<dt>Double buffering <span class="d">(internal)</span></dt><dd>Keeping a "current" tree that matches the screen and a "work-in-progress" tree being built, then swapping them.</dd>
+</dl>
+
+<div class="plain"><p>Think of a restaurant order pad. The <strong>element</strong> is the customer saying what they want, said afresh each time. The <strong>Fiber</strong> is the line on the pad that stays there: it remembers the table, what was served last time and what still has to be done.</p></div>
+
+<h2 id="why"><span class="secno">2. </span>Why React needs its own stack</h2>
+<p>A first idea for rendering a tree is plain recursion: render a component, then call the same function for each child. That works, but it has one limitation. JavaScript's call stack cannot be paused halfway and resumed later. Once the recursion starts, it must run to the end, and while it runs the browser cannot handle a key press or paint a frame (<a href="0001-event-loop.html">event loop, lesson <span data-ln="0001">7</span></a>).</p>
+<p>Fiber replaces the implicit call stack with an explicit data structure. Each Fiber is like a stack frame stored in ordinary memory, so React can stop after any one of them, remember where it was, and continue later. React 16 was the first version built on this architecture (<a href="https://legacy.reactjs.org/blog/2017/09/26/react-v16.0.html">React 16 announcement</a>).</p>
+<details class="ask example"><summary>recursion versus a resumable loop</summary><pre><code>// recursion: cannot stop in the middle
+function walk(node) { work(node); node.children.forEach(walk); }
+
+// explicit "where am I": can stop after any step
+let next = root;
+function step(deadline) {
+  while (next &amp;&amp; performance.now() &lt; deadline) next = workAndGetNext(next);
+  if (next) setTimeout(() =&gt; step(performance.now() + 5));   // continue later
+}</code></pre></details>
+
+<h2 id="node"><span class="secno">3. </span>What is inside one Fiber</h2>
+<p>All names here are internal. You do not need to memorise them; you need the groups.</p>
+<table>
+<tr><th>Group</th><th>Fields</th><th>Meaning</th></tr>
+<tr><td>Identity</td><td><code>tag</code>, <code>type</code>, <code>key</code></td><td>What kind of thing this is, which component or HTML tag, and its sibling identity</td></tr>
+<tr><td>Real object</td><td><code>stateNode</code></td><td>For a <code>div</code>, the DOM node itself</td></tr>
+<tr><td>Tree links</td><td><code>child</code>, <code>sibling</code>, <code>return</code></td><td>First child, next sibling, parent</td></tr>
+<tr><td>Inputs and memory</td><td><code>pendingProps</code>, <code>memoizedProps</code>, <code>memoizedState</code></td><td>Props coming in, props used last time, state (hooks live here: <a href="0072-react-hooks-internals.html">lesson <span data-ln="0072">62</span></a>)</td></tr>
+<tr><td>Pending work</td><td><code>lanes</code>, <code>childLanes</code></td><td>Priority marks for this node and for anything below it (<a href="0073-react-concurrent.html#lanes">lanes</a>)</td></tr>
+<tr><td>To-do for commit</td><td><code>flags</code>, <code>subtreeFlags</code>, <code>deletions</code></td><td>Insert, update, delete, run an Effect</td></tr>
+<tr><td>Twin</td><td><code>alternate</code></td><td>The matching Fiber in the other tree</td></tr>
+</table>
+<p>A tree with arbitrary numbers of children is stored using only two downward pointers: each node knows its <strong>first child</strong> and its <strong>next sibling</strong>.</p>
+<figure>
+<svg viewBox="0 0 360 250" width="100%" style="max-width:520px" role="img" aria-label="A Fiber tree linked by child, sibling and return pointers">
+<g style="fill:var(--code-bg);stroke:var(--rule)">
+<rect x="130" y="10" width="100" height="36" rx="8"/>
+<rect x="20" y="100" width="100" height="36" rx="8"/>
+<rect x="240" y="100" width="100" height="36" rx="8"/>
+<rect x="20" y="200" width="100" height="36" rx="8"/>
+</g>
+<g style="fill:var(--fg);font-size:14px" text-anchor="middle">
+<text x="180" y="33">App</text><text x="70" y="123">Header</text><text x="290" y="123">main</text><text x="70" y="223">h1</text>
+</g>
+<g style="stroke:var(--accent);stroke-width:2;fill:none">
+<path d="M150 46 L85 98"/><path d="M122 110 L236 110"/><path d="M55 137 L55 197"/>
+</g>
+<g style="stroke:var(--muted);stroke-width:1.5;fill:none;stroke-dasharray:5 4">
+<path d="M290 99 L222 48"/><path d="M95 199 L95 139"/><path d="M110 99 L164 48"/>
+</g>
+<g style="fill:var(--muted);font-size:13px">
+<text x="86" y="70">child</text><text x="155" y="104">sibling</text><text x="17" y="171">child</text><text x="100" y="171">return</text><text x="258" y="70">return</text>
+</g>
+</svg>
+<figcaption>Solid: <code>child</code> (first child only) and <code>sibling</code>. Dashed: <code>return</code>, back to the parent.</figcaption>
+</figure>
+<div class="angular"><p>Angular keeps a comparable long-lived structure: a view per template instance, holding binding values and DOM references. The difference is what produces it. Angular's compiler generates instructions that update known binding slots. React calls your function again, gets fresh elements, and compares them with the Fibers.</p></div>
+
+<h2 id="loop"><span class="secno">4. </span>The work loop: begin, then complete</h2>
+<p>Each unit of work is one Fiber, and it is visited twice (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberWorkLoop.js">source: the work loop</a>):</p>
+<ul>
+<li><strong>Begin</strong> (on the way down): for a component, call it, compare the returned elements with the existing children, and create or reuse child Fibers. Return the first child as the next unit.</li>
+<li><strong>Complete</strong> (on the way up): when there is no child left, finish this node (for a new DOM element, create the node, not yet attached to the page), then go to the sibling, or back to the parent.</li>
+</ul>
+<pre><code>// Simplified from the real source
+function workLoop() {
+  while (workInProgress !== null &amp;&amp; !shouldYield()) {
+    performUnitOfWork(workInProgress);
+  }
+}
+function performUnitOfWork(fiber) {
+  const child = beginWork(fiber);        // call the component, reconcile children
+  if (child !== null) workInProgress = child;
+  else completeUnitOfWork(fiber);        // then sibling, or parent
+}</code></pre>
+<p>For the tree in the picture the order is: begin App, begin Header, begin h1, complete h1, complete Header, begin main, complete main, complete App.</p>
+<h3 id="bailout">Skipping work: the bailout</h3>
+<p>At "begin", if the props object is the very same one as last time, no context it reads has changed and it has no pending update, React does not call the component. If <code>childLanes</code> also shows no work below, the entire subtree is skipped (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberBeginWork.js">source: <code>bailoutOnAlreadyFinishedWork</code></a>). This is the mechanism behind two things you already know:</p>
+<pre><code>function Panel({ children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    &lt;section onClick={() =&gt; setOpen(!open)}&gt;
+      {children}              {/* same element object as before: can bail out */}
+      &lt;Footer /&gt;              {/* new props object on every render: is called again */}
+    &lt;/section&gt;
+  );
+}</code></pre>
+<p>That is why passing content as <code>children</code> saves renders (<a href="0060-react-render-commit.html#children-trick">lesson <span data-ln="0060">50</span></a>), and why <code>memo</code> exists: it relaxes "same props object" to "each prop is equal" (<a href="0074-react-memoisation.html">lesson <span data-ln="0074">64</span></a>).</p>
+<details class="ask"><summary>Why is <code>&lt;Footer /&gt;</code> re-rendered when its props are visibly empty?</summary><p>Each evaluation of <code>&lt;Footer /&gt;</code> creates a new element with a new <code>{}</code> props object. The default check is identity of the props object, not equality of its contents. Without <code>memo</code> or the compiler, React therefore calls <code>Footer</code> again.</p></details>
+
+<h2 id="buffers"><span class="secno">5. </span>Two trees: double buffering</h2>
+<p>React never edits the tree that matches the screen while it is still working out the next one. It builds a second, <strong>work-in-progress</strong> tree. Each Fiber is paired with its twin through <code>alternate</code>. The source comment explains the pooling: at most two versions of a tree are ever needed, and the twin is created lazily, only for things that update (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiber.js">source: <code>createWorkInProgress</code></a>).</p>
+<figure>
+<svg viewBox="0 0 360 215" width="100%" style="max-width:520px" role="img" aria-label="The root points at the current tree; after commit it points at the work-in-progress tree">
+<g style="fill:var(--code-bg);stroke:var(--rule)">
+<rect x="130" y="8" width="100" height="34" rx="8"/>
+<rect x="15" y="90" width="145" height="70" rx="10"/>
+<rect x="200" y="90" width="145" height="70" rx="10"/>
+</g>
+<g style="fill:var(--fg);font-size:14px" text-anchor="middle">
+<text x="180" y="30">root</text>
+<text x="87" y="118">current tree</text><text x="87" y="140">= the screen</text>
+<text x="272" y="118">work in</text><text x="272" y="140">progress</text>
+</g>
+<path d="M150 42 L90 88" style="stroke:var(--accent);stroke-width:2;fill:none"/>
+<path d="M210 42 L270 88" style="stroke:var(--muted);stroke-width:1.5;fill:none;stroke-dasharray:5 4"/>
+<path d="M162 125 L198 125" style="stroke:var(--muted);stroke-width:1.5;fill:none"/>
+<g style="fill:var(--muted);font-size:13px" text-anchor="middle">
+<text x="180" y="180">twins are linked by "alternate"</text>
+<text x="180" y="200">commit: root.current = finished tree</text>
+</g>
+</svg>
+<figcaption>Committing swaps which tree is "current". The old one is reused as the next scratch copy.</figcaption>
+</figure>
+<p>The pay-off: an unfinished or abandoned render cannot leave the screen half-updated, because the screen only ever reflects the current tree. React's public promise is that the UI stays consistent even if a render is interrupted (<a href="https://react.dev/blog/2022/03/29/react-v18">React 18 announcement</a>).</p>
+
+<h2 id="phases"><span class="secno">6. </span>Render phase and commit phase, from inside</h2>
+<table>
+<tr><th></th><th>Render phase</th><th>Commit phase</th></tr>
+<tr><td>Work</td><td>Call components, reconcile, mark flags</td><td>Apply the flags</td></tr>
+<tr><td>Can pause or restart?</td><td>Yes, for low-priority updates</td><td>No</td></tr>
+<tr><td>Visible to the user?</td><td>No</td><td>Yes</td></tr>
+<tr><td>Your code that runs</td><td>Component bodies, <code>useMemo</code>, updaters, reducers</td><td>Refs, layout Effects; passive Effects follow</td></tr>
+<tr><td>Rule</td><td>Pure</td><td>Side effects belong here</td></tr>
+</table>
+<p>The commit itself has ordered passes (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberWorkLoop.js">source: commit functions</a>):</p>
+<figure>
+<svg viewBox="0 0 360 290" width="100%" style="max-width:440px" role="img" aria-label="Order of the commit: before mutation, mutation, swap current, layout, paint, passive effects">
+<g style="fill:var(--code-bg);stroke:var(--rule)">
+<rect x="30" y="6" width="300" height="32" rx="7"/><rect x="30" y="54" width="300" height="32" rx="7"/><rect x="30" y="102" width="300" height="32" rx="7"/><rect x="30" y="150" width="300" height="32" rx="7"/><rect x="30" y="198" width="300" height="32" rx="7"/><rect x="30" y="246" width="300" height="32" rx="7"/>
+</g>
+<g style="fill:var(--fg);font-size:14px" text-anchor="middle">
+<text x="180" y="27">1. before mutation (read old DOM)</text>
+<text x="180" y="75">2. mutation (change the DOM)</text>
+<text x="180" y="123">3. finished tree becomes current</text>
+<text x="180" y="171">4. layout (refs, useLayoutEffect)</text>
+<text x="180" y="219">browser paints</text>
+<text x="180" y="267">5. passive (useEffect)</text>
+</g>
+<g style="stroke:var(--accent);stroke-width:2"><path d="M180 38V54M180 86V102M180 134V150M180 182V198M180 230V246"/></g>
+</svg>
+<figcaption>The usual order. For a discrete input such as a click, React may run passive Effects synchronously, before the paint: do not rely on <code>useEffect</code> running after it.</figcaption>
+</figure>
+<p>See <a href="0062-react-effects.html">Effects</a> and <a href="0064-react-refs-layout-effects.html">refs and layout Effects</a> for what you do in steps 4 and 5.</p>
+<details class="ask"><summary>Why can commit not be interrupted?</summary><p>Because it changes the live DOM. Stopping halfway would show a screen where some nodes are new and others old, for example an updated total above a stale list.</p></details>
+<details class="ask"><summary>Is rendering always done in small slices?</summary><p>No. In the current source, synchronous, input and default priority updates are rendered without yielding; time slicing applies to lower-priority work such as Transitions. This is internal and configurable, so answer at the behaviour level: React <em>can</em> interrupt a Transition render; do not assume it interrupts an ordinary <code>setState</code>. See <a href="0073-react-concurrent.html">lesson <span data-ln="0073">63</span></a>.</p></details>
+
+<h2 id="consequences"><span class="secno">7. </span>What this explains in everyday code</h2>
+<table>
+<tr><th>Behaviour you see</th><th>Mechanism</th></tr>
+<tr><td>Changing a component's type or <code>key</code> resets its state</td><td>The old Fiber is deleted and a new one created</td></tr>
+<tr><td>State survives a re-render</td><td>The same Fiber is reused; state lives on it, not in the function</td></tr>
+<tr><td>A <code>console.log</code> in a component may print more often than the screen changes</td><td>Render work can be repeated or discarded; Strict Mode also double-calls on purpose</td></tr>
+<tr><td>Mutating a variable during render corrupts results</td><td>A restarted render runs your code again from a partly changed world</td></tr>
+<tr><td>A component defined inside a component loses its state each time</td><td><code>type</code> is a new function on every render, so the Fiber never matches</td></tr>
+</table>
+
+<h2 id="code"><span class="secno">8. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Render is not commit</h3>
+<pre><code>function Price({ value }: { value: number }) {
+  console.log('render');                        // render phase
+  useLayoutEffect(() =&gt; console.log('commit')); // commit phase
+  return &lt;p&gt;{value}&lt;/p&gt;;
+}</code></pre>
+<h3><span class="tier t2">Intermediate</span>Why impure rendering breaks</h3>
+<pre><code>let row = 0;                                    // shared and mutable
+function Row() {
+  row++;                                        // WRONG: how often this runs is up to React
+  return &lt;li&gt;Row {row}&lt;/li&gt;;
+}
+// Right: take what you need from props
+function GoodRow({ index }: { index: number }) { return &lt;li&gt;Row {index + 1}&lt;/li&gt;; }</code></pre>
+<h3><span class="tier t3">Advanced</span>A toy work loop with child and sibling links</h3>
+<pre><code>type Node = { name: string; child?: Node; sibling?: Node; return?: Node };
+
+function next(node: Node): Node | undefined {
+  if (node.child) return node.child;             // go down
+  let current: Node | undefined = node;
+  while (current) {
+    // "complete" current here
+    if (current.sibling) return current.sibling; // go across
+    current = current.return;                    // go up
+  }
+}
+
+let unit: Node | undefined = root;
+function slice() {
+  const end = performance.now() + 5;
+  while (unit &amp;&amp; performance.now() &lt; end) unit = next(unit);
+  if (unit) setTimeout(slice);                   // continue in a later task
+}</code></pre>
+<p>The last line means "ask to be called again". The real Scheduler package instead posts a message through a <code>MessageChannel</code> in the browser because <code>setTimeout</code> is clamped to a few milliseconds (<a href="https://github.com/facebook/react/blob/main/packages/scheduler/src/forks/Scheduler.js">source: Scheduler</a>).</p>
+
+<h2 id="predict"><span class="secno">9. </span>Predict the output</h2>
+<p>Production behaviour (no Strict Mode). What is logged on the first mount?</p>
+<div class="predict" data-answer="Parent Child Sibling childLayout siblingLayout parentLayout"><pre><code>function Parent() {
+  console.log('Parent');
+  useLayoutEffect(() =&gt; console.log('parentLayout'), []);
+  return &lt;&gt;&lt;Child /&gt;&lt;Sibling /&gt;&lt;/&gt;;
+}
+function Child() {
+  console.log('Child');
+  useLayoutEffect(() =&gt; console.log('childLayout'), []);
+  return null;
+}
+function Sibling() {
+  console.log('Sibling');
+  useLayoutEffect(() =&gt; console.log('siblingLayout'), []);
+  return null;
+}</code></pre>
+<div class="why">Components are called on the way down, parent first. Effects are run as subtrees complete, so children come before their parent. All rendering finishes before any Effect runs.</div></div>
+
+<h2 id="quiz"><span class="secno">10. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What is the main reason Fiber replaced plain recursion?</p>
+<button data-correct>So that rendering can pause midway</button>
+<button>So that DOM updates are skipped</button>
+<button>So that components need less code</button>
+<button>So that state is shared globally</button>
+<div class="why">An explicit linked structure lets React stop after any unit and continue later.</div></div>
+<div class="q"><p>2. Which statement about elements and Fibers is right?</p>
+<button>Elements persist and Fibers are recreated</button>
+<button>Both are recreated on every render</button>
+<button data-correct>Elements are recreated and Fibers persist</button>
+<button>Both persist until the component unmounts</button>
+<div class="why">Elements are throwaway descriptions. The Fiber holds state between renders.</div></div>
+<div class="q"><p>3. An in-progress Transition render is abandoned. What does the user see?</p>
+<button>A half updated copy of screen</button>
+<button>A blank page until React retries</button>
+<button>The old screen plus logged errors</button>
+<button data-correct>The last committed screen, still intact</button>
+<div class="why">Work happens on the second tree. Nothing reaches the DOM before commit.</div></div>
+<div class="q"><p>4. Which of these may React run more than once before committing?</p>
+<button>The cleanup of a layout Effect</button>
+<button data-correct>The body of a component function</button>
+<button>The insertion of a DOM node</button>
+<button>The attaching of a DOM ref</button>
+<div class="why">Component bodies belong to the render phase, which can be restarted. The others are commit work.</div></div>
+<div class="q"><p>5. What does <code>childLanes</code> let React do?</p>
+<button>Sort sibling nodes by their keys</button>
+<button>Run sibling components on parallel threads</button>
+<button data-correct>Skip subtrees that have nothing pending</button>
+<button>Cache real DOM nodes between commits</button>
+<div class="why">It records whether anything below needs work, so clean subtrees are not walked.</div></div>
+
+<h2 id="your-turn"><span class="secno">11. </span>Your turn: trace and explain</h2>
+<p>A tree is <code>App &gt; [Toolbar &gt; [Button, Button], List &gt; [Item]]</code>. State changes in <code>List</code>. Say which components are called, and list the begin and complete order on first mount.</p>
+<details><summary>Show solution</summary>
+<p>Update: React starts from the root, but bails out on everything without work, using <code>childLanes</code> to find the path to <code>List</code>. <code>List</code> is called, then <code>Item</code> (new element, new props object). <code>App</code>, <code>Toolbar</code> and the buttons are not called.</p>
+<p>Mount order: begin App, begin Toolbar, begin Button 1, complete Button 1, begin Button 2, complete Button 2, complete Toolbar, begin List, begin Item, complete Item, complete List, complete App.</p></details>
+
+<h2 id="spoken"><span class="secno">12. </span>Your spoken answer (60 seconds): "What is React Fiber?"</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer"><p>"Fiber is the internal architecture of React's reconciler. For every component and DOM node React keeps a Fiber: a long-lived object with its type, state, props, pending priority and links to child, sibling and parent. Because the tree is an explicit linked structure and not the JavaScript call stack, React can do rendering one unit at a time, pause it for urgent input, and resume or throw it away. It builds a work-in-progress copy beside the tree that matches the screen. When that is complete, the commit applies all DOM changes in one uninterruptible pass and the copy becomes current. That is why render must be pure. Those names are implementation details; the public contract is render, then commit."</p></div></details>
+
+<h2 id="follow-ups"><span class="secno">13. </span>Follow-ups to rehearse</h2>
+<details class="ask"><summary>Is Fiber the virtual DOM?</summary><p>"Virtual DOM" is an informal name for the idea of describing UI as objects and comparing before touching the DOM. In React that involves two kinds of object: throwaway elements and persistent Fibers. Fiber is the second, and the part that does the bookkeeping.</p></details>
+<details class="ask"><summary>Does Fiber make React multi-threaded?</summary><p>No. Everything still runs on the main thread. React cooperates: it chooses to stop between units of work so the browser can do other things. One long component body cannot be interrupted.</p></details>
+<details class="ask"><summary>Does interruptible rendering make slow components fast?</summary><p>No. The total work is the same or slightly greater. It improves responsiveness, not throughput. To do less work, see <a href="0074-react-memoisation.html">memoisation</a> and <a href="0076-react-performance.html">performance</a>.</p></details>
+
+<h2 id="next"><span class="secno">14. </span>What next</h2>
+<ul>
+<li><a href="0072-react-hooks-internals.html">Lesson <span data-ln="0072">62</span>: how hooks are stored</a> on the Fiber, and why call order matters.</li>
+<li>Re-read <a href="https://react.dev/learn/render-and-commit">Render and Commit</a> and <a href="https://react.dev/learn/preserving-and-resetting-state">Preserving and Resetting State</a>: the public version of this lesson.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

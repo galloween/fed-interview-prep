@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>60 · Mock interview 2, state and reuse</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 60</span><!--/crumbs--></p>
+<h1>Mock interview 2: refs, Effects, state, context, hooks and stores</h1>
+<p><strong>Format:</strong> about 60 minutes in four rounds. Answer <strong>out loud first</strong>, then open the model answer and rate yourself honestly. The summary at the end lists what to revisit.</p>
+<p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
+<p>Lessons covered: <a href="0064-react-refs-layout-effects.html"><span data-ln="0064">54</span></a>, <a href="0065-react-stale-closures-effect-events.html"><span data-ln="0065">55</span></a>, <a href="0066-react-use-reducer.html"><span data-ln="0066">56</span></a>, <a href="0067-react-context-di.html"><span data-ln="0067">57</span></a>, <a href="0068-react-custom-hooks-composition.html"><span data-ln="0068">58</span></a>, <a href="0069-react-external-stores.html"><span data-ln="0069">59</span></a>. Sheet: <a href="../reference/react-vocabulary.html">vocabulary</a>.</p>
+
+<h2 id="concepts"><span class="secno">1. </span>Round 1: Concepts (20 min)</h2>
+
+<div class="mq" data-topic="refs versus state" data-link="0064-react-refs-layout-effects.html">
+<p class="qtext">1. What is a ref, how does it differ from state, and when may you read or write it?</p>
+<details><summary>Model answer</summary><p>A ref is a stable object <code>{ current }</code> that lives as long as the component instance. Writing it does not schedule a render; setting state does. Use it for values the screen does not depend on (timer ids, previous values used in handlers) and for DOM nodes. Read and write it in event handlers and Effects, not during render, because render must be pure. React fills DOM refs at commit, so they are <code>null</code> during the first render.</p></details></div>
+
+<div class="mq" data-topic="layout effects and imperative handles" data-link="0064-react-refs-layout-effects.html">
+<p class="qtext">2. When do you need <code>useLayoutEffect</code> instead of <code>useEffect</code>? And how does a parent call <code>focus()</code> on a child's input?</p>
+<details><summary>Model answer</summary><p><code>useLayoutEffect</code> runs after the DOM is updated and before the browser paints, so you can measure and re-render without a visible jump, for example to place a tooltip. It blocks painting and does not run on the server, so prefer <code>useEffect</code> otherwise (<a href="https://react.dev/reference/react/useLayoutEffect">useLayoutEffect</a>). For focus: since React 19 <code>ref</code> is an ordinary prop of a function component, so the child passes it to its <code>&lt;input&gt;</code>. To expose only some methods, use <code>useImperativeHandle</code> (<a href="https://react.dev/learn/manipulating-the-dom-with-refs">Manipulating the DOM with refs</a>).</p></details></div>
+
+<div class="mq" data-topic="stale closures and effect events" data-link="0065-react-stale-closures-effect-events.html">
+<p class="qtext">3. Explain a stale closure and give three ways out of one.</p>
+<details><summary>Model answer</summary><p>Each render has its own constants. A function created in one render, kept by a timer, listener or subscription, keeps seeing that render's values. Ways out: list the value as a dependency so the Effect is set up again; use an updater (<code>setN(n =&gt; n + 1)</code>) so the value is not read at all; use <code>useEffectEvent</code> for logic that should see the latest values without re-running the Effect; or keep the value in a ref. An Effect Event may be called only from Effects (or other Effect Events), its identity is not stable, and it must not be used to hide a real dependency (<a href="https://react.dev/reference/react/useEffectEvent">useEffectEvent</a>).</p></details></div>
+
+<div class="mq" data-topic="cleanup and races" data-link="0065-react-stale-closures-effect-events.html">
+<p class="qtext">4. Why does Strict Mode run your Effect twice, and how do you stop a slow old request overwriting a new one?</p>
+<details><summary>Model answer</summary><p>In development React runs setup, cleanup, setup to prove that cleanup undoes setup. For requests, the cleanup marks the run as obsolete (<code>let ignore = false; return () =&gt; { ignore = true; }</code>) or aborts it with an <code>AbortController</code>, ignoring the resulting <code>AbortError</code>. Aborting also saves network work; the flag alone only protects state. Do not "fix" the double run with a ref guard.</p></details></div>
+
+<div class="mq" data-topic="useReducer and state modelling" data-link="0066-react-use-reducer.html">
+<p class="qtext">5. When would you choose <code>useReducer</code> over several <code>useState</code> calls? Why model state as a discriminated union?</p>
+<details><summary>Model answer</summary><p>A reducer suits state where several fields change together, where the next state depends on the current one in non-trivial ways, or where you want transitions named and testable as a pure function. It must be pure; React double-calls it in Strict Mode, and <code>dispatch</code> has a stable identity (<a href="https://react.dev/reference/react/useReducer">useReducer</a>). A union such as <code>{ status: 'loading' } | { status: 'error'; error: Error } | { status: 'done'; data: User[] }</code> makes impossible combinations unrepresentable, unlike three booleans. A reducer that switches on the current status as well as the action is a small state machine.</p></details></div>
+
+<div class="mq" data-topic="context and re-renders" data-link="0067-react-context-di.html">
+<p class="qtext">6. Why does a context update re-render every consumer, and what can you do about it?</p>
+<details><summary>Model answer</summary><p>Consumers subscribe to the whole value. When the provider's <code>value</code> differs by <code>Object.is</code>, all of them render, and <code>memo</code> in between does not stop it (<a href="https://react.dev/reference/react/useContext">useContext</a>). Memoise the value object and its functions; split state and dispatch, or unrelated data, into separate contexts; move the provider lower. If consumers need slices of fast-changing data, use an external store with selectors. Mutating an object held by a context re-renders nothing, because its identity is unchanged.</p></details></div>
+
+<div class="mq" data-topic="dependency injection in React" data-link="0067-react-context-di.html">
+<p class="qtext">7. You miss Angular services. What plays that role in React, and what is the server-rendering trap?</p>
+<details><summary>Model answer</summary><p>There is no injector. You combine: props for explicit dependencies; context to supply an implementation to a subtree (easy to replace in tests); custom hooks as the access point; plain modules for stateless services. A module-level mutable singleton is shared by every request handled by one server process, so one user's data can leak to another; create per-request instances and provide them through context.</p></details></div>
+
+<div class="mq" data-topic="custom hooks and composition" data-link="0068-react-custom-hooks-composition.html">
+<p class="qtext">8. Do two components calling the same custom hook share state? How do compound components work?</p>
+<details><summary>Model answer</summary><p>No. A hook shares logic; every call has its own state (<a href="https://react.dev/learn/reusing-logic-with-custom-hooks">Reusing logic with custom hooks</a>). They look synchronised only if both subscribe to the same external source. Compound components such as <code>&lt;Tabs&gt;&lt;Tabs.Tab/&gt;&lt;Tabs.Panel/&gt;&lt;/Tabs&gt;</code> share state through a context provided by the parent, so the caller controls structure without passing props through each part.</p></details></div>
+
+<div class="mq" data-topic="external stores" data-link="0069-react-external-stores.html">
+<p class="qtext">9. What problem does <code>useSyncExternalStore</code> solve, and what must <code>getSnapshot</code> guarantee?</p>
+<details><summary>Model answer</summary><p>It subscribes a component to data that lives outside React and guarantees that one render does not show two versions of it (tearing). <code>getSnapshot</code> must return the same immutable value while nothing has changed; a new object on every call causes an endless render loop. A store mutation during a Transition makes React fall back to a blocking update, hence "sync". Declare <code>subscribe</code> outside the component to avoid resubscribing, and pass <code>getServerSnapshot</code> for server rendering (<a href="https://react.dev/reference/react/useSyncExternalStore">useSyncExternalStore</a>).</p></details></div>
+
+<h2 id="predict"><span class="secno">2. </span>Round 2: Predict the output (10 min)</h2>
+
+<div class="mq" data-topic="ref versus state" data-link="0064-react-refs-layout-effects.html">
+<p class="qtext">A. After three clicks, what does the button show and what was logged?</p>
+<pre><code>function App() {
+  const ref = useRef(0);
+  const [, force] = useState(0);
+  return &lt;button onClick={() =&gt; {
+    ref.current += 1;
+    console.log(ref.current);
+    if (ref.current === 3) force(1);
+  }}&gt;{ref.current}&lt;/button&gt;;
+}</code></pre>
+<details><summary>Answer</summary><p>Logs 1, 2, 3. The button shows 0 after the first two clicks and 3 after the third, when a render finally happens. Reading a ref during render, as here, is exactly the bug: the screen depends on a value React does not watch.</p></details></div>
+
+<div class="mq" data-topic="stale closure" data-link="0065-react-stale-closures-effect-events.html">
+<p class="qtext">B. What is shown after five seconds?</p>
+<pre><code>const [n, setN] = useState(0);
+useEffect(() =&gt; {
+  const id = setInterval(() =&gt; setN(n + 1), 1000);
+  return () =&gt; clearInterval(id);
+}, []);
+return &lt;p&gt;{n}&lt;/p&gt;;</code></pre>
+<details><summary>Answer</summary><p>1. The interval closes over <code>n = 0</code> and keeps setting 1. Fix with <code>setN((x) =&gt; x + 1)</code>.</p></details></div>
+
+<div class="mq" data-topic="reducer bailout" data-link="0066-react-use-reducer.html">
+<p class="qtext">C. Does the list on screen update after <code>add</code>?</p>
+<pre><code>function reducer(state: string[], action: string) {
+  state.push(action);
+  return state;
+}
+const [items, add] = useReducer(reducer, []);</code></pre>
+<details><summary>Answer</summary><p>No. The same array is returned, so <code>Object.is</code> says nothing changed. It is also impure: Strict Mode may call it twice and push twice. Return <code>[...state, action]</code>.</p></details></div>
+
+<div class="mq" data-topic="context value identity" data-link="0067-react-context-di.html">
+<p class="qtext">D. <code>App</code> re-renders for an unrelated reason. Does the memoised <code>Profile</code> consumer render?</p>
+<pre><code>&lt;UserContext value={{ user, logout }}&gt;
+  &lt;MemoLayout&gt; … &lt;Profile /&gt; … &lt;/MemoLayout&gt;
+&lt;/UserContext&gt;</code></pre>
+<details><summary>Answer</summary><p>Yes. The value object is new on every render of <code>App</code>, so every consumer renders, past any <code>memo</code>. Wrap <code>logout</code> in <code>useCallback</code> and the object in <code>useMemo</code> (or let the compiler do it).</p></details></div>
+
+<h2 id="review"><span class="secno">3. </span>Round 3: Code review (12 min)</h2>
+<div class="mq" data-topic="code review: store hook" data-link="0069-react-external-stores.html">
+<p class="qtext">Find at least six problems.</p>
+<pre><code>let listeners: (() =&gt; void)[] = [];
+export const state = { items: [] as string[], user: null };
+
+export function add(item: string) {
+  state.items.push(item);
+  listeners.forEach((l) =&gt; l());
+}
+
+export function useCart() {
+  const [, setTick] = useState(0);
+  useEffect(() =&gt; {
+    listeners.push(() =&gt; setTick((t) =&gt; t + 1));
+  }, []);
+  return { items: state.items, count: state.items.length };
+}</code></pre>
+<details><summary>Model answer</summary><ol>
+<li>No unsubscribe: listeners pile up after unmount, and twice under Strict Mode.</li>
+<li>The array is mutated, so anything memoised on <code>items</code> never updates.</li>
+<li>A change between the render and the Effect is missed.</li>
+<li>A hand-written subscription can tear during a concurrent render; use <code>useSyncExternalStore</code>.</li>
+<li>Every consumer renders on every change; take a selector.</li>
+<li>A module singleton leaks data between requests if rendered on a server.</li>
+<li>Exporting the mutable <code>state</code> lets anyone change it without notifying.</li>
+</ol>
+<pre><code>let state = { items: [] as string[] };
+const listeners = new Set&lt;() =&gt; void&gt;();
+const subscribe = (l: () =&gt; void) =&gt; { listeners.add(l); return () =&gt; { listeners.delete(l); }; };
+
+export function add(item: string) {
+  state = { ...state, items: [...state.items, item] };
+  listeners.forEach((l) =&gt; l());
+}
+export function useCart&lt;T&gt;(select: (s: typeof state) =&gt; T): T {
+  return useSyncExternalStore(subscribe, () =&gt; select(state), () =&gt; select(state));
+}
+// the selector must return an existing reference or a primitive, never a new object</code></pre></details></div>
+
+<h2 id="coding"><span class="secno">4. </span>Round 4: Live coding (18 min)</h2>
+<div class="mq" data-topic="live coding: tabs" data-link="0068-react-custom-hooks-composition.html">
+<p class="qtext">Build accessible compound <code>Tabs</code> in TypeScript.</p>
+<ul>
+<li>API: <code>&lt;Tabs defaultValue="a"&gt;</code>, <code>&lt;Tabs.List&gt;</code>, <code>&lt;Tabs.Tab value="a"&gt;</code>, <code>&lt;Tabs.Panel value="a"&gt;</code>.</li>
+<li>Uncontrolled by default, controlled when <code>value</code> and <code>onValueChange</code> are given.</li>
+<li>A clear error if a part is used outside <code>Tabs</code>.</li>
+<li>Tab and panel roles with matching ids; left and right arrow keys move between tabs.</li>
+<li>No Effects for derived values.</li>
+</ul>
+<details><summary>Reference solution and rubric</summary>
+<pre><code>type Ctx = { value: string; select: (v: string) =&gt; void; id: string };
+const TabsContext = createContext&lt;Ctx | null&gt;(null);
+
+function useTabs() {
+  const ctx = useContext(TabsContext);
+  if (!ctx) throw new Error('Tabs parts must be inside &lt;Tabs&gt;');
+  return ctx;
+}
+
+type Props = {
+  value?: string;
+  defaultValue?: string;
+  onValueChange?: (v: string) =&gt; void;
+  children: ReactNode;
+};
+
+export function Tabs({ value, defaultValue = '', onValueChange, children }: Props) {
+  const [inner, setInner] = useState(defaultValue);
+  const id = useId();
+  const current = value ?? inner;                      // derived: controlled wins
+
+  function select(next: string) {
+    if (value === undefined) setInner(next);
+    onValueChange?.(next);                             // in the handler, not an Effect
+  }
+  return &lt;TabsContext value={{ value: current, select, id }}&gt;{children}&lt;/TabsContext&gt;;
+}
+
+Tabs.List = function List({ children }: { children: ReactNode }) {
+  function onKeyDown(e: React.KeyboardEvent&lt;HTMLDivElement&gt;) {
+    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    const tabs = [...e.currentTarget.querySelectorAll&lt;HTMLButtonElement&gt;('[role="tab"]')];
+    const i = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    const next = tabs[(i + step + tabs.length) % tabs.length];
+    next.focus();
+    next.click();
+    e.preventDefault();
+  }
+  return &lt;div role="tablist" onKeyDown={onKeyDown}&gt;{children}&lt;/div&gt;;
+};
+
+Tabs.Tab = function Tab({ value, children }: { value: string; children: ReactNode }) {
+  const tabs = useTabs();
+  const selected = tabs.value === value;
+  return (
+    &lt;button type="button" role="tab" id={`${tabs.id}-tab-${value}`}
+      aria-selected={selected} aria-controls={`${tabs.id}-panel-${value}`}
+      tabIndex={selected ? 0 : -1} onClick={() =&gt; tabs.select(value)}&gt;
+      {children}
+    &lt;/button&gt;
+  );
+};
+
+Tabs.Panel = function Panel({ value, children }: { value: string; children: ReactNode }) {
+  const tabs = useTabs();
+  return (
+    &lt;div role="tabpanel" id={`${tabs.id}-panel-${value}`}
+      aria-labelledby={`${tabs.id}-tab-${value}`} hidden={tabs.value !== value}&gt;
+      {children}
+    &lt;/div&gt;
+  );
+};</code></pre>
+<p><strong>Rubric:</strong> context with a guard hook; controlled and uncontrolled from one derived value; callback fired in the handler; <code>useId</code> for ids; roles, <code>aria-selected</code>, roving <code>tabIndex</code> and arrow keys (<a href="0014-accessibility.html">accessibility</a>). Say aloud: the context value is new on each render of <code>Tabs</code>, which is fine at this size. Hidden panels stay mounted and keep state.</p></details></div>
+
+<h2 id="result"><span class="secno">5. </span>Your result</h2>
+<div id="mock-summary"></div>
+<h2 id="next"><span class="secno">6. </span>What next</h2>
+<p>Re-read the lesson behind every "shaky" or "missed" item and answer it aloud again tomorrow. Then go inside React with <a href="0071-react-fiber.html">lesson <span data-ln="0071">61</span></a>.</p>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/mock.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

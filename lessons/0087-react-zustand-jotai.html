@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>77 · Zustand and Jotai</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 77</span><!--/crumbs--></p>
+<h1>Zustand and Jotai: stores, atoms and Angular signals</h1>
+<p><strong>Today's win:</strong> you can write the same small feature with a Zustand store and with Jotai atoms, explain why each component re-renders (or does not), and say which you would pick and why.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://zustand.docs.pmnd.rs/getting-started/introduction">Zustand docs</a>, <a href="https://jotai.org/docs/core/atom">Jotai docs</a>. Versions described: Zustand 5, Jotai 3. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary</h2>
+<dl class="vocab">
+<dt>Client state</dt><dd>Data your app owns: a theme, a basket, which panel is open. Data owned by a server is a different problem, solved in <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">78</span></a>.</dd>
+<dt>External store</dt><dd>State kept <em>outside</em> the React component tree, which components subscribe to (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">59</span></a>).</dd>
+<dt>Selector</dt><dd>A function that picks one piece out of the state, such as <code>s =&gt; s.count</code>. The component re-renders only when that piece changes.</dd>
+<dt>Atom</dt><dd>In Jotai, a description of one small piece of state that others can read or derive from (<a href="https://jotai.org/docs/core/atom">atom</a>).</dd>
+<dt>Derived state</dt><dd>A value calculated from other state rather than stored.</dd>
+</dl>
+
+<h2 id="why"><span class="secno">2. </span>The problem both solve</h2>
+<p>Two components far apart need the same data. Props would pass through everything in between (<a href="0030-react-answers-1.html#q11-model">prop drilling</a>). Context removes the drilling, but every component that reads a context re-renders when its value changes, with no way to subscribe to only one field (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>). A library store adds that fine-grained subscription.</p>
+<div class="plain"><p>Context is a noticeboard: when anything on it changes, everyone who reads the board looks again. A store with selectors is a set of subscriptions: you are told only about the line you asked for.</p></div>
+<div class="angular"><p>In Angular you would write an <code>@Injectable</code> service holding signals, and components would read exactly the signals they need. Zustand and Jotai give React that last property. React has no built-in equivalent of <code>signal()</code>.</p></div>
+
+<h2 id="models"><span class="secno">3. </span>Two shapes: one store, or many atoms</h2>
+<figure>
+<svg viewBox="0 0 400 360" role="img" aria-label="Top: one store object holding count, user and theme. Three components each point to one field through a selector. Bottom: three separate atoms for count, step and total, where total is derived from the other two, and components subscribe to individual atoms." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ar87" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <text x="5" y="18" font-size="14" font-weight="700" style="fill:var(--fg)">Zustand: one store, select from the top</text>
+  <rect x="5" y="30" width="390" height="50" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="60" font-size="14" text-anchor="middle" style="fill:var(--fg)">{ count, user, theme, actions }</text>
+  <rect x="5" y="120" width="120" height="36" rx="8" style="fill:none;stroke:var(--accent)"/>
+  <text x="65" y="143" font-size="13" text-anchor="middle" style="fill:var(--fg)">s =&gt; s.count</text>
+  <rect x="140" y="120" width="120" height="36" rx="8" style="fill:none;stroke:var(--accent)"/>
+  <text x="200" y="143" font-size="13" text-anchor="middle" style="fill:var(--fg)">s =&gt; s.user</text>
+  <rect x="275" y="120" width="120" height="36" rx="8" style="fill:none;stroke:var(--accent)"/>
+  <text x="335" y="143" font-size="13" text-anchor="middle" style="fill:var(--fg)">s =&gt; s.theme</text>
+  <path d="M65,80 V118" fill="none" style="stroke:var(--muted)" marker-end="url(#ar87)"/>
+  <path d="M200,80 V118" fill="none" style="stroke:var(--muted)" marker-end="url(#ar87)"/>
+  <path d="M335,80 V118" fill="none" style="stroke:var(--muted)" marker-end="url(#ar87)"/>
+  <text x="5" y="195" font-size="14" font-weight="700" style="fill:var(--fg)">Jotai: small atoms, compose from the bottom</text>
+  <rect x="35" y="207" width="130" height="40" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="100" y="232" font-size="14" text-anchor="middle" style="fill:var(--fg)">countAtom</text>
+  <rect x="235" y="207" width="130" height="40" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="300" y="232" font-size="14" text-anchor="middle" style="fill:var(--fg)">stepAtom</text>
+  <rect x="120" y="285" width="160" height="40" rx="8" style="fill:none;stroke:var(--ok)"/>
+  <text x="200" y="310" font-size="14" text-anchor="middle" style="fill:var(--fg)">totalAtom (derived)</text>
+  <path d="M100,247 L170,283" fill="none" style="stroke:var(--muted)" marker-end="url(#ar87)"/>
+  <path d="M300,247 L230,283" fill="none" style="stroke:var(--muted)" marker-end="url(#ar87)"/>
+  <text x="200" y="350" font-size="13" text-anchor="middle" style="fill:var(--muted)">a component subscribes to one atom</text>
+</svg>
+<figcaption>Arrows point from the source of truth towards whoever reads it.</figcaption>
+</figure>
+
+<h2 id="zustand"><span class="secno">4. </span>Zustand: a store that is a hook</h2>
+<h3 id="z-basic"><span class="tier t1">Trivial</span>Create and read</h3>
+<p><code>create</code> takes a function that receives <code>set</code> and returns the initial state plus the functions that change it. It returns a hook. No provider is needed (<a href="https://zustand.docs.pmnd.rs/getting-started/introduction">introduction</a>).</p>
+<pre><code>import { create } from 'zustand';
+
+interface CounterState {
+  count: number;
+  increment: () =&gt; void;
+}
+
+export const useCounter = create&lt;CounterState&gt;()((set) =&gt; ({
+  count: 0,
+  increment: () =&gt; set((s) =&gt; ({ count: s.count + 1 })),
+}));
+
+function Badge() {
+  const count = useCounter((s) =&gt; s.count);        // subscribes to count only
+  return &lt;span&gt;{count}&lt;/span&gt;;
+}
+
+function AddButton() {
+  const increment = useCounter((s) =&gt; s.increment); // never changes: never re-renders
+  return &lt;button onClick={increment}&gt;Add&lt;/button&gt;;
+}</code></pre>
+<p>Note the double parentheses <code>create&lt;T&gt;()(...)</code>: it is the documented TypeScript form, needed so that types also work with middleware.</p>
+<details class="ask example"><summary>set merges, one level deep</summary><pre><code>// state: { count: 1, user: { name: 'Ann', vip: true } }
+set({ count: 2 });              // user is kept
+set({ user: { name: 'Bo' } });  // vip is gone: nested objects are replaced
+set((s) =&gt; ({ user: { ...s.user, name: 'Bo' } }));   // correct</code></pre></details>
+<div class="angular"><p>This is a signal service in one call: <code>count</code> is the signal, <code>increment</code> the method, and the selector is the read in the template. Updates must be immutable, as with <code>signal.update()</code> (<a href="0059-react-state-batching.html#immutability">immutability</a>).</p></div>
+
+<h3 id="z-select"><span class="tier t2">Intermediate</span>Selecting several things</h3>
+<p>By default the hook compares the selector's result with strict equality. A selector that builds a <em>new</em> array or object returns something "different" every time, and in version 5 this can throw <code>Maximum update depth exceeded</code> (<a href="https://zustand.docs.pmnd.rs/reference/migrations/migrating-to-v5">v5 migration</a>). Wrap it in <code>useShallow</code>, which compares the contents one level deep:</p>
+<pre><code>import { useShallow } from 'zustand/react/shallow';
+
+// broken: new array on every call
+const [count, user] = useStore((s) =&gt; [s.count, s.user]);
+
+// fine
+const [count2, user2] = useStore(useShallow((s) =&gt; [s.count, s.user]));
+
+// often simplest: one selector per value
+const count3 = useStore((s) =&gt; s.count);</code></pre>
+<details class="ask"><summary>What happens with <code>useStore()</code> and no selector?</summary><p>The component receives the whole state and re-renders on every change. It works, and it throws away the main benefit.</p></details>
+
+<details class="ask example"><summary>a derived value in a Zustand store</summary><pre><code>// do not store totals; compute them in the selector
+const total = useBasket((s) =&gt; s.items.reduce((sum, i) =&gt; sum + i.price, 0));
+// a number: re-renders only when the sum changes</code></pre></details>
+<h3 id="z-async"><span class="tier t2">Intermediate</span>Async actions, reading state, persistence</h3>
+<pre><code>import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
+
+export const useBasket = create&lt;Basket&gt;()(
+  persist(
+    (set, get) =&gt; ({
+      ids: [],
+      add: (id) =&gt; set((s) =&gt; ({ ids: [...s.ids, id] })),
+      checkout: async () =&gt; {
+        await api.order(get().ids);      // get(): current state inside an action
+        set({ ids: [] });
+      },
+    }),
+    { name: 'basket' },                   // localStorage key
+  ),
+);
+
+useBasket.getState().add('a1');           // outside React: tests, interceptors
+const stop = useBasket.subscribe((s) =&gt; console.log(s.ids.length));</code></pre>
+<p>An action is just a function: call <code>set</code> whenever the data arrives. <code>persist</code> saves to <code>localStorage</code> unless you pass another <code>storage</code> (<a href="https://github.com/pmndrs/zustand">README</a>). Do not persist tokens or personal data there (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p>
+
+<h3 id="z-scope"><span class="tier t3">Advanced</span>One store per tree: vanilla store plus context</h3>
+<p>The hook from <code>create</code> is a module-level singleton. That is a problem when two widgets on one page need separate copies, when the initial value comes from props, when tests must not share state, and on a server, where a module-level store lives as long as the process and can leak one user's data into another's page (<a href="https://zustand.docs.pmnd.rs/learn/guides/nextjs">Next.js guide</a>). The fix is to create the store per provider:</p>
+<pre><code>import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createStore, useStore, type StoreApi } from 'zustand';
+
+interface Wallet { balance: number; spend: (n: number) =&gt; void }
+
+const makeWallet = (balance: number) =&gt;
+  createStore&lt;Wallet&gt;()((set) =&gt; ({
+    balance,
+    spend: (n) =&gt; set((s) =&gt; ({ balance: s.balance - n })),
+  }));
+
+const WalletContext = createContext&lt;StoreApi&lt;Wallet&gt; | null&gt;(null);
+
+export function WalletProvider(props: { initial: number; children: ReactNode }) {
+  const [store] = useState(() =&gt; makeWallet(props.initial));   // once per mount
+  return &lt;WalletContext value={store}&gt;{props.children}&lt;/WalletContext&gt;;
+}
+
+export function useWallet&lt;T&gt;(selector: (s: Wallet) =&gt; T): T {
+  const store = useContext(WalletContext);
+  if (!store) throw new Error('WalletProvider missing');
+  return useStore(store, selector);
+}</code></pre>
+<p>Context now carries a <em>stable object</em> (the store), so it never causes re-renders; the subscription does (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>).</p>
+<div class="angular"><p><code>createStore</code> plus a provider is a component-level <code>providers: [WalletStore]</code>. <code>create</code> is <code>providedIn: 'root'</code>.</p></div>
+
+<h2 id="jotai"><span class="secno">5. </span>Jotai: state as small atoms</h2>
+<h3 id="j-basic"><span class="tier t1">Trivial</span>A primitive atom</h3>
+<p>An atom is a <em>definition</em>; it holds no value. Values live in a store that Jotai manages (<a href="https://jotai.org/docs/core/provider">Provider</a>). <code>useAtom</code> looks like <code>useState</code>:</p>
+<pre><code>import { atom, useAtom, useAtomValue, useSetAtom } from 'jotai';
+
+export const countAtom = atom(0);       // module scope, outside components
+
+function Counter() {
+  const [count, setCount] = useAtom(countAtom);
+  return &lt;button onClick={() =&gt; setCount((c) =&gt; c + 1)}&gt;{count}&lt;/button&gt;;
+}
+
+const useRead = () =&gt; useAtomValue(countAtom);   // read only
+const useWrite = () =&gt; useSetAtom(countAtom);    // write only: does not subscribe</code></pre>
+<p>Without a <code>&lt;Provider&gt;</code>, atoms use one default store. A <code>Provider</code> gives a subtree its own values, the same per-tree scoping as above.</p>
+<details class="ask example"><summary>the infinite-loop mistake</summary><p>Atoms are identified by object reference, so creating one during render makes a new one each time (<a href="https://jotai.org/docs/core/use-atom">useAtom</a>).</p><pre><code>function Bad() { const [n] = useAtom(atom(0)); }     // new atom every render
+const nAtom = atom(0);
+function Good() { const [n] = useAtom(nAtom); }</code></pre></details>
+
+<h3 id="j-derived"><span class="tier t2">Intermediate</span>Derived atoms</h3>
+<p>Pass a function and the atom is computed. <code>get</code> inside it both reads and subscribes; dependencies are refreshed on each run.</p>
+<pre><code>const priceAtom = atom(20);
+const qtyAtom = atom(1);
+const totalAtom = atom((get) =&gt; get(priceAtom) * get(qtyAtom));       // read-only
+
+const addAtom = atom(null, (get, set, extra: number) =&gt; {             // write-only
+  set(qtyAtom, get(qtyAtom) + extra);
+});</code></pre>
+<div class="angular"><p>The closest match in this lesson: <code>atom(1)</code> is <code>signal(1)</code>, and a derived atom is <code>computed()</code>, including run-time dependency tracking (<a href="https://angular.dev/guide/signals">Angular signals</a>). The differences: an atom is a key into a store, not the value itself, and reading it re-renders a whole component rather than one template binding.</p></div>
+
+<h3 id="j-async"><span class="tier t3">Advanced</span>Async atoms and Suspense</h3>
+<pre><code>const userIdAtom = atom('u1');
+const userAtom = atom(async (get, { signal }) =&gt; {
+  const res = await fetch(`/api/users/${get(userIdAtom)}`, { signal });
+  return (await res.json()) as User;
+});
+
+function Name() {
+  const user = useAtomValue(userAtom);   // suspends until the promise resolves
+  return &lt;b&gt;{user.name}&lt;/b&gt;;
+}
+// &lt;Suspense fallback="..."&gt;&lt;Name /&gt;&lt;/Suspense&gt;</code></pre>
+<p>While the promise is pending, the component <em>suspends</em> (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a>). The <code>signal</code> lets the old request be aborted when the id changes. For a fallback without Suspense, Jotai offers <code>unwrap</code>; the old <code>loadable</code> helper was removed in version 3 (<a href="https://jotai.org/docs/utilities/async">async utilities</a>). Another v3 move: <code>atomFamily</code> now lives in the <code>jotai-family</code> package (<a href="https://jotai.org/docs/guides/migrating-to-v3">migration</a>).</p>
+<details class="ask example"><summary>persisted atom</summary><pre><code>import { atomWithStorage } from 'jotai/utils';
+const themeAtom = atomWithStorage('theme', 'light');   // localStorage by default</code></pre><p>With server rendering, the server sees only the initial value, so showing the stored one can cause a hydration mismatch (<a href="https://jotai.org/docs/utilities/storage">storage</a>).</p></details>
+
+<details class="ask example"><summary>testing an atom without React</summary><pre><code>import { createStore } from 'jotai';
+const store = createStore();
+store.set(priceAtom, 5);
+store.set(qtyAtom, 3);
+store.get(totalAtom);   // 15</code></pre></details>
+<h2 id="choose"><span class="secno">6. </span>Choosing, and the signals comparison</h2>
+<table>
+<tr><th></th><th>Zustand</th><th>Jotai</th><th>Angular signals</th></tr>
+<tr><td>Unit of state</td><td>One store object</td><td>Many atoms</td><td>Many signals</td></tr>
+<tr><td>Fine-grained reads</td><td>Selectors you write</td><td>Pick the atom</td><td>Automatic</td></tr>
+<tr><td>Derived values</td><td>Selector or compute in render</td><td>Derived atom</td><td><code>computed()</code></td></tr>
+<tr><td>Outside components</td><td><code>getState</code>, <code>subscribe</code></td><td>Via a Jotai store object</td><td>Call the signal</td></tr>
+<tr><td>Update granularity</td><td>Component</td><td>Component</td><td>Template binding</td></tr>
+<tr><td>Fits</td><td>A few related slices with actions</td><td>Many independent, combinable values (editor, filters)</td><td></td></tr>
+</table>
+<p>And the alternatives: local <code>useState</code> first; <a href="0066-react-use-reducer.html">useReducer</a> for complex local transitions; context for rarely changing values; <a href="0032-redux-toolkit.html">Redux Toolkit</a> when a large team wants strict conventions, an action log and its tooling; the URL for anything shareable (<a href="0089-react-routing.html#nav-state">lesson <span data-ln="0089">79</span></a>).</p>
+<figure>
+<svg viewBox="0 0 400 390" role="img" aria-label="Decision flow. If the data comes from a server, use a query library. Else if it should survive a reload or be shared by link, use the URL. Else if only one component or close relatives use it, use useState. Otherwise use a store: Zustand for related state with actions, Jotai for many small combinable values." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <rect x="5" y="5" width="390" height="56" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="28" font-size="14" text-anchor="middle" style="fill:var(--fg)">1. Owned by a server?</text>
+  <text x="200" y="49" font-size="13" text-anchor="middle" style="fill:var(--muted)">yes: TanStack Query, RTK Query</text>
+  <rect x="5" y="81" width="390" height="56" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="104" font-size="14" text-anchor="middle" style="fill:var(--fg)">2. Shareable or survives reload?</text>
+  <text x="200" y="125" font-size="13" text-anchor="middle" style="fill:var(--muted)">yes: URL</text>
+  <rect x="5" y="157" width="390" height="56" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="180" font-size="14" text-anchor="middle" style="fill:var(--fg)">3. Used by one branch of the tree?</text>
+  <text x="200" y="201" font-size="13" text-anchor="middle" style="fill:var(--muted)">yes: useState, lifted as needed</text>
+  <rect x="5" y="233" width="390" height="56" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="256" font-size="14" text-anchor="middle" style="fill:var(--fg)">4. Changes rarely?</text>
+  <text x="200" y="277" font-size="13" text-anchor="middle" style="fill:var(--muted)">yes: context</text>
+  <rect x="5" y="309" width="390" height="70" rx="8" style="fill:none;stroke:var(--accent)"/>
+  <text x="200" y="332" font-size="14" text-anchor="middle" style="fill:var(--fg)">5. Shared and changing: a store</text>
+  <text x="200" y="353" font-size="13" text-anchor="middle" style="fill:var(--muted)">actions on related data: Zustand</text>
+  <text x="200" y="370" font-size="13" text-anchor="middle" style="fill:var(--muted)">many derived values: Jotai</text>
+</svg>
+<figcaption>Ask in order and stop at the first yes.</figcaption>
+</figure>
+
+<h2 id="interview"><span class="secno">7. </span>Interviewer asks</h2>
+<details class="ask"><summary>Why not just put everything in context?</summary><p>Every consumer re-renders when the value changes and there is no selector. You would end up splitting contexts and memoising values, which is building a store by hand (<a href="0046-react-trade-offs.html#r3-q">R3</a>).</p></details>
+<details class="ask"><summary>How does a Zustand component know to re-render?</summary><p>The store keeps a list of listeners. The hook subscribes through <code>useSyncExternalStore</code>, which calls the selector and compares the result (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">59</span></a>).</p></details>
+<details class="ask"><summary>Would you store API responses in Zustand?</summary><p>No. You would have to rebuild caching, staleness, deduplication and refetching. Keep server data in a query cache and keep only client choices (selected id, filters) in the store (<a href="0046-react-trade-offs.html#r4-q">R4</a>).</p></details>
+<details class="ask"><summary>Does React have signals?</summary><p>Not built in. A signal updates exactly the place that reads it; React re-runs the component function and then compares the result. Stores and atoms narrow <em>which</em> components re-run, and the <a href="0075-react-compiler.html">compiler</a> reduces the work inside them.</p></details>
+
+<details><summary>Show the model answer: "Zustand or Jotai, and why not Redux?" (say yours out loud first)</summary>
+<div class="answer" id="stores-answer"><p>Both are small external stores with fine-grained subscriptions. Zustand is one object with actions, read through selectors: I pick it for a handful of related client state such as a basket or a wizard. Jotai composes small atoms with derived atoms, close to signals and <code>computed</code>: I pick it when there are many interdependent values, such as an editor or a filter builder. I would choose Redux Toolkit where the team benefits from one enforced pattern, middleware and an inspectable action log. Server data goes to a query library in every case.</p></div></details>
+
+<h2 id="quiz"><span class="secno">8. </span>Check yourself</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>Which Zustand read re-renders only when <code>count</code> changes?</p>
+<button><code>useCounter()</code></button>
+<button data-correct><code>useCounter((s)=&gt;s.count)</code></button>
+<button><code>useCounter.getState().count</code></button>
+<button><code>useCounter((s)=&gt;s)</code></button>
+<div class="why">The selector narrows the subscription. <code>getState()</code> reads once and does not subscribe.</div></div>
+<div class="q"><p>Why can <code>s =&gt; [s.a, s.b]</code> loop in Zustand 5?</p>
+<button>Arrays cannot be stored in state</button>
+<button>Selectors may only return primitive values</button>
+<button data-correct>It returns new references each time</button>
+<button>The store mutates arrays while rendering</button>
+<div class="why">Use <code>useShallow</code> or two selectors.</div></div>
+<div class="q"><p>What does a Jotai atom object hold?</p>
+<button>The current value of the state</button>
+<button>A list of all subscribed components</button>
+<button data-correct>A definition, with values kept elsewhere</button>
+<button>A React context with its provider</button>
+<div class="why">Atom configs hold no values; a store does.</div></div>
+<div class="q"><p>Two identical widgets need independent state. What do you do?</p>
+<button data-correct>Create one store for each provider</button>
+<button>Call the same create hook twice</button>
+<button>Add persist with two storage names</button>
+<button>Wrap each widget in Strict Mode</button>
+<div class="why">The hook from <code>create</code> is a singleton. A vanilla store per provider, or a Jotai Provider, scopes it.</div></div>
+
+<h2 id="next"><span class="secno">9. </span>What next</h2>
+<ul>
+<li>Build it: a currency basket twice, once per library, with a derived total. Profile both (<a href="0086-react-tooling.html#profiler">lesson <span data-ln="0086">76</span></a>).</li>
+<li>Read: <a href="https://zustand.docs.pmnd.rs/getting-started/introduction">Zustand</a>, <a href="https://jotai.org/docs/core/use-atom">Jotai hooks</a>.</li>
+<li>Next: <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">78</span>: TanStack Query</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

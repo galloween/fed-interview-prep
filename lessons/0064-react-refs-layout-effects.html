@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>54 · Refs, the DOM and layout effects</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 54</span><!--/crumbs--></p>
+<h1>Refs, DOM access and layout effects</h1>
+<p><strong>Today's win:</strong> you can say what a ref is and when to use one instead of state, reach a DOM node safely, measure it without a flicker, and expose a small imperative API from your own component using the React 19 style (<code>ref</code> as an ordinary prop).</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://react.dev/learn/manipulating-the-dom-with-refs">react.dev: Manipulating the DOM with Refs</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Ref object</dt><dd>A plain object <code>{ current: … }</code> that React keeps for one component instance and hands back unchanged on every render (<a href="https://react.dev/reference/react/useRef">useRef</a>).</dd>
+<dt>Ref callback</dt><dd>A function passed to the <code>ref</code> attribute. React calls it with the DOM node when it attaches, and calls the function it returns when it detaches (<a href="https://react.dev/reference/react-dom/components/common#ref-callback">common props</a>).</dd>
+<dt>Layout effect</dt><dd>An effect that runs after React has changed the DOM and <em>before</em> the browser paints: <code>useLayoutEffect</code> (<a href="https://react.dev/reference/react/useLayoutEffect">reference</a>).</dd>
+<dt>Imperative handle</dt><dd>A custom object a component puts into its parent's ref instead of a DOM node (<a href="https://react.dev/reference/react/useImperativeHandle">useImperativeHandle</a>).</dd>
+<dt>Fragment ref</dt><dd>A ref on <code>&lt;Fragment&gt;</code>, added in React 19.3, that gives a limited set of DOM methods over the fragment's children (<a href="https://react.dev/reference/react/Fragment">Fragment</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture: a box React does not watch</h2>
+<p>Two terms first. <strong>Rendering</strong> is React calling your component function to get a description of the screen. <strong>Committing</strong> is React applying the differences to the real page (<a href="0060-react-render-commit.html#three-steps">lesson <span data-ln="0060">50</span></a>).</p>
+<p><strong>State</strong> is data React watches: setting it asks for a new render. A <strong>ref</strong> is data React only <em>stores</em> for you: writing to it does nothing visible.</p>
+<div class="plain"><p>A ref is a pocket in your component. React gives you the same pocket every time it calls your function. You can put anything in it, and React never looks inside to decide whether to redraw.</p></div>
+<figure>
+<svg viewBox="0 0 400 270" role="img" aria-label="A component instance owns two stores kept between renders. Writing state schedules a new render. Writing a ref changes the object and schedules nothing." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="m64" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="5" y="5" width="390" height="112" rx="10" style="fill:none;stroke:var(--rule)"/>
+  <text x="200" y="26" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">One component instance keeps</text>
+  <rect x="20" y="40" width="170" height="62" rx="8" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="105" y="66" font-size="14" text-anchor="middle" style="fill:var(--fg)">state</text>
+  <text x="105" y="88" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">React watches it</text>
+  <rect x="210" y="40" width="170" height="62" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="295" y="66" font-size="14" text-anchor="middle" style="fill:var(--fg)">ref.current</text>
+  <text x="295" y="88" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">React only keeps it</text>
+  <path d="M105,102 V165" style="fill:none;stroke:var(--muted)" marker-end="url(#m64)"/>
+  <path d="M295,102 V165" style="fill:none;stroke:var(--muted)" marker-end="url(#m64)"/>
+  <text x="112" y="140" font-size="12.5" style="fill:var(--muted)">setX(…)</text>
+  <text x="302" y="140" font-size="12.5" style="fill:var(--muted)">current = …</text>
+  <rect x="20" y="170" width="170" height="70" rx="8" style="fill:none;stroke:var(--ok)"/>
+  <text x="105" y="200" font-size="14" text-anchor="middle" style="fill:var(--fg)">new render,</text>
+  <text x="105" y="220" font-size="14" text-anchor="middle" style="fill:var(--fg)">then commit</text>
+  <rect x="210" y="170" width="170" height="70" rx="8" style="fill:none;stroke:var(--rule)"/>
+  <text x="295" y="210" font-size="14" text-anchor="middle" style="fill:var(--fg)">nothing happens</text>
+</svg>
+<figcaption>Writing state causes work. Writing a ref is an ordinary property assignment.</figcaption>
+</figure>
+<table>
+<tr><th></th><th><code>useState</code></th><th><code>useRef</code></th></tr>
+<tr><td>Gives you</td><td><code>[value, setter]</code></td><td><code>{ current: value }</code></td></tr>
+<tr><td>Change it</td><td>Call the setter</td><td>Assign <code>.current</code></td></tr>
+<tr><td>Re-renders?</td><td>Yes (unless the value is <code>Object.is</code>-equal)</td><td>No</td></tr>
+<tr><td>Value inside a running handler</td><td>Snapshot from that render</td><td>Whatever was written last</td></tr>
+<tr><td>Read during render?</td><td>Yes</td><td>No (except one-time initialisation)</td></tr>
+<tr><td>Typical content</td><td>Anything shown on screen</td><td>Timer ids, DOM nodes, third-party instances</td></tr>
+</table>
+<div class="angular"><p>A ref plays two Angular roles. As a mutable field it is like a plain class property that no template reads (a <code>setTimeout</code> id, a chart instance). As a DOM handle it is like <code>viewChild()</code> plus <code>ElementRef</code>. In Angular every class field survives between change detection runs, so you never need a special box. A React component is a function that runs again from the top, so ordinary local variables are lost.</p></div>
+<details class="ask"><summary>Why not just use a variable outside the component?</summary><p>A module-level variable is <em>shared by every instance</em> of the component, and on a server by every request. A ref belongs to one instance and disappears with it (<a href="https://react.dev/reference/react/useRef">useRef</a>). See <a href="0067-react-context-di.html#ssr">the server-side singleton leak</a>.</p></details>
+
+<h2 id="useref"><span class="secno">3. </span>useRef: values that are not for display</h2>
+<h3 id="useref-trivial"><span class="tier t1">Trivial</span>Remember a timer id</h3>
+<pre><code>function Stopwatch() {
+  const [seconds, setSeconds] = useState(0);        // shown: state
+  const intervalId = useRef&lt;number | undefined&gt;(undefined);   // not shown: ref
+
+  function start() {
+    window.clearInterval(intervalId.current);
+    intervalId.current = window.setInterval(() =&gt; setSeconds((s) =&gt; s + 1), 1000);
+  }
+  function stop() { window.clearInterval(intervalId.current); }
+
+  return &lt;&gt;&lt;p&gt;{seconds}&lt;/p&gt;&lt;button onClick={start}&gt;Start&lt;/button&gt;&lt;button onClick={stop}&gt;Stop&lt;/button&gt;&lt;/&gt;;
+}</code></pre>
+<p>If the component can be removed while the timer runs, add an effect whose cleanup clears it (<a href="0065-react-stale-closures-effect-events.html#cleanup">effect cleanup</a>).</p>
+<details class="ask example"><summary>the bug you get when a ref is shown on screen</summary><pre><code>const clicks = useRef(0);
+return &lt;button onClick={() =&gt; { clicks.current++; }}&gt;
+  Clicked {clicks.current} times     {/* stays at 0: nothing re-renders */}
+&lt;/button&gt;;</code></pre></details>
+<details class="ask example"><summary>a local variable is reset on every render</summary><pre><code>let count = 0;                 // a new variable on each call of the component
+const saved = useRef(0);       // the same object on each call</code></pre></details>
+
+<h3 id="useref-rules"><span class="tier t2">Intermediate</span>Do not read or write refs while rendering</h3>
+<p>Rendering must be <strong>pure</strong>: the same props, state and context give the same output (<a href="0058-react-props-purity.html#purity">lesson <span data-ln="0058">48</span></a>). A ref is a mutable value React cannot track, so reading it during render can give a different answer each time. Read and write refs in event handlers and effects. The one documented exception is creating an expensive object once (<a href="https://react.dev/reference/react/useRef">useRef</a>):</p>
+<pre><code>const player = useRef&lt;VideoPlayer | null&gt;(null);
+if (player.current === null) {
+  player.current = new VideoPlayer();   // runs once; safe because the result never changes
+}
+// NOT: useRef(new VideoPlayer()), which constructs a throw-away player on every render</code></pre>
+<details class="ask"><summary>So when is a ref the wrong choice?</summary><p>Whenever the user should see the value change, or another component needs to react to it. If you find yourself writing a ref and then calling a dummy <code>setState</code> to force a redraw, the value was state all along.</p></details>
+
+<h2 id="dom"><span class="secno">4. </span>Reaching the DOM</h2>
+<p>The <strong>DOM</strong> is the browser's tree of objects for the page. Normally you describe it with JSX and let React change it. Some things have no declarative form: focus an input, scroll to a row, play a video, measure a box.</p>
+<h3 id="dom-trivial"><span class="tier t1">Trivial</span>Focus an input</h3>
+<pre><code>import { useRef } from 'react';
+
+function Search() {
+  const inputRef = useRef&lt;HTMLInputElement&gt;(null);
+  return (
+    &lt;&gt;
+      &lt;input ref={inputRef} /&gt;
+      &lt;button onClick={() =&gt; inputRef.current?.focus()}&gt;Focus&lt;/button&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<p><code>ref={inputRef}</code> asks React: "when the node exists, put it in <code>inputRef.current</code>". React sets refs during the commit: it sets an affected ref to <code>null</code> before updating the DOM and to the node right after. During the first render there is no node yet (<a href="https://react.dev/learn/manipulating-the-dom-with-refs">react.dev</a>).</p>
+<figure>
+<svg viewBox="0 0 320 370" role="img" aria-label="Order on mount: render with ref.current null, DOM updated, ref attached, layout effects, browser paints, effects." style="display:block;width:100%;max-width:22rem;height:auto;margin:0 auto">
+  <defs><marker id="m64b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--rule)">
+    <rect x="20" y="5" width="280" height="42" rx="8"/><rect x="20" y="69" width="280" height="42" rx="8"/><rect x="20" y="133" width="280" height="42" rx="8"/><rect x="20" y="197" width="280" height="42" rx="8" style="stroke:var(--accent)"/><rect x="20" y="261" width="280" height="42" rx="8"/><rect x="20" y="325" width="280" height="42" rx="8"/>
+  </g>
+  <g font-size="13.5" text-anchor="middle" style="fill:var(--fg)">
+    <text x="160" y="31">render: ref.current is still null</text>
+    <text x="160" y="95">commit: DOM nodes created</text>
+    <text x="160" y="159">commit: ref.current = node</text>
+    <text x="160" y="223">useLayoutEffect (blocks paint)</text>
+    <text x="160" y="287">browser paints</text>
+    <text x="160" y="351">useEffect</text>
+  </g>
+  <g style="stroke:var(--muted);fill:none" marker-end="url(#m64b)"><path d="M160,47V67"/><path d="M160,111V131"/><path d="M160,175V195"/><path d="M160,239V259"/><path d="M160,303V323"/></g>
+</svg>
+<figcaption>First mount. Refs are ready for layout effects, effects and event handlers, never for the render that creates them. For updates caused by a click, React may run <code>useEffect</code> before the paint (<a href="https://react.dev/reference/react/useEffect">useEffect caveats</a>), so do not rely on the last two steps being in that order.</figcaption>
+</figure>
+<details class="ask"><summary>May I change DOM nodes that React renders?</summary><p>Non-destructive actions (focus, scroll, measure) are safe. Removing or adding children of a node that React manages can leave React's picture and the real page out of step, and can crash. If a third-party library must own some DOM, give it an empty element that React never fills (<a href="https://react.dev/learn/manipulating-the-dom-with-refs">react.dev</a>).</p></details>
+
+<h3 id="flushsync"><span class="tier t2">Intermediate</span>"Scroll to the item I just added"</h3>
+<p>State updates are queued, so the DOM has not changed on the next line. <code>flushSync</code> from <code>react-dom</code> forces React to apply the update immediately (<a href="https://react.dev/reference/react-dom/flushSync">flushSync</a>). It can hurt performance, so keep it for cases like this.</p>
+<pre><code>import { flushSync } from 'react-dom';
+
+function addTodo(todo: Todo) {
+  flushSync(() =&gt; setTodos((t) =&gt; [...t, todo]));
+  listRef.current?.lastElementChild?.scrollIntoView();   // the new &lt;li&gt; now exists
+}</code></pre>
+
+<h3 id="ref-callback"><span class="tier t3">Advanced</span>Ref callbacks: a ref per list item</h3>
+<p>Hooks cannot be called in a loop, so you cannot call <code>useRef</code> once per item. Pass a function to <code>ref</code> instead. React calls it with the node, and since React 19 it may return a cleanup that runs when the node is detached (<a href="https://react.dev/reference/react-dom/components/common#ref-callback">ref callback</a>).</p>
+<pre><code>const nodes = useRef(new Map&lt;string, HTMLLIElement&gt;());
+
+{items.map((item) =&gt; (
+  &lt;li
+    key={item.id}
+    ref={(node) =&gt; {
+      if (!node) return;                         // type narrowing
+      nodes.current.set(item.id, node);
+      return () =&gt; { nodes.current.delete(item.id); };
+    }}
+  &gt;{item.label}&lt;/li&gt;
+))}
+
+// later, in a handler
+nodes.current.get(selectedId)?.scrollIntoView({ block: 'nearest' });</code></pre>
+<ul>
+<li>A callback written inline is a new function on every render, so React runs the old cleanup and then the new callback each time. That is harmless for a map; for expensive work, keep the function stable.</li>
+<li>Strict Mode runs one extra setup and cleanup in development to catch a missing cleanup.</li>
+<li>Do not use an implicit return such as <code>ref={(n) =&gt; (el = n)}</code>: a returned value now means "this is the cleanup", and TypeScript rejects anything else (<a href="https://react.dev/blog/2024/12/05/react-19">React 19</a>).</li>
+</ul>
+<details class="ask example"><summary>observe a node only while it exists</summary><pre><code>const observe = useCallback((node: HTMLElement | null) =&gt; {
+  if (!node) return;
+  const ro = new ResizeObserver(([e]) =&gt; setWidth(e.contentRect.width));
+  ro.observe(node);
+  return () =&gt; ro.disconnect();
+}, []);
+
+return isOpen ? &lt;div ref={observe} /&gt; : null;   // re-attaches correctly each time it appears</code></pre></details>
+
+<h2 id="ref-prop"><span class="secno">5. </span>Refs across components: ref as a prop</h2>
+<p>A parent cannot reach inside your component's DOM unless you let it. Since React 19, <code>ref</code> is an ordinary prop of a function component: accept it and put it on the element you choose (<a href="https://react.dev/blog/2024/12/05/react-19">React 19: ref as a prop</a>).</p>
+<pre><code>import type { ComponentProps } from 'react';
+
+function TextField({ label, ref, ...rest }: ComponentProps&lt;'input'&gt; &amp; { label: string }) {
+  return &lt;label&gt;{label} &lt;input ref={ref} {...rest} /&gt;&lt;/label&gt;;
+}
+
+function Form() {
+  const nameRef = useRef&lt;HTMLInputElement&gt;(null);
+  return &lt;TextField ref={nameRef} label="Name" /&gt;;
+}</code></pre>
+<details class="ask"><summary>What happened to forwardRef?</summary><p>Before React 19, <code>ref</code> was not a prop, so you wrapped the component in <code>forwardRef((props, ref) =&gt; …)</code>. New code does not need it, and React says it will be deprecated in a future release (<a href="https://react.dev/reference/react/forwardRef">forwardRef</a>). You will still meet it in existing code and libraries. For class components a <code>ref</code> still gives the class instance and is not passed as a prop.</p></details>
+<div class="angular"><p>In Angular the parent can take the child <em>component instance</em> with <code>viewChild(ChildComponent)</code> and call any public member. A React function component has no instance to hand out. The child decides what the parent gets: a DOM node, a small object, or nothing.</p></div>
+
+<h3 id="handle"><span class="tier t3">Advanced</span>useImperativeHandle: hand out less</h3>
+<p><strong>Imperative</strong> means "do this now" (<code>focus()</code>), as opposed to declarative "it should look like this". <code>useImperativeHandle</code> replaces what goes into the parent's ref with an object you build:</p>
+<pre><code>import { useImperativeHandle, useRef, type Ref } from 'react';
+
+export interface ComposerHandle { focus(): void; clear(): void; }
+
+function Composer({ ref }: { ref?: Ref&lt;ComposerHandle&gt; }) {
+  const input = useRef&lt;HTMLTextAreaElement&gt;(null);
+  useImperativeHandle(ref, () =&gt; ({
+    focus: () =&gt; input.current?.focus(),
+    clear: () =&gt; { if (input.current) input.current.value = ''; },
+  }), []);                       // dependencies, like an effect
+  return &lt;textarea ref={input} /&gt;;
+}</code></pre>
+<p>The parent can focus and clear, but cannot restyle or remove the textarea. React's advice: if something can be expressed as a prop, use a prop (<code>&lt;Modal open={open}&gt;</code>, not <code>ref.current.open()</code>) (<a href="https://react.dev/reference/react/useImperativeHandle">useImperativeHandle</a>).</p>
+<details class="ask"><summary>When is an imperative handle justified?</summary><p>For one-off actions that are not a lasting state of the UI: focus, scroll into view, select text, start an animation, "scroll to the comment box and focus it". A dialog being open is lasting state, so it is a prop.</p></details>
+
+<h2 id="layout"><span class="secno">6. </span>useLayoutEffect: measure before the user sees</h2>
+<p>An <strong>effect</strong> is code React runs after committing (<a href="0062-react-effects.html#model">lesson <span data-ln="0062">52</span></a>). <code>useEffect</code> usually lets the browser paint first. <code>useLayoutEffect</code> runs <em>before</em> the paint, and any state you set inside it is processed before the paint too (<a href="https://react.dev/reference/react/useLayoutEffect">reference</a>). Use it when the first frame would be wrong.</p>
+<pre><code>function Tooltip({ anchor, children }: { anchor: DOMRect; children: ReactNode }) {
+  const ref = useRef&lt;HTMLDivElement&gt;(null);
+  const [height, setHeight] = useState(0);          // unknown on the first render
+
+  useLayoutEffect(() =&gt; {
+    setHeight(ref.current!.getBoundingClientRect().height);
+  }, [children]);
+
+  const fitsAbove = anchor.top - height &gt;= 0;
+  const top = fitsAbove ? anchor.top - height : anchor.bottom;
+  return &lt;div ref={ref} style={{ position: 'fixed', top, left: anchor.left }}&gt;{children}&lt;/div&gt;;
+}</code></pre>
+<p>Two renders happen, but the user sees only the second. With <code>useEffect</code> the tooltip could flash in the wrong place.</p>
+<table>
+<tr><th></th><th><code>useEffect</code></th><th><code>useLayoutEffect</code></th></tr>
+<tr><td>Runs</td><td>After commit, usually after paint</td><td>After DOM changes, before paint</td></tr>
+<tr><td>Blocks painting</td><td>Not by design</td><td>Yes</td></tr>
+<tr><td>On the server</td><td>Does not run</td><td>Does not run</td></tr>
+<tr><td>Use for</td><td>Subscriptions, fetching, logging</td><td>Measure, then position or adjust</td></tr>
+</table>
+<ul>
+<li>It is slower by design: everything in it delays the frame. Default to <code>useEffect</code>.</li>
+<li>During server rendering there is no layout to measure, so server-rendered markup cannot use this result: render such UI only on the client, or show something that does not depend on size.</li>
+<li>CSS-only answers (flex, grid, anchor positioning where supported) avoid the second render altogether.</li>
+<li>There is also <code>useInsertionEffect</code>, which exists for CSS-in-JS library authors; application code rarely needs it.</li>
+</ul>
+<div class="angular"><p>The nearest Angular hooks are <code>afterNextRender</code> and <code>afterRenderEffect</code>, where you read layout after the DOM has been written. <code>ngAfterViewInit</code> is the older equivalent for "the child nodes exist now".</p></div>
+<details class="ask example"><summary>keep a chat scrolled to the bottom without a jump</summary><pre><code>useLayoutEffect(() =&gt; {
+  const el = listRef.current!;
+  el.scrollTop = el.scrollHeight;     // before paint: no visible jump
+}, [messages.length]);</code></pre></details>
+
+<h2 id="fragment-refs"><span class="secno">7. </span>Fragment refs (React 19.3)</h2>
+<p>A <strong>Fragment</strong> groups elements without adding a DOM node. Until 19.3 there was no way to take a ref to the group, so people added a wrapper <code>&lt;div&gt;</code> that could break the layout. Now <code>&lt;Fragment ref={r}&gt;</code> gives a <code>FragmentInstance</code> (<a href="https://react.dev/blog/2026/09/09/react-19-3">React 19.3</a>, <a href="https://react.dev/reference/react/Fragment">Fragment reference</a>). The short <code>&lt;&gt;…&lt;/&gt;</code> syntax takes no attributes, so write <code>Fragment</code> out.</p>
+<pre><code>import { Fragment, useEffect, useRef } from 'react';
+
+function ClickLogger({ children }) {
+  const group = useRef(null);
+  useEffect(() =&gt; {
+    const instance = group.current;
+    const log = () =&gt; console.log('clicked one of the children');
+    instance.addEventListener('click', log);
+    return () =&gt; instance.removeEventListener('click', log);
+  }, []);
+  return &lt;Fragment ref={group}&gt;{children}&lt;/Fragment&gt;;
+}</code></pre>
+<p class="note">Shown without TypeScript types, as in React's own examples; check which type names your version of the React type definitions exports.</p>
+<table>
+<tr><th>Methods</th><th>Act on</th></tr>
+<tr><td><code>addEventListener</code>, <code>removeEventListener</code>, <code>dispatchEvent</code></td><td>First-level DOM children</td></tr>
+<tr><td><code>focus</code>, <code>focusLast</code>, <code>blur</code></td><td>Nested children, depth first</td></tr>
+<tr><td><code>observeUsing</code>, <code>unobserveUsing</code></td><td>Attach an <code>IntersectionObserver</code> or <code>ResizeObserver</code></td></tr>
+<tr><td><code>getClientRects</code>, <code>getRootNode</code>, <code>compareDocumentPosition</code>, <code>scrollIntoView</code></td><td>Measure and scroll the group</td></tr>
+</table>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<p>No Strict Mode. The component mounts and nobody clicks. What is logged, in order?</p>
+<div class="predict" data-answer="render:null layout:DIV effect:DIV"><pre><code>function App() {
+  const ref = useRef&lt;HTMLDivElement&gt;(null);
+  useEffect(() =&gt; console.log('effect:' + ref.current?.tagName));
+  useLayoutEffect(() =&gt; console.log('layout:' + ref.current?.tagName));
+  console.log('render:' + ref.current);
+  return &lt;div ref={ref} /&gt;;
+}</code></pre><div class="why">Render runs first, when no node exists. Layout effects run before effects even though <code>useEffect</code> is written first: the kind of effect decides, then the order in the file.</div></div>
+
+<h2 id="check"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>What happens when you assign <code>ref.current</code>?</p>
+<button>React schedules another render soon</button>
+<button data-correct>Nothing beyond the assignment itself</button>
+<button>The DOM node updates immediately</button>
+<button>Effects depending on it rerun</button>
+<div class="why">A ref is a plain object; React does not observe it, so no render and no effect follows.</div></div>
+<div class="q"><p>Why avoid reading a ref during render?</p>
+<button>Reading it always throws errors</button>
+<button>It slows down the commit</button>
+<button data-correct>Output becomes unpredictable and impure</button>
+<button>The value is always undefined</button>
+<div class="why">React cannot track the value, so the same inputs could produce different output.</div></div>
+<div class="q"><p>A tooltip flickers as it repositions. Best change?</p>
+<button>Wrap the component with memo</button>
+<button>Store the position inside refs</button>
+<button>Delay the effect with setTimeout</button>
+<button data-correct>Measure inside a layout effect</button>
+<div class="why">A layout effect measures and re-renders before the browser paints the first position.</div></div>
+<div class="q"><p>In React 19 a function component receives a ref as:</p>
+<button data-correct>An ordinary prop named ref</button>
+<button>The second argument, after props</button>
+<button>A value from React context</button>
+<button>Nothing unless wrapped with forwardRef</button>
+<div class="why">The second argument belonged to <code>forwardRef</code>, which new code no longer needs.</div></div>
+<div class="q"><p>What does a ref callback's returned function do?</p>
+<button>Runs before every single render</button>
+<button data-correct>Cleans up when React detaches</button>
+<button>Replaces the node with another</button>
+<button>Tells React to skip updates</button>
+<div class="why">Since React 19 the returned function is the detach cleanup.</div></div>
+<div class="q"><p>Best way to open a dialog component from its parent?</p>
+<button>Expose open and close methods</button>
+<button>Query the DOM and click</button>
+<button data-correct>Pass an open boolean prop</button>
+<button>Mutate a shared module variable</button>
+<div class="why">Lasting UI state should be expressed as a prop; keep imperative handles for one-off actions.</div></div>
+
+<h2 id="your-turn"><span class="secno">10. </span>Your turn: autofocus the first invalid field</h2>
+<p>A form has several <code>TextField</code> components. After a failed submit, focus the first field that has an error. Write it (10 minutes).</p>
+<details><summary>Show solution</summary>
+<pre><code>const inputs = useRef(new Map&lt;string, HTMLInputElement&gt;());
+
+function register(name: string) {
+  return (node: HTMLInputElement | null) =&gt; {
+    if (!node) return;
+    inputs.current.set(name, node);
+    return () =&gt; { inputs.current.delete(name); };
+  };
+}
+
+function onSubmit(event: SubmitEvent&lt;HTMLFormElement&gt;) {
+  event.preventDefault();
+  const errors = validate(values);
+  setErrors(errors);
+  const first = FIELD_ORDER.find((name) =&gt; errors[name]);
+  if (first) inputs.current.get(first)?.focus();     // in the handler: no effect needed
+}
+
+// &lt;TextField ref={register('email')} … /&gt;</code></pre>
+<p>Points to say: the focus is caused by the submit, so it lives in the handler; the map survives renders without causing any; the order comes from data, not from DOM queries. Also give the field <code>aria-invalid</code> and an error description so the focus move is announced usefully (<a href="0014-accessibility.html">accessibility</a>).</p></details>
+
+<h2 id="spoken"><span class="secno">11. </span>Your spoken answer (60 seconds): refs and effects timing</h2>
+<p>Say yours out loud first: "What are refs for, and how does <code>useLayoutEffect</code> differ from <code>useEffect</code>?"</p>
+<details><summary>Show the model answer</summary><div class="answer" id="spoken-refs"><p>A ref is a mutable object React keeps per component instance; changing it does not re-render. I use it for values that are not shown, such as timer ids, and for DOM nodes, which React assigns during commit. I do not read or write it during render. In React 19 <code>ref</code> is a normal prop, so <code>forwardRef</code> is no longer needed, and <code>useImperativeHandle</code> lets me expose a narrow API. <code>useLayoutEffect</code> runs after the DOM changes but before paint, so I can measure and correct without a flicker; it blocks painting and does not run on the server, so <code>useEffect</code> stays the default.</p></div></details>
+<details class="ask"><summary>Does useRef(initialValue) evaluate the argument each render?</summary><p>JavaScript evaluates the argument expression on every call; React ignores the result after the first render. That is why expensive objects are created with the <code>if (ref.current === null)</code> pattern.</p></details>
+<details class="ask"><summary>Can an effect depend on ref.current?</summary><p>Listing it does not make the effect react to it: nothing re-renders when it changes. If you need to react to a node appearing or disappearing, use a ref callback, or store the node in state with <code>ref={setNode}</code> and depend on <code>node</code>.</p></details>
+
+<h2 id="next"><span class="secno">12. </span>What next</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/learn/referencing-values-with-refs">Referencing Values with Refs</a>, <a href="https://react.dev/learn/manipulating-the-dom-with-refs">Manipulating the DOM with Refs</a>, <a href="https://react.dev/reference/react/useLayoutEffect">useLayoutEffect</a>.</li>
+<li>Previous: <a href="0062-react-effects.html">lesson <span data-ln="0062">52</span>: effects</a>. Next: <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">55</span>: stale closures and Effect Events</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, including "why" questions about anything that still feels like magic.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

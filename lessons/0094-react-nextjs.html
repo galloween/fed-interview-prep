@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>86 · Next.js App Router essentials</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 86</span><!--/crumbs--></p>
+<h1>Next.js: the App Router essentials for interviews</h1>
+<p><strong>Today's win:</strong> you can read an <code>app/</code> folder, say what runs where, explain how a page is cached and refreshed, and write a mutation safely.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://nextjs.org/docs/app">Next.js App Router documentation</a>, checked against Next.js 16.5 (December 2026). This framework changes quickly, its caching most of all: name the version in your answer. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. The React ideas underneath are in <a href="0080-react-server-components.html">lesson <span data-ln="0080">70</span></a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Framework</dt><dd>React renders components. Next.js adds routing, server rendering, bundling, caching and a server to run it.</dd>
+<dt>App Router</dt><dd>The routing system based on the <code>app/</code> folder and Server Components. The older <code>pages/</code> folder is the Pages Router.</dd>
+<dt>Route segment</dt><dd>One folder, mapping to one part of the URL (<a href="https://nextjs.org/docs/app/getting-started/layouts-and-pages">docs</a>).</dd>
+<dt>Server Component / Client Component</dt><dd>By default layouts and pages are Server Components, whose code stays on the server. A file marked <code>'use client'</code> starts the client part (<a href="https://nextjs.org/docs/app/getting-started/server-and-client-components">docs</a>).</dd>
+<dt>Hydration</dt><dd>React attaching event handlers to HTML the server produced, making it interactive.</dd>
+<dt>Prerendering / dynamic rendering</dt><dd>Producing the output ahead of time (at build or on refresh) versus at request time.</dd>
+<dt>Streaming</dt><dd>Sending the page in pieces as they become ready.</dd>
+<dt>Server Function</dt><dd>An async function marked <code>'use server'</code> that the browser can call over the network; used to change data it is called a Server Action (<a href="https://nextjs.org/docs/app/getting-started/mutating-data">docs</a>).</dd>
+</dl>
+<div class="angular"><p>Closest thing: Angular with SSR and hydration, plus its router. The big difference is Server Components: a whole component whose code never reaches the browser, which Angular's SSR does not do, since it renders on the server and then ships the same component to hydrate.</p></div>
+
+<h2 id="files"><span class="secno">2. </span>The file system is the router</h2>
+<pre><code>app/
+  layout.tsx              root layout: &lt;html&gt; and &lt;body&gt; (required)
+  page.tsx                /
+  blog/
+    layout.tsx            wraps everything under /blog
+    page.tsx              /blog
+    loading.tsx           shown while /blog content is pending
+    error.tsx             error boundary for this segment
+    [slug]/page.tsx       /blog/anything
+  api/rates/route.ts      HTTP endpoint /api/rates
+proxy.ts                  runs before requests (next to app/)</code></pre>
+<p>A folder becomes reachable only when it has a <code>page</code> or <code>route</code> file (<a href="https://nextjs.org/docs/app/api-reference/file-conventions">all file conventions</a>). A <strong>layout</strong> is shared by the pages below it; on navigation it keeps its state and does not re-render. <code>[slug]</code> is a <strong>dynamic segment</strong>.</p>
+<figure>
+<svg viewBox="0 0 400 310" role="img" aria-label="Nesting order for a segment: the root layout contains the segment layout, which contains the error boundary from error.tsx, which contains the Suspense boundary from loading.tsx, which contains the page." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+<rect x="5" y="5" width="390" height="300" rx="10" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="20" y="30" font-size="13" style="fill:var(--fg)">app/layout.tsx</text>
+<rect x="25" y="45" width="350" height="245" rx="10" style="fill:none;stroke:var(--rule)"/>
+<text x="40" y="70" font-size="13" style="fill:var(--fg)">blog/layout.tsx</text>
+<rect x="45" y="85" width="310" height="190" rx="10" style="fill:none;stroke:var(--bad)"/>
+<text x="60" y="110" font-size="13" style="fill:var(--fg)">error.tsx: error boundary</text>
+<rect x="65" y="125" width="270" height="135" rx="10" style="fill:none;stroke:var(--accent)"/>
+<text x="80" y="150" font-size="13" style="fill:var(--fg)">loading.tsx: Suspense</text>
+<rect x="85" y="170" width="230" height="70" rx="10" style="fill:none;stroke:var(--ok)"/>
+<text x="200" y="211" font-size="14" text-anchor="middle" style="fill:var(--fg)">page.tsx</text>
+</svg>
+<figcaption>An <code>error.tsx</code> does not catch errors from the layout of its own segment: that layout is outside it (<a href="https://nextjs.org/docs/app/api-reference/file-conventions/error">docs</a>).</figcaption>
+</figure>
+<pre><code><span class="tier t1">Trivial</span> app/blog/[slug]/page.tsx
+export default async function Page({ params }: { params: Promise&lt;{ slug: string }&gt; }) {
+  const { slug } = await params;          // params and searchParams are promises
+  const post = await getPost(slug);
+  return &lt;article&gt;&lt;h1&gt;{post.title}&lt;/h1&gt;&lt;p&gt;{post.body}&lt;/p&gt;&lt;/article&gt;;
+}</code></pre>
+<pre><code><span class="tier t2">Intermediate</span> app/blog/error.tsx
+'use client';                              // error boundaries are Client Components
+
+export default function Error({ error, retry }: { error: unknown; retry: () =&gt; void }) {
+  return &lt;button onClick={() =&gt; retry()}&gt;Try again&lt;/button&gt;;
+}</code></pre>
+<p class="muted"><code>retry</code> re-fetches and re-renders the segment and is stable from 16.3; <code>reset</code> only clears the error state (<a href="https://nextjs.org/docs/app/api-reference/file-conventions/error">docs</a>). Error messages from Server Components are replaced in production by a generic one with a <code>digest</code> to match server logs.</p>
+
+<h2 id="boundary"><span class="secno">3. </span>Server and client: where code runs</h2>
+<table>
+<tr><th></th><th>Runs on server</th><th>Runs in browser</th></tr>
+<tr><td>Server Component</td><td>Yes</td><td>No</td></tr>
+<tr><td>Client Component</td><td>Yes, for the first HTML</td><td>Yes</td></tr>
+</table>
+<p>"Client" therefore does not mean "browser only" (<a href="https://nextjs.org/docs/app/guides/server-and-client-boundary">boundary guide</a>). On a first visit the server produces HTML plus the <strong>RSC payload</strong>, a serialised description of the tree; the browser then hydrates the Client Components. On later navigations it receives the payload, not HTML.</p>
+<pre><code><span class="tier t2">Intermediate</span>
+// app/post/[id]/page.tsx  (server)
+import LikeButton from './like-button';
+export default async function Page({ params }: { params: Promise&lt;{ id: string }&gt; }) {
+  const post = await db.post.find((await params).id);   // no API route needed
+  return &lt;LikeButton likes={post.likes} /&gt;;              // pass only what is needed
+}
+
+// like-button.tsx
+'use client';
+import { useState } from 'react';
+export default function LikeButton({ likes }: { likes: number }) {
+  const [n, setN] = useState(likes);
+  return &lt;button onClick={() =&gt; setN(n + 1)}&gt;{n} likes&lt;/button&gt;;
+}</code></pre>
+<p>The boundary rules:</p>
+<ul>
+<li>Everything a <code>'use client'</code> file imports joins the client bundle. Put the directive on the small interactive leaf, not high up.</li>
+<li>Props crossing to the client must be serialisable. A plain function such as <code>onClick</code> cannot cross; a Server Function crosses as a reference.</li>
+<li>A Server Component can be passed <em>through</em> a Client Component as <code>children</code>, because the client receives rendered output, not the code.</li>
+<li>Context does not exist in Server Components. A provider is a Client Component that takes <code>children</code>.</li>
+</ul>
+<details class="ask example"><summary>server content inside a client modal</summary><pre><code>&lt;Modal&gt;        {/* 'use client': owns open state */}
+  &lt;Cart /&gt;     {/* server: fetches data; its code is not shipped */}
+&lt;/Modal&gt;</code></pre></details>
+<details class="ask"><summary>How do you stop server code leaking to the browser?</summary><p>Add <code>import 'server-only'</code> to the module: importing it from client code fails the build. Only environment variables prefixed <code>NEXT_PUBLIC_</code> are put in the client bundle (<a href="https://nextjs.org/docs/app/getting-started/server-and-client-components#preventing-environment-poisoning">docs</a>). Remember that props you pass down are visible to the user.</p></details>
+
+<h2 id="data"><span class="secno">4. </span>Fetching data and streaming</h2>
+<p>A Server Component is <code>async</code> and awaits its data. Identical <code>fetch</code> calls during one render are memoised (asked once); for database calls use React's <code>cache</code>. <code>fetch</code> results are <strong>not cached across requests by default</strong> (<a href="https://nextjs.org/docs/app/getting-started/fetching-data">docs</a>).</p>
+<pre><code><span class="tier t2">Intermediate</span> avoid the waterfall, stream the slow part
+export default async function Page({ params }: PageProps&lt;'/artist/[id]'&gt;) {
+  const { id } = await params;
+  const artistP = getArtist(id);            // start both first
+  const statsP = getStats(id);              // slow
+  const artist = await artistP;
+  return (
+    &lt;&gt;
+      &lt;h1&gt;{artist.name}&lt;/h1&gt;
+      &lt;Suspense fallback={&lt;p&gt;Loading stats…&lt;/p&gt;}&gt;
+        &lt;Stats promise={statsP} /&gt;
+      &lt;/Suspense&gt;
+    &lt;/&gt;
+  );
+}
+async function Stats({ promise }: { promise: Promise&lt;{ plays: number }&gt; }) {
+  return &lt;p&gt;{(await promise).plays} plays&lt;/p&gt;;
+}</code></pre>
+<p><code>loading.tsx</code> is the same Suspense idea applied to a whole segment. A Server Component can also pass an unawaited promise to a Client Component that reads it with <code>use</code>. Waterfalls and Suspense: <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a>.</p>
+
+<h2 id="caching"><span class="secno">5. </span>Caching and revalidation</h2>
+<p>Next.js 16 introduced <strong>Cache Components</strong> (<code>cacheComponents: true</code>), on by default in new projects from <code>create-next-app</code>. You mark what may be reused with <code>'use cache'</code>; everything else that needs the request or fresh data goes behind <code>&lt;Suspense&gt;</code> (<a href="https://nextjs.org/docs/app/getting-started/caching">caching</a>).</p>
+<figure>
+<svg viewBox="0 0 400 250" role="img" aria-label="One page split in three. Static markup and cached components are prerendered into a static shell sent at once, together with the loading fallback. Request-time parts, such as content that reads cookies, stream in afterwards and replace the fallback." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+<text x="200" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">One page, Partial Prerendering</text>
+<rect x="10" y="30" width="380" height="135" rx="10" style="fill:var(--code-bg);stroke:var(--ok)"/>
+<text x="24" y="52" font-size="13" style="fill:var(--muted)">static shell, sent at once</text>
+<rect x="24" y="62" width="352" height="28" rx="6" style="fill:none;stroke:var(--rule)"/>
+<text x="200" y="81" font-size="13" text-anchor="middle" style="fill:var(--fg)">header, nav (plain markup)</text>
+<rect x="24" y="96" width="352" height="28" rx="6" style="fill:none;stroke:var(--rule)"/>
+<text x="200" y="115" font-size="13" text-anchor="middle" style="fill:var(--fg)">product list ('use cache')</text>
+<rect x="24" y="130" width="352" height="28" rx="6" style="fill:none;stroke:var(--accent)" stroke-dasharray="4 3"/>
+<text x="200" y="149" font-size="13" text-anchor="middle" style="fill:var(--fg)">Suspense fallback</text>
+<rect x="10" y="190" width="380" height="50" rx="10" style="fill:none;stroke:var(--accent)"/>
+<text x="200" y="212" font-size="13" text-anchor="middle" style="fill:var(--fg)">streamed at request time: cart, greeting</text>
+<text x="200" y="230" font-size="13" text-anchor="middle" style="fill:var(--muted)">replaces the fallback</text>
+</svg>
+<figcaption>The default with Cache Components: one route mixes prerendered, cached and per-request parts.</figcaption>
+</figure>
+<pre><code><span class="tier t3">Advanced</span>
+import { cacheLife, cacheTag } from 'next/cache';
+
+async function getProducts(category: string) {
+  'use cache';
+  cacheLife('hours');              // how long it may be reused
+  cacheTag('products');            // a name for invalidating it
+  return db.product.findMany({ where: { category } });
+}                                  // arguments become part of the cache key
+
+async function Greeting() {        // per request: wrap in &lt;Suspense&gt;
+  const name = (await cookies()).get('name')?.value;
+  return &lt;p&gt;Hello {name}&lt;/p&gt;;
+}</code></pre>
+<table>
+<tr><th>After data changes</th><th>Effect</th><th>Where</th></tr>
+<tr><td><code>updateTag('products')</code></td><td>Expires at once: the user sees their own write</td><td>Server Actions only</td></tr>
+<tr><td><code>revalidateTag('products', 'max')</code></td><td>Serves stale while refreshing in the background</td><td>Server Actions, Route Handlers</td></tr>
+<tr><td><code>revalidatePath('/shop')</code></td><td>Invalidates cached data of one path</td><td>Server Actions, Route Handlers</td></tr>
+<tr><td><code>refresh()</code></td><td>Refreshes the client router; does not invalidate tagged data</td><td>Server Actions</td></tr>
+</table>
+<p class="muted">Sources: <a href="https://nextjs.org/docs/app/getting-started/revalidating">revalidating</a>, <a href="https://nextjs.org/docs/app/getting-started/mutating-data">mutating data</a>.</p>
+<h3 id="old-caching">The model you will still meet</h3>
+<p>Without Cache Components, projects use <code>fetch(url, { cache: 'force-cache' })</code>, <code>{ next: { revalidate: 3600, tags: ['x'] } }</code>, <code>unstable_cache</code> and route options such as <code>export const revalidate = 3600</code> (<a href="https://nextjs.org/docs/app/guides/caching-without-cache-components">previous model</a>). The older name for timed regeneration of static pages is <strong>ISR</strong> (Incremental Static Regeneration). Ask which model a codebase uses before debugging stale data.</p>
+<details class="ask"><summary>A user saves a change and still sees the old value. Why?</summary><p>Likely the write did not invalidate the cached read, or used <code>revalidateTag</code>, which deliberately serves the stale entry once while refreshing. In a Server Action use <code>updateTag</code> with the tag the read declared. Also check any client-side cache such as TanStack Query (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">78</span></a>).</p></details>
+
+<h2 id="actions"><span class="secno">6. </span>Mutations with Server Actions</h2>
+<pre><code><span class="tier t3">Advanced</span>
+// app/posts/actions.ts
+'use server';
+import { updateTag } from 'next/cache';
+import { redirect } from 'next/navigation';
+
+export async function createPost(formData: FormData) {
+  const session = await auth();
+  if (!session?.user) throw new Error('Unauthorized');   // inside the action, every time
+  const data = PostSchema.parse(Object.fromEntries(formData));
+  await db.post.create({ data: { ...data, authorId: session.user.id } });
+  updateTag('posts');
+  redirect('/posts');              // throws to redirect: nothing after it runs
+}
+
+// app/posts/new/page.tsx (a Server Component)
+&lt;form action={createPost}&gt;&lt;input name="title" /&gt;&lt;button&gt;Create&lt;/button&gt;&lt;/form&gt;</code></pre>
+<p><strong>Security is the interview point.</strong> A Server Function is a public <code>POST</code> endpoint: anyone can call it directly, not only your form. Check authentication and authorisation inside it and validate the input (<a href="https://nextjs.org/docs/app/getting-started/mutating-data">docs</a>). TypeScript types guarantee nothing about a request (<a href="0024-discriminated-unions-typed-apis.html">runtime validation</a>).</p>
+<p>Such a form works before JavaScript loads when rendered by a Server Component. For pending and error states use <code>useActionState</code> and friends (<a href="0079-react-actions-forms.html">lesson <span data-ln="0079">69</span></a>). The client sends Server Functions one at a time, so do not use them for parallel reads.</p>
+
+<h2 id="edges"><span class="secno">7. </span>Route Handlers, Proxy, navigation, metadata</h2>
+<pre><code>// app/api/rates/route.ts: a Route Handler, for webhooks, mobile clients, third parties
+export async function GET() {
+  return Response.json({ EUR: 1 });
+}</code></pre>
+<p>Method names are the exports; a <code>route</code> file cannot sit at the same level as a <code>page</code> (<a href="https://nextjs.org/docs/app/getting-started/route-handlers">docs</a>). Your own Server Components should call the data function directly, not this endpoint.</p>
+<p><strong>Proxy</strong> (<code>proxy.ts</code>, called Middleware before Next.js 16) runs before a request completes: redirects, rewrites, headers, A/B routing. It is not the place for slow data fetching or full authorisation (<a href="https://nextjs.org/docs/app/getting-started/proxy">docs</a>).</p>
+<p><code>&lt;Link&gt;</code> navigates on the client, keeps shared layouts and <strong>prefetches</strong> routes before the click; how much depends on what is static, cached or per request (<a href="https://nextjs.org/docs/app/getting-started/linking-and-navigating">docs</a>). Search parameters: the <code>searchParams</code> prop on the server, <code>useSearchParams</code> on the client. Page titles come from an exported <code>metadata</code> object or <code>generateMetadata</code>, in Server Components only (<a href="https://nextjs.org/docs/app/getting-started/metadata-and-og-images">docs</a>). Plain React routers for comparison: <a href="0089-react-routing.html">lesson <span data-ln="0089">79</span></a>.</p>
+
+<h2 id="hydration"><span class="secno">8. </span>Hydration mismatches</h2>
+<p>The first client render must match the server HTML. <code>Date.now()</code>, random values, <code>localStorage</code> or <code>window</code> checks during render break that (<a href="https://react.dev/reference/react-dom/client/hydrateRoot#hydrating-server-rendered-html">react.dev</a>).</p>
+<div class="predict" data-label="Predict where it logs on a first visit" data-placeholder="server, browser or both, one per log" data-answer="server both"><pre><code>// page.tsx (Server Component)
+export default function Page() { console.log('A'); return &lt;Hello /&gt;; }
+
+// hello.tsx
+'use client';
+export default function Hello() { console.log('B'); return &lt;p&gt;Hello&lt;/p&gt;; }</code></pre>
+<div class="why">A runs only on the server. B runs on the server for the HTML and again in the browser during hydration.</div></div>
+
+<h2 id="check"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What is a page file by default?</p>
+<button>A fully hydrated component</button>
+<button data-correct>A server-only React component</button>
+<button>A markup route handler</button>
+<button>A static HTML file</button>
+<div class="why">Pages and layouts are Server Components unless marked otherwise.</div></div>
+<div class="q"><p>2. What does <code>'use client'</code> mark?</p>
+<button>Code skipping all server rendering</button>
+<button>A component allowed to fetch</button>
+<button data-correct>A boundary into client code</button>
+<button>A function the browser calls</button>
+<div class="why">It and its imports join the client bundle; it still pre-renders on the server. The last option describes <code>'use server'</code>.</div></div>
+<div class="q"><p>3. Where must a Server Action check permissions?</p>
+<button>Only in the rendering page</button>
+<button>Only in the routing proxy</button>
+<button>Only in the submitting form</button>
+<button data-correct>Always inside the action itself</button>
+<div class="why">It can be called directly with a POST request.</div></div>
+<div class="q"><p>4. Which call lets a user read their own write immediately?</p>
+<button data-correct><code>updateTag</code> with the read's tag</button>
+<button><code>revalidateTag</code> with the max profile</button>
+<button><code>cacheLife</code> with the days profile</button>
+<button><code>refresh</code> without any tag invalidation</button>
+<div class="why"><code>updateTag</code> expires the entry at once.</div></div>
+<div class="q"><p>5. What does <code>loading.tsx</code> create?</p>
+<button>An error boundary around the page</button>
+<button data-correct>A Suspense boundary around the page</button>
+<button>A second layout shared by siblings</button>
+<button>A client cache for fetched data</button>
+<div class="why">Its export is the fallback while the segment content is pending.</div></div>
+
+<h2 id="yourturn"><span class="secno">10. </span>Your turn: plan a product page</h2>
+<p>Title and description rarely change, stock changes often, the basket is per user, and there is an "Add to basket" button. Say what is server, client, cached and streamed.</p>
+<details><summary>Show a model plan</summary><ul>
+<li><code>app/products/[id]/page.tsx</code>: Server Component. Product details from a <code>'use cache'</code> function with a long <code>cacheLife</code> and a tag per product; the CMS webhook calls <code>revalidateTag</code> in a Route Handler.</li>
+<li>Stock: its own async component behind <code>Suspense</code>, uncached or very short-lived.</li>
+<li>Basket badge: reads cookies, so behind <code>Suspense</code>.</li>
+<li>Button: a small Client Component calling a Server Action that validates, checks the session, writes and refreshes what changed.</li>
+<li><code>generateMetadata</code>, <code>not-found</code> and <code>error</code> files.</li>
+</ul></details>
+
+<h2 id="answer"><span class="secno">11. </span>Your spoken answer (90 seconds): "Explain the App Router"</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="nextjs"><p>Routes are folders; <code>page</code> makes one reachable, <code>layout</code> wraps and persists, <code>loading</code> and <code>error</code> add Suspense and error boundaries. Components are Server Components by default: they fetch data directly and ship no code. I add <code>'use client'</code> at interactive leaves, and they are still pre-rendered, then hydrated. With Cache Components I mark reusable data with <code>'use cache'</code>, give it a lifetime and tags, and stream per-request parts behind Suspense, so one page mixes a static shell and live content. Writes go through Server Actions, which I treat as public endpoints, and then invalidate by tag.</p></div></details>
+<details class="ask"><summary>When would you not use Next.js?</summary><p>For an application behind a login with no search-engine or first-paint need, a client-rendered Vite app with a router and a query library is simpler to host and reason about (<a href="0086-react-tooling.html">tooling</a>, <a href="0084-react-architecture.html">architecture</a>). Next.js earns its complexity when server rendering, streaming and server data access matter.</p></details>
+<details class="ask"><summary>Do you still need TanStack Query?</summary><p>Not for data a Server Component can read. It remains useful for browser-driven data: polling, infinite scrolling, optimistic updates, refetch on focus.</p></details>
+
+<h2 id="next"><span class="secno">12. </span>What next</h2>
+<ul>
+<li>Primary sources: <a href="https://nextjs.org/docs/app/getting-started/server-and-client-components">server and client components</a>, <a href="https://nextjs.org/docs/app/getting-started/caching">caching</a>, <a href="https://react.dev/reference/rsc/server-components">react.dev Server Components</a>.</li>
+<li>Previous: <a href="0093-react-testing-tools.html">lesson <span data-ln="0093">85</span></a>. Next: <a href="0095-react-tables-virtual-utilities.html">lesson <span data-ln="0095">87</span></a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/predict.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

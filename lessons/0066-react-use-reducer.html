@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>56 · useReducer and modelling state</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 56</span><!--/crumbs--></p>
+<h1>useReducer, state modelling and state machines</h1>
+<p><strong>Today's win:</strong> you can design state so that impossible screens cannot be represented, write a typed reducer, explain derived state, and compare <code>useReducer</code> with Redux and Angular signals without hand-waving.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://react.dev/learn/extracting-state-logic-into-a-reducer">react.dev: Extracting State Logic into a Reducer</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Reducer</dt><dd>A pure function <code>(state, action) =&gt; nextState</code>. Pure means: same inputs, same result, no side effects (<a href="https://react.dev/reference/react/useReducer">useReducer</a>).</dd>
+<dt>Action</dt><dd>A value describing what happened, by convention an object with a <code>type</code> field.</dd>
+<dt>Dispatch</dt><dd>The function that hands an action to React, which then computes the next state with the reducer.</dd>
+<dt>Discriminated union</dt><dd>A TypeScript union of object types that share a literal "tag" field, so the compiler knows which shape you have (<a href="0024-discriminated-unions-typed-apis.html">unions lesson</a>).</dd>
+<dt>State machine</dt><dd>A fixed set of states and the allowed moves between them.</dd>
+<dt>Derived state</dt><dd>A value that can be calculated from props or other state. It should be calculated, not stored (<a href="https://react.dev/learn/choosing-the-state-structure">choosing the state structure</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture: say what happened, decide in one place</h2>
+<p>With <code>useState</code>, each event handler computes the new values itself. With a reducer, handlers only report an event, and one function decides what it means.</p>
+<div class="plain"><p>Think of a bank counter. You do not walk into the vault and move money. You hand in a slip that says "deposit 50", and one clerk with one rule book updates the account. The slip is the <strong>action</strong>, the clerk is the <strong>reducer</strong>.</p></div>
+<figure>
+<svg viewBox="0 0 360 330" role="img" aria-label="A loop: an event handler dispatches an action, React calls the reducer with the current state and the action, the reducer returns the next state, the component renders it, and the user triggers the next event." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <defs><marker id="m66" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="70" y="10" width="220" height="52" rx="8"/><rect x="70" y="95" width="220" height="52" rx="8" style="stroke:var(--accent)"/><rect x="70" y="180" width="220" height="52" rx="8"/><rect x="70" y="265" width="220" height="52" rx="8"/></g>
+  <g font-size="13.5" text-anchor="middle" style="fill:var(--fg)">
+    <text x="180" y="33">handler</text><text x="180" y="52">dispatch(action)</text>
+    <text x="180" y="118">reducer(state, action)</text><text x="180" y="137" style="fill:var(--muted)">pure, one place</text>
+    <text x="180" y="211">next state</text>
+    <text x="180" y="296">component renders it</text>
+  </g>
+  <g style="fill:none;stroke:var(--muted)" marker-end="url(#m66)"><path d="M180,62V93"/><path d="M180,147V178"/><path d="M180,232V263"/><path d="M70,291 C20,291 20,36 68,36"/></g>
+  <text x="24" y="170" font-size="12.5" text-anchor="middle" transform="rotate(-90 24 170)" style="fill:var(--muted)">next user event</text>
+</svg>
+<figcaption>Data moves one way round the loop. Nothing else writes the state.</figcaption>
+</figure>
+
+<h2 id="reducer"><span class="secno">3. </span>Reducers from the ground up</h2>
+<h3 id="reducer-trivial"><span class="tier t1">Trivial</span>A counter</h3>
+<pre><code>type Action = { type: 'inc' } | { type: 'reset' };
+
+function reducer(count: number, action: Action): number {
+  switch (action.type) {
+    case 'inc': return count + 1;
+    case 'reset': return 0;
+  }
+}
+
+function Counter() {
+  const [count, dispatch] = useReducer(reducer, 0);
+  return &lt;button onClick={() =&gt; dispatch({ type: 'inc' })}&gt;{count}&lt;/button&gt;;
+}</code></pre>
+<h3 id="reducer-list"><span class="tier t2">Intermediate</span>A to-do list, immutably</h3>
+<pre><code>interface Todo { id: string; text: string; done: boolean; }
+type Action =
+  | { type: 'added'; id: string; text: string }
+  | { type: 'toggled'; id: string }
+  | { type: 'deleted'; id: string };
+
+function todos(state: Todo[], action: Action): Todo[] {
+  switch (action.type) {
+    case 'added':   return [...state, { id: action.id, text: action.text, done: false }];
+    case 'toggled': return state.map((t) =&gt; (t.id === action.id ? { ...t, done: !t.done } : t));
+    case 'deleted': return state.filter((t) =&gt; t.id !== action.id);
+  }
+}
+
+// the handler creates the id: the reducer stays pure
+dispatch({ type: 'added', id: crypto.randomUUID(), text });</code></pre>
+<p>Note two habits. Name actions after what the user did (<code>added</code>), not after the setter you wish for (<code>set_todos</code>). And never mutate: return new arrays and objects (<a href="0059-react-state-batching.html#immutability">immutability</a>).</p>
+<h3 id="reducer-rules"><span class="tier t3">Advanced</span>What React does with it</h3>
+<ul>
+<li>Actions are queued and the reducer runs during rendering, so it must be pure: no requests, no timers, no id generation. In Strict Mode React calls it twice to expose impurity (<a href="https://react.dev/reference/react/useReducer">useReducer</a>).</li>
+<li><code>dispatch</code> has a stable identity: it can be passed down or listed as a dependency without causing reruns.</li>
+<li>If the reducer returns a value <code>Object.is</code>-equal to the current state, React can skip re-rendering. That is why mutating and returning the same object shows nothing.</li>
+<li>Reading the state right after <code>dispatch</code> gives the old value: the new one exists in the next render.</li>
+<li>A third argument initialises lazily: <code>useReducer(reducer, userId, createInitialState)</code> calls <code>createInitialState(userId)</code> once at the start.</li>
+</ul>
+<details class="ask example"><summary>the mutation bug</summary><pre><code>case 'toggled': {
+  const t = state.find((x) =&gt; x.id === action.id)!;
+  t.done = !t.done;
+  return state;            // same array: React sees no change
+}</code></pre></details>
+<details class="ask"><summary>Where do side effects go, then?</summary><p>In the event handler that dispatches (send the request, then dispatch the outcome), or in an effect if the side effect synchronises with something external. There is no built-in equivalent of a Redux thunk or an NgRx effect; you write a function or a custom hook around <code>dispatch</code>.</p></details>
+
+<h2 id="modelling"><span class="secno">4. </span>Modelling state so bad states cannot exist</h2>
+<p>React's guidance for state shape: group values that change together, avoid contradictions, avoid redundant and duplicated data, and avoid deep nesting (<a href="https://react.dev/learn/choosing-the-state-structure">react.dev</a>).</p>
+<h3 id="booleans"><span class="tier t1">Trivial</span>The boolean soup</h3>
+<pre><code>const [isLoading, setLoading] = useState(false);
+const [error, setError] = useState&lt;string | null&gt;(null);
+const [data, setData] = useState&lt;User | null&gt;(null);
+// loading AND error AND old data at once? The types allow it, so sooner or later it happens.</code></pre>
+<h3 id="unions"><span class="tier t2">Intermediate</span>One discriminated union</h3>
+<pre><code>type Request&lt;T&gt; =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'success'; data: T }
+  | { status: 'failure'; message: string };
+
+function View({ req }: { req: Request&lt;User&gt; }) {
+  switch (req.status) {
+    case 'idle':    return null;
+    case 'loading': return &lt;Spinner /&gt;;
+    case 'success': return &lt;Profile user={req.data} /&gt;;   // data exists only here
+    case 'failure': return &lt;Alert text={req.message} /&gt;;
+  }
+}</code></pre>
+<p>Add a fifth status and, with a return type or an exhaustiveness check, TypeScript points at every <code>switch</code> that forgot it (<a href="0024-discriminated-unions-typed-apis.html">exhaustiveness</a>).</p>
+<details class="ask example"><summary>the exhaustiveness guard</summary><pre><code>default: {
+  const unreachable: never = action;          // compile error if a case is missing
+  throw new Error('Unknown action ' + JSON.stringify(unreachable));
+}</code></pre></details>
+
+<h3 id="machine"><span class="tier t3">Advanced</span>A state machine in a reducer</h3>
+<p>A union says which states exist. A <strong>state machine</strong> also says which moves are legal. Here is a payment button:</p>
+<figure>
+<svg viewBox="0 0 340 330" role="img" aria-label="Payment states: editing goes to submitting on submit. Submitting goes to done on success or to failed on error. Failed goes back to submitting on retry, or to editing on edit." style="display:block;width:100%;max-width:23rem;height:auto;margin:0 auto">
+  <defs><marker id="m66b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--accent)"><rect x="100" y="10" width="140" height="44" rx="22"/><rect x="100" y="130" width="140" height="44" rx="22"/><rect x="10" y="265" width="130" height="44" rx="22" style="stroke:var(--ok)"/><rect x="200" y="265" width="130" height="44" rx="22" style="stroke:var(--bad)"/></g>
+  <g font-size="14" text-anchor="middle" style="fill:var(--fg)"><text x="170" y="37">editing</text><text x="170" y="157">submitting</text><text x="75" y="292">done</text><text x="265" y="292">failed</text></g>
+  <g style="fill:none;stroke:var(--muted)" marker-end="url(#m66b)"><path d="M170,54V128"/><path d="M140,174L85,263"/><path d="M190,174L245,263"/><path d="M280,265 C300,200 280,160 242,152"/><path d="M325,275 C345,120 300,35 242,32"/></g>
+  <g font-size="12.5" style="fill:var(--muted)"><text x="178" y="95">submit</text><text x="62" y="222">ok</text><text x="190" y="222">error</text><text x="252" y="190">retry</text><text x="250" y="58">edit</text></g>
+</svg>
+<figcaption>There is no arrow from submitting on "submit", so a double click cannot pay twice.</figcaption>
+</figure>
+<pre><code>type State =
+  | { status: 'editing'; amount: string }
+  | { status: 'submitting'; amount: string; key: string }
+  | { status: 'failed'; amount: string; key: string; message: string }
+  | { status: 'done'; receiptId: string };
+
+type Event =
+  | { type: 'typed'; amount: string }
+  | { type: 'submit'; key: string }        // idempotency key made by the handler
+  | { type: 'ok'; receiptId: string }
+  | { type: 'error'; message: string }
+  | { type: 'retry' };
+
+function payment(state: State, event: Event): State {
+  switch (state.status) {
+    case 'editing':
+      if (event.type === 'typed') return { ...state, amount: event.amount };
+      if (event.type === 'submit') return { status: 'submitting', amount: state.amount, key: event.key };
+      return state;
+    case 'submitting':
+      if (event.type === 'ok') return { status: 'done', receiptId: event.receiptId };
+      if (event.type === 'error') return { ...state, status: 'failed', message: event.message };
+      return state;                       // ignores a second 'submit'
+    case 'failed':
+      if (event.type === 'retry') return { status: 'submitting', amount: state.amount, key: state.key };
+      if (event.type === 'typed') return { status: 'editing', amount: event.amount };
+      return state;
+    case 'done':
+      return state;
+  }
+}</code></pre>
+<p>Switching on the <em>state</em> first, then on the event, makes illegal moves fall through harmlessly. A retry reuses the same key so the server can detect a repeat. The state blocks double dispatches that React has already processed; the server-side key is what really protects money (<a href="0039-concurrency-consistency.html">concurrency</a>). For big machines there are libraries such as XState; the idea is the same.</p>
+
+<h2 id="derived"><span class="secno">5. </span>Derived state: calculate, do not store</h2>
+<pre><code>// stored twice: must be kept in step by hand
+const [items, setItems] = useState&lt;Item[]&gt;([]);
+const [total, setTotal] = useState(0);
+
+// derived: cannot disagree
+const total = items.reduce((sum, i) =&gt; sum + i.priceMinor, 0);
+
+// store the id, derive the object
+const [selectedId, setSelectedId] = useState&lt;string | null&gt;(null);
+const selected = items.find((i) =&gt; i.id === selectedId) ?? null;   // updates and deletions just work</code></pre>
+<p>If a calculation is measurably slow, cache it with <code>useMemo</code> (<a href="0074-react-memoisation.html">memoisation</a>) or let the React Compiler do it (<a href="0075-react-compiler.html">compiler</a>). It is still derived. Copying a value into state with an effect is the classic mistake (<a href="0062-react-effects.html#no-effect">you might not need an effect</a>).</p>
+<div class="angular"><p>This is <code>computed()</code>: never a second writable signal that you sync by hand. <code>linkedSignal</code> covers the "writable but reset when the source changes" case, for which React usually uses a <code>key</code> or stores an id (<a href="0061-react-reconciliation-keys.html#keys">keys</a>).</p></div>
+<details class="ask"><summary>Is it ever right to copy a prop into state?</summary><p>When the prop is only a starting value and later changes should be ignored: name it <code>initialText</code> or <code>defaultValue</code> so the intent is visible (<a href="https://react.dev/learn/choosing-the-state-structure">react.dev</a>). To reset when identity changes, give the component a <code>key</code>.</p></details>
+
+<h2 id="compare"><span class="secno">6. </span>useState, useReducer, Redux, signals</h2>
+<table>
+<tr><th></th><th><code>useState</code></th><th><code>useReducer</code></th><th>Redux Toolkit</th><th>Angular signals</th></tr>
+<tr><td>Scope</td><td>One component</td><td>One component</td><td>A store for many components</td><td>Component or service</td></tr>
+<tr><td>Update by</td><td>Setter</td><td>Dispatching actions</td><td>Dispatching actions</td><td><code>set</code> / <code>update</code></td></tr>
+<tr><td>Logic lives in</td><td>Handlers</td><td>One reducer</td><td>Slices, thunks, listeners</td><td>Methods</td></tr>
+<tr><td>Readers re-render</td><td>Owner and its subtree</td><td>Owner and its subtree</td><td>Components whose selected value changed</td><td>Consumers of the signal</td></tr>
+<tr><td>Extras</td><td>None</td><td>Testable transitions</td><td>DevTools history, middleware, RTK Query</td><td><code>computed</code></td></tr>
+</table>
+<p>Reducer and Redux share the pure-function idea. The difference is where the state lives and how components subscribe (<a href="0069-react-external-stores.html#redux">how Redux works inside</a>, <a href="0032-redux-toolkit.html">Redux Toolkit</a>). Note that Redux Toolkit reducers may "mutate" because Immer turns that into an immutable update; a plain <code>useReducer</code> reducer may not (<code>use-immer</code> offers <code>useImmerReducer</code>).</p>
+<div class="angular"><p>NgRx users already know this: actions, reducers, selectors. <code>useReducer</code> is a component-local mini store without effects or selectors. A signal is a mutable cell with tracking; a reducer is a rule for producing the next value.</p></div>
+<details class="ask"><summary>When do you move from useState to useReducer?</summary><p>When many handlers change the same state in related ways, when updates must obey rules, or when bugs come from wrong state transitions. React's docs treat the two as interchangeable and suggest a reducer where incorrect updates keep appearing (<a href="https://react.dev/learn/extracting-state-logic-into-a-reducer">comparison</a>).</p></details>
+<details class="ask"><summary>How do you share a reducer's state with distant children?</summary><p>Put <code>state</code> and <code>dispatch</code> into two separate contexts. <code>dispatch</code> never changes, so components that only send actions are not re-rendered by state changes (<a href="0067-react-context-di.html#split">context lesson</a>, <a href="https://react.dev/learn/scaling-up-with-reducer-and-context">react.dev</a>).</p></details>
+
+<h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
+<p>One click on a freshly mounted component, no Strict Mode. What does the handler log?</p>
+<div class="predict" data-answer="0"><pre><code>const [n, dispatch] = useReducer((s: number) =&gt; s + 1, 0);
+function onClick() {
+  dispatch();
+  dispatch();
+  console.log(n);
+}</code></pre><div class="why">Dispatch only queues. In this render <code>n</code> is still 0; the next render shows 2.</div></div>
+
+<h2 id="check"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>Which line may appear inside a reducer?</p>
+<button data-correct>Returning a new filtered array</button>
+<button>Calling fetch to save data</button>
+<button>Pushing into the state array</button>
+<button>Reading Date.now for a timestamp</button>
+<div class="why">The others are side effects, mutation or a non-deterministic read.</div></div>
+<div class="q"><p>The reducer mutates state and returns it. The screen:</p>
+<button>Updates after a short delay</button>
+<button>Throws an error right away</button>
+<button data-correct>Stays unchanged, same reference returned</button>
+<button>Updates twice under Strict Mode</button>
+<div class="why">React compares with <code>Object.is</code> and can skip rendering.</div></div>
+<div class="q"><p>Why prefer a status union over several booleans?</p>
+<button>Unions render noticeably faster always</button>
+<button data-correct>Contradictory combinations cannot be expressed</button>
+<button>React requires unions with reducers</button>
+<button>Booleans cannot be stored safely</button>
+<div class="why">The type system rules out states such as loading and failed together.</div></div>
+<div class="q"><p>A list and a selected item: what do you store?</p>
+<button>The whole selected item object</button>
+<button>A second copied filtered list</button>
+<button>An effect keeping both synchronised</button>
+<button data-correct>Only the selected item's id</button>
+<div class="why">Deriving the object from the id means edits and deletions cannot leave a stale copy.</div></div>
+<div class="q"><p>Which part should generate a random id?</p>
+<button data-correct>The event handler, before dispatching</button>
+<button>The reducer, during its switch</button>
+<button>The component body, every render</button>
+<button>An effect watching the list</button>
+<div class="why">Reducers must be pure; the random value travels inside the action.</div></div>
+
+<h2 id="your-turn"><span class="secno">9. </span>Your turn: undo and redo</h2>
+<p>Write a generic reducer that adds undo and redo to any value (10 minutes).</p>
+<details><summary>Show solution</summary>
+<pre><code>interface History&lt;T&gt; { past: T[]; present: T; future: T[]; }
+type HistoryAction&lt;T&gt; = { type: 'set'; value: T } | { type: 'undo' } | { type: 'redo' };
+
+function history&lt;T&gt;(s: History&lt;T&gt;, a: HistoryAction&lt;T&gt;): History&lt;T&gt; {
+  switch (a.type) {
+    case 'set':
+      if (Object.is(a.value, s.present)) return s;
+      return { past: [...s.past, s.present], present: a.value, future: [] };
+    case 'undo': {
+      if (s.past.length === 0) return s;
+      return { past: s.past.slice(0, -1), present: s.past.at(-1)!, future: [s.present, ...s.future] };
+    }
+    case 'redo': {
+      if (s.future.length === 0) return s;
+      const [next, ...rest] = s.future;
+      return { past: [...s.past, s.present], present: next!, future: rest };
+    }
+  }
+}</code></pre>
+<p>Say: a pure function, so it is unit-testable without rendering; a new edit clears the redo stack; cap <code>past</code> if memory matters. Each operation copies arrays, so it is O(n) in history length (<a href="0019-stacks-queues-graphs.html">stacks</a>).</p></details>
+
+<h2 id="spoken"><span class="secno">10. </span>Your spoken answer (60 seconds): reducers and state shape</h2>
+<p>Say yours out loud first: "When do you use <code>useReducer</code>?"</p>
+<details><summary>Show the model answer</summary><div class="answer" id="spoken-reducer"><p>A reducer is a pure function from state and action to the next state; <code>dispatch</code> queues an action and React runs the reducer while rendering. I reach for it when several events update related state and the rules matter, because the transitions live in one testable place. I model the state as a discriminated union so contradictory screens cannot exist, treat it as a small state machine when order matters, and derive everything derivable instead of storing it. It is the same idea as a Redux reducer but local to a component; Redux adds a shared store, selective subscriptions, middleware and tooling.</p></div></details>
+<details class="ask"><summary>Can two components share one useReducer?</summary><p>Each call creates separate state. To share, call it once in a common parent and pass state and dispatch down, directly or through context.</p></details>
+
+<h2 id="next"><span class="secno">11. </span>What next</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/reference/react/useReducer">useReducer</a>, <a href="https://react.dev/learn/choosing-the-state-structure">Choosing the State Structure</a>.</li>
+<li>Previous: <a href="0065-react-stale-closures-effect-events.html">stale closures</a>. Next: <a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span>: context and dependency injection</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

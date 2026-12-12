@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>75 · Design a React feature</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 75</span><!--/crumbs--></p>
+<h1>The feature design round: from requirement to React, out loud</h1>
+<p><strong>Today's win:</strong> you can run a 45-minute "design this feature" round in a fixed order, and every choice you name comes with its alternative and its cost.</p>
+<p class="muted">Time: about 45 minutes. Method for larger systems: <a href="0036-system-design-method.html">system design method</a> and the <a href="0037-frontend-system-design-case.html">front-end case</a>. State placement: <a href="0084-react-architecture.html#model">lesson <span data-ln="0084">74</span></a>. Primary source: <a href="https://react.dev/learn/thinking-in-react">react.dev: Thinking in React</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Functional and non-functional requirements</dt><dd>What the feature does, versus how well: speed, accessibility, security, offline behaviour.</dd>
+<dt>Component tree</dt><dd>The breakdown of the screen into nested components, and which of them owns which state.</dd>
+<dt>Data contract</dt><dd>The typed shape of requests and responses agreed with the back end.</dd>
+<dt>Cursor pagination</dt><dd>Asking for "the next items after this marker" instead of "page 7", so inserts do not shift the pages.</dd>
+<dt>Optimistic update</dt><dd>Showing the expected result before the server confirms, and undoing on failure.</dd>
+<dt>Idempotency key</dt><dd>A client-generated id that lets the server treat a repeated request as the same one (<a href="0039-concurrency-consistency.html">concurrency</a>).</dd>
+<dt>Feature flag</dt><dd>A runtime switch that releases a feature to some users and can turn it off without a deploy.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: eight moves in order</h2>
+<figure>
+<svg viewBox="0 0 360 600" role="img" aria-label="Eight steps: clarify, sketch screen and components, place state, define data contract, handle every UI state, mutations, quality concerns, ship and measure." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+<rect x="20" y="8" width="320" height="52" rx="8"/><rect x="20" y="82" width="320" height="52" rx="8"/><rect x="20" y="156" width="320" height="52" rx="8"/><rect x="20" y="230" width="320" height="52" rx="8"/><rect x="20" y="304" width="320" height="52" rx="8"/><rect x="20" y="378" width="320" height="52" rx="8"/><rect x="20" y="452" width="320" height="52" rx="8"/><rect x="20" y="526" width="320" height="52" rx="8"/></g>
+<g font-size="14" text-anchor="middle" style="fill:var(--fg)">
+<text x="180" y="39">1. Clarify (5 min)</text><text x="180" y="113">2. Screen and component tree (5)</text><text x="180" y="187">3. Place the state (5)</text><text x="180" y="261">4. Data contract and fetching (8)</text><text x="180" y="335">5. Loading, empty, error, offline (5)</text><text x="180" y="409">6. Mutations (7)</text><text x="180" y="483">7. Performance, a11y, security (7)</text><text x="180" y="557">8. Testing, rollout, metrics (3)</text></g>
+<g style="stroke:var(--muted)" stroke-width="2"><path d="M180 60V80"/><path d="M180 134V154"/><path d="M180 208V228"/><path d="M180 282V302"/><path d="M180 356V376"/><path d="M180 430V450"/><path d="M180 504V524"/></g>
+</svg>
+<figcaption>Say the plan at the start, so the interviewer can redirect you.</figcaption>
+</figure>
+<p>react.dev's own method is the same core in small: break the UI into components, build a static version, find the minimal state, decide where it lives, add the data flowing back up (<a href="https://react.dev/learn/thinking-in-react">Thinking in React</a>).</p>
+<div class="angular"><p>Your Angular design instincts carry over: smart and dumb components, typed API layer, reactive forms thinking. Translate "service with a BehaviorSubject" into "query cache, URL or store", and do not propose recreating DI and RxJS unless asked.</p></div>
+
+<h2 id="brief"><span class="secno">3. </span>Worked case: transaction history with "send again"</h2>
+<p><strong>Prompt:</strong> "Design the transactions screen of a banking web app. Users search and filter their history, open a transaction, and can send the same payment again."</p>
+<h3 id="clarify">1. Clarify</h3>
+<p>Ask, then state assumptions:</p>
+<table>
+<tr><th>Question</th><th>Assumed answer and why it matters</th></tr>
+<tr><td>How much history?</td><td>Tens of thousands of rows: server-side filtering, pagination, maybe virtualisation</td></tr>
+<tr><td>Live updates?</td><td>New card payments should appear within a minute: polling or push</td></tr>
+<tr><td>Search on what?</td><td>Merchant and reference, done by the server</td></tr>
+<tr><td>Devices?</td><td>Phone first</td></tr>
+<tr><td>SEO needed?</td><td>No, behind login: a client-rendered app is fine</td></tr>
+<tr><td>Can "send again" be undone?</td><td>No: never show it as done before the server says so</td></tr>
+</table>
+<p>Out of scope, said aloud: statements export, disputes.</p>
+<h3 id="tree">2. Screen and component tree</h3>
+<figure>
+<svg viewBox="0 0 360 400" role="img" aria-label="Component tree: TransactionsPage owns filters from the URL and contains FilterBar, TransactionList with TransactionRow, and TransactionDetails which opens RepeatPaymentDialog." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="60" y="10" width="240" height="56" rx="8"/><rect x="5" y="120" width="105" height="56" rx="8"/><rect x="128" y="120" width="105" height="56" rx="8"/><rect x="250" y="120" width="105" height="56" rx="8"/><rect x="128" y="230" width="105" height="56" rx="8"/><rect x="250" y="230" width="105" height="70" rx="8"/></g>
+<g font-size="13" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="35">TransactionsPage</text><text x="57" y="153">FilterBar</text><text x="180" y="145">Transaction</text><text x="180" y="163">List</text><text x="302" y="145">Transaction</text><text x="302" y="163">Details</text><text x="180" y="255">Transaction</text><text x="180" y="273">Row</text><text x="302" y="255">Repeat</text><text x="302" y="273">Payment</text><text x="302" y="291">Dialog</text></g>
+<text x="180" y="54" font-size="13" text-anchor="middle" style="fill:var(--muted)">reads filters from URL</text>
+<g style="stroke:var(--muted)" stroke-width="2" fill="none"><path d="M120 66L57 118"/><path d="M180 66V118"/><path d="M240 66L302 118"/><path d="M180 176V228"/><path d="M302 176V228"/></g>
+<text x="180" y="350" font-size="13" text-anchor="middle" style="fill:var(--muted)">data down as props</text>
+<text x="180" y="372" font-size="13" text-anchor="middle" style="fill:var(--muted)">changes up: navigate (URL) or mutate</text>
+</svg>
+<figcaption>Components follow the screen's parts; the page wires them.</figcaption>
+</figure>
+<h3 id="state">3. Place the state</h3>
+<table>
+<tr><th>State</th><th>Home</th></tr>
+<tr><td>Search text, filters</td><td>URL search params (<a href="0031-react-answers-2-state-across-navigation.html">state across navigation</a>)</td></tr>
+<tr><td>Open transaction</td><td>URL path <code>/transactions/:id</code>, so Back closes it on a phone</td></tr>
+<tr><td>Pages of transactions, one transaction</td><td>query cache</td></tr>
+<tr><td>Dialog open, form fields</td><td>local to the dialog</td></tr>
+<tr><td>Grouping by day, totals on screen</td><td>derived during render</td></tr>
+</table>
+<h3 id="data">4. Data contract and fetching</h3>
+<pre><code>type Money = { minor: number; currency: string };          // never floating-point pounds
+type Transaction = {
+  id: string; at: string; title: string; amount: Money;
+  status: 'pending' | 'completed' | 'failed' | 'reversed';
+  payeeId?: string;
+};
+type Page = { items: Transaction[]; nextCursor: string | null };
+// GET /transactions?q=&amp;status=&amp;cursor=&amp;limit=50
+// POST /payments   header Idempotency-Key   body { payeeId, amount }</code></pre>
+<pre><code>function useTransactions(filters: { q: string; status: string }) {
+  return useInfiniteQuery({
+    queryKey: ['transactions', filters],                  // each filter set cached separately
+    queryFn: ({ pageParam, signal }) =&gt; getTransactions(filters, pageParam, signal),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) =&gt; last.nextCursor,          // null means no more
+    staleTime: 30_000,
+  });
+}</code></pre>
+<p><code>initialPageParam</code> and <code>getNextPageParam</code> drive the paging; <code>data.pages</code> holds what has arrived (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/infinite-queries">infinite queries</a>). The <code>signal</code> cancels requests nobody needs. Alternative: a hand-written Effect, which means re-building caching, cancellation and deduplication (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">78</span></a>).</p>
+<p>Typing must stay instant while the URL and requests lag a little:</p>
+<pre><code>const [params, setParams] = useSearchParams();                    // React Router
+const [text, setText] = useState(params.get('q') ?? '');
+const debounced = useDebouncedValue(text, 300);                   // your own small hook
+
+useEffect(() =&gt; {                                                 // sync input to URL
+  setParams((p) =&gt; { debounced ? p.set('q', debounced) : p.delete('q'); return p; },
+            { replace: true });                                   // no history entry per word
+}, [debounced]);</code></pre>
+<p>Say the caveat: two copies of the text now exist, so a Back navigation must also reset <code>text</code> (for example by giving the filter bar a <code>key</code> from the location), and the lint rule will ask you to deal with <code>setParams</code> as a dependency. Debounce limits requests; <code>useDeferredValue</code> only defers rendering (<a href="https://react.dev/reference/react/useDeferredValue">comparison</a>).</p>
+<h3 id="states">5. Every state of the screen</h3>
+<table>
+<tr><th>Situation</th><th>UI</th></tr>
+<tr><td>first load</td><td>skeleton rows of the right height</td></tr>
+<tr><td>new filter</td><td>keep old rows, dim them, show a spinner (<code>placeholderData: keepPreviousData</code>)</td></tr>
+<tr><td>no results</td><td>say which filters are active and offer "clear"</td></tr>
+<tr><td>first load failed</td><td>message with retry</td></tr>
+<tr><td>next page failed</td><td>keep loaded rows, inline retry</td></tr>
+<tr><td>offline</td><td>show cached rows marked with their age; disable payments</td></tr>
+</table>
+<h3 id="mutation">6. The mutation: sending money</h3>
+<figure>
+<svg viewBox="0 0 360 420" role="img" aria-label="Payment states: editing, then confirming, then sending; sending leads to sent, rejected, or unknown; unknown is resolved by checking status with the same idempotency key." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="110" y="10" width="140" height="44" rx="8"/><rect x="110" y="90" width="140" height="44" rx="8"/><rect x="110" y="170" width="140" height="44" rx="8"/><rect x="5" y="270" width="105" height="44" rx="8"/><rect x="128" y="270" width="105" height="44" rx="8"/><rect x="250" y="270" width="105" height="44" rx="8"/><rect x="180" y="360" width="175" height="44" rx="8"/></g>
+<g font-size="14" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="37">editing</text><text x="180" y="117">confirming</text><text x="180" y="197">sending</text><text x="57" y="297">sent</text><text x="180" y="297">rejected</text><text x="302" y="297">unknown</text><text x="267" y="387">check status by key</text></g>
+<g style="stroke:var(--muted)" stroke-width="2" fill="none"><path d="M180 54V88"/><path d="M180 134V168"/><path d="M140 214L60 268"/><path d="M180 214V268"/><path d="M220 214L300 268"/><path d="M302 314V358"/></g>
+</svg>
+<figcaption>A timeout is not a failure: the server may have processed the payment.</figcaption>
+</figure>
+<pre><code>function RepeatPaymentDialog({ source }: { source: Transaction }) {
+  const [key] = useState(() =&gt; crypto.randomUUID());   // one intent, one key
+  const queryClient = useQueryClient();
+  const pay = useMutation({
+    mutationFn: () =&gt; postPayment({ payeeId: source.payeeId!, amount: source.amount }, key),
+    onSuccess: () =&gt; queryClient.invalidateQueries({ queryKey: ['transactions'] }),
+  });
+  return (
+    &lt;Dialog title="Send again"&gt;
+      &lt;p&gt;Send &lt;MoneyText value={source.amount} /&gt; to {source.title}?&lt;/p&gt;
+      &lt;button onClick={() =&gt; pay.mutate()} disabled={pay.isPending || pay.isSuccess}&gt;
+        {pay.isPending ? 'Sending…' : 'Confirm'}
+      &lt;/button&gt;
+      {pay.isError &amp;&amp; &lt;PaymentProblem error={pay.error} /&gt;}
+    &lt;/Dialog&gt;
+  );
+}</code></pre>
+<p>Why no optimistic update: rolling back "money sent" destroys trust. For a reversible action such as starring a transaction, optimistic is right (<a href="0046-react-trade-offs.html#r6-q">rollback</a>). The disabled button stops double clicks; the key is what protects against retries and reloads of the request. The amount is re-validated by the server regardless.</p>
+<details class="ask"><summary>Where does the key break down?</summary><p>If the dialog closes and reopens, a new key is made, so a user retrying after "unknown" could pay twice. Keep the pending intent (key and body) until its outcome is known, for example in the feature's store or session storage, and resume it instead of creating a new one.</p></details>
+<h3 id="quality">7. Performance, accessibility, security</h3>
+<ul>
+<li><strong>Performance:</strong> route-level code splitting with <code>lazy</code> for the dialog and details (<a href="https://react.dev/reference/react/lazy">lazy</a>); virtualise only if the loaded row count makes the profiler complain (<a href="0095-react-tables-virtual-utilities.html#virtual">virtual lists</a>); stable keys from ids.</li>
+<li><strong>Accessibility:</strong> a real list or table, links for rows (not clickable divs), labelled filters, a status message with the result count, focus moved into and out of the dialog, a "Load more" button as well as infinite scroll.</li>
+<li><strong>Security:</strong> no sensitive data in URLs (a search term can be one: discuss it), step-up authentication for payments, never trust client-side checks (<a href="0013-frontend-security.html">security</a>).</li>
+</ul>
+<h3 id="ship">8. Testing, rollout, metrics</h3>
+<p>Unit-test money formatting and grouping; component tests with a mocked network for each row of the states table and for the double-submit and timeout cases (<a href="0082-react-testing.html">testing</a>); one end-to-end happy path. Release behind a flag; watch error rate, request latency, time to first row, payment "unknown" rate, and interaction latency (INP, <a href="0011-web-performance.html">performance</a>).</p>
+
+<h2 id="pushback"><span class="secno">4. </span>Follow-ups the interviewer will throw</h2>
+<details class="ask"><summary>New transactions must appear live. What changes?</summary><p>Start with refetching on focus and a polling interval: cheap and reliable. If seconds matter, server-sent events or a WebSocket delivers "something changed", and the client invalidates the query or patches the cache by id. Do not insert rows above what the user is reading; offer a "new transactions" button.</p></details>
+<details class="ask"><summary>Why not Redux for all of this?</summary><p>The data is the server's. Redux Toolkit's RTK Query would be a reasonable equivalent of the query cache if Redux is already there (<a href="0032-redux-toolkit.html">Redux Toolkit</a>); hand-written slices for server data would not.</p></details>
+<details class="ask"><summary>Would you use Server Components?</summary><p>If the app is on a framework that supports them, the first page of rows can be rendered on the server and interactive filters stay client components (<a href="0080-react-server-components.html">lesson <span data-ln="0080">70</span></a>). For an existing client-only app behind a login, the migration cost is rarely justified by this screen alone.</p></details>
+<details class="ask"><summary>50,000 rows are loaded and scrolling stutters.</summary><p>Profile first. Then virtualise, memoise the row if its props are stable, and move per-row formatters out of render (create <code>Intl.NumberFormat</code> once). Also ask why the user needs 50,000 rows rather than better filters.</p></details>
+
+<h2 id="quiz"><span class="secno">5. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. First thing to do with a design prompt?</p>
+<button>Draw the final component tree</button>
+<button data-correct>Clarify requirements and state assumptions</button>
+<button>Choose a state management library</button>
+<button>Write the fetching hook code</button>
+<div class="why">The answers change pagination, rendering and data choices.</div></div>
+<div class="q"><p>2. A payment request times out. What should the UI show?</p>
+<button>Failed, and offer a fresh retry</button>
+<button>Succeeded, because it probably did arrive</button>
+<button data-correct>Unknown, then check using the key</button>
+<button>Nothing, and silently close the dialog</button>
+<div class="why">The server may have committed it.</div></div>
+<div class="q"><p>3. Why cursor pagination for a live history?</p>
+<button>It lets users jump to pages</button>
+<button data-correct>New rows do not shift results</button>
+<button>It removes the need for caching</button>
+<button>It makes each response much smaller</button>
+<div class="why">Offset pages duplicate or skip items when rows are inserted.</div></div>
+<div class="q"><p>4. Where do the screen's filters live?</p>
+<button>In component state of rows</button>
+<button>In a global singleton object</button>
+<button>In the query cache entries</button>
+<button data-correct>In the URL search parameters</button>
+<div class="why">Shareable, restorable, and part of the query key.</div></div>
+
+<h2 id="turn"><span class="secno">6. </span>Your turn: a notification centre</h2>
+<p>"A bell in the header shows an unread count and a panel of notifications; opening one marks it read and navigates." Do the eight moves aloud in 20 minutes, then compare.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="notification-centre">
+<ul>
+<li><strong>Clarify:</strong> delivery latency (within 30 s), volume (hundreds), cross-tab consistency (yes), sensitive content (yes).</li>
+<li><strong>Tree:</strong> <code>NotificationBell</code> (count) and a lazy <code>NotificationPanel</code> with <code>NotificationItem</code> links.</li>
+<li><strong>State:</strong> list and unread count are server state (two queries, so the header never loads the whole list); panel open is local.</li>
+<li><strong>Contract:</strong> <code>GET /notifications?cursor=</code>, <code>GET /notifications/unread-count</code>, <code>POST /notifications/:id/read</code> (naturally idempotent). Items are a discriminated union by <code>kind</code>.</li>
+<li><strong>Freshness:</strong> poll the count and refetch on focus; move to server-sent events if latency demands it.</li>
+<li><strong>Mutation:</strong> mark read optimistically (cheap to undo): cancel in-flight queries, snapshot, update list and count, roll back on error, invalidate on settle.</li>
+<li><strong>States:</strong> empty, loading, failed with retry; unknown <code>kind</code> renders a generic item rather than crashing; boundary around the panel so the header survives.</li>
+<li><strong>A11y:</strong> button named "Notifications, 3 unread", <code>aria-expanded</code>, focus into the panel and back, Escape closes; do not announce every poll.</li>
+<li><strong>Security:</strong> render text, not HTML; validate link targets.</li>
+<li><strong>Ship:</strong> tests for count and rollback; flag; monitor request volume, since every open tab polls.</li>
+</ul></div></details>
+<h3 id="rubric">Rubric</h3>
+<p>Senior signal: clear assumptions, a state table, all UI states, a failure story for writes, and at least two trade-offs with costs. Staff signal: also rollout, observability, what the back end must provide, and what you would deliberately not build yet.</p>
+
+<h2 id="spoken"><span class="secno">7. </span>Your spoken answer: the opening (30 seconds)</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="design-opening"><p>"Let me first check scope and constraints, then I will sketch the screen and components, decide where each piece of state lives, agree the data contract, and walk through loading, failure and the write path. I will finish with performance, accessibility, testing and rollout. Stop me wherever you want more depth."</p></div></details>
+
+<h2 id="next"><span class="secno">8. </span>What next</h2>
+<ul>
+<li>Rehearse with another prompt: an <a href="0046-react-trade-offs.html#r13-q">accessible autocomplete</a>, a multi-step onboarding form, a live price board.</li>
+<li>Next: <a href="0086-react-tooling.html">lesson <span data-ln="0086">76</span>: tooling</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask follow-up questions in the chat, or ask for a fresh prompt and answer it as if it were the real round.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

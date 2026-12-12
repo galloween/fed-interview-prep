@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>88 · Mock interview 4, final React round</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 88</span><!--/crumbs--></p>
+<h1>Mock interview 4: the whole React track</h1>
+<p><strong>Format:</strong> about 90 minutes in five rounds, like a final on-site: fundamentals at speed, internals and performance, libraries and architecture, code, and design. Answer <strong>out loud first</strong>, then open the model answer and rate yourself. The summary at the end lists what to revisit.</p>
+<p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
+<p>Earlier mocks: <a href="0063-react-mock-1.html">1</a>, <a href="0070-react-mock-2.html">2</a>, <a href="0077-react-mock-3.html">3</a>. Sheets for review afterwards: <a href="../reference/react-vocabulary.html">vocabulary</a>, <a href="../reference/react-jsx-syntax.html">JSX</a>.</p>
+
+<h2 id="format"><span class="secno">1. </span>How to take it</h2>
+<figure>
+<svg viewBox="0 0 360 390" role="img" aria-label="Five rounds in order: fundamentals 15 minutes, internals and performance 20, libraries and architecture 20, code 20, design 15." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="20" y="8" width="320" height="56" rx="8"/><rect x="20" y="88" width="320" height="56" rx="8"/><rect x="20" y="168" width="320" height="56" rx="8"/><rect x="20" y="248" width="320" height="56" rx="8"/><rect x="20" y="328" width="320" height="56" rx="8"/></g>
+<g font-size="14" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="41">1. Fundamentals: 15 min</text><text x="180" y="121">2. Internals, performance: 20 min</text><text x="180" y="201">3. Libraries, architecture: 20 min</text><text x="180" y="281">4. Code: 20 min</text><text x="180" y="361">5. Design: 15 min</text></g>
+<g style="stroke:var(--muted)" stroke-width="2"><path d="M180 64V86"/><path d="M180 144V166"/><path d="M180 224V246"/><path d="M180 304V326"/></g>
+</svg>
+<figcaption>Keep to the clock: an unfinished answer is information too.</figcaption>
+</figure>
+<p>A strong answer has four parts: the direct answer, the mechanism, a trade-off or limit, and a short example. For an Angular comparison, one sentence is enough.</p>
+
+<h2 id="round1"><span class="secno">2. </span>Round 1: Fundamentals at speed</h2>
+
+<div class="mq" data-topic="render, commit, state" data-link="0060-react-render-commit.html">
+<p class="qtext">1. A state setter is called. Describe everything that happens until pixels change.</p>
+<details><summary>Model answer</summary><p>The update is queued and batched with others from the same tick. React renders: it calls the component and, by default, its descendants, producing a new element tree, with no DOM work. It reconciles that with the previous tree by type, position and key. In the commit it applies the minimal DOM changes and runs layout Effects before the browser paints; other Effects run afterwards. If nothing differs, the DOM is not touched.</p></details></div>
+
+<div class="mq" data-topic="keys and state identity" data-link="0061-react-reconciliation-keys.html#keys">
+<p class="qtext">2. How do you reset a form when the selected customer changes, and why does it work?</p>
+<details><summary>Model answer</summary><p>Give the form <code>key={customerId}</code>. State belongs to a position in the tree identified by type and key; a new key means a different component, so the old one unmounts and a fresh one mounts with initial state. No Effect that copies props into state, and no render with stale data.</p></details></div>
+
+<div class="mq" data-topic="effects and closures" data-link="0065-react-stale-closures-effect-events.html">
+<p class="qtext">3. What is a stale closure in React, and name three ways out.</p>
+<details><summary>Model answer</summary><p>Each render creates new functions that see that render's values. A callback that outlives the render (interval, subscription) keeps the old ones. Ways out: list the value as a dependency so the Effect re-subscribes; use an updater <code>setX(v =&gt; …)</code>; read it through an Effect Event (<code>useEffectEvent</code>) for logic that should see the latest value without re-running the Effect; or a ref. Suppressing the lint rule is not a way out.</p></details></div>
+
+<div class="mq" data-topic="refs and layout effects" data-link="0064-react-refs-layout-effects.html">
+<p class="qtext">4. When do you use a ref instead of state, and useLayoutEffect instead of useEffect?</p>
+<details><summary>Model answer</summary><p>A ref is for a value that persists but must not affect what is rendered: a DOM node, a timer id. Changing it does not re-render, and you should not read or write it during rendering (lazy initialisation aside). <code>useLayoutEffect</code> runs after DOM changes and before paint, so use it when you must measure and then adjust without a visible flash, such as positioning a tooltip. It blocks painting, so it is the exception.</p></details></div>
+
+<div class="mq" data-topic="context cost" data-link="0067-react-context-di.html">
+<p class="qtext">5. Why does a context update re-render every consumer, and what do you do about it?</p>
+<details><summary>Model answer</summary><p>Consumers subscribe to the whole value and React compares it by reference; there is no selector. So a new object each render re-renders all consumers, even those using an unchanged field. Keep the value stable with <code>useMemo</code> (or the compiler), split contexts by change rate (state versus dispatch), keep providers narrow, or move fast-changing data to a store with selectors.</p></details></div>
+
+<h2 id="round2"><span class="secno">3. </span>Round 2: Internals and performance</h2>
+
+<div class="mq" data-topic="fiber and hooks" data-link="0072-react-hooks-internals.html">
+<p class="qtext">6. Why can hooks not be called inside an if?</p>
+<details><summary>Model answer</summary><p>React keeps a component's hook state on its internal fiber in call order, not by name. On the next render the nth call gets the nth slot. A skipped call shifts every later one onto the wrong state. That is an implementation detail; the public contract is the Rules of Hooks: call them at the top level of components or custom hooks. <code>use</code> is the documented exception that may be called conditionally.</p></details></div>
+
+<div class="mq" data-topic="concurrent rendering" data-link="0073-react-concurrent.html">
+<p class="qtext">7. What does useTransition do, what does it not do, and how does useDeferredValue differ?</p>
+<details><summary>Model answer</summary><p>It marks state updates as non-urgent: React renders them in the background and can abandon that render when something urgent such as typing arrives; <code>isPending</code> reports progress, and already visible content is not replaced by a Suspense fallback. It does not make the work cheaper, run it on another thread, delay network requests, or work for a controlled text input's own value; updates after an <code>await</code> need wrapping again. <code>useDeferredValue</code> is for when you receive a value and cannot wrap the setter: the expensive part renders with a lagging copy.</p></details></div>
+
+<div class="mq" data-topic="memoisation and compiler" data-link="0075-react-compiler.html">
+<p class="qtext">8. With the React Compiler, is useMemo obsolete? What breaks memoisation without it?</p>
+<details><summary>Model answer</summary><p>The compiler memoises components and hooks automatically, so new code mostly needs no manual memoisation; <code>useMemo</code>/<code>useCallback</code> remain for precise control, for example keeping an Effect dependency stable. It does not share caches between components and does not memoise arbitrary functions outside React; code must follow the rules of React. Without it, <code>memo</code> is defeated by any prop that is new each render: inline objects, arrays, functions, or <code>children</code> elements.</p></details></div>
+
+<div class="mq" data-topic="performance method" data-link="0076-react-performance.html">
+<p class="qtext">9. Typing in a search box above a large list is slow. What do you do, in order?</p>
+<details><summary>Model answer</summary><p>Reproduce in a production-like build and profile (React Profiler, browser performance panel) to separate script, layout and network. Then: move state down or pass the list as <code>children</code>; memoise the list (or rely on the compiler); <code>useDeferredValue</code> for the list; virtualise if the DOM is the cost; debounce only the request. Prove it with the same measurement, ideally INP from real users (<a href="0046-react-trade-offs.html">trade-offs</a>).</p></details></div>
+
+<div class="mq" data-topic="Suspense and errors" data-link="0078-react-suspense-data.html">
+<p class="qtext">10. What can suspend, and how do you avoid a data waterfall?</p>
+<details><summary>Model answer</summary><p>Lazy components, <code>use()</code> reading a promise, and data sources built for Suspense; data fetched in an Effect does not. A waterfall appears when a child starts its request only after a parent's finished and rendered it. Start requests early and in parallel (route loaders, prefetching, promises created above), and place boundaries by what the user can read independently. Pair each with an error boundary for failure.</p></details></div>
+
+<div class="mq" data-topic="server components and hydration" data-link="0080-react-server-components.html">
+<p class="qtext">11. Server Components versus SSR: what is the difference, and what may cross the client boundary?</p>
+<details><summary>Model answer</summary><p>SSR renders components to HTML for the first paint; those same components are then hydrated and run again in the browser. Server Components run only on the server (or at build), ship no JavaScript of their own, can read data directly, and cannot use state or Effects. <code>'use client'</code> marks a module and its dependencies as client code. Props crossing from server to client must be serialisable: plain data, dates, maps, sets, promises, JSX and Server Functions, but not ordinary functions or class instances (<a href="https://react.dev/reference/rsc/use-client">use client</a>). A hydration mismatch means the client's first render differed from the server HTML.</p></details></div>
+
+<div class="mq" data-topic="Actions and new APIs" data-link="0079-react-actions-forms.html">
+<p class="qtext">12. What do useActionState and useOptimistic give you? What is Activity for?</p>
+<details><summary>Model answer</summary><p><code>useActionState</code> wraps a (possibly async) action, giving the latest result, a dispatch function and <code>isPending</code>; calls are queued and run in order. <code>useOptimistic</code> shows a temporary value while an action runs and falls back to the real value when it ends, so a failed action rolls back by itself if the real value was never changed. <code>&lt;Activity mode="hidden"&gt;</code> hides a subtree but keeps its state and DOM, cleaning up its Effects until it is shown again (<a href="https://react.dev/reference/react/Activity">Activity</a>).</p></details></div>
+
+<h2 id="round3"><span class="secno">4. </span>Round 3: Libraries and architecture</h2>
+
+<div class="mq" data-topic="state libraries" data-link="0087-react-zustand-jotai.html">
+<p class="qtext">13. Context, Redux Toolkit, Zustand, Jotai, TanStack Query: choose for a banking dashboard and justify.</p>
+<details><summary>Model answer</summary><p>First split by kind. Server data: a query cache (TanStack Query, or RTK Query if Redux is already there). Shareable view state: the URL. Local UI: <code>useState</code>. Rarely changing, widely read: context. Remaining shared client state: often little; Zustand for a small store with selectors, Jotai when the state is many independent pieces that derive from each other, Redux Toolkit when a large team wants one predictable update log, tooling and conventions. Name what you would not add.</p></details></div>
+
+<div class="mq" data-topic="server state" data-link="0088-react-tanstack-query.html">
+<p class="qtext">14. Explain staleTime, gcTime and invalidation. Why does my data refetch "for no reason"?</p>
+<details><summary>Model answer</summary><p><code>staleTime</code> is how long data counts as fresh; the default is zero, so cached data is shown and refetched when a new observer mounts, the window regains focus or the network returns. <code>gcTime</code> is how long unused data stays in the cache (5 minutes by default). Invalidation marks matching keys stale and refetches active ones, typically after a mutation. Failed queries retry three times with backoff by default (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">important defaults</a>).</p></details></div>
+
+<div class="mq" data-topic="routing and forms" data-link="0089-react-routing.html">
+<p class="qtext">15. What do route loaders solve? When React Hook Form instead of useState?</p>
+<details><summary>Model answer</summary><p>Loaders start data fetching at navigation, before components render, which removes render-then-fetch waterfalls and gives one place for pending and error UI. React Router offers declarative, data and framework modes (<a href="https://reactrouter.com/start/modes">modes</a>). A few fields are fine as controlled state. A form library helps with many fields, validation timing, field arrays and submission state; React Hook Form keeps values mostly uncontrolled to limit re-renders, and a Zod schema gives one definition of validation and type (<a href="0090-react-forms-libraries.html">forms</a>).</p></details></div>
+
+<div class="mq" data-topic="UI and styling choices" data-link="0091-react-ui-libraries.html">
+<p class="qtext">16. Headless components or a full UI kit? And why is runtime CSS-in-JS a problem with Server Components?</p>
+<details><summary>Model answer</summary><p>Headless (for example Radix, often via shadcn-style copied source) gives behaviour and accessibility while you own the look; you also own more code and design work. A full kit such as MUI is faster for internal tools and consistent out of the box, at the price of weight and overriding. Runtime CSS-in-JS generates styles while components run on the client and often relies on context, neither of which Server Components have; zero-runtime options, CSS Modules or utility CSS avoid that (<a href="0092-react-styling.html">styling</a>).</p></details></div>
+
+<div class="mq" data-topic="architecture" data-link="0084-react-architecture.html#folders">
+<p class="qtext">17. The codebase has 200 components in one folder and everything imports everything. Plan the change.</p>
+<details><summary>Model answer</summary><p>Do not rewrite. Agree the target (feature folders with public APIs, a shared layer, one dependency direction) and record it. Add lint boundary rules that forbid new violations while listing existing ones. Move one feature at a time, when work touches it, starting with a leaf. Keep tests behavioural so moves do not break them. Track the violation count; stop when the remaining ones cost less than fixing them.</p></details></div>
+
+<div class="mq" data-topic="testing and TypeScript" data-link="0082-react-testing.html">
+<p class="qtext">18. What is your test strategy for a payment form, and how would you type its states?</p>
+<details><summary>Model answer</summary><p>Unit-test money and validation rules; component tests with React Testing Library and a mocked network for success, rejection, timeout and double submit, querying by role and label; one end-to-end path in a real browser (<a href="0093-react-testing-tools.html">tools</a>). Type the state as a discriminated union: <code>editing | sending | sent | rejected | unknown</code>, so impossible combinations cannot be written; validate responses at the boundary (<a href="0083-react-typescript.html#discriminated">union props</a>).</p></details></div>
+
+<div class="mq" data-topic="frameworks" data-link="0094-react-nextjs.html">
+<p class="qtext">19. Would you move this client-rendered dashboard to Next.js?</p>
+<details><summary>Model answer</summary><p>Ask what problem it solves. Behind a login, SEO is irrelevant; the gains could be a faster first view, less client JavaScript and data loading near the source. Costs: running a server, migrating routing and data fetching, deciding caching and boundaries, team learning. Measure current loading; try cheaper fixes (code splitting, prefetching); if moving, do it route by route with a success metric.</p></details></div>
+
+<h2 id="round4"><span class="secno">5. </span>Round 4: Code</h2>
+
+<div class="mq" data-topic="predict output" data-link="0062-react-effects.html#cleanup">
+<p class="qtext">A. Without Strict Mode: what is logged on mount, then after one click?</p>
+<pre><code>function App() {
+  const [n, setN] = useState(0);
+  console.log('render', n);
+  useLayoutEffect(() =&gt; { console.log('layout', n); return () =&gt; console.log('cleanL', n); }, [n]);
+  useEffect(() =&gt; { console.log('effect', n); return () =&gt; console.log('cleanE', n); }, [n]);
+  return &lt;button onClick={() =&gt; setN(n + 1)}&gt;{n}&lt;/button&gt;;
+}</code></pre>
+<details><summary>Answer</summary><p>Mount: <code>render 0</code>, <code>layout 0</code>, <code>effect 0</code>. Click: <code>render 1</code>, <code>cleanL 0</code>, <code>layout 1</code>, <code>cleanE 0</code>, <code>effect 1</code>. Layout Effects (cleanup, then setup) complete before the passive ones, and each cleanup sees the old render's <code>n</code>.</p></details></div>
+
+<div class="mq" data-topic="code review" data-link="0074-react-memoisation.html">
+<p class="qtext">B. Review this. Find at least seven problems.</p>
+<pre><code>const Ctx = createContext(null);
+
+function Accounts({ userId }) {
+  const [data, setData] = useState();
+  const [total, setTotal] = useState(0);
+
+  useEffect(async () =&gt; {
+    const res = await fetch('/api/accounts?user=' + userId);
+    setData(await res.json());
+  }, []);
+
+  useEffect(() =&gt; { setTotal(data?.reduce((s, a) =&gt; s + a.balance, 0)); }, [data]);
+
+  const Row = memo(({ a, onPick }) =&gt; &lt;div onClick={() =&gt; onPick(a)}&gt;{a.name}&lt;/div&gt;);
+
+  return (
+    &lt;Ctx.Provider value={{ data, total }}&gt;
+      {data.sort((a, b) =&gt; b.balance - a.balance).map((a, i) =&gt;
+        &lt;Row key={i} a={a} onPick={(x) =&gt; console.log(x)} /&gt;)}
+      &lt;span&gt;{total}&lt;/span&gt;
+    &lt;/Ctx.Provider&gt;
+  );
+}</code></pre>
+<details><summary>Model answer</summary><ol>
+<li>An <code>async</code> function passed to <code>useEffect</code> returns a promise, not a cleanup.</li>
+<li><code>userId</code> is missing from the dependencies.</li>
+<li>No abort or ignore flag: races when <code>userId</code> changes.</li>
+<li>No loading, error or <code>res.ok</code> handling; better a query library.</li>
+<li><code>data.sort</code> throws on the first render (<code>data</code> is undefined).</li>
+<li><code>sort</code> mutates state during render; use <code>toSorted</code>.</li>
+<li><code>total</code> is derived state in an Effect; compute it during render.</li>
+<li><code>Row</code> is created inside the component: a new type each render, so rows remount and <code>memo</code> is useless.</li>
+<li>Inline <code>onPick</code> and context value are new every render.</li>
+<li>Index key on a sorted list.</li>
+<li>A clickable <code>div</code> is not keyboard accessible: use a button.</li>
+<li>No types; adding floating-point money is wrong: use minor units, and do not sum across currencies.</li>
+</ol></details></div>
+
+<div class="mq" data-topic="live coding: custom hook" data-link="0068-react-custom-hooks-composition.html">
+<p class="qtext">C. Write <code>useAsyncAction</code> in TypeScript: it wraps <code>(arg: A) =&gt; Promise&lt;R&gt;</code>, exposes a typed status, ignores a second call while one is running, and never reports an outdated result after <code>reset()</code>.</p>
+<details><summary>Reference solution and rubric</summary>
+<pre><code>type State&lt;R&gt; =
+  | { status: 'idle' }
+  | { status: 'running' }
+  | { status: 'done'; result: R }
+  | { status: 'failed'; error: unknown };
+
+function useAsyncAction&lt;A, R&gt;(action: (arg: A) =&gt; Promise&lt;R&gt;) {
+  const [state, setState] = useState&lt;State&lt;R&gt;&gt;({ status: 'idle' });
+  const running = useRef(false);        // synchronous guard: state updates too late
+  const generation = useRef(0);
+
+  async function run(arg: A) {
+    if (running.current) return;
+    running.current = true;
+    const mine = ++generation.current;
+    setState({ status: 'running' });
+    try {
+      const result = await action(arg);
+      if (mine === generation.current) setState({ status: 'done', result });
+    } catch (error) {
+      if (mine === generation.current) setState({ status: 'failed', error });
+    } finally {
+      if (mine === generation.current) running.current = false;
+    }
+  }
+  function reset() {
+    generation.current++;
+    running.current = false;
+    setState({ status: 'idle' });
+  }
+  return { ...state, run, reset };
+}</code></pre>
+<p><strong>Rubric:</strong> discriminated union; generics inferred from the action; ref guard explained; stale results ignored; handlers, not Effects, start the work. Mention that <code>reset</code> does not cancel the request, so for writes the server still needs an idempotency key, and that returned functions are new each render unless the compiler or <code>useCallback</code> stabilises them. <code>useActionState</code> or a mutation library would replace much of this.</p></details></div>
+
+<h2 id="round5"><span class="secno">6. </span>Round 5: Design</h2>
+
+<div class="mq" data-topic="feature design" data-link="0085-react-design-a-feature.html#model">
+<p class="qtext">"Design a live FX exchange screen: the user picks two currencies, sees a rate that updates, types an amount on either side, and confirms." Talk for 12 minutes, then compare.</p>
+<details><summary>Model answer</summary><ul>
+<li><strong>Clarify:</strong> how often rates change, how long a quote is valid, what happens on expiry, phone or desktop.</li>
+<li><strong>Components:</strong> page, two amount-with-currency fields, rate and countdown, confirm step.</li>
+<li><strong>State:</strong> currency pair in the URL; one amount string plus <em>which side</em> was typed, the other derived; quote as server state; confirm step local. Never two amounts synchronised by Effects.</li>
+<li><strong>Freshness:</strong> server-sent events or WebSocket for indicative rates, subscribed through a small external store; a firm quote with id and expiry for confirmation (<a href="0040-multi-currency-fx.html">FX quotes</a>).</li>
+<li><strong>Write:</strong> send the quote id and an idempotency key; no optimistic "done"; handle expired, rejected and unknown.</li>
+<li><strong>Performance:</strong> only the rate and derived amount re-render on a tick; the countdown is its own component.</li>
+<li><strong>A11y:</strong> labelled fields, decimal keyboard, do not announce every tick, announce expiry, keep focus stable.</li>
+<li><strong>Money:</strong> decimal or minor-unit arithmetic, server computes the authoritative figures.</li>
+<li><strong>Ship:</strong> tests with fake timers for expiry, flag, quote-rejection rate as a metric.</li>
+</ul></details></div>
+
+<div class="mq" data-topic="senior judgement" data-link="0084-react-architecture.html#model">
+<p class="qtext">"A teammate wants to rewrite all state into one new library before the next feature. How do you respond?"</p>
+<details><summary>Model answer</summary><p>Ask which pain it solves and how we would see it gone. Separate server state from client state, since that alone often removes most of the problem. Propose a time-boxed trial on one feature with agreed criteria, a plan for the two approaches to coexist, and a date to decide. Write the decision down.</p></details></div>
+
+<h2 id="result"><span class="secno">7. </span>Your result</h2>
+<div id="mock-summary"></div>
+<h3 id="scoring">Reading the score</h3>
+<table>
+<tr><th>Outcome</th><th>What to do</th></tr>
+<tr><td>Rounds 1 and 2 mostly nailed, one design gap</td><td>rehearse <a href="0085-react-design-a-feature.html">design</a> with new prompts</td></tr>
+<tr><td>Shaky on mechanisms (Fiber, transitions, hydration)</td><td>reread <a href="0071-react-fiber.html">Fiber</a> onwards and draw it from memory</td></tr>
+<tr><td>Shaky on Round 1</td><td>redo <a href="0063-react-mock-1.html">mock 1</a> first; everything else builds on it</td></tr>
+<tr><td>Code round ran out of time</td><td>type the two solutions again from a blank file tomorrow</td></tr>
+</table>
+
+<h2 id="next"><span class="secno">8. </span>What next</h2>
+<p>Re-answer every "shaky" or "missed" item aloud after a day, and again after a week (spaced retrieval). Then take the cross-topic <a href="0045-final-mock.html">full-loop mock</a>, and revisit <a href="0030-react-answers-1.html">the question-bank React answers</a> and <a href="0046-react-trade-offs.html">trade-offs</a>.</p>
+<p class="note">Questions? Ask in the chat. Report which rounds felt weakest and the follow-up practice can concentrate there.</p>
+</main>
+<script src="../assets/mock.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

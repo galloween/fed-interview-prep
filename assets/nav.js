@@ -66,12 +66,63 @@
       { t: 'Senior and Staff behavioural', p: 'lessons/0044-behavioural-senior-staff.html' },
       { t: 'Final mock: full loop', p: 'lessons/0045-final-mock.html' },
     ]},
+    { group: 'Track · React: mental model', seq: true, items: [
+      { t: 'Elements and UI as a function', p: 'lessons/0056-react-elements.html' },
+      { t: 'JSX syntax; render, compile, commit', p: 'lessons/0057-react-jsx.html' },
+      { t: 'Components, props and purity', p: 'lessons/0058-react-props-purity.html' },
+      { t: 'State snapshots and batching', p: 'lessons/0059-react-state-batching.html' },
+      { t: 'Render, commit and re-renders', p: 'lessons/0060-react-render-commit.html' },
+      { t: 'Reconciliation, keys, state identity', p: 'lessons/0061-react-reconciliation-keys.html' },
+      { t: 'Effects as synchronisation', p: 'lessons/0062-react-effects.html' },
+      { t: 'Mock interview: React fundamentals', p: 'lessons/0063-react-mock-1.html' },
+    ]},
+    { group: 'Track · React: hooks and data flow', seq: true, items: [
+      { t: 'Refs, DOM and layout effects', p: 'lessons/0064-react-refs-layout-effects.html' },
+      { t: 'Stale closures and Effect Events', p: 'lessons/0065-react-stale-closures-effect-events.html' },
+      { t: 'useReducer and state modelling', p: 'lessons/0066-react-use-reducer.html' },
+      { t: 'Context, DI and services', p: 'lessons/0067-react-context-di.html' },
+      { t: 'Custom hooks and composition', p: 'lessons/0068-react-custom-hooks-composition.html' },
+      { t: 'External stores', p: 'lessons/0069-react-external-stores.html' },
+      { t: 'Mock interview 2: state and reuse', p: 'lessons/0070-react-mock-2.html' },
+    ]},
+    { group: 'Track · React: internals and performance', seq: true, items: [
+      { t: 'Fiber and the work loop', p: 'lessons/0071-react-fiber.html' },
+      { t: 'How hooks work inside', p: 'lessons/0072-react-hooks-internals.html' },
+      { t: 'Concurrent rendering', p: 'lessons/0073-react-concurrent.html' },
+      { t: 'memo, useMemo, useCallback', p: 'lessons/0074-react-memoisation.html' },
+      { t: 'The React Compiler', p: 'lessons/0075-react-compiler.html' },
+      { t: 'Performance: measure, then fix', p: 'lessons/0076-react-performance.html' },
+      { t: 'Mock interview 3', p: 'lessons/0077-react-mock-3.html' },
+    ]},
+    { group: 'Track · React: modern and senior', seq: true, items: [
+      { t: 'Suspense and data fetching', p: 'lessons/0078-react-suspense-data.html' },
+      { t: 'Actions and forms', p: 'lessons/0079-react-actions-forms.html' },
+      { t: 'Server Components and SSR', p: 'lessons/0080-react-server-components.html' },
+      { t: 'New APIs and legacy React', p: 'lessons/0081-react-new-apis.html' },
+      { t: 'Testing React components', p: 'lessons/0082-react-testing.html' },
+      { t: 'TypeScript with React', p: 'lessons/0083-react-typescript.html' },
+      { t: 'Architecture, errors, accessibility', p: 'lessons/0084-react-architecture.html' },
+      { t: 'Design a feature end to end', p: 'lessons/0085-react-design-a-feature.html' },
+    ]},
+    { group: 'Track · React: ecosystem', seq: true, items: [
+      { t: 'Vite, hooks linter, DevTools', p: 'lessons/0086-react-tooling.html' },
+      { t: 'Zustand and Jotai', p: 'lessons/0087-react-zustand-jotai.html' },
+      { t: 'TanStack Query', p: 'lessons/0088-react-tanstack-query.html' },
+      { t: 'Routing', p: 'lessons/0089-react-routing.html' },
+      { t: 'Forms: React Hook Form and Zod', p: 'lessons/0090-react-forms-libraries.html' },
+      { t: 'Redux Toolkit', p: 'lessons/0032-redux-toolkit.html' },
+      { t: 'GraphQL and Apollo Client', p: 'lessons/0033-graphql-apollo.html' },
+      { t: 'UI libraries: headless or styled', p: 'lessons/0091-react-ui-libraries.html' },
+      { t: 'Styling React apps', p: 'lessons/0092-react-styling.html' },
+      { t: 'Testing tools: Vitest to Playwright', p: 'lessons/0093-react-testing-tools.html' },
+      { t: 'Next.js App Router essentials', p: 'lessons/0094-react-nextjs.html' },
+      { t: 'Tables, virtual lists, utilities, motion', p: 'lessons/0095-react-tables-virtual-utilities.html' },
+      { t: 'Mock interview 4: final React round', p: 'lessons/0096-react-mock-4.html' },
+    ]},
     { group: 'Track · React and friends', seq: true, items: [
       { t: 'React answers 1: search, re-renders, leaks', p: 'lessons/0030-react-answers-1.html' },
       { t: 'React answers 2: state across navigation, forms', p: 'lessons/0031-react-answers-2-state-across-navigation.html' },
       { t: 'React trade-offs: 14 senior questions', p: 'lessons/0046-react-trade-offs.html' },
-      { t: 'Redux Toolkit', p: 'lessons/0032-redux-toolkit.html' },
-      { t: 'GraphQL and Apollo Client', p: 'lessons/0033-graphql-apollo.html' },
       { t: 'Mock interview: React and frameworks', p: 'lessons/0035-mock-4-frameworks.html' },
     ]},
     { group: 'Track · Browser extensions', seq: true, items: [
@@ -91,11 +142,10 @@
       { t: 'Algorithms cheat sheet', p: 'reference/algorithms.html' },
       { t: 'TypeScript cheat sheet', p: 'reference/typescript.html' },
       { t: 'Principles and patterns cheat sheet', p: 'reference/principles-patterns.html' },
+      { t: 'React vocabulary', p: 'reference/react-vocabulary.html' },
+      { t: 'JSX cheat sheet', p: 'reference/react-jsx-syntax.html' },
       { t: 'React, Redux, GraphQL cheat sheet', p: 'reference/react-redux-graphql.html' },
       { t: 'System design cheat sheet', p: 'reference/system-design.html' },
-    ]},
-    { group: 'Companion', items: [
-      { t: 'React course (separate workspace)', p: 'React/reference/syllabus.html' },
     ]},
     { group: 'History', items: [
       { t: 'Changelog', p: 'reference/changelog.html' },
@@ -383,7 +433,7 @@
 // Tooltips: load the glossary files, then tips.js (order preserved with async = false).
 (function () {
   const base = new URL('./', document.currentScript.src).href;
-  const files = ['js-core', 'js-objects', 'dom', 'platform', 'extensions', 'algorithms', 'ts-arch', 'react', 'systems'].map((n) => 'glossary/' + n + '.js');
+  const files = ['js-core', 'js-objects', 'dom', 'platform', 'extensions', 'algorithms', 'ts-arch', 'react', 'react-a', 'react-b', 'react-c', 'react-d', 'react-e', 'react-f', 'systems'].map((n) => 'glossary/' + n + '.js');
   window.GLOSSARY = window.GLOSSARY || [];
   window.addEventListener('DOMContentLoaded', () => {
     [...files, 'tips.js'].forEach((f, i, all) => {

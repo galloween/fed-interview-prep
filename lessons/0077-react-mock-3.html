@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>67 · Mock interview 3, internals and speed</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 67</span><!--/crumbs--></p>
+<h1>Mock interview 3: internals and performance</h1>
+<p><strong>Format:</strong> about 60 minutes in four rounds. Answer <strong>out loud first</strong>, then open the model answer and rate yourself honestly. The summary at the bottom lists what to revisit.</p>
+<p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
+<p>Lessons covered: <a href="0071-react-fiber.html">Fiber</a>, <a href="0072-react-hooks-internals.html">hooks internals</a>, <a href="0073-react-concurrent.html">concurrent rendering</a>, <a href="0074-react-memoisation.html">memoisation</a>, <a href="0075-react-compiler.html">React Compiler</a>, <a href="0076-react-performance.html">performance</a>.</p>
+
+<h2 id="concepts">Round 1: concepts (20 min)</h2>
+<div class="mq" data-topic="Fiber and interruptible rendering" data-link="0071-react-fiber.html#loop">
+<p class="qtext">1. What is a Fiber, and what does the design make possible?</p>
+<details><summary>Model answer</summary><p>A Fiber is React's internal record for one component instance or element: its type, state, pending work and links to child, sibling and parent. Because the tree is a linked structure and not the JavaScript call stack, React can render one unit at a time, yield, resume or discard. These names are implementation details, not a public API.</p></details></div>
+
+<div class="mq" data-topic="render and commit phases" data-link="0071-react-fiber.html#phases">
+<p class="qtext">2. Which phase can be interrupted, and what follows for the code you write?</p>
+<details><summary>Model answer</summary><p>The render phase (calling components, working out the changes) can be paused, restarted or thrown away in concurrent updates, so it must be pure. The commit phase (applying DOM changes, running layout effects) runs in one go, so the screen is never half-updated. Side effects belong in event handlers and effects.</p></details></div>
+
+<div class="mq" data-topic="Rules of Hooks" data-link="0072-react-hooks-internals.html#rules">
+<p class="qtext">3. Why can hooks not be called inside an <code>if</code>? Why is <code>use</code> different?</p>
+<details><summary>Model answer</summary><p>Hook data is stored per component instance and matched by call order, as hooks have no names. A conditional call shifts every later one. So hooks run at the top level of a component or custom hook, before early returns (<a href="https://react.dev/reference/rules/rules-of-hooks">rules</a>). <code>use</code> does not claim a slot in that list in the same way and is documented as callable conditionally.</p></details></div>
+
+<div class="mq" data-topic="transitions" data-link="0073-react-concurrent.html#transition">
+<p class="qtext">4. What does <code>startTransition</code> do, and what does it <em>not</em> do?</p>
+<details><summary>Model answer</summary><p>It marks the state updates made synchronously inside it as non-urgent: urgent input can interrupt their rendering, and already visible content is not replaced by a Suspense fallback. It does not delay the function (it runs immediately), does not make rendering faster, does not mark updates after an <code>await</code>, cannot drive a text input, and does not order network replies (<a href="https://react.dev/reference/react/useTransition">react.dev</a>).</p></details></div>
+
+<div class="mq" data-topic="deferred values versus debounce" data-link="0073-react-concurrent.html#deferred">
+<p class="qtext">5. <code>useDeferredValue</code> or debounce for a search box?</p>
+<details><summary>Model answer</summary><p>Deferred value: no fixed delay, the background render is interruptible, and it adapts to the device; the slow child needs <code>memo</code> (or the Compiler). Debounce: a fixed wait that also reduces network requests, which a deferred value does not. They combine: debounce the request, defer the rendering (<a href="https://react.dev/reference/react/useDeferredValue">react.dev</a>).</p></details></div>
+
+<div class="mq" data-topic="memo pitfalls" data-link="0074-react-memoisation.html#lies">
+<p class="qtext">6. A component is wrapped in <code>memo</code> but still re-renders every time. Why?</p>
+<details><summary>Model answer</summary><p>A prop is new on each parent render (object, array, function, or JSX children), so <code>Object.is</code> fails; or its own state or a context it reads changed. Fix by passing primitives, moving creation inside the child, or stabilising with <code>useMemo</code>/<code>useCallback</code>. <code>memo</code> is an optimisation, never a guarantee (<a href="https://react.dev/reference/react/memo">react.dev</a>).</p></details></div>
+
+<div class="mq" data-topic="React Compiler" data-link="0075-react-compiler.html#what">
+<p class="qtext">7. What does the React Compiler do, and what does it not do?</p>
+<details><summary>Model answer</summary><p>It memoises components and hooks at build time: cached JSX and calculations, so fewer cascading re-renders. It does not memoise every function, does not share a cache between components, and does not fix slow algorithms, long lists or waterfalls. It relies on the Rules of React and skips code it sees breaking them; <code>"use no memo"</code> opts a function out while you investigate (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>, <a href="https://react.dev/learn/react-compiler/debugging">debugging</a>).</p></details></div>
+
+<h2 id="predict-round">Round 2: predict the output (12 min)</h2>
+<p>Production build, no Strict Mode, no Compiler.</p>
+<div class="mq" data-topic="memo and prop identity" data-link="0074-react-memoisation.html#lies">
+<p class="qtext">A. The button is clicked once. What is logged <em>by the click</em>?</p>
+<pre><code>const A = memo(({ n }) =&gt; { console.log('A'); return null; });
+const B = memo(({ style }) =&gt; { console.log('B'); return null; });
+const C = memo(({ children }) =&gt; { console.log('C'); return children; });
+
+function P() {
+  const [count, setCount] = useState(0);
+  console.log('P');
+  return &lt;&gt;
+    &lt;button onClick={() =&gt; setCount(count + 1)}&gt;+&lt;/button&gt;
+    &lt;A n={1} /&gt;
+    &lt;B style={{ margin: 0 }} /&gt;
+    &lt;C&gt;&lt;span /&gt;&lt;/C&gt;
+  &lt;/&gt;;
+}</code></pre>
+<details><summary>Answer</summary><p><code>P B C</code>. <code>A</code> gets the same primitive and is skipped. <code>B</code> gets a new object. <code>C</code> gets a new <code>children</code> element on each render of <code>P</code>, so <code>memo</code> does not help it.</p></details></div>
+
+<div class="mq" data-topic="urgent and transition updates" data-link="0073-react-concurrent.html#transition">
+<p class="qtext">B. What is logged by one click?</p>
+<pre><code>const [x, setX] = useState(0);
+const [y, setY] = useState(0);
+console.log('x' + x, 'y' + y);
+
+function onClick() {
+  console.log('a');
+  startTransition(() =&gt; { console.log('b'); setX(1); });
+  setY(1);
+  console.log('c');
+}</code></pre>
+<details><summary>Answer</summary><p><code>a b c</code>, then <code>x0 y1</code>, then <code>x1 y1</code>. The transition function runs at once, so <code>b</code> is between <code>a</code> and <code>c</code>. React renders the urgent update first, without the transition update, then renders again with both.</p></details></div>
+
+<div class="mq" data-topic="hook order" data-link="0072-react-hooks-internals.html#rules">
+<p class="qtext">C. What goes wrong when <code>loggedIn</code> changes from true to false?</p>
+<pre><code>function Header({ loggedIn }) {
+  if (loggedIn) {
+    const [name, setName] = useState('');
+  }
+  const [open, setOpen] = useState(false);
+  return null;
+}</code></pre>
+<details><summary>Answer</summary><p>The call order changes between renders. React can no longer match the hooks: it reports that fewer hooks were rendered than expected. Call both unconditionally and put the condition inside the effect or the JSX.</p></details></div>
+
+<h2 id="live">Round 3: live coding (15 min)</h2>
+<div class="mq" data-topic="virtualisation maths" data-link="0076-react-performance.html#virtual">
+<p class="qtext">D. Write <code>visibleRange(scrollTop, viewport, rowHeight, count, overscan)</code> returning the first and last index to render (last is exclusive). Then say how the component uses it. (8 min)</p>
+<pre><code>Solution</code></pre>
+<details><summary>Model answer</summary><pre><code>function visibleRange(scrollTop: number, viewport: number,
+                      rowHeight: number, count: number, overscan = 3) {
+  const first = Math.floor(scrollTop / rowHeight);
+  const last = Math.ceil((scrollTop + viewport) / rowHeight);
+  return {
+    start: Math.max(0, first - overscan),
+    end: Math.min(count, last + overscan),
+  };
+}</code></pre><p>O(1). Render <code>items.slice(start, end)</code> inside a spacer of height <code>count * rowHeight</code>, each row positioned at <code>index * rowHeight</code>, keyed by id. Test: top of list, bottom, empty list. Mention variable heights, focus and screen readers.</p></details></div>
+
+<div class="mq" data-topic="fixing broken memoisation" data-link="0074-react-memoisation.html#first">
+<p class="qtext">E. Typing in the input re-renders every row. Fix it, without the Compiler, in two different ways. (7 min)</p>
+<pre><code>function Table({ rows }) {
+  const [note, setNote] = useState('');
+  const sorted = rows.toSorted(byDate);
+  return &lt;&gt;
+    &lt;input value={note} onChange={e =&gt; setNote(e.target.value)} /&gt;
+    {sorted.map(r =&gt; &lt;Row key={r.id} row={{ ...r }} onSelect={id =&gt; track(id)} /&gt;)}
+  &lt;/&gt;;
+}</code></pre>
+<details><summary>Solution</summary><p><strong>Structure:</strong> move <code>note</code> and the input into their own <code>NoteInput</code> component. Nothing else needs memoising.</p><p><strong>Memoisation:</strong> <code>const Row = memo(RowView)</code>, keep the sorted array with <code>useMemo(() =&gt; rows.toSorted(byDate), [rows])</code>, pass <code>row={r}</code> instead of a fresh copy, and keep the handler with <code>useCallback((id) =&gt; track(id), [])</code>. All of these are needed for stable row props. Prefer the first.</p></details></div>
+
+<h2 id="senior">Round 4: explain like a senior (13 min)</h2>
+<div class="mq" data-topic="a performance investigation" data-link="0076-react-performance.html#measure">
+<p class="qtext">F. "Our dashboard is slow." You have one week. What do you do? (3 min)</p>
+<details><summary>Model answer</summary><p>Define slow (load, interaction or scroll) with the person reporting it; reproduce on a production profiling build with a throttled device; record a baseline; rank causes by time spent; apply one fix at a time (structure, then memoisation or Compiler, then virtualisation, splitting, waterfalls); re-measure; ship with field monitoring (INP, LCP) and a performance budget so it does not creep back.</p></details></div>
+
+<div class="mq" data-topic="when not to optimise" data-link="0074-react-memoisation.html#helps">
+<p class="qtext">G. A colleague wraps every value in <code>useMemo</code> and every function in <code>useCallback</code>. Your review comment? (2 min)</p>
+<details><summary>Model answer</summary><p>Each one costs reading effort and a dependency list, and does nothing unless a consumer compares references (a <code>memo</code> child, an effect or hook dependency) or the calculation is measurably slow. Ask for a measurement; suggest structure changes first and the Compiler for the general case. Do not mass-delete existing ones without testing, since behaviour may depend on them.</p></details></div>
+
+<div class="mq" data-topic="adopting the Compiler" data-link="0075-react-compiler.html#adopt">
+<p class="qtext">H. How would you introduce the React Compiler to a large code base? (3 min)</p>
+<details><summary>Model answer</summary><p>Turn on the hooks lint rules and fix violations first; enable it for one directory or feature (<a href="https://react.dev/learn/react-compiler/incremental-adoption">incremental adoption</a>); rely on tests, especially for effects that depend on reference identity; use <code>"use no memo"</code> with a comment as a temporary escape; compare profiles before and after; widen step by step; keep existing manual memoisation until tested.</p></details></div>
+
+<h2 id="score-card">Scorecard</h2>
+<div id="mock-summary"></div>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Redo every item you marked shaky or missed in two days, without looking first.</li>
+<li>Previous: <a href="0076-react-performance.html">lesson <span data-ln="0076">66</span></a>. Next: <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a>, Suspense and data.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/mock.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

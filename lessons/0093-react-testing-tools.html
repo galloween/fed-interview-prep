@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>85 · Testing tools and what each is for</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 85</span><!--/crumbs--></p>
+<h1>Vitest, Jest, Testing Library, MSW and Playwright: what each is for</h1>
+<p><strong>Today's win:</strong> you can put each tool in its place (runner, DOM environment, component queries, network mock, real-browser driver) and design a small test plan for a feature without overlap or gaps.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://testing-library.com/docs/react-testing-library/intro">React Testing Library</a>, <a href="https://mswjs.io/docs/quick-start">MSW</a>, <a href="https://playwright.dev/docs/best-practices">Playwright best practices</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Writing React component tests in depth is <a href="0082-react-testing.html">lesson <span data-ln="0082">72</span></a>; strategy and Storybook are <a href="0029-testing-strategy-storybook.html#strategy">lesson <span data-ln="0029">34</span></a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Test runner</dt><dd>The program that finds test files, runs them, and reports results; it usually brings <code>expect</code> and mocking. Vitest and Jest are runners.</dd>
+<dt>DOM environment</dt><dd>Node has no DOM. <em>jsdom</em> and <em>happy-dom</em> imitate one in JavaScript, without real layout or painting (<a href="https://vitest.dev/guide/comparisons">Vitest</a>).</dd>
+<dt>Unit, integration, end-to-end (E2E)</dt><dd>One piece alone; several pieces together; the whole app driven through a real browser.</dd>
+<dt>Mock</dt><dd>A stand-in for a real dependency, whose behaviour the test controls.</dd>
+<dt>Query</dt><dd>A Testing Library function that finds an element, ideally the way a user would, for example by role and name.</dd>
+<dt>Flaky test</dt><dd>One that passes and fails without a code change, usually because of timing or shared state.</dd>
+</dl>
+<div class="angular"><p>Karma is a runner that executes in a real browser, Jasmine the assertion and spy API, <code>TestBed</code> the component harness. The React side: Vitest or Jest replaces Karma and Jasmine; React Testing Library replaces most of what you did with <code>TestBed</code> and <code>fixture.debugElement</code>. There is no module to configure: you render an element.</p></div>
+
+<h2 id="model"><span class="secno">2. </span>The model: a stack, not rivals</h2>
+<figure>
+<svg viewBox="0 0 400 420" role="img" aria-label="Two stacks. Fast tests in Node: the runner, Vitest or Jest, runs the test; Testing Library renders and queries the component in a simulated DOM, jsdom; MSW answers its network requests. End-to-end: Playwright drives a real browser against the running application and its server." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+<defs><marker id="a93" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="200" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Component tests (in Node, fast)</text>
+<rect x="30" y="30" width="340" height="36" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="200" y="53" font-size="13" text-anchor="middle" style="fill:var(--fg)">runner: Vitest or Jest (find, run, expect)</text>
+<path d="M200,66V80" style="stroke:var(--muted)" marker-end="url(#a93)"/>
+<rect x="30" y="82" width="340" height="36" rx="8" style="fill:var(--code-bg);stroke:var(--accent)"/>
+<text x="200" y="105" font-size="13" text-anchor="middle" style="fill:var(--fg)">Testing Library: render, query, user events</text>
+<path d="M200,118V132" style="stroke:var(--muted)" marker-end="url(#a93)"/>
+<rect x="30" y="134" width="340" height="36" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="200" y="157" font-size="13" text-anchor="middle" style="fill:var(--fg)">jsdom: imitation DOM, no layout</text>
+<path d="M200,170V184" style="stroke:var(--muted)" marker-end="url(#a93)"/>
+<rect x="30" y="186" width="340" height="36" rx="8" style="fill:none;stroke:var(--ok)"/>
+<text x="200" y="209" font-size="13" text-anchor="middle" style="fill:var(--fg)">MSW answers the network requests</text>
+<text x="200" y="258" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">End-to-end (slower, real)</text>
+<rect x="30" y="270" width="340" height="36" rx="8" style="fill:var(--code-bg);stroke:var(--accent)"/>
+<text x="200" y="293" font-size="13" text-anchor="middle" style="fill:var(--fg)">Playwright runner and locators</text>
+<path d="M200,306V320" style="stroke:var(--muted)" marker-end="url(#a93)"/>
+<rect x="30" y="322" width="340" height="36" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="200" y="345" font-size="13" text-anchor="middle" style="fill:var(--fg)">real Chromium, Firefox, WebKit</text>
+<path d="M200,358V372" style="stroke:var(--muted)" marker-end="url(#a93)"/>
+<rect x="30" y="374" width="340" height="36" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="200" y="397" font-size="13" text-anchor="middle" style="fill:var(--fg)">your running app and its backend</text>
+</svg>
+<figcaption>Each box has one job. The usual confusion is comparing a runner (Vitest) with a query library (Testing Library): you use both.</figcaption>
+</figure>
+<table>
+<tr><th>Tool</th><th>Job</th><th>Not its job</th></tr>
+<tr><td>Vitest / Jest</td><td>Run tests, assert, mock modules and timers</td><td>Knowing about React</td></tr>
+<tr><td>React Testing Library</td><td>Render components, find elements like a user</td><td>Running tests (<a href="https://testing-library.com/docs/react-testing-library/intro">it is not a runner</a>)</td></tr>
+<tr><td>user-event</td><td>Simulate whole interactions</td><td>Real browser behaviour</td></tr>
+<tr><td>MSW</td><td>Intercept HTTP, GraphQL, WebSocket</td><td>Proving the real API matches</td></tr>
+<tr><td>Playwright</td><td>Drive real browsers through flows</td><td>Cheap coverage of every branch</td></tr>
+</table>
+
+<h2 id="runners"><span class="secno">3. </span>Vitest and Jest</h2>
+<p>Both offer <code>describe</code>, <code>it</code>, <code>expect</code>, mocks, snapshots and coverage. <strong>Vitest</strong> is built on Vite, so tests reuse the app's <code>vite.config</code> and plugins, and it offers much of Jest's API (<a href="https://vitest.dev/guide/comparisons">comparison</a>). <strong>Jest</strong> is the long-established choice; its native ES module support is still marked experimental, so many projects transform code first (<a href="https://jestjs.io/docs/ecmascript-modules">docs</a>).</p>
+<p>Both default to a <code>node</code> environment: component tests need <code>jsdom</code> (or <code>happy-dom</code>) switched on (<a href="https://vitest.dev/guide/environment">Vitest</a>, <a href="https://jestjs.io/docs/configuration#testenvironment-string">Jest</a>).</p>
+<pre><code><span class="tier t1">Trivial</span> a pure function needs a runner and nothing else
+import { describe, expect, it } from 'vitest';
+import { formatMinor } from './money';
+
+describe('formatMinor', () =&gt; {
+  it('formats cents', () =&gt; {
+    expect(formatMinor(1234, 'EUR', 'en-IE')).toBe('€12.34');
+  });
+});</code></pre>
+<details class="ask example"><summary>spies and fake timers</summary><pre><code>const onSave = vi.fn();            // Jest: jest.fn()
+vi.useFakeTimers();                // Jest: jest.useFakeTimers()
+debounce(onSave, 300)();
+vi.advanceTimersByTime(300);
+expect(onSave).toHaveBeenCalledTimes(1);
+vi.useRealTimers();</code></pre><p>Debounce itself: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>.</p></details>
+<details class="ask"><summary>Why does vi.mock work even when written below the imports?</summary><p>Vitest <em>hoists</em> it: it rewrites static imports into dynamic ones and moves the mock registration to the top, so the mock exists before the module loads (<a href="https://vitest.dev/guide/mocking/modules">docs</a>). The surprise: it cannot see a variable declared later in the file.</p></details>
+
+<h2 id="rtl"><span class="secno">4. </span>React Testing Library and user-event</h2>
+<p>The guiding idea: the more a test resembles how the software is used, the more confidence it gives (<a href="https://testing-library.com/docs/react-testing-library/intro">docs</a>). So you do not read component state; you look at the DOM.</p>
+<table>
+<tr><th>Prefix</th><th>Zero matches</th><th>Use for</th></tr>
+<tr><td><code>getBy</code></td><td>Throws</td><td>It must be there now</td></tr>
+<tr><td><code>queryBy</code></td><td>Returns <code>null</code></td><td>Asserting absence</td></tr>
+<tr><td><code>findBy</code></td><td>Retries, then rejects (1000 ms default)</td><td>It appears after async work</td></tr>
+</table>
+<p>Preference order: <code>getByRole</code>, <code>getByLabelText</code>, then placeholder, text and value; <code>getByTestId</code> last (<a href="https://testing-library.com/docs/queries/about/">queries</a>). Role queries double as a light accessibility check.</p>
+<p><code>fireEvent</code> dispatches one DOM event. <code>user-event</code> fires the sequence a real interaction causes and refuses impossible ones, such as typing in a disabled box (<a href="https://testing-library.com/docs/user-event/intro">docs</a>).</p>
+<pre><code><span class="tier t2">Intermediate</span> a component and its test
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import { RecipientForm } from './RecipientForm';
+
+it('submits the typed name', async () =&gt; {
+  const user = userEvent.setup();
+  const onSubmit = vi.fn();
+  render(&lt;RecipientForm onSubmit={onSubmit} /&gt;);
+
+  await user.type(screen.getByRole('textbox', { name: /recipient/i }), 'Ana');
+  await user.click(screen.getByRole('button', { name: /add/i }));
+
+  expect(onSubmit).toHaveBeenCalledWith('Ana');
+});</code></pre>
+<details class="ask"><summary>Why can this test survive a rewrite from useState to useReducer?</summary><p>It only touches what a user sees and the public callback. Internal state shape is an implementation detail, so changing it does not break the test.</p></details>
+<details class="ask"><summary>Why is a test with a 2-second sleep a bad sign?</summary><p>It is either too slow or too short on a busy machine. Wait for the thing itself: <code>await screen.findByText(…)</code> or <code>waitFor</code>. React's <code>act</code> warnings mean something updated outside the test's knowledge (<a href="0082-react-testing.html">lesson <span data-ln="0082">72</span></a>).</p></details>
+
+<h2 id="msw"><span class="secno">5. </span>Mock Service Worker: mock the network, not your code</h2>
+<p>MSW describes fake server answers once and intercepts real requests: in the browser through a Service Worker, in Node by hooking the request layer. Your <code>fetch</code>, client library and parsing all run for real (<a href="https://mswjs.io/docs/">docs</a>).</p>
+<pre><code><span class="tier t2">Intermediate</span> handlers and setup (MSW 3)
+// handlers.ts
+import { http, HttpResponse } from 'msw/http';
+export const handlers = [
+  http.get('https://api.example.com/rates', () =&gt; HttpResponse.json({ EUR: 1, GBP: 0.85 })),
+];
+
+// setup.ts
+import { setupServer } from 'msw/node';
+import { handlers } from './handlers';
+export const server = setupServer(...handlers);
+beforeAll(() =&gt; server.listen({ onUnhandledFrame: 'error' }));
+afterEach(() =&gt; server.resetHandlers());
+afterAll(() =&gt; server.close());</code></pre>
+<p class="note">Version matters: MSW 3 imports <code>http</code> from <code>msw/http</code> and renamed <code>onUnhandledRequest</code> to <code>onUnhandledFrame</code>; older projects use the earlier names (<a href="https://mswjs.io/docs/migrations/2.x-to-3.x">migration notes</a>).</p>
+<pre><code><span class="tier t3">Advanced</span> override for one test: the failure path
+it('offers a retry when rates fail', async () =&gt; {
+  server.use(
+    http.get('https://api.example.com/rates', () =&gt; new HttpResponse(null, { status: 503 })),
+  );
+  render(&lt;Rates /&gt;);
+  expect(await screen.findByRole('button', { name: /retry/i })).toBeVisible();
+});</code></pre>
+<p class="muted"><code>toBeVisible</code> comes from the <code>@testing-library/jest-dom</code> matchers, imported once in the setup file. With a query library, give each test a fresh client and turn retries off, or the failure appears late (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">78</span></a>).</p>
+<details class="ask"><summary>Why not simply stub fetch?</summary><p>A stubbed function proves your code called something in a particular way. Intercepting the request keeps URL building, headers, status handling and JSON parsing inside the test, and the same handlers can serve local development and Storybook.</p></details>
+<details class="ask"><summary>What can mocked tests never tell you?</summary><p>That the real server agrees. If the API renames a field, every mock still passes. Cover that with generated types, contract tests or a few E2E runs against a real backend (<a href="0029-testing-strategy-storybook.html#vocab">contract tests</a>, <a href="0083-react-typescript.html">typing responses</a>).</p></details>
+
+<h2 id="playwright"><span class="secno">6. </span>Playwright: the whole app in a real browser</h2>
+<p>Playwright drives Chromium, Firefox and WebKit (<a href="https://playwright.dev/docs/intro">docs</a>). Two ideas make its tests steadier:</p>
+<ul>
+<li><strong>Auto-waiting:</strong> before a click it waits until the element is unique, visible, stable (not moving), enabled and not covered (<a href="https://playwright.dev/docs/actionability">actionability</a>).</li>
+<li><strong>Web-first assertions:</strong> <code>await expect(locator).toBeVisible()</code> retries until true or timed out. <code>expect(await locator.isVisible()).toBe(true)</code> checks once and is flaky (<a href="https://playwright.dev/docs/best-practices">best practices</a>).</li>
+</ul>
+<pre><code><span class="tier t2">Intermediate</span> one critical journey
+import { test, expect } from '@playwright/test';
+
+test('sends money', async ({ page }) =&gt; {
+  await page.goto('/transfer');
+  await page.getByLabel('Amount').fill('25');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.getByRole('status')).toHaveText(/sent/i);
+});</code></pre>
+<p>Keep each test independent (its own storage, cookies and data), sign in once in a setup step, and mock third parties you do not control. Set <code>trace: 'on-first-retry'</code> in CI: a failed run leaves a trace with actions, DOM snapshots, network and console to replay (<a href="https://playwright.dev/docs/trace-viewer-intro">trace viewer</a>).</p>
+<details class="ask"><summary>Can Playwright or Vitest test single components in a real browser?</summary><p>Yes, both. Vitest has <em>browser mode</em>, with Playwright as the recommended provider and <code>vitest-browser-react</code> to render (<a href="https://vitest.dev/guide/browser/">docs</a>). Playwright documents a built-in <code>mount</code> fixture and has removed its older experimental component packages (<a href="https://playwright.dev/docs/test-components">docs</a>). Choose these when layout, scrolling or focus behaviour matters and jsdom cannot show it.</p></details>
+<details class="ask"><summary>What cannot jsdom tell you?</summary><p>Anything needing layout: sizes, overlap, what is scrolled into view, whether CSS hides something because of the cascade from your stylesheets. A virtualised list is the classic case (<a href="0095-react-tables-virtual-utilities.html">lesson <span data-ln="0095">87</span></a>).</p></details>
+<details class="ask"><summary>Can unit tools test async Server Components?</summary><p>Support is incomplete; the Next.js documentation recommends E2E tests for <code>async</code> components for now (<a href="https://nextjs.org/docs/app/guides/testing">testing guide</a>). Keep their data logic in plain functions you can unit test (<a href="0094-react-nextjs.html">lesson <span data-ln="0094">86</span></a>).</p></details>
+
+<h2 id="plan"><span class="secno">7. </span>A plan for one feature</h2>
+<table>
+<tr><th>Money transfer form</th><th>Level and tool</th></tr>
+<tr><td>Amount parsing, limits, fee maths</td><td>Unit: runner only</td></tr>
+<tr><td>Validation messages, disabled submit, server error shown</td><td>Component: Testing Library plus MSW</td></tr>
+<tr><td>Double click sends one request</td><td>Component: count requests in an MSW handler</td></tr>
+<tr><td>Login, transfer, see it in history</td><td>E2E: Playwright, a handful only</td></tr>
+<tr><td>Layout on a phone, dark theme</td><td>Visual or browser test (<a href="0029-testing-strategy-storybook.html#storybook">Storybook</a>)</td></tr>
+</table>
+
+<h2 id="check"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which pair competes for the same job?</p>
+<button>Vitest and React Testing Library</button>
+<button data-correct>Vitest runner and Jest runner</button>
+<button>MSW handlers and Playwright locators</button>
+<button>Testing Library and jsdom environment</button>
+<div class="why">Both are test runners. The other pairs work together.</div></div>
+<div class="q"><p>2. Which query asserts that an error is absent?</p>
+<button><code>getByRole</code> wrapped in try</button>
+<button><code>findByRole</code> with short timeout</button>
+<button data-correct><code>queryByRole</code> expecting null result</button>
+<button><code>getAllByRole</code> expecting empty list</button>
+<div class="why"><code>queryBy</code> returns <code>null</code> instead of throwing.</div></div>
+<div class="q"><p>3. What does MSW replace in a component test?</p>
+<button>The component under test itself</button>
+<button>The fetching hooks you wrote</button>
+<button>The DOM that React renders</button>
+<button data-correct>The server answering the requests</button>
+<div class="why">Everything on your side of the network runs for real.</div></div>
+<div class="q"><p>4. Why prefer web-first assertions?</p>
+<button data-correct>They retry until condition holds</button>
+<button>They skip waiting for rendering</button>
+<button>They run without any browser</button>
+<button>They ignore hidden element checks</button>
+<div class="why">Retrying removes most timing flakiness.</div></div>
+<div class="q"><p>5. Best tool to catch a button hidden under a sticky header?</p>
+<button>A Jest snapshot of markup</button>
+<button data-correct>A click in real browser</button>
+<button>A role query inside jsdom</button>
+<button>A unit test of handlers</button>
+<div class="why">Only a real browser computes layout and overlap.</div></div>
+
+<h2 id="yourturn"><span class="secno">9. </span>Your turn: test a search box</h2>
+<p>A search field debounces input, calls <code>/search?q=</code>, and shows results or "No matches". List the tests you would write and at which level.</p>
+<details><summary>Show a model answer</summary><ul>
+<li>Component, MSW: typing shows results (<code>findByRole('listitem')</code>).</li>
+<li>Component, MSW: empty response shows "No matches"; a 500 shows an error with retry.</li>
+<li>Component, MSW: a slow first response must not overwrite a faster second one (<a href="0065-react-stale-closures-effect-events.html">races</a>).</li>
+<li>Component: count requests to prove debouncing, rather than asserting on the debounce function.</li>
+<li>E2E: one search that opens a result page.</li>
+</ul></details>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (60 seconds): "How do you test a React app?"</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="testing-tools"><p>A runner, Vitest in a Vite project or Jest where it is already established, runs unit and component tests. Components are tested with React Testing Library and user-event, querying by role and name, so tests follow user behaviour rather than internals. The network is mocked at the request level with MSW, including error and slow cases. A small set of Playwright tests covers the journeys that must not break, in real browsers, with independent data and traces on retry. Anything that needs layout goes to a real browser, and I check the mocks against the real API with types or contract tests.</p></div></details>
+<details class="ask"><summary>Are snapshot tests useful?</summary><p>For small, stable serialised output, yes. Large component snapshots are updated without being read, so they catch little. Assert the behaviour you care about.</p></details>
+<details class="ask"><summary>What do you do about a flaky test?</summary><p>Find the cause: a fixed delay, shared state between tests, real time or randomness, or a real external service. Retries in CI collect evidence; they are not the fix.</p></details>
+
+<h2 id="next"><span class="secno">11. </span>What next</h2>
+<ul>
+<li>Primary sources: <a href="https://testing-library.com/docs/queries/about/">query priority</a>, <a href="https://mswjs.io/docs/quick-start">MSW quick start</a>, <a href="https://playwright.dev/docs/best-practices">Playwright best practices</a>, <a href="https://vitest.dev/guide/browser/">Vitest browser mode</a>.</li>
+<li>Previous: <a href="0092-react-styling.html">lesson <span data-ln="0092">84</span></a>. Next: <a href="0094-react-nextjs.html">lesson <span data-ln="0094">86</span>: Next.js</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>62 · How hooks work inside</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 62</span><!--/crumbs--></p>
+<h1>How hooks work inside: a list, a queue and a call order</h1>
+<p><strong>Today's win:</strong> you can write a toy <code>useState</code> from memory and use it to <em>derive</em> the Rules of Hooks, stale values, batching and the same-value bailout, instead of reciting them.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/state-a-components-memory">react.dev: State, a component's memory</a>, <a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a> and <a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberHooks.js">ReactFiberHooks.js</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0071-react-fiber.html">lesson <span data-ln="0071">61</span></a>.</p>
+
+<div class="note"><p>The <strong>rules</strong> and the <strong>observable behaviour</strong> are public API. The list, the queue and every field name below are <strong>implementation details</strong> of the current source, shown to explain that behaviour.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Hook</dt><dd>A function whose name starts with <code>use</code> that lets a component use React features such as state (<a href="https://react.dev/reference/rules/rules-of-hooks">Rules of Hooks</a>).</dd>
+<dt>Custom hook</dt><dd>Your own <code>use…</code> function that calls hooks. It shares logic, not state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">58</span></a>).</dd>
+<dt>Call order</dt><dd>The sequence in which hooks run during one render. It is how React tells them apart (<a href="https://react.dev/learn/state-a-components-memory">react.dev</a>).</dd>
+<dt>Hook record <span class="d">(internal)</span></dt><dd>One entry in a per-component linked list, holding that call's memory.</dd>
+<dt>Update queue <span class="d">(internal)</span></dt><dd>The list of pending changes recorded by a setter, applied during the next render.</dd>
+<dt>Updater function</dt><dd>A setter argument such as <code>n =&gt; n + 1</code>, run against the latest queued value (<a href="https://react.dev/reference/react/useState">useState</a>).</dd>
+<dt>Mount and update</dt><dd>The first render of a component instance, and every later one.</dd>
+</dl>
+
+<h2 id="puzzle"><span class="secno">2. </span>The puzzle</h2>
+<pre><code>const [name, setName] = useState('Ada');
+const [age, setAge] = useState(36);</code></pre>
+<p>Both calls look the same to React: no name, no id. The function body runs from the top on every render, so local variables are new each time. Where is the state kept, and how does the second call get <code>36</code> and not <code>'Ada'</code>?</p>
+<div class="plain"><p>Imagine a row of numbered lockers that belong to one component on screen. Every render, you walk the row from the start: the first <code>useState</code> opens locker 1, the second opens locker 2. Nothing is labelled. Skip one call, and every later call opens the wrong locker.</p></div>
+<p>The react.dev answer: hooks rely on a <strong>stable call order</strong> on every render of the same component (<a href="https://react.dev/learn/state-a-components-memory">State, a component's memory</a>).</p>
+
+<h2 id="toy"><span class="secno">3. </span>A toy useState</h2>
+<h3><span class="tier t1">Trivial</span>One state slot</h3>
+<pre><code>let value: unknown;
+let initialised = false;
+
+function useState&lt;T&gt;(initial: T) {
+  if (!initialised) { value = initial; initialised = true; }
+  const setState = (next: T) =&gt; { value = next; render(); };
+  return [value as T, setState] as const;
+}
+
+function render() { console.log(Counter()); }
+function Counter() {
+  const [n, setN] = useState(0);
+  return { text: `n = ${n}`, click: () =&gt; setN(n + 1) };
+}</code></pre>
+<p>It works for exactly one call. A second <code>useState</code> would share the same variable.</p>
+<h3><span class="tier t2">Intermediate</span>Many slots, matched by order</h3>
+<pre><code>type Component = { slots: unknown[]; cursor: number; render: () =&gt; void };
+let current: Component;                         // who is rendering right now
+
+function useState&lt;T&gt;(initial: T) {
+  const owner = current;                        // captured for the setter
+  const i = owner.cursor++;                     // this call's position
+  if (!(i in owner.slots)) owner.slots[i] = initial;
+
+  const setState = (next: T | ((prev: T) =&gt; T)) =&gt; {
+    const prev = owner.slots[i] as T;
+    const value = typeof next === 'function' ? (next as (p: T) =&gt; T)(prev) : next;
+    if (Object.is(prev, value)) return;         // nothing changed
+    owner.slots[i] = value;
+    owner.render();
+  };
+  return [owner.slots[i] as T, setState] as const;
+}
+
+function mount(body: () =&gt; unknown) {
+  const owner: Component = {
+    slots: [], cursor: 0,
+    render() { current = owner; owner.cursor = 0; console.log(body()); },
+  };
+  owner.render();
+}</code></pre>
+<p>Three things to notice: the memory lives <em>outside</em> the function; the cursor is reset before each render; two mounted components have two separate <code>slots</code> arrays, which is why two <code>&lt;Counter /&gt;</code>s count independently.</p>
+<details class="ask example"><summary>break it on purpose</summary><pre><code>function Profile(showNick: boolean) {
+  if (showNick) { const [nick] = useState('ace'); }  // conditional call
+  const [age] = useState(36);
+}
+// render 1 (true):  slot0 = 'ace', slot1 = 36
+// render 2 (false): the age call reads slot0 and returns 'ace'</code></pre></details>
+<h3><span class="tier t3">Advanced</span>Queue the updates instead of applying them</h3>
+<p>Real React does not overwrite the value inside the setter. It records an update and computes the result during the next render, so several calls in one event lead to one render (<a href="0059-react-state-batching.html#batching">batching</a>).</p>
+<pre><code>type Slot&lt;T&gt; = { state: T; queue: Array&lt;T | ((p: T) =&gt; T)&gt; };
+
+function useState&lt;T&gt;(initial: T) {
+  const owner = current;
+  const i = owner.cursor++;
+  const slot = (owner.slots[i] ??= { state: initial, queue: [] }) as Slot&lt;T&gt;;
+
+  for (const action of slot.queue.splice(0)) {          // apply in order
+    slot.state = typeof action === 'function'
+      ? (action as (p: T) =&gt; T)(slot.state)
+      : action;
+  }
+
+  const setState = (action: T | ((p: T) =&gt; T)) =&gt; {
+    slot.queue.push(action);
+    scheduleRender(owner);                              // once per batch, e.g. via a microtask
+  };
+  return [slot.state, setState] as const;
+}</code></pre>
+<p>Run <code>setN(n + 1); setN(n + 1); setN(x =&gt; x + 1)</code> with <code>n = 0</code>: the queue is <code>[1, 1, fn]</code>, and applying it gives 2. That is the whole explanation of the classic interview question.</p>
+
+<h2 id="real"><span class="secno">4. </span>What React really stores</h2>
+<p>In the source, a component's Fiber has a <code>memoizedState</code> field that points to a <strong>linked list</strong> of hook records, one per hook call, in order (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberHooks.js">source: the <code>Hook</code> type</a>).</p>
+<figure>
+<svg viewBox="0 0 360 300" width="100%" style="max-width:520px" role="img" aria-label="A Fiber pointing to a linked list of hook records: state, ref, memo and effect">
+<g style="fill:var(--code-bg);stroke:var(--rule)">
+<rect x="100" y="6" width="160" height="40" rx="8"/>
+<rect x="30" y="76" width="300" height="42" rx="8"/><rect x="30" y="136" width="300" height="42" rx="8"/><rect x="30" y="196" width="300" height="42" rx="8"/><rect x="30" y="256" width="300" height="42" rx="8"/>
+</g>
+<g style="fill:var(--fg);font-size:14px" text-anchor="middle">
+<text x="180" y="31">Fiber: Profile</text>
+<text x="180" y="102">1. useState: value + queue</text>
+<text x="180" y="162">2. useRef: { current }</text>
+<text x="180" y="222">3. useMemo: [value, deps]</text>
+<text x="180" y="282">4. useEffect: fn + deps</text>
+</g>
+<g style="stroke:var(--accent);stroke-width:2"><path d="M180 46V76M180 118V136M180 178V196M180 238V256"/></g>
+<g style="fill:var(--muted);font-size:13px"><text x="188" y="66">memoizedState</text><text x="188" y="132">next</text><text x="188" y="192">next</text><text x="188" y="252">next</text></g>
+</svg>
+<figcaption>Internal shape, simplified. The list is walked in step with your hook calls.</figcaption>
+</figure>
+<table>
+<tr><th>Hook</th><th>What the record remembers</th><th>Consequence you can observe</th></tr>
+<tr><td><code>useState</code> / <code>useReducer</code></td><td>Current value and a queue</td><td><code>useState</code> is the reducer machinery with a built-in "take the value or call it" reducer</td></tr>
+<tr><td><code>useRef</code></td><td>One object <code>{ current }</code></td><td>Same object every render; writing it schedules nothing</td></tr>
+<tr><td><code>useMemo</code> / <code>useCallback</code></td><td>Result (or function) plus dependencies</td><td>Recomputed only when a dependency differs by <code>Object.is</code></td></tr>
+<tr><td><code>useEffect</code> / <code>useLayoutEffect</code></td><td>Setup, cleanup, dependencies</td><td>Flagged to run at commit when dependencies differ</td></tr>
+</table>
+<p>The stored lockers are filled differently on the first render and later ones. React switches between two implementations of every hook, one for mount and one for update, by checking whether the component already has a committed Fiber with hooks.</p>
+<details class="ask"><summary>Why is the initial value ignored after mount?</summary><p>The update implementation never reads it: the record already has a value. The argument is still <em>evaluated</em> on every render, so pass a function for expensive work: <code>useState(() =&gt; parse(raw))</code>, not <code>useState(parse(raw))</code> (<a href="https://react.dev/reference/react/useState">useState</a>).</p></details>
+<details class="ask"><summary>Why is the setter's identity stable?</summary><p>It is created once at mount, bound to that component's Fiber and that queue, and returned again afterwards. React documents the stability, so it can be left out of dependency arrays.</p></details>
+<details class="ask"><summary>Does setting the same value never re-run the component?</summary><p>Usually it does not, but React documents that it may still call your component before skipping the children (<a href="https://react.dev/reference/react/useState">useState caveats</a>). Internally there is a fast path: with no other work pending, the setter computes the next value immediately and, if <code>Object.is</code> says unchanged, does not schedule a render at all. Otherwise it can only find out during the render.</p></details>
+<details class="ask"><summary>What happens with a setter called during render?</summary><p>Only the component's own state may be set this way, behind a condition. React throws away the output and runs the component again immediately. Without a condition it loops and React throws "Too many re-renders" (<a href="https://react.dev/reference/react/useState">useState</a>).</p></details>
+
+<h2 id="rules"><span class="secno">5. </span>Deriving the Rules of Hooks</h2>
+<p>Given "records are matched by position in a list", the rules are no longer arbitrary (<a href="https://react.dev/reference/rules/rules-of-hooks">react.dev</a>):</p>
+<table>
+<tr><th>Rule or forbidden place</th><th>Why the design needs it</th></tr>
+<tr><td>Only at the top level, not in conditions or loops</td><td>The number and order of calls must match the list</td></tr>
+<tr><td>Not after an early <code>return</code></td><td>Some renders would make fewer calls</td></tr>
+<tr><td>Not in event handlers or ordinary functions</td><td>No component is rendering, so there is no list to read</td></tr>
+<tr><td>Not inside callbacks of <code>useMemo</code>, <code>useReducer</code>, <code>useEffect</code></td><td>They run at other moments, or not on every render</td></tr>
+<tr><td>Not in <code>try</code>/<code>catch</code></td><td>A thrown error could skip the remaining calls</td></tr>
+<tr><td>Only from components and custom hooks</td><td>The linter and the compiler rely on the <code>use</code> naming to know what may touch the list</td></tr>
+</table>
+<p>If a later render makes more calls than the list has, the source throws <em>"Rendered more hooks than during the previous render."</em></p>
+<pre><code>// WRONG
+if (userId) { useEffect(() =&gt; subscribe(userId), [userId]); }
+// RIGHT: always call it; put the condition inside
+useEffect(() =&gt; { if (!userId) return; return subscribe(userId); }, [userId]);
+
+// WRONG: a hook per item in a loop
+items.map((item) =&gt; { const [open, setOpen] = useState(false); /* … */ });
+// RIGHT: a component per item; each has its own list
+items.map((item) =&gt; &lt;Row key={item.id} item={item} /&gt;);</code></pre>
+<details class="ask"><summary>Then why may <code>use</code> be called inside an <code>if</code>?</summary><p><code>use</code> is designed differently: it reads a context or a cached promise that you hand to it. Reading a context needs no record in the hook list. React documents that <code>use</code> can be called in conditions and loops, but still only inside a component or hook (<a href="https://react.dev/reference/react/use">use</a>).</p></details>
+<details class="ask"><summary>Why did React not use names or keys instead?</summary><p>A design choice for concise code and easy composition: two calls of one custom hook would otherwise need unique keys and could collide. The price is the ordering rule, which a linter can check.</p></details>
+<div class="angular"><p>Angular has a similar constraint for a different reason. <code>inject()</code> and <code>effect()</code> work only in an injection context, because they depend on an ambient "who is being constructed now". React hooks depend on an ambient "who is rendering now", plus position. Signals need no ordering rule: each signal is an object you hold a reference to.</p></div>
+
+<h2 id="closures"><span class="secno">6. </span>Stale values, explained by the list</h2>
+<p>The list holds the <em>latest</em> state. Your variables hold the value copied out during <em>one</em> render. A function created in that render keeps seeing that copy (<a href="0003-scope-closures.html">closures, lesson <span data-ln="0003">2</span></a>; <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">55</span></a>).</p>
+<pre><code>function later() {
+  setTimeout(() =&gt; setCount(count + 1), 1000);      // count from that render
+  setTimeout(() =&gt; setCount((c) =&gt; c + 1), 1000);   // latest queued value
+}</code></pre>
+
+<h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
+<p>Production behaviour. What is logged by the mount, then by one click? Type the words and numbers in order.</p>
+<div class="predict" data-answer="init render 0 handler 0 render 3"><pre><code>function App() {
+  const [n, setN] = useState(() =&gt; { console.log('init'); return 0; });
+  console.log('render', n);
+  return &lt;button onClick={() =&gt; {
+    setN(n + 1);
+    setN((x) =&gt; x + 1);
+    setN((x) =&gt; x + 1);
+    console.log('handler', n);
+  }}&gt;go&lt;/button&gt;;
+}</code></pre>
+<div class="why">The initialiser runs once, at mount. The handler still sees its render's <code>n</code>, which is 0. The queue is "replace with 1, add one, add one", giving 3 in a single render.</div></div>
+<details class="ask"><summary>When exactly does an updater function run?</summary><p>Usually during the next render, but the source may run one early, inside the setter, when nothing else is pending. So never rely on the moment, or on the number of times: updaters must be pure.</p></details>
+
+<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. How does React tell two <code>useState</code> calls apart?</p>
+<button>By the variable names you chose</button>
+<button data-correct>By the order they are called</button>
+<button>By the initial values you passed</button>
+<button>By ids the compiler adds later</button>
+<div class="why">The calls carry no identifier; position in the sequence is the identity.</div></div>
+<div class="q"><p>2. Why may a hook not follow an early return?</p>
+<button data-correct>Some renders would skip that call</button>
+<button>Returning early would unmount the component</button>
+<button>React cannot parse such function bodies</button>
+<button>The setter would lose its binding</button>
+<div class="why">The number of calls would differ between renders, shifting the list.</div></div>
+<div class="q"><p>3. What do two instances of one component share?</p>
+<button>The same list of hook records</button>
+<button>The same queue of pending updates</button>
+<button data-correct>Only the code, never the state</button>
+<button>The same refs but separate state</button>
+<div class="why">Each instance has its own Fiber and therefore its own list.</div></div>
+<div class="q"><p>4. <code>useState(expensive())</code>: what is the problem?</p>
+<button>The result replaces state every render</button>
+<button>The function itself becomes the state</button>
+<button data-correct>The expensive call runs every render</button>
+<button>The setter stops being stable afterwards</button>
+<div class="why">JavaScript evaluates arguments before the call. Pass the function itself instead.</div></div>
+<div class="q"><p>5. Which hook-like call is allowed inside a condition?</p>
+<button>A useEffect call with empty dependencies</button>
+<button>A useRef call with no argument</button>
+<button>A useContext call reading any context</button>
+<button data-correct>A plain use call reading context</button>
+<div class="why">Only <code>use</code> is documented as callable in conditions and loops.</div></div>
+
+<h2 id="your-turn"><span class="secno">9. </span>Your turn: add useMemo and useRef to the toy</h2>
+<p>Using the intermediate toy (slots and cursor), write both in a few lines each.</p>
+<details><summary>Show solution</summary>
+<pre><code>function useMemo&lt;T&gt;(calc: () =&gt; T, deps: unknown[]): T {
+  const i = current.cursor++;
+  const old = current.slots[i] as { value: T; deps: unknown[] } | undefined;
+  if (old &amp;&amp; deps.every((d, k) =&gt; Object.is(d, old.deps[k]))) return old.value;
+  const value = calc();
+  current.slots[i] = { value, deps };
+  return value;
+}
+
+const useRef = &lt;T,&gt;(initial: T) =&gt; useMemo(() =&gt; ({ current: initial }), []);</code></pre>
+<p>Cost per call: O(d) comparisons for d dependencies. <code>useRef</code> here shows the idea; do not rely on <code>useMemo</code> for that in real code, because React may discard memoised values.</p></details>
+
+<h2 id="spoken"><span class="secno">10. </span>Your spoken answer (60 seconds): "Why do hooks have rules?"</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer"><p>"A function component keeps nothing between calls, so React stores its hook data on the internal record for that component instance, currently a linked list with one entry per call. Calls have no names, so React matches them by order. That is why hooks must run unconditionally, at the top level, in components or custom hooks: an <code>if</code> or early return would shift every later entry. A setter is bound to one entry's queue, which explains why it is stable, why updates are batched and applied on the next render, and why an updater function sees the latest value while my closure sees the value of its own render. <code>use</code> is the exception that may be conditional."</p></div></details>
+
+<h2 id="next"><span class="secno">11. </span>What next</h2>
+<ul>
+<li><a href="0073-react-concurrent.html">Lesson <span data-ln="0073">63</span>: concurrent rendering</a>, where queued updates get priorities.</li>
+<li><a href="0075-react-compiler.html">Lesson <span data-ln="0075">65</span></a>: a compiler that depends on these rules.</li>
+<li>Primary source again: <a href="https://react.dev/learn/state-a-components-memory">State: a component's memory</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

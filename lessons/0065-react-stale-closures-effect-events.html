@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>55 · Stale closures, cleanup and Effect Events</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 55</span><!--/crumbs--></p>
+<h1>Stale closures, cleanup, races and useEffectEvent</h1>
+<p><strong>Today's win:</strong> you can explain why a timer "sees the old value", pick the right one of four fixes, write cleanup that survives Strict Mode, cancel outdated requests, and say exactly what <code>useEffectEvent</code> is and is not for.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://react.dev/learn/separating-events-from-effects">react.dev: Separating Events from Effects</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Builds on <a href="0062-react-effects.html">effects</a> and <a href="0059-react-state-batching.html#snapshot">state snapshots</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Closure</dt><dd>A function together with the variables it could see where it was created (<a href="0003-scope-closures.html#model">closures lesson</a>).</dd>
+<dt>Stale closure</dt><dd>A closure from an earlier render that still runs and therefore reads that render's values.</dd>
+<dt>Reactive value</dt><dd>A prop, state value or anything computed from them in the component body. An effect that reads one must list it as a dependency (<a href="https://react.dev/learn/lifecycle-of-reactive-effects">lifecycle of effects</a>).</dd>
+<dt>Cleanup</dt><dd>The function an effect returns. It undoes what the setup did (<a href="https://react.dev/learn/synchronizing-with-effects">synchronizing with effects</a>).</dd>
+<dt>Effect Event</dt><dd>A function created with <code>useEffectEvent</code>: called from effects, always reads the latest committed values, never a dependency (<a href="https://react.dev/reference/react/useEffectEvent">reference</a>).</dd>
+<dt>Race condition</dt><dd>A bug where the result depends on which of two asynchronous operations finishes first.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture: every render has its own variables</h2>
+<div class="plain"><p>Each time React calls your component, you get a brand new set of constants. A function written inside that call remembers <em>that</em> set for ever. If something keeps the old function and calls it later, it reads old values. Nothing is broken: that is ordinary JavaScript.</p></div>
+<figure>
+<svg viewBox="0 0 400 300" role="img" aria-label="Three renders each have their own count constant. An interval created in the first render keeps pointing at the first render's count, so it always reads zero." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="m65" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="10" y="20" width="180" height="70" rx="8"/><rect x="10" y="110" width="180" height="70" rx="8"/><rect x="10" y="200" width="180" height="70" rx="8"/></g>
+  <g font-size="14" style="fill:var(--fg)">
+    <text x="24" y="48">render 1</text><text x="24" y="74">const count = 0</text>
+    <text x="24" y="138">render 2</text><text x="24" y="164">const count = 1</text>
+    <text x="24" y="228">render 3</text><text x="24" y="254">const count = 2</text>
+  </g>
+  <rect x="240" y="80" width="150" height="90" rx="8" style="fill:none;stroke:var(--bad)"/>
+  <g font-size="13.5" text-anchor="middle" style="fill:var(--fg)"><text x="315" y="108">setInterval</text><text x="315" y="130">callback made</text><text x="315" y="152">in render 1</text></g>
+  <path d="M240,105 C215,90 215,55 192,55" style="fill:none;stroke:var(--bad);stroke-width:2" marker-end="url(#m65)"/>
+  <text x="315" y="200" font-size="13" text-anchor="middle" style="fill:var(--muted)">still reads 0,</text>
+  <text x="315" y="218" font-size="13" text-anchor="middle" style="fill:var(--muted)">however often it runs</text>
+</svg>
+<figcaption>The callback is tied to the variables of the render that created it, not to "the current count".</figcaption>
+</figure>
+<div class="angular"><p>In an Angular class, a delayed callback reads <code>this.count()</code> and therefore gets the current value: the object stays, the field changes. A React function component has no long-lived <code>this</code>. The values are constants of one call, so a long-lived callback is the thing that ages.</p></div>
+
+<h2 id="stale"><span class="secno">3. </span>Stale closures, from simple to sneaky</h2>
+<h3 id="stale-interval"><span class="tier t1">Trivial</span>The counter that stops at 1</h3>
+<pre><code>const [count, setCount] = useState(0);
+
+useEffect(() =&gt; {
+  const id = setInterval(() =&gt; setCount(count + 1), 1000);   // count is 0 for ever
+  return () =&gt; clearInterval(id);
+}, []);                                                       // the linter complains, rightly</code></pre>
+<p>The screen shows 1 and stays there: every tick calls <code>setCount(0 + 1)</code>.</p>
+<h3 id="stale-fixes"><span class="tier t2">Intermediate</span>Four fixes and when to use each</h3>
+<table>
+<tr><th>Fix</th><th>Code</th><th>Use when</th></tr>
+<tr><td>Updater function</td><td><code>setCount(c =&gt; c + 1)</code></td><td>The next state depends only on the previous state</td></tr>
+<tr><td>Honest dependencies</td><td><code>[count]</code></td><td>The effect really should restart when the value changes</td></tr>
+<tr><td>Effect Event</td><td><code>useEffectEvent(…)</code></td><td>The effect must read the latest value but <em>not</em> restart for it</td></tr>
+<tr><td>Ref</td><td><code>latest.current = value</code> in an effect</td><td>Something outside effects (a stored callback, a library) needs the latest value</td></tr>
+</table>
+<p>With <code>[count]</code> the interval is torn down and recreated every second: correct, but the timing restarts each time.</p>
+<h3 id="stale-handlers"><span class="tier t2">Intermediate</span>It is not only effects</h3>
+<pre><code>function Composer({ roomId }: { roomId: string }) {
+  const [text, setText] = useState('');
+
+  async function send() {
+    await api.post(roomId, text);   // the text at the moment of the click: usually what you want
+    if (text !== '') setText('');   // BUG: may wipe what the user typed during the await
+  }
+}</code></pre>
+<p>After an <code>await</code>, the handler still holds the old <code>text</code>. Use an updater that looks at the current value: <code>setText((now) =&gt; (now === text ? '' : now))</code>.</p>
+<details class="ask example"><summary>a listener added once never sees new state</summary><pre><code>useEffect(() =&gt; {
+  const onKey = (e: KeyboardEvent) =&gt; { if (e.key === 's') save(draft); };  // first draft only
+  window.addEventListener('keydown', onKey);
+  return () =&gt; window.removeEventListener('keydown', onKey);
+}, []);   // fix: an Effect Event for the save, or [draft]</code></pre></details>
+<details class="ask example"><summary>a memoised callback with missing dependencies</summary><pre><code>const submit = useCallback(() =&gt; api.send(form), []);      // sends the initial form
+const submit2 = useCallback(() =&gt; api.send(form), [form]);  // correct</code></pre></details>
+<details class="ask"><summary>Is a snapshot ever what you want?</summary><p>Very often. If the user clicks "Send to Alice" and then switches the recipient during a five-second delay, the message should still go to Alice. Say this in an interview: the snapshot is a feature; the bug is only when you wanted "latest".</p></details>
+
+<h2 id="cleanup"><span class="secno">4. </span>Effect cleanup in depth</h2>
+<p>An effect is a pair: <strong>start</strong> synchronising and <strong>stop</strong> synchronising. When a dependency changes, React runs the old cleanup (which sees the <em>old</em> values) and then the new setup. On removal it runs the last cleanup (<a href="https://react.dev/reference/react/useLayoutEffect">the same contract applies to layout effects</a>).</p>
+<figure>
+<svg viewBox="0 0 360 260" role="img" aria-label="Timeline for a chat effect: mount connects to room general; a change to room travel first disconnects general then connects travel; unmount disconnects travel." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <line x1="30" y1="15" x2="30" y2="245" style="stroke:var(--rule);stroke-width:2"/>
+  <g style="fill:var(--accent)"><circle cx="30" cy="30" r="6"/><circle cx="30" cy="110" r="6"/><circle cx="30" cy="215" r="6"/></g>
+  <g font-size="13.5" style="fill:var(--fg)">
+    <text x="48" y="35" font-weight="700">mount, roomId = general</text><text x="48" y="58">setup: connect general</text>
+    <text x="48" y="115" font-weight="700">roomId becomes travel</text><text x="48" y="138">cleanup: disconnect general</text><text x="48" y="161">setup: connect travel</text>
+    <text x="48" y="220" font-weight="700">component removed</text><text x="48" y="242">cleanup: disconnect travel</text>
+  </g>
+</svg>
+<figcaption>Each setup has exactly one matching cleanup.</figcaption>
+</figure>
+<table>
+<tr><th>Setup</th><th>Matching cleanup</th></tr>
+<tr><td><code>addEventListener</code></td><td><code>removeEventListener</code> with the same function, or abort its <code>signal</code></td></tr>
+<tr><td><code>setInterval</code> / <code>setTimeout</code></td><td><code>clearInterval</code> / <code>clearTimeout</code></td></tr>
+<tr><td><code>socket.connect()</code></td><td><code>socket.disconnect()</code></td></tr>
+<tr><td><code>observer.observe(node)</code></td><td><code>observer.disconnect()</code></td></tr>
+<tr><td><code>fetch</code></td><td><code>controller.abort()</code> or an ignore flag</td></tr>
+<tr><td><code>dialog.showModal()</code></td><td><code>dialog.close()</code></td></tr>
+</table>
+<pre><code>useEffect(() =&gt; {
+  const controller = new AbortController();
+  const { signal } = controller;
+  window.addEventListener('resize', onResize, { signal });
+  window.addEventListener('scroll', onScroll, { signal });
+  return () =&gt; controller.abort();          // removes both listeners at once
+}, []);</code></pre>
+<p>Leaking listeners and timers is interview question material: see <a href="0030-react-answers-1.html#q13">React answers: memory leaks</a> and <a href="0049-browser-memory-leaks.html">browser memory leaks</a>.</p>
+<div class="angular"><p>This is <code>ngOnDestroy</code>, <code>DestroyRef.onDestroy</code> and <code>takeUntilDestroyed()</code>, with one difference: React also runs the cleanup <em>between</em> two runs when inputs change, like the <code>onCleanup</code> of a signals <code>effect()</code>.</p></div>
+
+<h2 id="strict"><span class="secno">5. </span>Strict Mode: why things run twice</h2>
+<p><code>&lt;StrictMode&gt;</code> is a wrapper that turns on extra checks <strong>in development only</strong> (<a href="https://react.dev/reference/react/StrictMode">reference</a>):</p>
+<table>
+<tr><th>What runs extra</th><th>Bug it exposes</th></tr>
+<tr><td>Rendering of components (and updater, reducer and initialiser functions)</td><td>Impure rendering, mutation</td></tr>
+<tr><td>One additional setup and cleanup of every effect</td><td>Missing or lopsided cleanup</td></tr>
+<tr><td>One additional run of ref callbacks</td><td>Missing ref cleanup</td></tr>
+<tr><td>Deprecated API warnings</td><td>Old APIs</td></tr>
+</table>
+<p>The test is: the user must not be able to tell "setup once" from "setup, cleanup, setup". The fix is a better cleanup, not a flag that blocks the second run (<a href="https://react.dev/learn/synchronizing-with-effects">react.dev</a>):</p>
+<pre><code>// Looks fixed, is not: the connection is never closed, so leaving and returning piles them up
+const started = useRef(false);
+useEffect(() =&gt; {
+  if (started.current) return;
+  started.current = true;
+  createConnection().connect();
+}, []);</code></pre>
+<details class="ask"><summary>What if the action must happen only once, such as buying something?</summary><p>Then it is not synchronisation and does not belong in an effect. Put it in the event handler that the user triggers. "Once per app load" initialisation can live at module level (<a href="0062-react-effects.html#no-effect">you might not need an effect</a>).</p></details>
+<details class="ask"><summary>Does React ever run cleanup and setup again in production?</summary><p>Yes: whenever dependencies change, when a component is removed and added again, and when an <code>&lt;Activity&gt;</code> boundary hides a subtree, which unmounts its effects and mounts them again when shown (<a href="https://react.dev/blog/2025/10/01/react-19-2">React 19.2</a>, <a href="0081-react-new-apis.html">new APIs</a>). Symmetrical cleanup is not only about Strict Mode.</p></details>
+
+<h2 id="effect-event"><span class="secno">6. </span>useEffectEvent: read the latest without restarting</h2>
+<p>Split an effect's code into two kinds. <strong>Reactive</strong> logic must rerun when its values change ("connect to <em>this</em> room"). <strong>Non-reactive</strong> logic happens <em>because</em> of something the effect set up and only wants current values ("when connected, show a toast in the current theme"). <code>useEffectEvent</code> (React 19.2) wraps the second kind.</p>
+<pre><code>function ChatRoom({ roomId, theme }: { roomId: string; theme: Theme }) {
+  const onConnected = useEffectEvent(() =&gt; {
+    showToast('Connected', theme);                 // latest theme
+  });
+
+  useEffect(() =&gt; {
+    const connection = createConnection(roomId);
+    connection.on('connected', () =&gt; onConnected());
+    connection.connect();
+    return () =&gt; connection.disconnect();
+  }, [roomId]);                                    // theme does not reconnect the chat
+}</code></pre>
+<p>Pass reactive values that the event is <em>about</em> as arguments, so they stay dependencies:</p>
+<pre><code>const onVisit = useEffectEvent((url: string) =&gt; logVisit(url, cart.length));
+useEffect(() =&gt; { onVisit(url); }, [url]);         // runs per url; reads the latest cart</code></pre>
+<h3 id="effect-event-rules"><span class="tier t3">Advanced</span>The rules</h3>
+<ul>
+<li>Call it only from effects (including layout and insertion effects) or other Effect Events of the same component. Not during render, not from ordinary click handlers.</li>
+<li>Do not pass it to other components or hooks.</li>
+<li>Do not list it as a dependency. Its identity deliberately changes on every render, so listing it would rerun the effect each time.</li>
+<li>Do not use it merely to silence the linter. If a change of the value should restart the effect, keep it a dependency (<a href="https://react.dev/reference/react/useEffectEvent">reference</a>).</li>
+</ul>
+<details class="ask"><summary>How is it different from useCallback?</summary><p><code>useCallback</code> keeps one function identity between renders while its dependencies are equal, and the function sees the values from when it was created. An Effect Event always sees the latest committed values and has no stable identity. One is for passing callbacks down; the other is a private part of an effect.</p></details>
+<details class="ask"><summary>Before 19.2, how did people do this?</summary><p>With a "latest ref": <code>const cb = useRef(fn); useLayoutEffect(() =&gt; { cb.current = fn; });</code> and then <code>cb.current()</code> inside the long-lived effect. You will still see it in libraries and older code, and it remains useful when the caller is not an effect (<a href="0064-react-refs-layout-effects.html#useref">refs</a>).</p></details>
+<div class="angular"><p>The closest signals idea is <code>untracked()</code> inside <code>effect()</code>: read a value without becoming dependent on it.</p></div>
+
+<h2 id="races"><span class="secno">7. </span>Race conditions and AbortController</h2>
+<p>Requests do not finish in the order they were sent. Without protection, a slow reply for "re" can overwrite the reply for "react".</p>
+<figure>
+<svg viewBox="0 0 360 220" role="img" aria-label="Request for re is sent first and answers last. Request for react is sent second and answers first. The late old answer overwrites the new one unless the old request is cancelled or ignored." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <g font-size="13.5" style="fill:var(--fg)"><text x="10" y="45">"re"</text><text x="10" y="105">"react"</text></g>
+  <line x1="60" y1="40" x2="330" y2="40" style="stroke:var(--bad);stroke-width:3"/>
+  <line x1="110" y1="100" x2="220" y2="100" style="stroke:var(--ok);stroke-width:3"/>
+  <g style="fill:var(--fg)"><circle cx="60" cy="40" r="5"/><circle cx="330" cy="40" r="5"/><circle cx="110" cy="100" r="5"/><circle cx="220" cy="100" r="5"/></g>
+  <line x1="20" y1="150" x2="345" y2="150" style="stroke:var(--rule)"/>
+  <g font-size="12.5" text-anchor="middle" style="fill:var(--muted)"><text x="60" y="170">sent</text><text x="220" y="170">new answer</text><text x="320" y="170">old answer</text></g>
+  <text x="180" y="205" font-size="13" text-anchor="middle" style="fill:var(--bad)">last write wins: the screen shows "re"</text>
+</svg>
+<figcaption>The order of answers is not the order of questions.</figcaption>
+</figure>
+<h3 id="race-ignore"><span class="tier t1">Trivial</span>Ignore flag</h3>
+<pre><code>useEffect(() =&gt; {
+  let ignore = false;
+  search(query).then((r) =&gt; { if (!ignore) setResults(r); });
+  return () =&gt; { ignore = true; };
+}, [query]);</code></pre>
+<p>Each run has its own <code>ignore</code> variable: a closure used on purpose.</p>
+<h3 id="race-abort"><span class="tier t2">Intermediate</span>Cancel the request</h3>
+<p>An <code>AbortController</code> is a browser object with a <code>signal</code> you give to <code>fetch</code> and an <code>abort()</code> method. After <code>abort()</code>, the pending <code>fetch</code> rejects with an error named <code>AbortError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController">MDN</a>).</p>
+<pre><code>type State =
+  | { status: 'loading' }
+  | { status: 'ok'; data: User }
+  | { status: 'error'; error: unknown };
+
+useEffect(() =&gt; {
+  const controller = new AbortController();
+  setState({ status: 'loading' });
+
+  (async () =&gt; {
+    try {
+      const res = await fetch(`/api/users/${encodeURIComponent(id)}`, { signal: controller.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);   // fetch does not reject on 404/500
+      setState({ status: 'ok', data: await res.json() });
+    } catch (error) {
+      if (!controller.signal.aborted) setState({ status: 'error', error });
+    }
+  })();
+
+  return () =&gt; controller.abort();
+}, [id]);</code></pre>
+<p>Note the effect callback itself is not <code>async</code>: an async function returns a promise, and React expects a cleanup function or nothing.</p>
+<details class="ask"><summary>Abort or ignore: which is better?</summary><p>Aborting also stops the download and frees the connection, and it propagates to anything else listening to the signal. An ignore flag works with any promise, including ones that cannot be cancelled. Neither undoes work the server has already done, so do not rely on abort for writes.</p></details>
+<details class="ask example"><summary>a timeout and cleanup in one signal</summary><pre><code>const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+fetch(url, { signal });</code></pre><p>See <a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static">MDN: AbortSignal.any</a> for support.</p></details>
+<p>In real applications a query library handles cancellation, caching and deduplication (<a href="0088-react-tanstack-query.html">TanStack Query</a>, <a href="0078-react-suspense-data.html">data with Suspense</a>). The interview search question is worked through in <a href="0030-react-answers-1.html#q10">React answers</a>.</p>
+<div class="angular"><p>In RxJS this is <code>switchMap</code>: the new request unsubscribes the old one, and <code>HttpClient</code> aborts it. In React you write the same idea by hand with cleanup.</p></div>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<p>No Strict Mode. The component mounts, then the button is clicked once. List the logs.</p>
+<div class="predict" data-answer="setup:0 cleanup:0 setup:1"><pre><code>function Counter() {
+  const [n, setN] = useState(0);
+  useEffect(() =&gt; {
+    console.log('setup:' + n);
+    return () =&gt; console.log('cleanup:' + n);
+  }, [n]);
+  return &lt;button onClick={() =&gt; setN(n + 1)}&gt;{n}&lt;/button&gt;;
+}</code></pre><div class="why">The cleanup belongs to the previous run, so it prints the old value before the new setup.</div></div>
+<p>A click, then three seconds pass.</p>
+<div class="predict" data-answer="0"><pre><code>const [n, setN] = useState(0);
+function onClick() {
+  setN(n + 5);
+  setTimeout(() =&gt; console.log(n), 3000);
+}</code></pre><div class="why">The timeout callback was created in the render where <code>n</code> is 0.</div></div>
+
+<h2 id="check"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>An interval must add the current step each tick without restarting when step changes. Use:</p>
+<button>A dependency on step alone</button>
+<button data-correct>An Effect Event reading step</button>
+<button>An empty array and hope</button>
+<button>A layout effect instead here</button>
+<div class="why">It reads the latest step while the interval effect keeps its dependencies unchanged.</div></div>
+<div class="q"><p>Which value does a cleanup function see?</p>
+<button data-correct>Values of its own render</button>
+<button>Values of the next render</button>
+<button>Values at unmount time only</button>
+<button>Always the initial mount values</button>
+<div class="why">The cleanup is a closure created together with its setup.</div></div>
+<div class="q"><p>Your effect misbehaves only in development under Strict Mode. Best fix?</p>
+<button>Add a ref guard flag</button>
+<button>Remove the StrictMode wrapper entirely</button>
+<button data-correct>Make cleanup reverse the setup</button>
+<button>Move logic into render instead</button>
+<div class="why">The extra cycle exposes a missing cleanup that would also bite in production.</div></div>
+<div class="q"><p>Where may an Effect Event be called?</p>
+<button>Any onClick handler in JSX</button>
+<button>Inside the component's render body</button>
+<button>From child components via props</button>
+<button data-correct>Inside effects of that component</button>
+<div class="why">It is a private part of effect logic; the lint rule enforces this.</div></div>
+<div class="q"><p>Why can a slow old request corrupt the screen?</p>
+<button>Fetch queues requests in order</button>
+<button data-correct>Responses arrive out of order</button>
+<button>React batches unrelated updates wrongly</button>
+<button>State setters are always delayed</button>
+<div class="why">Without cancel or ignore, the last response to arrive wins, whatever was asked last.</div></div>
+<div class="q"><p>What does fetch do on a 500 response?</p>
+<button>Rejects the promise with error</button>
+<button>Retries the request once automatically</button>
+<button data-correct>Resolves, with ok set false</button>
+<button>Aborts and throws AbortError instead</button>
+<div class="why">Only network failures and aborts reject, so check <code>res.ok</code>.</div></div>
+
+<h2 id="your-turn"><span class="secno">10. </span>Your turn: a polling hook</h2>
+<p>Write <code>usePolling(callback, delayMs)</code>: call <code>callback</code> every <code>delayMs</code>, restart only when the delay changes, always run the newest callback, and pass <code>null</code> to pause (10 minutes).</p>
+<details><summary>Show solution</summary>
+<pre><code>function usePolling(callback: () =&gt; void, delayMs: number | null) {
+  const tick = useEffectEvent(callback);
+
+  useEffect(() =&gt; {
+    if (delayMs === null) return;
+    const id = setInterval(() =&gt; tick(), delayMs);
+    return () =&gt; clearInterval(id);
+  }, [delayMs]);
+}</code></pre>
+<p>Say: the delay is the only thing the timer is synchronised with; the callback is read, not tracked. A follow-up is overlapping async calls: schedule the next <code>setTimeout</code> after the previous request settles instead of using an interval. More on custom hooks in <a href="0068-react-custom-hooks-composition.html#hooks">the next but two lesson</a>.</p></details>
+
+<h2 id="spoken"><span class="secno">11. </span>Your spoken answer (90 seconds): stale closures</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="spoken-stale"><p>Every render has its own props and state, and functions created in it close over them. If something long-lived, such as an interval, a listener or an awaited promise, keeps an old function, it reads old values. I first ask whether I wanted a snapshot. If not: an updater function when the next state depends on the previous one; correct dependencies when the effect should restart; <code>useEffectEvent</code> when the effect needs the latest value without restarting; a ref when the reader is outside effects. For requests I add cleanup that aborts or ignores outdated responses. Strict Mode's extra setup and cleanup in development is how I find asymmetries early.</p></div></details>
+<details class="ask"><summary>Why does the linter insist on every dependency?</summary><p>A missing dependency means the effect keeps working with values from an old render. The documented advice is never to suppress the rule, but to change the code so the value is no longer needed (<a href="https://react.dev/learn/separating-events-from-effects">react.dev</a>).</p></details>
+
+<h2 id="next"><span class="secno">12. </span>What next</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/reference/react/useEffectEvent">useEffectEvent</a>, <a href="https://react.dev/reference/react/StrictMode">StrictMode</a>, <a href="https://react.dev/learn/removing-effect-dependencies">Removing Effect Dependencies</a>.</li>
+<li>Previous: <a href="0064-react-refs-layout-effects.html">refs and layout effects</a>. Next: <a href="0066-react-use-reducer.html">lesson <span data-ln="0066">56</span>: useReducer</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

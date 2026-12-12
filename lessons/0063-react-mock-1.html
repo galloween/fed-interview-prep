@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>53 · Mock interview 1, fundamentals</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 53</span><!--/crumbs--></p>
+<h1>Mock interview 1: React fundamentals</h1>
+<p><strong>Format:</strong> about 60 minutes, in four rounds, like a real screen. Answer <strong>out loud first</strong>, then open the model answer and rate yourself honestly. The summary at the bottom lists the lessons to revisit. Do not read the model answers before answering: retrieval, not recognition, is what builds interview recall.</p>
+<p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
+<p>Reference sheets while you review: <a href="../reference/react-vocabulary.html">vocabulary</a>, <a href="../reference/react-jsx-syntax.html">JSX cheat sheet</a>. Lessons: <a href="0057-react-jsx.html">1</a>, <a href="0058-react-props-purity.html">2</a>, <a href="0059-react-state-batching.html">3</a>, <a href="0060-react-render-commit.html">4</a>, <a href="0061-react-reconciliation-keys.html">5</a>, <a href="0062-react-effects.html">6</a>.</p>
+
+<h2>Round 1: Concepts (20 min, 2 min each)</h2>
+
+<div class="mq" data-topic="elements vs components" data-link="0057-react-jsx.html">
+<p class="qtext">1. What does JSX compile to, and what is the difference between an element, a component and a component instance?</p>
+<details><summary>Model answer</summary><p>JSX is compiled at build time (Babel/SWC/tsc) into <code>jsx(type, props, key)</code> calls. A call returns an <strong>element</strong>: a plain immutable object <code>{ type, props, key }</code> describing UI. A <strong>component</strong> is the function that returns elements. A <strong>component instance</strong> is React's internal record for a mounted component (a fiber) that holds state; for function components you never hold it directly. Rendering means React calling the function; nothing about the DOM is involved until commit.</p></details></div>
+
+<div class="mq" data-topic="render vs commit" data-link="0060-react-render-commit.html">
+<p class="qtext">2. Walk me through what happens when state changes. Does a re-render mean the DOM updates?</p>
+<details><summary>Model answer</summary><p>Trigger (the setter queues an update, batched with others from the same event), render (React calls the updated component and, by default, all descendants, producing a new element tree; this must be pure), commit (React diffs against the previous tree and applies only the needed DOM changes, then runs layout effects, the browser paints, then passive effects). A re-render does <em>not</em> imply a DOM update: if the output is identical, nothing is touched. Contrast with Angular OnPush: React's default is to re-render the whole subtree.</p></details></div>
+
+<div class="mq" data-topic="state is a snapshot" data-link="0059-react-state-batching.html">
+<p class="qtext">3. <code>count</code> is 0. A click handler runs <code>setCount(count + 1); setCount(count + 1); setCount(c =&gt; c + 1);</code>. What is <code>count</code> after the re-render, and what does a <code>console.log(count)</code> at the end of the handler print?</p>
+<details><summary>Model answer</summary><p>Queue: replace with 1, replace with 1, then <code>c =&gt; c + 1</code> applied to 1 gives <strong>2</strong>. The log prints <strong>0</strong>: <code>count</code> is a constant belonging to this render; the setter only schedules a new render. Compared with signals: a signal read after <code>set()</code> returns the new value; a React state variable never changes within a render.</p></details></div>
+
+<div class="mq" data-topic="immutability" data-link="0059-react-state-batching.html#immutability">
+<p class="qtext">4. Why must state be treated as immutable? What goes wrong if you push into a state array and call the setter with it?</p>
+<details><summary>Model answer</summary><p>React detects changes by comparing references with <code>Object.is</code>. Mutating and passing the same array back is an identical reference, so React bails out and the UI is stale. Immutability also makes <code>memo</code> comparisons valid, keeps debugging snapshots accurate and enables undo/redo. Use spread/<code>filter</code>/<code>map</code>/<code>toSorted</code>, or Immer for deep updates. Same discipline as signals with <code>update</code> and NgRx reducers.</p></details></div>
+
+<div class="mq" data-topic="reconciliation and keys" data-link="0061-react-reconciliation-keys.html">
+<p class="qtext">5. How does React decide whether to reuse or recreate a component? What are keys for, and why is index a bad key?</p>
+<details><summary>Model answer</summary><p>Reconciliation compares old and new elements at each position: same type (and key) means keep the instance, preserve state and update props; different type means unmount the subtree and mount a new one. A key identifies a child among siblings across renders, letting React track items through reorders, inserts and deletes; keys must be unique among siblings and stable. Index keys tie identity to position, so after reordering, per-item state (e.g. uncontrolled inputs) stays at the old position and attaches to the wrong data. Changing a key deliberately resets a component's state. Angular analogue: <code>track</code> in <code>@for</code>.</p></details></div>
+
+<div class="mq" data-topic="purity and Strict Mode" data-link="0058-react-props-purity.html#purity">
+<p class="qtext">6. Why must render be pure, and what does Strict Mode do?</p>
+<details><summary>Model answer</summary><p>React relies on purity to skip renders (<code>memo</code>, compiler), to interrupt/restart/discard renders (concurrent rendering), to render on the server and to reorder work. In development Strict Mode calls components, initialisers and updaters twice (and remounts effects once) to expose impurity, e.g. mutating a module variable or a prop. It does nothing in production. Local mutation of values created during the render is fine; side effects belong in event handlers or Effects.</p></details></div>
+
+<div class="mq" data-topic="props down, events up; lifting state" data-link="0059-react-state-batching.html#lifting">
+<p class="qtext">7. Explain one-way data flow, controlled inputs and lifting state up. How is it different from Angular's <code>[(ngModel)]</code>?</p>
+<details><summary>Model answer</summary><p>Data flows down as props; changes flow up via callback props, and the state's owner updates it. When siblings need the same data, lift state to the closest common parent (single source of truth) and derive everything else during render. A controlled input has <code>value</code> from state and <code>onChange</code> that updates it. There is no two-way binding in React; <code>[(ngModel)]</code> is sugar for a property plus an event, which in React you write explicitly.</p></details></div>
+
+<div class="mq" data-topic="effects" data-link="0062-react-effects.html">
+<p class="qtext">8. What is an Effect for? Name three things you should NOT use an Effect for, and the alternative for each.</p>
+<details><summary>Model answer</summary><p>Effects synchronise a component with an external system after commit (connections, subscriptions, browser APIs). Not for: deriving state from props/state (compute in render), reacting to a user action (event handler), resetting state when a prop changes (<code>key</code>), notifying a parent (call in the handler or lift state), subscribing to a store (<code>useSyncExternalStore</code>). Dependencies are whatever reactive values the code reads, enforced by lint; cleanup must undo setup, which Strict Mode verifies by remounting once.</p></details></div>
+
+<div class="mq" data-topic="avoiding re-renders" data-link="0060-react-render-commit.html#fixes">
+<p class="qtext">9. A text input is laggy because it sits next to an expensive tree. How do you fix it, in order of preference?</p>
+<details><summary>Model answer</summary><p>First measure (React DevTools Profiler). Then: (1) move state down into the component that uses it; (2) lift content up by passing the expensive tree as <code>children</code> so the same element reference skips re-render; (3) <code>memo</code> with stable props (<code>useCallback</code>/<code>useMemo</code> where needed), or the React Compiler. The first two have no comparison logic to break; memo silently fails with inline objects/functions.</p></details></div>
+
+<div class="mq" data-topic="React vs Angular" data-link="../reference/syllabus.html#react-mental-model">
+<p class="qtext">10. You have 5 years of Angular. What are the biggest mental-model differences you had to adjust to in React?</p>
+<details><summary>Model answer (adapt to your own words)</summary><ul><li>No template language or compiler: JSX is JavaScript; control flow is plain JS.</li><li>UI is a pure function of props+state, re-run on change; vs mutable signals/zone-driven change detection. Default is re-render the subtree; Angular's OnPush/signals is opt-in narrowing.</li><li>State is a snapshot per render (closures), not a mutable cell.</li><li>Immutable updates and reference equality everywhere.</li><li>Effects need declared dependencies; Angular signals auto-track.</li><li>Composition via props and children instead of DI hierarchies, content projection and inheritance; context is the DI-like escape hatch (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>).</li><li>Larger ecosystem choices (router, data, forms): React is a library, not a framework (Track B).</li></ul></details></div>
+
+<h2>Round 2: Predict the output (10 min)</h2>
+<div class="mq" data-topic="batching" data-link="0059-react-state-batching.html#batching">
+<p class="qtext">A. What shows after one click, and what is logged?</p>
+<pre><code>function App() {
+  const [n, setN] = useState(1);
+  return (
+    &lt;button onClick={() =&gt; {
+      setN(n * 2);
+      setN(n * 3);
+      setN((x) =&gt; x + 1);
+      console.log(n);
+    }}&gt;{n}&lt;/button&gt;
+  );
+}</code></pre>
+<details><summary>Answer</summary><p>Logs <code>1</code>. Queue: replace 2, replace 3, then +1 → <strong>4</strong>. Button shows 4.</p></details></div>
+
+<div class="mq" data-topic="state position" data-link="0061-react-reconciliation-keys.html#position">
+<p class="qtext">B. The user types "hello" in the input, then toggles <code>on</code>. Is the text preserved in each case?</p>
+<pre><code>// 1
+{on ? &lt;input /&gt; : &lt;input /&gt;}
+// 2
+{on ? &lt;input /&gt; : &lt;textarea /&gt;}
+// 3
+{on ? &lt;div&gt;&lt;input /&gt;&lt;/div&gt; : &lt;input /&gt;}
+// 4
+{on &amp;&amp; &lt;p&gt;hi&lt;/p&gt;}&lt;input /&gt;</code></pre>
+<details><summary>Answer</summary><p>1: preserved (same type, same position). 2: lost (different type). 3: lost (different structure: the <code>input</code> is at a different depth). 4: preserved (the first slot holds <code>false</code> or the paragraph, so the input stays in the second slot).</p></details></div>
+
+<div class="mq" data-topic="mutation" data-link="0059-react-state-batching.html#immutability">
+<p class="qtext">C. Will the list update? If not, why, and how do you fix it?</p>
+<pre><code>const [items, setItems] = useState&lt;string[]&gt;([]);
+function add(x: string) { items.push(x); setItems(items); }</code></pre>
+<details><summary>Answer</summary><p>No re-render: same array reference, <code>Object.is</code> bails out. Fix: <code>setItems(prev =&gt; [...prev, x])</code>.</p></details></div>
+
+<div class="mq" data-topic="effects and strict mode" data-link="0062-react-effects.html#cleanup">
+<p class="qtext">D. In development with Strict Mode, what does the console show on mount? Is there a bug?</p>
+<pre><code>useEffect(() =&gt; {
+  console.log('connect');
+  const c = createConnection(roomId); c.connect();
+  return () =&gt; console.log('disconnect');
+}, [roomId]);</code></pre>
+<details><summary>Answer</summary><p>connect, disconnect, connect. Logging is fine, but the cleanup does not call <code>c.disconnect()</code>: the first connection leaks, which Strict Mode is exposing. Fix: <code>return () =&gt; c.disconnect();</code>.</p></details></div>
+
+<h2>Round 3: Code review (15 min)</h2>
+<div class="mq" data-topic="code review" data-link="../reference/syllabus.html#react-mental-model">
+<p class="qtext">Find as many problems as you can (there are at least eight) and explain the fix for each.</p>
+<pre><code>let nextId = 0;
+
+function TodoApp({ initial, onChange }) {
+  const [todos, setTodos] = useState(initial);
+  const [visible, setVisible] = useState([]);
+  const [filter, setFilter] = useState('all');
+
+  useEffect(() =&gt; {
+    setVisible(todos.filter(t =&gt; filter === 'all' || !t.done));
+  }, [todos, filter]);
+
+  useEffect(() =&gt; { onChange(todos); }, [todos]);
+
+  function Item({ todo }) {
+    return &lt;li class="item" onClick={toggle(todo.id)}&gt;{todo.text}&lt;/li&gt;;
+  }
+  function toggle(id) {
+    const t = todos.find(t =&gt; t.id === id);
+    t.done = !t.done;
+    setTodos(todos);
+  }
+  function add(text) { todos.push({ id: nextId++, text, done: false }); setTodos(todos); }
+
+  return (
+    &lt;&gt;
+      &lt;ul&gt;{visible.map((todo, i) =&gt; &lt;Item key={i} todo={todo} /&gt;)}&lt;/ul&gt;
+      &lt;button onClick={add('new')}&gt;Add&lt;/button&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<details><summary>Model answer</summary><ol>
+<li><code>nextId</code> is a module variable mutated in a handler: not render-pure if used in render, and shared across instances. Generate ids once (e.g. <code>crypto.randomUUID()</code>) in the handler.</li>
+<li><code>visible</code> is derived state held in state plus an Effect: compute <code>const visible = todos.filter(...)</code> during render.</li>
+<li><code>onChange</code> in an Effect: call it in the handler that changes todos instead (or lift state); also the Effect omits <code>onChange</code> from dependencies.</li>
+<li><code>Item</code> is declared inside the component: new type each render, so items remount and lose state/focus. Move to module level.</li>
+<li><code>class</code> should be <code>className</code>.</li>
+<li><code>onClick={toggle(todo.id)}</code> calls during render; pass <code>() =&gt; toggle(todo.id)</code>.</li>
+<li><code>toggle</code> mutates a todo object and passes the same array to <code>setTodos</code>: no re-render. Use <code>setTodos(prev =&gt; prev.map(...))</code>.</li>
+<li><code>add</code> pushes into state and passes the same reference; and <code>onClick={add('new')}</code> is called during render (infinite loop risk). Use <code>setTodos(prev =&gt; [...prev, ...])</code> and an arrow wrapper.</li>
+<li><code>key={i}</code> index key on a list that can change; use <code>todo.id</code>.</li>
+<li>No TypeScript types on props, state, handlers (implicit <code>any</code>).</li>
+</ol></details></div>
+
+<h2>Round 4: Live coding (15 min)</h2>
+<div class="mq" data-topic="live coding (typeahead)" data-link="0062-react-effects.html#cleanup">
+<p class="qtext">Build <code>UserSearch</code> in TypeScript. Props: <code>search(query: string, signal: AbortSignal): Promise&lt;User[]&gt;</code>. Requirements:</p>
+<ul>
+<li>A controlled text input; results listed below with stable keys.</li>
+<li>Empty/whitespace query shows a hint and makes no request.</li>
+<li>Show "Loading…" while pending, an error message on failure, and "No results" when empty.</li>
+<li>Rapid typing must never display results from an earlier query (race condition); no work should continue after unmount.</li>
+<li>No unnecessary Effects: keep derived values out of state.</li>
+</ul>
+<p>Bonus: debounce by 250 ms, and mention how TanStack Query would replace the hand-written fetching.</p>
+<details><summary>Reference solution and rubric</summary>
+<pre><code>type User = { id: string; name: string };
+type Status = { kind: 'loading' } | { kind: 'error' } | { kind: 'done'; users: User[] };
+
+function UserSearch({ search }: { search: (q: string, s: AbortSignal) =&gt; Promise&lt;User[]&gt; }) {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState&lt;Status&gt;({ kind: 'loading' });
+  const q = query.trim();                              // derived, not state
+
+  useEffect(() =&gt; {
+    if (!q) return;                                    // nothing to sync with
+    const controller = new AbortController();
+    setStatus({ kind: 'loading' });
+    search(q, controller.signal)
+      .then((users) =&gt; setStatus({ kind: 'done', users }))
+      .catch((e) =&gt; { if (e.name !== 'AbortError') setStatus({ kind: 'error' }); });
+    return () =&gt; controller.abort();                   // cancels the previous request on change/unmount
+  }, [q, search]);                                     // parent should keep `search` referentially stable
+
+  return (
+    &lt;div&gt;
+      &lt;input value={query} onChange={(e) =&gt; setQuery(e.target.value)} aria-label="Search users" /&gt;
+      {!q ? &lt;p&gt;Type to search&lt;/p&gt;
+        : status.kind === 'loading' ? &lt;p&gt;Loading…&lt;/p&gt;
+        : status.kind === 'error' ? &lt;p role="alert"&gt;Something went wrong&lt;/p&gt;
+        : status.users.length === 0 ? &lt;p&gt;No results&lt;/p&gt;
+        : &lt;ul&gt;{status.users.map((u) =&gt; &lt;li key={u.id}&gt;{u.name}&lt;/li&gt;)}&lt;/ul&gt;}
+    &lt;/div&gt;
+  );
+}</code></pre>
+<p><strong>Rubric:</strong> controlled input; discriminated-union status; derived <code>q</code>; one Effect with honest dependencies and abort cleanup (race-safe); key by id; no setState for derived values; mentions that <code>search</code> must be stable (or is wrapped with <code>useCallback</code>/an Effect Event). Bonus: debounce via a <code>useDebouncedValue</code> hook; TanStack Query replaces the Effect with <code>useQuery({ queryKey: ['users', q], queryFn, enabled: !!q })</code>, and handles cache, cancellation and loading/error states.</p></details></div>
+
+<h2>Your result</h2>
+<div id="mock-summary"></div>
+<h2>What next</h2>
+<p>For every "shaky" or "missed" item, re-read the linked lesson section, then re-answer it aloud tomorrow (spaced retrieval). The next part begins with refs and DOM access. Tell me your results and I will adapt <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">54</span></a> onward and queue the weak topics for another pass.</p>
+<p class="note">Questions? Ask me. If the mock felt too easy or too hard, say so and I will calibrate Mock 2.</p>
+</main>
+<script src="../assets/mock.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

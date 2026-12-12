@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>70 · Server Components, SSR, hydration</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 70</span><!--/crumbs--></p>
+<h1>Server Components, server rendering and hydration</h1>
+<p><strong>Today's win:</strong> you can say precisely how Server Components differ from server-side rendering, decide which side a component belongs on, say what may cross the boundary, and debug a hydration mismatch.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://react.dev/reference/rsc/server-components">react.dev: Server Components</a>, <a href="https://react.dev/reference/react-dom/client/hydrateRoot">hydrateRoot</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>CSR <span class="d">(client-side rendering)</span></dt><dd>The browser receives a nearly empty page and JavaScript builds the content.</dd>
+<dt>SSR <span class="d">(server-side rendering)</span></dt><dd>The server renders components to HTML, so content is visible before JavaScript runs.</dd>
+<dt>Hydration</dt><dd>React in the browser adopting that HTML: matching it to the component tree and attaching event handlers (<a href="https://react.dev/reference/react-dom/client/hydrateRoot">react.dev</a>).</dd>
+<dt>Server Component</dt><dd>A component that runs ahead of time or per request in a separate server environment. Its code is never sent to the browser (<a href="https://react.dev/reference/rsc/server-components">react.dev</a>).</dd>
+<dt>Client Component</dt><dd>A component whose code is sent to the browser and can use state, effects and events. It can also be pre-rendered on the server.</dd>
+<dt>Server Function</dt><dd>An async function marked <code>'use server'</code> that client code can call; the call is a network request (<a href="https://react.dev/reference/rsc/use-server">react.dev</a>).</dd>
+<dt>Serialise</dt><dd>Turn a value into data that can be sent over a network and rebuilt on the other side.</dd>
+<dt>Streaming</dt><dd>Sending HTML in pieces as they become ready, not all at the end.</dd>
+<dt>Bundle</dt><dd>The JavaScript files the browser downloads.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: two questions, not one</h2>
+<p>People mix these up constantly. SSR answers "<em>where is the first HTML made?</em>". Server Components answer "<em>which component code ever reaches the browser?</em>". They are separate features that work well together.</p>
+<figure>
+<svg viewBox="0 0 400 430" role="img" aria-label="Three stages. Server Components environment runs Server Components and produces a description of the UI with placeholders for Client Components. An SSR renderer turns that into HTML. The browser shows the HTML, then downloads only Client Component code and hydrates it." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+  <defs><marker id="rsc-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)">
+    <rect x="20" y="10" width="360" height="92" rx="8"/><rect x="20" y="164" width="360" height="72" rx="8"/><rect x="20" y="298" width="360" height="122" rx="8"/>
+  </g>
+  <g font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">
+    <text x="200" y="34">1. Server Components environment</text><text x="200" y="188">2. SSR renderer (optional)</text><text x="200" y="322">3. Browser</text>
+  </g>
+  <g font-size="13" text-anchor="middle" style="fill:var(--fg)">
+    <text x="200" y="58">runs Server Components: reads database,</text><text x="200" y="76">files, secrets</text><text x="200" y="94">build time or per request</text>
+    <text x="200" y="212">turns the result into HTML</text>
+    <text x="200" y="346">shows the HTML</text><text x="200" y="368">downloads Client Component code</text><text x="200" y="390">hydrates: events now work</text><text x="200" y="410" style="fill:var(--muted)">server component code: never</text>
+  </g>
+  <g fill="none" stroke-width="1.5" style="stroke:var(--muted)" marker-end="url(#rsc-a)"><path d="M200,102 V162"/><path d="M200,236 V296"/></g>
+  <g font-size="13" style="fill:var(--muted)"><text x="212" y="128">UI description +</text><text x="212" y="146">client references</text><text x="212" y="270">HTML stream</text></g>
+</svg>
+<figcaption>The "server" in Server Components can be a build machine; a live web server is not required.</figcaption>
+</figure>
+<table>
+<tr><th></th><th>SSR only</th><th>Server Components</th></tr>
+<tr><td>Component code in the bundle</td><td>All of it</td><td>Only Client Components</td></tr>
+<tr><td>Hydration needed for</td><td>Every component</td><td>Only Client Components</td></tr>
+<tr><td>Can read a database in render</td><td>No (the same code must run in the browser)</td><td>Yes</td></tr>
+<tr><td>Can use state and events</td><td>Yes, after hydration</td><td>No</td></tr>
+</table>
+<p>Server Components are stable in React 19, but the interfaces that bundlers and frameworks use to implement them may change between minor versions, so in practice you use them through a framework such as <a href="0094-react-nextjs.html">Next.js</a> (<a href="https://react.dev/reference/rsc/server-components">react.dev</a>).</p>
+<div class="angular"><p>Angular has SSR, hydration and incremental hydration, which match column one. A component that is <em>never</em> shipped to the browser, and reads the database in its body, has no direct Angular equivalent.</p></div>
+
+<h2 id="boundary"><span class="secno">3. </span>Server and client components</h2>
+<p>In a Server Components app, components are Server Components <strong>by default</strong>. There is no directive for them. <code>'use client'</code> at the very top of a file marks where client code begins.</p>
+<h3 id="one-of-each"><span class="tier t1">Trivial</span>One of each</h3>
+<pre><code>// Notes.tsx : Server Component (no directive)
+export default async function Notes() {
+  const notes = await db.notes.findAll();     // runs on the server
+  return &lt;ul&gt;{notes.map(n =&gt; &lt;li key={n.id}&gt;{n.title}&lt;/li&gt;)}&lt;/ul&gt;;
+}</code></pre>
+<pre><code>// Counter.tsx : Client Component
+'use client';
+import { useState } from 'react';
+
+export function Counter() {
+  const [n, setN] = useState(0);
+  return &lt;button onClick={() =&gt; setN(n + 1)}&gt;{n}&lt;/button&gt;;
+}</code></pre>
+<p>Add <code>'use client'</code> when a component needs state, effects, event handlers or browser APIs such as <code>localStorage</code> (<a href="https://react.dev/reference/rsc/use-client">react.dev</a>).</p>
+
+<h3 id="module-tree">The directive follows imports, not rendering</h3>
+<p><code>'use client'</code> makes that module <em>and everything it imports</em> client code. It does not turn everything rendered <em>inside</em> a client component into client code. A Server Component passed in as <code>children</code> stays on the server.</p>
+<pre><code>// Server
+&lt;Expandable&gt;              {/* client: owns the open/closed state */}
+  &lt;ReleaseNotes /&gt;        {/* server: rendered on the server, passed as finished output */}
+&lt;/Expandable&gt;
+
+// Expandable.tsx
+'use client';
+export function Expandable({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return &lt;&gt;&lt;button onClick={() =&gt; setOpen(!open)}&gt;Toggle&lt;/button&gt;{open &amp;&amp; children}&lt;/&gt;;
+}</code></pre>
+<figure>
+<svg viewBox="0 0 400 270" role="img" aria-label="Page, a server component, renders Expandable, a client component, and passes ReleaseNotes, a server component, to it as children. Expandable imports Button, which therefore is client code. ReleaseNotes is rendered inside Expandable but stays on the server." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+  <g stroke-width="2" style="fill:var(--code-bg)">
+    <rect x="120" y="10" width="160" height="46" rx="8" style="stroke:var(--ok)"/>
+    <rect x="30" y="100" width="160" height="46" rx="8" style="stroke:var(--accent)"/>
+    <rect x="220" y="100" width="160" height="46" rx="8" style="stroke:var(--ok)"/>
+    <rect x="30" y="190" width="160" height="46" rx="8" style="stroke:var(--accent)"/>
+  </g>
+  <g font-size="14" text-anchor="middle" style="fill:var(--fg)">
+    <text x="200" y="38">Page (server)</text><text x="110" y="128">Expandable (client)</text><text x="300" y="128">ReleaseNotes (server)</text><text x="110" y="218">Button (client)</text>
+  </g>
+  <g fill="none" stroke-width="1.5" style="stroke:var(--muted)"><path d="M170,56 L110,100"/><path d="M230,56 L300,100"/><path d="M110,146 V190"/><path d="M190,123 H220" stroke-dasharray="5 4"/></g>
+  <text x="300" y="170" font-size="13" text-anchor="middle" style="fill:var(--muted)">passed as children</text>
+  <text x="200" y="260" font-size="13" text-anchor="middle" style="fill:var(--muted)">import below a client module = client code</text>
+</svg>
+<figcaption>Push <code>'use client'</code> down to the small interactive leaves, and pass server content through as children.</figcaption>
+</figure>
+
+<h2 id="serialise"><span class="secno">4. </span>What can cross the boundary</h2>
+<p>Props from a Server Component to a Client Component travel over the network, so they must be serialisable (<a href="https://react.dev/reference/rsc/use-client#serializable-types">react.dev</a>).</p>
+<table>
+<tr><th>Allowed</th><th>Not allowed</th></tr>
+<tr><td>Strings, numbers, bigints, booleans, <code>null</code>, <code>undefined</code></td><td>Ordinary functions, including callbacks</td></tr>
+<tr><td>Plain objects, arrays, <code>Map</code>, <code>Set</code>, typed arrays</td><td>Classes and instances of your own classes</td></tr>
+<tr><td><code>Date</code></td><td>Objects with a null prototype</td></tr>
+<tr><td>JSX elements, promises, Server Functions</td><td>Symbols not created with <code>Symbol.for</code></td></tr>
+</table>
+<pre><code>&lt;Chart onSelect={(id) =&gt; log(id)} /&gt;       // error: a plain function cannot cross
+&lt;Chart points={points} saveAction={save} /&gt;  // fine: save is a Server Function</code></pre>
+<details class="ask example"><summary>start a promise on the server, read it on the client</summary><pre><code>// Server
+const comments = db.comments.find(noteId);      // not awaited
+return &lt;Suspense fallback={&lt;p&gt;Loading…&lt;/p&gt;}&gt;&lt;Comments promise={comments} /&gt;&lt;/Suspense&gt;;
+
+// Client
+'use client';
+export function Comments({ promise }: { promise: Promise&lt;Comment[]&gt; }) {
+  return use(promise).map(c =&gt; &lt;p key={c.id}&gt;{c.text}&lt;/p&gt;);
+}</code></pre></details>
+<p>Client components cannot be <code>async</code>; that is why the client side uses <a href="0078-react-suspense-data.html#use-cache"><code>use</code></a>. On the server, <code>await</code> in the component body, or <code>cache</code> (Server Components only) to share one lookup among several components in the same request (<a href="https://react.dev/reference/react/cache">react.dev</a>).</p>
+
+<h2 id="server-functions"><span class="secno">5. </span>Server Functions</h2>
+<pre><code>// actions.ts
+'use server';
+
+export async function renameNote(prev: string | null, formData: FormData) {
+  const user = await requireUser();                 // who is calling?
+  const id = String(formData.get('id'));
+  const title = String(formData.get('title')).trim();
+  if (!title) return 'Title is required';           // validate
+  await db.notes.rename({ id, title, ownerId: user.id });  // authorise
+  return null;
+}</code></pre>
+<p>A Server Function is a public endpoint with a friendly syntax. Its arguments are fully controlled by the client, so validate them and check permission in <em>every</em> function (<a href="https://react.dev/reference/rsc/use-server">react.dev</a>). Use them for mutations rather than for reading data. From a form they combine with <a href="0079-react-actions-forms.html#action-state"><code>useActionState</code></a>, and the form can submit even before the JavaScript has loaded.</p>
+<details class="ask"><summary>Does 'use server' make a component a Server Component?</summary><p>No. It marks functions callable from the client. Components are Server Components by default, with no directive at all.</p></details>
+<p>Server infrastructure needs patching like any other: in December 2025 the React team disclosed a <a href="https://react.dev/blog/2025/12/03/critical-security-vulnerability-in-react-server-components">critical vulnerability in React Server Components</a>, fixed in patch releases.</p>
+
+<h2 id="ssr"><span class="secno">6. </span>Server rendering and streaming</h2>
+<p><code>renderToString</code> returns one string at once; it cannot wait for data, and a suspended component contributes only its fallback (<a href="https://react.dev/reference/react-dom/server/renderToString">react.dev</a>). The streaming APIs, <code>renderToPipeableStream</code> (Node.js) and <code>renderToReadableStream</code> (Web Streams), send HTML as it becomes ready.</p>
+<pre><code>const { pipe } = renderToPipeableStream(&lt;App /&gt;, {
+  bootstrapScripts: ['/main.js'],
+  onShellReady() { response.statusCode = 200; pipe(response); },
+  onShellError() { response.statusCode = 500; response.end('Something went wrong'); },
+});</code></pre>
+<p>The <strong>shell</strong> is everything outside Suspense boundaries. It is sent first with the fallbacks; later chunks replace the fallbacks. Once bytes have been sent the status code cannot change (<a href="https://react.dev/reference/react-dom/server/renderToPipeableStream">react.dev</a>). So boundaries shape what the user sees first, and they also let React hydrate parts of the page independently.</p>
+<p>React 19.2 added partial pre-rendering APIs: pre-render the static shell, serve it from a CDN, and <code>resume</code> the dynamic parts later (<a href="https://react.dev/blog/2025/10/01/react-19-2">React 19.2</a>).</p>
+
+<h2 id="hydration"><span class="secno">7. </span>Hydration and mismatches</h2>
+<pre><code>import { hydrateRoot } from 'react-dom/client';
+hydrateRoot(document.getElementById('root')!, &lt;App /&gt;, {
+  onRecoverableError: (error, info) =&gt; report(error, info.componentStack),
+});</code></pre>
+<p>The first render in the browser must produce the same output as the server did. A mismatch is a bug: at best React redoes work, at worst handlers end up on the wrong elements (<a href="https://react.dev/reference/react-dom/client/hydrateRoot">react.dev</a>).</p>
+<table>
+<tr><th>Cause</th><th>Fix</th></tr>
+<tr><td><code>Date.now()</code>, <code>Math.random()</code> in render</td><td>Create the value on the server and pass it as data; use <code>useId</code> for ids</td></tr>
+<tr><td>Locale or time-zone formatting</td><td>Pass locale and zone explicitly, or render in the browser only</td></tr>
+<tr><td><code>typeof window</code> branches, <code>localStorage</code></td><td>Same output first, then update in an Effect</td></tr>
+<tr><td>Invalid HTML nesting (a <code>div</code> inside a <code>p</code>)</td><td>Fix the markup: the browser silently rearranges it</td></tr>
+<tr><td>Data differs between server and client</td><td>Send the server's data along with the HTML</td></tr>
+</table>
+<h3 id="two-pass-rendering"><span class="tier t2">Intermediate</span>Two-pass rendering</h3>
+<pre><code>const [isClient, setIsClient] = useState(false);
+useEffect(() =&gt; setIsClient(true), []);
+return &lt;p&gt;{isClient ? localStorage.getItem('theme') : 'light'}&lt;/p&gt;;</code></pre>
+<p>Correct, at the price of a second render and a possible visible change. For one unavoidable difference, such as a timestamp, <code>suppressHydrationWarning</code> silences one element, one level deep; React does not patch the text.</p>
+<h3 id="opting-a-subtree"><span class="tier t3">Advanced</span>Opting a subtree out of server rendering</h3>
+<pre><code>import { use } from 'react';
+import { browser } from 'react-dom';
+
+function SavedDraft() {
+  use(browser('draft lives in localStorage'));   // server: show the Suspense fallback
+  return &lt;p&gt;{localStorage.getItem('draft')}&lt;/p&gt;;
+}
+&lt;Suspense fallback={&lt;p&gt;Loading draft…&lt;/p&gt;}&gt;&lt;SavedDraft /&gt;&lt;/Suspense&gt;</code></pre>
+<p><code>browser()</code> is new in <a href="https://react.dev/blog/2026/09/09/react-19-3">React 19.3</a>. It needs a Suspense boundary above it on the server and must be called from a Client Component (<a href="https://react.dev/reference/react-dom/browser">reference</a>). Some documentation pages still show it with pre-release builds, so check your version.</p>
+
+<h2 id="predict"><span class="secno">8. </span>Predict where it logs</h2>
+<p>A framework with Server Components and SSR; first visit. For each log, type <code>server</code>, <code>browser</code> or <code>both</code>, in the order A B C D.</p>
+<div class="predict" data-answer="server both browser server" data-label="Predict where it runs" data-placeholder="Four words: server, browser or both"><pre><code>// Page.tsx (no directive)
+export default async function Page() {
+  console.log('A');
+  return &lt;Widget save={save} /&gt;;
+}
+
+// Widget.tsx
+'use client';
+export function Widget({ save }) {
+  console.log('B');
+  useEffect(() =&gt; console.log('C'), []);
+  return &lt;form action={save}&gt;&lt;button&gt;Save&lt;/button&gt;&lt;/form&gt;;
+}
+
+// actions.ts
+'use server';
+export async function save() { console.log('D'); }</code></pre>
+<div class="why">A: Server Component. B: a Client Component renders on the server for SSR and again in the browser for hydration. C: Effects never run on the server. D: Server Functions run on the server, even though the browser triggers them.</div></div>
+
+<h2 id="check"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. How do you mark a Server Component?</p>
+<button data-correct>No directive; it is default</button>
+<button>Put 'use server' at top</button>
+<button>Wrap it in a Suspense</button>
+<button>Name the file with server</button>
+<div class="why">'use server' is for Server Functions, not components.</div></div>
+<div class="q"><p>2. A Server Component rendered as a client component's children:</p>
+<button>Becomes client code automatically from then</button>
+<button data-correct>Still runs only on the server</button>
+<button>Causes an error at build time</button>
+<button>Is rendered twice in the browser</button>
+<div class="why">The client receives its finished output, not its code.</div></div>
+<div class="q"><p>3. Which prop can cross from server to client?</p>
+<button>An inline click handler function</button>
+<button>An instance of your class</button>
+<button data-correct>A Date inside plain object</button>
+<button>A symbol made with Symbol()</button>
+<div class="why">Dates and plain objects serialise; the others do not.</div></div>
+<div class="q"><p>4. Where does authorisation for a Server Function belong?</p>
+<button>In the button that calls</button>
+<button>In the client component's effect</button>
+<button>In the bundler's build configuration</button>
+<button data-correct>Inside the Server Function itself</button>
+<div class="why">Anyone can send the request; the UI protects nothing.</div></div>
+<div class="q"><p>5. Which causes a hydration mismatch?</p>
+<button data-correct>Calling Math.random while rendering the page</button>
+<button>Attaching a click handler to buttons</button>
+<button>Fetching data inside an effect hook</button>
+<button>Using useId to label form inputs</button>
+<div class="why">The server and browser draw different numbers. Effects run only after hydration.</div></div>
+
+<h2 id="turn"><span class="secno">10. </span>Your turn</h2>
+<p><strong>Task.</strong> A product page has a description, reviews, an image carousel and an "add to basket" button. Which parts are server, which client, and where are the Suspense boundaries?</p>
+<details><summary>Show a solution</summary><p>Page, description and review list: Server Components (data access, no interaction). Carousel and basket button: small Client Components with <code>'use client'</code> in their own files. The button calls a Server Function that checks the session and validates the quantity, with a pending state. Description in the shell; reviews inside their own Suspense boundary (and an error boundary), so slow reviews do not delay the page.</p></details>
+
+<h2 id="speak"><span class="secno">11. </span>Your spoken answer (60 seconds)</h2>
+<p>"What are React Server Components, and how are they different from SSR?" Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="rsc-answer"><p>Server Components run in a server environment, at build time or per request. Their code never reaches the browser, they can read data directly and can be async, but they have no state or events. Interactivity lives in Client Components marked with use client; what I pass to them must be serialisable. SSR is different: it turns components, client ones included, into HTML for a fast first view, and the browser then hydrates it, which needs identical output. Mutations go through Server Functions, which I treat as public endpoints: validate and authorise inside each.</p></div></details>
+<details><summary>Follow-up: when would you not use Server Components?</summary><p>A highly interactive tool behind a login, where SEO and first load matter little, a team without a server runtime or a framework that supports them, or an existing single-page app whose migration cost outweighs the bundle saving.</p></details>
+
+<h2 id="next"><span class="secno">12. </span>What next</h2>
+<ul>
+<li>Primary sources: <a href="https://react.dev/reference/rsc/server-components">Server Components</a>, <a href="https://react.dev/reference/rsc/use-client">'use client'</a>, <a href="https://react.dev/reference/rsc/use-server">'use server'</a>.</li>
+<li>Related: rendering strategies in <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>, styling constraints in <a href="0092-react-styling.html">lesson <span data-ln="0092">84</span></a>.</li>
+<li>Previous: <a href="0079-react-actions-forms.html">lesson <span data-ln="0079">69</span></a>. Next: <a href="0081-react-new-apis.html">lesson <span data-ln="0081">71</span></a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/predict.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

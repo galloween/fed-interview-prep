@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>79 · Routing in React</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 79</span><!--/crumbs--></p>
+<h1>Routing: React Router, TanStack Router and navigation state</h1>
+<p><strong>Today's win:</strong> you can build nested routes that load data before they render, submit changes through actions, split code per route, and say where each piece of navigation state should live.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://reactrouter.com/start/modes">React Router modes</a>, <a href="https://tanstack.com/router/latest/docs/framework/react/overview">TanStack Router overview</a>. Version described: React Router 8. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary</h2>
+<dl class="vocab">
+<dt>Client-side routing</dt><dd>Changing the address and the screen without asking the server for a new page, using the browser's History API.</dd>
+<dt>Route</dt><dd>A rule that pairs a URL pattern with what to show.</dd>
+<dt>Nested route</dt><dd>A child route shown inside its parent's layout.</dd>
+<dt>Outlet</dt><dd>The place in a parent layout where the matched child appears.</dd>
+<dt>Path param / search param</dt><dd>In <code>/cards/7?tab=limits</code>, <code>7</code> is a path param and <code>tab=limits</code> a search (query) param.</dd>
+<dt>Loader</dt><dd>A function attached to a route that fetches its data before the route renders (<a href="https://reactrouter.com/start/data/data-loading">data loading</a>).</dd>
+<dt>Action</dt><dd>A function attached to a route that handles a write (<a href="https://reactrouter.com/start/data/actions">actions</a>).</dd>
+</dl>
+<p>React itself has no router. You choose a library, or a framework that includes one (<a href="0094-react-nextjs.html">Next.js</a>).</p>
+
+<h2 id="modes"><span class="secno">2. </span>React Router's three modes</h2>
+<p>Each mode adds to the previous one and takes more decisions for you (<a href="https://reactrouter.com/start/modes">modes</a>).</p>
+<table>
+<tr><th>Mode</th><th>You write</th><th>You get</th></tr>
+<tr><td><strong>Declarative</strong></td><td><code>&lt;BrowserRouter&gt;</code> with <code>&lt;Routes&gt;</code></td><td>Matching, links, navigation</td></tr>
+<tr><td><strong>Data</strong></td><td><code>createBrowserRouter</code> config</td><td>Plus loaders, actions, pending states, fetchers</td></tr>
+<tr><td><strong>Framework</strong></td><td>Route modules and a Vite plugin</td><td>Plus typed routes, automatic code splitting, SPA, server or static rendering</td></tr>
+</table>
+<p class="note">Version 8 removed the old <code>react-router-dom</code> package: import from <code>react-router</code>, and <code>RouterProvider</code> from <code>react-router/dom</code>. It requires React 19.2.7 or newer (<a href="https://reactrouter.com/upgrading/v7">upgrade guide</a>). Older code and answers you find online use <code>react-router-dom</code>.</p>
+
+<h3 id="declarative"><span class="tier t1">Trivial</span>Declarative mode</h3>
+<pre><code>import { BrowserRouter, Link, Route, Routes, useParams } from 'react-router';
+
+function Card() {
+  const { cardId } = useParams();          // string | undefined
+  return &lt;h1&gt;Card {cardId}&lt;/h1&gt;;
+}
+
+export function App() {
+  return (
+    &lt;BrowserRouter&gt;
+      &lt;nav&gt;&lt;Link to="/cards/7"&gt;My card&lt;/Link&gt;&lt;/nav&gt;
+      &lt;Routes&gt;
+        &lt;Route path="/" element={&lt;Home /&gt;} /&gt;
+        &lt;Route path="/cards/:cardId" element={&lt;Card /&gt;} /&gt;
+        &lt;Route path="*" element={&lt;NotFound /&gt;} /&gt;
+      &lt;/Routes&gt;
+    &lt;/BrowserRouter&gt;
+  );
+}</code></pre>
+<p>Use <code>&lt;Link&gt;</code>, not <code>&lt;a href&gt;</code>: a plain anchor reloads the whole app and loses its state. It is still a real anchor underneath, so it opens in a new tab and works with a keyboard. A <code>&lt;div onClick&gt;</code> does neither (<a href="0014-accessibility.html#semantics">semantics</a>).</p>
+<div class="angular"><p><code>&lt;Link to&gt;</code> is <code>routerLink</code>, <code>&lt;Outlet /&gt;</code> is <code>&lt;router-outlet&gt;</code>, <code>useParams</code> replaces <code>ActivatedRoute</code> params. Params are plain values read on each render, not observables: when they change, the component re-renders.</p></div>
+
+<details class="ask example"><summary>an active link and a relative one</summary><pre><code>&lt;NavLink to="/cards"&gt;Cards&lt;/NavLink&gt;   // gets class "active" on /cards and below
+&lt;Link to="7"&gt;Open&lt;/Link&gt;               // relative: from /cards goes to /cards/7
+&lt;Link to=".." relative="path"&gt;Back&lt;/Link&gt;</code></pre></details>
+
+<h2 id="nested"><span class="secno">3. </span>Nested routes and layouts</h2>
+<pre><code>import { createBrowserRouter, Outlet } from 'react-router';
+import { RouterProvider } from 'react-router/dom';
+
+const router = createBrowserRouter([
+  {
+    path: '/',
+    Component: Shell,                    // header, menu, &lt;Outlet /&gt;
+    children: [
+      { index: true, Component: Home },  // shown at exactly "/"
+      {
+        path: 'cards',
+        Component: CardsLayout,          // list on the left, &lt;Outlet /&gt; on the right
+        children: [{ path: ':cardId', Component: CardDetail }],
+      },
+    ],
+  },
+]);                                      // create once, outside any component
+
+createRoot(document.getElementById('root')!).render(&lt;RouterProvider router={router} /&gt;);</code></pre>
+<figure>
+<svg viewBox="0 0 400 300" role="img" aria-label="For the URL slash cards slash 7, three boxes nest: Shell contains CardsLayout in its outlet, and CardsLayout contains CardDetail in its outlet. Each level matches a part of the URL." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <text x="200" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">URL: /cards/7</text>
+  <rect x="5" y="30" width="390" height="265" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="20" y="55" font-size="13" style="fill:var(--fg)">Shell matches /  (header, menu)</text>
+  <rect x="25" y="70" width="350" height="210" rx="8" style="fill:none;stroke:var(--accent)"/>
+  <text x="40" y="95" font-size="13" style="fill:var(--fg)">CardsLayout matches cards</text>
+  <rect x="40" y="112" width="100" height="150" rx="8" style="fill:none;stroke:var(--rule)"/>
+  <text x="90" y="190" font-size="13" text-anchor="middle" style="fill:var(--muted)">card list</text>
+  <rect x="155" y="112" width="205" height="150" rx="8" style="fill:none;stroke:var(--ok)"/>
+  <text x="257" y="180" font-size="13" text-anchor="middle" style="fill:var(--fg)">CardDetail matches :cardId</text>
+  <text x="257" y="202" font-size="13" text-anchor="middle" style="fill:var(--muted)">in the Outlet</text>
+</svg>
+<figcaption>Moving from card 7 to card 8 keeps the two outer layouts mounted, with their state and scroll position.</figcaption>
+</figure>
+<details class="ask"><summary>Does <code>CardDetail</code> remount when going from card 7 to card 8?</summary><p>No: the same component type stays in the same place, so React keeps its state (<a href="0061-react-reconciliation-keys.html#position">lesson <span data-ln="0061">51</span></a>). A half-typed note for card 7 would appear under card 8. Give the inner form <code>key={cardId}</code> to reset it.</p></details>
+<div class="angular"><p>Same default as Angular's route reuse: the component instance is reused when only params change.</p></div>
+
+<h2 id="data"><span class="secno">4. </span>Loaders, actions and pending UI</h2>
+<h3 id="loader"><span class="tier t2">Intermediate</span>Load before render</h3>
+<pre><code>import { useLoaderData, type LoaderFunctionArgs } from 'react-router';
+
+async function cardLoader({ params, request }: LoaderFunctionArgs) {
+  const res = await fetch(`/api/cards/${params.cardId}`, { signal: request.signal });
+  if (!res.ok) throw new Response('Not found', { status: res.status });
+  return (await res.json()) as Card;
+}
+
+function CardDetail() {
+  const card = useLoaderData&lt;typeof cardLoader&gt;();   // already here, no spinner branch
+  return &lt;h2&gt;{card.name}&lt;/h2&gt;;
+}
+
+// route: { path: ':cardId', loader: cardLoader, Component: CardDetail, ErrorBoundary: CardError }</code></pre>
+<p>The loaders of all matched routes are started by the navigation, not by components mounting one after another, which removes a common request <a href="0046-react-trade-offs.html#r12-q">waterfall</a>. A thrown error is shown by the nearest <code>ErrorBoundary</code> up the route tree, which reads it with <code>useRouteError</code> (<a href="https://reactrouter.com/how-to/error-boundary">error boundaries</a>).</p>
+<div class="angular"><p>A loader is a route <strong>resolver</strong> (<code>ResolveFn</code>). Guards map to a loader or <code>middleware</code> that throws <code>redirect('/login')</code>. Remember that any client-side guard is convenience, not security: the server must check.</p></div>
+<pre><code>async function privateLoader() {
+  const user = await getSession();
+  if (!user) throw redirect('/login');
+  return user;
+}</code></pre>
+
+<details class="ask example"><summary>reading a search param inside a loader</summary><pre><code>async function listLoader({ request }: LoaderFunctionArgs) {
+  const page = Number(new URL(request.url).searchParams.get('page') ?? '1');
+  return getPayments(page);
+}</code></pre></details>
+<h3 id="action"><span class="tier t2">Intermediate</span>Write through an action</h3>
+<pre><code>import { Form, useActionData, useNavigation, type ActionFunctionArgs } from 'react-router';
+
+async function renameAction({ request, params }: ActionFunctionArgs) {
+  const form = await request.formData();
+  const name = String(form.get('name') ?? '').trim();
+  if (!name) return { error: 'Name is required' };
+  await api.rename(params.cardId!, name);
+  return { error: null };
+}
+
+function Rename() {
+  const result = useActionData&lt;typeof renameAction&gt;();
+  const busy = useNavigation().state === 'submitting';
+  return (
+    &lt;Form method="post"&gt;
+      &lt;input name="name" aria-label="Card name" /&gt;
+      &lt;button disabled={busy}&gt;Save&lt;/button&gt;
+      {result?.error &amp;&amp; &lt;p role="alert"&gt;{result.error}&lt;/p&gt;}
+    &lt;/Form&gt;
+  );
+}</code></pre>
+<p>After an action React Router <strong>reloads the loader data</strong> on the page, so the list and header update without any manual invalidation. These are router actions; React 19 has its own form Actions (<a href="0079-react-actions-forms.html">lesson <span data-ln="0079">69</span></a>): same idea, different API.</p>
+<p><code>&lt;Form&gt;</code> and <code>useSubmit</code> navigate and add history. For a "like" button or an inline edit use <code>useFetcher</code>, which calls actions without navigating and has its own <code>state</code> (<a href="https://reactrouter.com/start/data/actions">actions</a>).</p>
+<figure>
+<svg viewBox="0 0 400 330" role="img" aria-label="Data mode cycle. A link click starts loaders for the matched routes, then the components render. A form submit calls the action, after which the loaders run again and the screen updates." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ar89" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="100" y="5" width="200" height="40" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="200" y="30" font-size="14" text-anchor="middle" style="fill:var(--fg)">navigate (Link)</text>
+  <rect x="100" y="85" width="200" height="40" rx="8" style="fill:none;stroke:var(--accent)"/><text x="200" y="110" font-size="14" text-anchor="middle" style="fill:var(--fg)">loaders run together</text>
+  <rect x="100" y="165" width="200" height="40" rx="8" style="fill:none;stroke:var(--ok)"/><text x="200" y="190" font-size="14" text-anchor="middle" style="fill:var(--fg)">components render</text>
+  <rect x="100" y="270" width="200" height="40" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="200" y="295" font-size="14" text-anchor="middle" style="fill:var(--fg)">action runs</text>
+  <path d="M200,45 V83" fill="none" style="stroke:var(--muted)" marker-end="url(#ar89)"/>
+  <path d="M200,125 V163" fill="none" style="stroke:var(--muted)" marker-end="url(#ar89)"/>
+  <path d="M200,205 V268" fill="none" style="stroke:var(--muted)" marker-end="url(#ar89)"/>
+  <text x="208" y="242" font-size="13" style="fill:var(--muted)">Form submit</text>
+  <path d="M100,290 H45 V105 H98" fill="none" style="stroke:var(--muted)" marker-end="url(#ar89)"/>
+  <text x="10" y="325" font-size="13" style="fill:var(--muted)">left arrow: revalidate after the action</text>
+</svg>
+<figcaption>Reads and writes form one loop owned by the router.</figcaption>
+</figure>
+<p>While loaders run, the old screen stays, so show that something is happening:</p>
+<pre><code>function Shell() {
+  const navigation = useNavigation();
+  return (
+    &lt;&gt;
+      {navigation.state !== 'idle' &amp;&amp; &lt;ProgressBar /&gt;}
+      &lt;Outlet /&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+
+<h3 id="with-query"><span class="tier t3">Advanced</span>Loaders and TanStack Query together</h3>
+<pre><code>const cardLoader = (client: QueryClient) =&gt; async ({ params }: LoaderFunctionArgs) =&gt; {
+  // cached data if there is any, otherwise fetch
+  await client.query({ ...cardQuery(params.cardId!), staleTime: 'static' });
+  return null;
+};
+
+function CardDetail() {
+  const { cardId } = useParams();
+  const { data } = useSuspenseQuery(cardQuery(cardId!));   // served from the cache
+  return &lt;h2&gt;{data.name}&lt;/h2&gt;;
+}</code></pre>
+<p>The router decides <em>when</em> to start loading; the query cache decides <em>whether</em> a request is needed and keeps the data fresh (<a href="0088-react-tanstack-query.html#query-options">lesson <span data-ln="0088">78</span></a>). In older code this line is <code>client.ensureQueryData(...)</code>, now deprecated (<a href="https://tanstack.com/query/latest/docs/reference/QueryClient">reference</a>).</p>
+
+<details class="ask example"><summary>delete one row without leaving the page</summary><pre><code>const fetcher = useFetcher();
+const deleting = fetcher.state !== 'idle';
+&lt;fetcher.Form method="post" action={`/cards/${card.id}/delete`}&gt;
+  &lt;button disabled={deleting}&gt;Delete&lt;/button&gt;
+&lt;/fetcher.Form&gt;</code></pre></details>
+
+<h2 id="tanstack"><span class="secno">5. </span>TanStack Router: types first</h2>
+<p>A separate router whose selling point is type inference: links, params and search params are checked at compile time. It offers file-based or code-based routes, loaders with a small built-in cache and preloading (<a href="https://tanstack.com/router/latest/docs/framework/react/overview">overview</a>). Search params are treated as typed, validated state (<a href="https://tanstack.com/router/latest/docs/framework/react/guide/search-params">search params</a>):</p>
+<pre><code>const search = z.object({
+  page: z.number().catch(1),              // bad or missing value falls back
+  filter: z.string().catch(''),
+});
+
+export const Route = createFileRoute('/payments')({
+  validateSearch: search,
+  component: Payments,
+});
+
+function Payments() {
+  const { page } = Route.useSearch();     // number, not string
+  const navigate = useNavigate({ from: Route.fullPath });
+  return (
+    &lt;button onClick={() =&gt; navigate({ search: (prev) =&gt; ({ ...prev, page: prev.page + 1 }) })}&gt;
+      Next
+    &lt;/button&gt;
+  );
+}</code></pre>
+<p>Choose it when typed URLs matter and you are building a client app; choose React Router for its ubiquity, its framework mode, or an existing codebase.</p>
+
+<h2 id="split"><span class="secno">6. </span>Route-level code splitting</h2>
+<p>A route is the natural boundary for splitting the bundle: users who never open reports should not download them (<a href="0011-web-performance.html#fixes">performance</a>).</p>
+<pre><code>// React Router Data mode: lazy route properties
+{
+  path: 'reports',
+  lazy: async () =&gt; {
+    const [Component, loader] = await Promise.all([
+      import('./reports').then((m) =&gt; m.Reports),
+      import('./reports.loader').then((m) =&gt; m.loader),
+    ]);
+    return { Component, loader };
+  },
+}
+
+// any React app, or Declarative mode: React.lazy
+const Reports = lazy(() =&gt; import('./Reports'));      // needs a default export
+&lt;Suspense fallback={&lt;Spinner /&gt;}&gt;&lt;Reports /&gt;&lt;/Suspense&gt;</code></pre>
+<p>Declare <code>lazy</code> components at module level; declaring one inside a component resets its state on every render (<a href="https://react.dev/reference/react/lazy">lazy</a>, <a href="https://reactrouter.com/start/data/route-object">route object</a>). Splitting the loader separately from the component lets the data request start without waiting for the component's code. Framework mode and TanStack Router's file routes can split for you.</p>
+<div class="angular"><p><code>lazy</code> is <code>loadComponent</code> / <code>loadChildren</code>.</p></div>
+
+<h2 id="nav-state"><span class="secno">7. </span>Navigation state: where to keep what</h2>
+<table>
+<tr><th>Store in</th><th>For</th><th>Survives reload</th><th>Shareable</th></tr>
+<tr><td>Path param</td><td>Which thing: <code>/cards/7</code></td><td>yes</td><td>yes</td></tr>
+<tr><td>Search params</td><td>How to view it: filter, page, tab</td><td>yes</td><td>yes</td></tr>
+<tr><td>History state</td><td>Passing extras to the next screen: "came from search"</td><td>yes, same tab</td><td>no</td></tr>
+<tr><td>Component or store</td><td>Ephemeral: hover, open menu</td><td>no</td><td>no</td></tr>
+</table>
+<pre><code>const [params, setParams] = useSearchParams();
+const q = params.get('q') ?? '';
+
+// typing should not add a history entry per letter
+setParams((p) =&gt; { p.set('q', value); return p; }, { replace: true });
+
+const navigate = useNavigate();
+navigate('/cards/7', { state: { from: 'search' } });
+const location = useLocation();            // location.state: may be null (deep link)</code></pre>
+<p><code>setSearchParams</code> causes a navigation, and unlike <code>setState</code> its callback form does not queue: two calls in the same tick do not build on each other (<a href="https://reactrouter.com/api/hooks/useSearchParams">useSearchParams</a>). Never put secrets or personal data in a URL; it ends up in history and logs. More patterns are in <a href="0031-react-answers-2-state-across-navigation.html#url-state">lesson <span data-ln="0031">90</span></a>.</p>
+<details class="ask example"><summary>several values for one search key</summary><pre><code>// ?tag=fx&amp;tag=card
+params.get('tag');      // 'fx'
+params.getAll('tag');   // ['fx', 'card']</code></pre></details>
+<h3 id="blocker"><span class="tier t3">Advanced</span>Unsaved changes</h3>
+<pre><code>const blocker = useBlocker(isDirty);
+return blocker.state === 'blocked' ? (
+  &lt;ConfirmLeave onStay={() =&gt; blocker.reset()} onLeave={() =&gt; blocker.proceed()} /&gt;
+) : null;</code></pre>
+<p><code>useBlocker</code> (Data and Framework modes) covers in-app navigation only. Reload, tab close and links to other sites bypass it; for those there is the browser's <code>beforeunload</code> (<a href="https://reactrouter.com/api/hooks/useBlocker">useBlocker</a>).</p>
+<details class="ask"><summary>What must a route change do for accessibility?</summary><p>A single-page navigation is silent to a screen reader. Update the document title and move focus to the new page's heading, or announce it (<a href="0014-accessibility.html#semantics">lesson <span data-ln="0014">16</span></a>).</p></details>
+<details class="ask"><summary>Why does a refresh on <code>/cards/7</code> give a 404 after deployment?</summary><p>The server looks for a file at that path. For a client-rendered app it must answer unknown paths with <code>index.html</code> and let the router match.</p></details>
+
+<h2 id="interview"><span class="secno">8. </span>Interviewer asks</h2>
+<details class="ask"><summary>Why load in a loader and not in <code>useEffect</code>?</summary><p>An effect starts only after the component has rendered, so parents and children fetch in sequence. Loaders start at navigation, in parallel, and their errors and pending state are handled by the router.</p></details>
+<details class="ask"><summary>Where do filters belong?</summary><p>In search params: they survive reload, the Back button works and the link can be shared. Keep them there as the single source of truth and do not copy them into state.</p></details>
+
+<details><summary>Show the model answer: "How do you structure routing in a large React app?" (say yours out loud first)</summary>
+<div class="answer" id="routing-answer"><p>Nested routes that mirror the layouts, so shared chrome stays mounted. Data is requested by the route (loaders, often priming a query cache) rather than by effects, with an error boundary and pending UI per section. Each feature is split lazily at its route. Identity goes in the path, view settings in search params, validated as untrusted input, and only transient details in component or history state. Authorisation is enforced by the server; client redirects are only for user experience.</p></div></details>
+
+<h2 id="quiz"><span class="secno">9. </span>Check yourself</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>What happens after a route action completes in Data mode?</p>
+<button>The browser reloads the whole page</button>
+<button data-correct>Loader data on the page revalidates</button>
+<button>Only the action's own component renders</button>
+<button>Nothing changes until you invalidate manually</button>
+<div class="why">React Router revalidates loaders automatically.</div></div>
+<div class="q"><p>Where should the selected page number of a table live?</p>
+<button>In a module level mutable variable</button>
+<button>In the history state object only</button>
+<button data-correct>In the search params of URL</button>
+<button>In a global store with persistence</button>
+<div class="why">It should survive reload and be shareable.</div></div>
+<div class="q"><p>Which tool submits to an action without navigating?</p>
+<button data-correct>The useFetcher hook and its Form</button>
+<button>The useNavigate hook with replace option</button>
+<button>The Form component with post method</button>
+<button>The useSubmit hook with its defaults</button>
+<div class="why"><code>&lt;Form&gt;</code> and <code>useSubmit</code> navigate by default; fetchers do not.</div></div>
+<div class="q"><p>What can <code>useBlocker</code> not prevent?</p>
+<button>Clicking a Link inside the app</button>
+<button>Calling navigate from a click handler</button>
+<button>Going back to an earlier route</button>
+<button data-correct>Closing the tab or reloading it</button>
+<div class="why">Hard reloads and cross-origin navigation bypass it.</div></div>
+
+<h2 id="next"><span class="secno">10. </span>What next</h2>
+<ul>
+<li>Build it: a two-pane card list with a loader, a rename action, a search box in the URL and a lazy reports route.</li>
+<li>Read: <a href="https://reactrouter.com/start/modes">React Router</a>, <a href="https://tanstack.com/router/latest/docs/framework/react/overview">TanStack Router</a>.</li>
+<li>Next: <a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">80</span>: Forms libraries</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

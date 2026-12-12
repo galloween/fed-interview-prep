@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>78 · TanStack Query</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 78</span><!--/crumbs--></p>
+<h1>TanStack Query: a cache for server data</h1>
+<p><strong>Today's win:</strong> you can fetch, cache, invalidate and mutate server data, and explain the two timers (<code>staleTime</code> and <code>gcTime</code>), the two statuses, and both kinds of optimistic update.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">Important defaults</a>. Version described: TanStack Query 5. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary</h2>
+<dl class="vocab">
+<dt>Server state</dt><dd>Data that lives on a server; your copy can be out of date the moment you receive it.</dd>
+<dt>Cache</dt><dd>A kept copy of an answer, so that the same question need not be asked again.</dd>
+<dt>Query</dt><dd>A read, identified by a key and performed by a function.</dd>
+<dt>Query key</dt><dd>An array that names the data, such as <code>['user', 7]</code> (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-keys">query keys</a>).</dd>
+<dt>Stale</dt><dd>Old enough that it should be checked again. Stale data is still shown.</dd>
+<dt>Invalidate</dt><dd>Declare cached data stale now, usually because you just changed it.</dd>
+<dt>Mutation</dt><dd>A write: create, update, delete.</dd>
+<dt>Optimistic update</dt><dd>Showing the expected result before the server confirms it (<a href="0046-react-trade-offs.html#r6-q">trade-off R6</a>).</dd>
+</dl>
+
+<h2 id="problem"><span class="secno">2. </span>What hand-written fetching forgets</h2>
+<p>You met the <code>useEffect</code> + <code>fetch</code> version with its <code>ignore</code> flag (<a href="0062-react-effects.html#cleanup">lesson <span data-ln="0062">52</span></a>). To finish it you would still need: a loading and error state, a shared cache for two components asking for the same user, retries, refetching when the user returns to the tab, and a way to say "that data changed". TanStack Query is that code, written once.</p>
+<div class="angular"><p>Think of an <code>HttpClient</code> call wrapped in <code>shareReplay</code>, a <code>BehaviorSubject</code> per id, a refresh trigger and retry operators, all provided as a library. Angular has its own <code>resource</code> APIs and TanStack publishes an Angular adapter; the concepts below carry over.</p></div>
+
+<h2 id="first"><span class="secno">3. </span>First query</h2>
+<h3 id="setup"><span class="tier t1">Trivial</span>Set up one client</h3>
+<pre><code>import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+const client = new QueryClient();          // module scope: one cache for the app
+
+export function Root() {
+  return (
+    &lt;QueryClientProvider client={client}&gt;
+      &lt;App /&gt;
+    &lt;/QueryClientProvider&gt;
+  );
+}</code></pre>
+<p>Creating the client inside a component body would throw the cache away on each render (<a href="https://tanstack.com/query/latest/docs/framework/react/quick-start">quick start</a>). With server rendering, create one per request instead, so that users never share a cache (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>).</p>
+
+<h3 id="use-query"><span class="tier t1">Trivial</span>Read something</h3>
+<pre><code>async function getUser(id: string, signal: AbortSignal): Promise&lt;User&gt; {
+  const res = await fetch(`/api/users/${id}`, { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);     // fetch does not throw on 4xx/5xx
+  return res.json();
+}
+
+function Profile({ id }: { id: string }) {
+  const { data, error, isPending } = useQuery({
+    queryKey: ['user', id],
+    queryFn: ({ signal }) =&gt; getUser(id, signal),
+  });
+
+  if (isPending) return &lt;Spinner /&gt;;
+  if (error) return &lt;p&gt;Could not load: {error.message}&lt;/p&gt;;
+  return &lt;h1&gt;{data.name}&lt;/h1&gt;;
+}</code></pre>
+<p>Three things to say aloud. The function must <strong>throw</strong> (or reject) for an error to be an error. The key contains every value the function uses, so a new <code>id</code> is a new cache entry and the old request cannot overwrite it. Passing <code>signal</code> to <code>fetch</code> cancels requests nobody wants (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation">cancellation</a>).</p>
+
+<details class="ask example"><summary>two components, one request</summary><pre><code>function Header() { const u = useQuery(userQuery('7')); /* ... */ }
+function Sidebar() { const u = useQuery(userQuery('7')); /* ... */ }
+// same key: one cache entry, one request in flight, both re-render with the answer</code></pre></details>
+
+<h2 id="keys"><span class="secno">4. </span>Query keys</h2>
+<p>Keys are hashed deterministically: the order of properties inside an object does not matter, the order of array items does (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-keys">guide</a>).</p>
+<pre><code>['todos', { status, page }]   // same as ['todos', { page, status }]
+['todos', status, page]       // differs from ['todos', page, status]</code></pre>
+<h3 id="query-options"><span class="tier t2">Intermediate</span>Define key and function once</h3>
+<pre><code>import { queryOptions } from '@tanstack/react-query';
+
+export const userQuery = (id: string) =&gt;
+  queryOptions({
+    queryKey: ['user', id] as const,
+    queryFn: ({ signal }) =&gt; getUser(id, signal),
+    staleTime: 60_000,
+  });
+
+useQuery(userQuery(id));
+client.query(userQuery(id)).catch(() =&gt; {});       // warm the cache, e.g. on hover
+client.getQueryData(userQuery(id).queryKey);      // typed as User | undefined</code></pre>
+<p>This keeps keys consistent and gives typed cache access (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-options">queryOptions</a>).</p>
+<p class="note">Newer 5.x releases have one imperative method, <code>queryClient.query</code>. The older <code>prefetchQuery</code>, <code>fetchQuery</code> and <code>ensureQueryData</code> still appear in most code and answers, but are marked deprecated (<a href="https://tanstack.com/query/latest/docs/reference/QueryClient">QueryClient reference</a>).</p>
+
+<details class="ask example"><summary>a key that forgot a variable</summary><pre><code>useQuery({ queryKey: ['payments'],         queryFn: () =&gt; getPayments(filter) });  // bug
+useQuery({ queryKey: ['payments', filter], queryFn: () =&gt; getPayments(filter) });  // right
+// with the first, changing filter shows the old list: the key did not change</code></pre></details>
+<h2 id="lifecycle"><span class="secno">5. </span>Staleness and garbage collection</h2>
+<p>Two independent timers (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">defaults</a>):</p>
+<table>
+<tr><th>Option</th><th>Default</th><th>Question it answers</th></tr>
+<tr><td><code>staleTime</code></td><td><code>0</code></td><td>How long is data trusted without refetching?</td></tr>
+<tr><td><code>gcTime</code></td><td>5 minutes</td><td>How long is unused data kept in memory?</td></tr>
+<tr><td><code>retry</code></td><td>3 for queries, with exponential backoff</td><td>How many more tries before an error?</td></tr>
+</table>
+<p>A stale query refetches in the background when a new component using it mounts, when the window regains focus, or when the network reconnects. It keeps showing the cached data meanwhile.</p>
+<figure>
+<svg viewBox="0 0 400 400" role="img" aria-label="Life of a cache entry. Fetching leads to fresh data. After staleTime it becomes stale, and triggers such as mount or window focus cause a background refetch that makes it fresh again. When no component uses it, it becomes inactive, and after gcTime it is removed." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ar88" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="110" y="5" width="180" height="42" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="31" font-size="14" text-anchor="middle" style="fill:var(--fg)">first fetch</text>
+  <path d="M200,47 V83" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <rect x="110" y="85" width="180" height="42" rx="8" style="fill:none;stroke:var(--ok)"/>
+  <text x="200" y="111" font-size="14" text-anchor="middle" style="fill:var(--fg)">fresh</text>
+  <path d="M200,127 V183" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <text x="208" y="160" font-size="13" style="fill:var(--muted)">staleTime passes</text>
+  <rect x="110" y="185" width="180" height="42" rx="8" style="fill:none;stroke:var(--accent)"/>
+  <text x="200" y="211" font-size="14" text-anchor="middle" style="fill:var(--fg)">stale</text>
+  <path d="M110,206 H98 V106 H108" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <text x="5" y="140" font-size="13" style="fill:var(--muted)">refetch on</text>
+  <text x="5" y="157" font-size="13" style="fill:var(--muted)">mount, focus,</text>
+  <text x="5" y="174" font-size="13" style="fill:var(--muted)">reconnect</text>
+  <path d="M200,227 V283" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <text x="208" y="260" font-size="13" style="fill:var(--muted)">last user unmounts</text>
+  <rect x="110" y="285" width="180" height="42" rx="8" style="fill:none;stroke:var(--rule)"/>
+  <text x="200" y="311" font-size="14" text-anchor="middle" style="fill:var(--fg)">inactive, still cached</text>
+  <path d="M200,327 V355" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <rect x="110" y="357" width="180" height="38" rx="8" style="fill:var(--code-bg);stroke:var(--bad)"/>
+  <text x="200" y="381" font-size="14" text-anchor="middle" style="fill:var(--fg)">removed after gcTime</text>
+</svg>
+<figcaption>A new user of an inactive entry gets the cached data at once, and a refetch if it is stale.</figcaption>
+</figure>
+<details class="ask example"><summary>why did it fetch three times?</summary><pre><code>// staleTime 0 (default)
+// 1. component mounts            -&gt; fetch
+// 2. you alt-tab and come back   -&gt; fetch (window focus)
+// 3. a second component mounts   -&gt; data shown from cache, then fetch
+// with staleTime: 60_000, 2 and 3 do nothing within a minute</code></pre></details>
+
+<h3 id="statuses"><span class="tier t2">Intermediate</span>Two statuses</h3>
+<p><code>status</code> says whether you have data; <code>fetchStatus</code> says whether the function is running (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/queries">queries</a>).</p>
+<table>
+<tr><th>Flag</th><th>True when</th><th>Use for</th></tr>
+<tr><td><code>isPending</code></td><td>No data yet (even if the query is disabled or paused)</td><td>The empty state branch</td></tr>
+<tr><td><code>isFetching</code></td><td>Any request is running, including background ones</td><td>A small "refreshing" hint</td></tr>
+<tr><td><code>isLoading</code></td><td><code>isPending &amp;&amp; isFetching</code>: the first load</td><td>A spinner for a dependent query</td></tr>
+</table>
+<p class="note">A background refetch can fail while old data is still there. Then both <code>error</code> and <code>data</code> exist. Checking <code>if (error)</code> first, as in the example above, hides good data; a richer screen shows the data with a warning.</p>
+
+<details class="ask example"><summary>what the screen shows during a background refetch</summary><pre><code>// first visit:   isPending true,  isFetching true   -&gt; spinner
+// data arrives:  isPending false, isFetching false  -&gt; list
+// window focus:  isPending false, isFetching true   -&gt; same list + small hint</code></pre></details>
+<h3 id="shaping"><span class="tier t2">Intermediate</span>Dependent queries, transforms, pagination</h3>
+<pre><code>const user = useQuery(userQuery(id));
+const cards = useQuery({
+  queryKey: ['cards', user.data?.accountId],
+  queryFn: () =&gt; getCards(user.data!.accountId),
+  enabled: !!user.data?.accountId,                 // wait for the first answer
+});
+
+const names = useQuery({ ...userQuery(id), select: (u) =&gt; u.name });  // re-renders only if name changes
+
+const list = useQuery({
+  queryKey: ['payments', page],
+  queryFn: () =&gt; getPayments(page),
+  placeholderData: keepPreviousData,               // previous page stays while the next loads
+});
+// list.isPlaceholderData: disable "Next" until the real page arrives</code></pre>
+<p>Dependent queries are a <em>waterfall</em>: the second cannot start until the first ends. Use them only when the data really depends (<a href="https://tanstack.com/query/latest/docs/framework/react/reference/useQuery">useQuery reference</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/guides/paginated-queries">pagination</a>).</p>
+<details class="ask"><summary>Why is <code>data</code> the same object after a refetch?</summary><p><em>Structural sharing</em>: if the new JSON equals the old, the old reference is kept, and unchanged branches keep theirs too. Memoised children and effect dependencies therefore stay quiet. It only works for JSON-compatible values.</p></details>
+
+<h2 id="invalidate"><span class="secno">6. </span>Invalidation and mutations</h2>
+<p><code>invalidateQueries</code> marks matching entries stale, overriding <code>staleTime</code>, and refetches the ones being shown. Matching is by <strong>prefix</strong> unless you pass <code>exact: true</code> (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-invalidation">invalidation</a>).</p>
+<pre><code>client.invalidateQueries({ queryKey: ['todos'] });                 // every key starting 'todos'
+client.invalidateQueries({ queryKey: ['todos'], exact: true });    // only ['todos']</code></pre>
+<p>So design keys from general to specific: <code>['todos', 'list', filters]</code>, <code>['todos', 'detail', id]</code>.</p>
+
+<h3 id="mutation"><span class="tier t2">Intermediate</span>A mutation</h3>
+<pre><code>const client = useQueryClient();
+const rename = useMutation({
+  mutationFn: (name: string) =&gt; api.renameCard(cardId, name),
+  onSuccess: () =&gt; client.invalidateQueries({ queryKey: ['cards'] }),
+});
+
+&lt;button disabled={rename.isPending} onClick={() =&gt; rename.mutate('Travel')}&gt;Rename&lt;/button&gt;
+{rename.isError &amp;&amp; &lt;p&gt;{rename.error.message}&lt;/p&gt;}</code></pre>
+<ul>
+<li>Nothing runs until <code>mutate</code> is called; mutations are <strong>not retried</strong> by default (repeating a payment is dangerous; see <a href="0038-backend-primer-money.html">idempotency</a>).</li>
+<li>Returning the invalidation promise from <code>onSuccess</code> keeps the mutation pending until the fresh data has arrived.</li>
+<li><code>mutateAsync</code> returns a promise you must <code>catch</code>.</li>
+<li>Callbacks passed to <code>mutate(..)</code> are skipped if the component unmounts first; put cache work in <code>useMutation</code> itself (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/mutations">mutations</a>).</li>
+</ul>
+<details class="ask"><summary>Two quick clicks: can the mutations overtake each other?</summary><p>Yes, they run in parallel by default. Give them the same <code>scope: { id: 'card-7' }</code> to run one after another, and disable the button while pending.</p></details>
+
+<details class="ask example"><summary>write the returned object instead of refetching</summary><pre><code>onSuccess: (card) =&gt; {
+  client.setQueryData(['cards', card.id], card);        // the server already told us
+  client.invalidateQueries({ queryKey: ['cards', 'list'] });
+},</code></pre></details>
+
+<h2 id="optimistic"><span class="secno">7. </span>Optimistic updates</h2>
+<p>Two approaches (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates">guide</a>).</p>
+<h3 id="opt-ui"><span class="tier t2">Intermediate</span>Through the UI: leave the cache alone</h3>
+<pre><code>const add = useMutation({
+  mutationFn: (text: string) =&gt; api.addTodo(text),
+  onSettled: () =&gt; client.invalidateQueries({ queryKey: ['todos'] }),
+});
+
+&lt;ul&gt;
+  {todos.map((t) =&gt; &lt;li key={t.id}&gt;{t.text}&lt;/li&gt;)}
+  {add.isPending &amp;&amp; &lt;li style={{ opacity: 0.5 }}&gt;{add.variables}&lt;/li&gt;}
+&lt;/ul&gt;</code></pre>
+<p>Nothing to roll back: on failure the temporary row disappears, or you keep it with a retry button, since <code>variables</code> survives an error.</p>
+<h3 id="opt-cache"><span class="tier t3">Advanced</span>Through the cache: cancel, snapshot, write, roll back</h3>
+<pre><code>useMutation({
+  mutationFn: updateTodo,
+  onMutate: async (next: Todo, context) =&gt; {
+    await context.client.cancelQueries({ queryKey: ['todos'] });   // 1. no late refetch
+    const previous = context.client.getQueryData&lt;Todo[]&gt;(['todos']); // 2. snapshot
+    context.client.setQueryData&lt;Todo[]&gt;(['todos'], (old) =&gt;       // 3. new array, no mutation
+      old?.map((t) =&gt; (t.id === next.id ? next : t)),
+    );
+    return { previous };
+  },
+  onError: (_error, _next, result, context) =&gt; {
+    context.client.setQueryData(['todos'], result?.previous);      // 4. roll back
+  },
+  onSettled: (_data, _error, _next, _result, context) =&gt;
+    context.client.invalidateQueries({ queryKey: ['todos'] }),     // 5. ask the server
+});</code></pre>
+<p class="note">The callback arguments shown here are those of current 5.x releases, where a <code>context</code> object with <code>client</code> comes last and the value returned by <code>onMutate</code> arrives before it. Older code closes over <code>useQueryClient()</code> instead.</p>
+<figure>
+<svg viewBox="0 0 400 350" role="img" aria-label="Optimistic update sequence: cancel running refetches, snapshot the old list, write the expected list so the screen updates, send the request. On failure restore the snapshot. In both cases invalidate to fetch the truth." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <rect x="40" y="5" width="320" height="38" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="200" y="29" font-size="13" text-anchor="middle" style="fill:var(--fg)">1. cancel running refetches</text>
+  <rect x="40" y="57" width="320" height="38" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="200" y="81" font-size="13" text-anchor="middle" style="fill:var(--fg)">2. snapshot old data</text>
+  <rect x="40" y="109" width="320" height="38" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="200" y="133" font-size="13" text-anchor="middle" style="fill:var(--fg)">3. write expected data (screen updates)</text>
+  <rect x="40" y="161" width="320" height="38" rx="8" style="fill:none;stroke:var(--accent)"/><text x="200" y="185" font-size="13" text-anchor="middle" style="fill:var(--fg)">send the request</text>
+  <rect x="5" y="235" width="185" height="50" rx="8" style="fill:none;stroke:var(--bad)"/><text x="97" y="257" font-size="13" text-anchor="middle" style="fill:var(--fg)">failed:</text><text x="97" y="275" font-size="13" text-anchor="middle" style="fill:var(--fg)">4. restore snapshot</text>
+  <rect x="210" y="235" width="185" height="50" rx="8" style="fill:none;stroke:var(--ok)"/><text x="302" y="265" font-size="13" text-anchor="middle" style="fill:var(--fg)">succeeded</text>
+  <path d="M97,199 V233" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <path d="M302,199 V233" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <path d="M97,285 V305" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <path d="M302,285 V305" fill="none" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <path d="M200,43 V55" style="stroke:var(--muted)" marker-end="url(#ar88)"/><path d="M200,95 V107" style="stroke:var(--muted)" marker-end="url(#ar88)"/><path d="M200,147 V159" style="stroke:var(--muted)" marker-end="url(#ar88)"/>
+  <rect x="40" y="307" width="320" height="38" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="200" y="331" font-size="13" text-anchor="middle" style="fill:var(--fg)">5. invalidate: the server has the truth</text>
+</svg>
+<figcaption>Skip step 1 and a slow earlier refetch can overwrite your optimistic value.</figcaption>
+</figure>
+<p>Use the UI approach when one place shows the result, the cache approach when several do. For money, prefer an honest "pending" state to pretending the transfer happened (<a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">41</span></a>).</p>
+<div class="angular"><p>The NgRx equivalent is an optimistic action plus a failure action that restores state. Here the snapshot and restore live inside one mutation definition.</p></div>
+
+<h2 id="suspense"><span class="secno">8. </span>With Suspense, and versus other tools</h2>
+<pre><code>function Name({ id }: { id: string }) {
+  const { data } = useSuspenseQuery(userQuery(id));   // data is always defined
+  return &lt;b&gt;{data.name}&lt;/b&gt;;
+}</code></pre>
+<p>Loading goes to <code>&lt;Suspense&gt;</code> and errors to an error boundary (by default only when there is no data to show). There is no <code>enabled</code> option, and several suspense queries in one component run one after another: prefetch in the router or on hover, or use <code>useSuspenseQueries</code> (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/suspense">suspense</a>, <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a>, <a href="0089-react-routing.html#with-query">routing</a>).</p>
+<p>Compared with <a href="0032-redux-toolkit.html">RTK Query</a>: similar ideas; RTK Query uses tags for invalidation and lives in the Redux store. Compared with <a href="0033-graphql-apollo.html">Apollo</a>: Apollo normalises objects by id, so one update reaches every list; TanStack Query caches by key, which is simpler and needs explicit invalidation.</p>
+
+<h2 id="interview"><span class="secno">9. </span>Interviewer asks</h2>
+<details class="ask"><summary>What is the difference between <code>staleTime</code> and <code>gcTime</code>?</summary><p><code>staleTime</code> controls when data must be rechecked while it is cached; <code>gcTime</code> controls how long an entry with no users stays in memory. One is about correctness, the other about memory.</p></details>
+<details class="ask"><summary>How are duplicate requests avoided?</summary><p>Components using the same key share one cache entry and one in-flight promise.</p></details>
+<details class="ask"><summary>Is TanStack Query a state manager?</summary><p>For server state, yes. It does not replace local or client state. After adopting it, what is left in a global store is often very small (<a href="0087-react-zustand-jotai.html#choose">lesson <span data-ln="0087">77</span></a>).</p></details>
+<details class="ask"><summary>How do you test a component that uses it?</summary><p>Render it inside a fresh <code>QueryClient</code> with <code>retry: false</code> and mock the network, not the hook (<a href="0093-react-testing-tools.html">testing tools</a>).</p></details>
+
+<details><summary>Show the model answer: "How do you keep server data and the UI consistent?" (say yours out loud first)</summary>
+<div class="answer" id="query-answer"><p>I treat server data as a cache, not as my state. Every read has a key that includes its inputs, with a <code>staleTime</code> chosen per kind of data: seconds for balances, hours for a country list. After a write I invalidate the affected key prefix, or write the returned object into the cache. For instant feedback I render the pending variables, or patch the cache with cancel, snapshot, rollback and a final invalidation. Errors are surfaced without discarding the data I already have, and writes are not retried unless they are idempotent.</p></div></details>
+
+<h2 id="quiz"><span class="secno">10. </span>Check yourself</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>With default options, when is fetched data stale?</p>
+<button>After five minutes without use</button>
+<button data-correct>Immediately after it has arrived</button>
+<button>After one window focus event</button>
+<button>Only once somebody invalidates it</button>
+<div class="why">Default <code>staleTime</code> is 0. The five minutes is <code>gcTime</code>.</div></div>
+<div class="q"><p>Which keys does <code>invalidateQueries({ queryKey: ['todos'] })</code> match?</p>
+<button>Only the key exactly equal to it</button>
+<button>Every single key in the whole cache</button>
+<button>Any key containing that word anywhere inside</button>
+<button data-correct>All keys that start with that prefix</button>
+<div class="why">Prefix matching; pass <code>exact: true</code> to narrow it.</div></div>
+<div class="q"><p>The server answers 500 but the query reports success. Why?</p>
+<button>Queries retry until the status changes</button>
+<button>The cache always prefers older data</button>
+<button data-correct>The function never threw an error</button>
+<button>Errors need a boundary to appear</button>
+<div class="why"><code>fetch</code> resolves for HTTP error statuses. Check <code>res.ok</code> and throw.</div></div>
+<div class="q"><p>Why call <code>cancelQueries</code> in <code>onMutate</code>?</p>
+<button data-correct>A late refetch could overwrite it</button>
+<button>The mutation cannot start without it</button>
+<button>It clears the cache before writing</button>
+<button>It stops the server from writing</button>
+<div class="why">An in-flight read carries old data and would replace the optimistic value.</div></div>
+
+<h2 id="next"><span class="secno">11. </span>What next</h2>
+<ul>
+<li>Build it: a paged payments list with an optimistic "add note", then make the request fail and watch the rollback.</li>
+<li>Read: <a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">defaults</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates">optimistic updates</a>. Compare <a href="0079-react-actions-forms.html">Actions and useOptimistic</a>.</li>
+<li>Next: <a href="0089-react-routing.html">lesson <span data-ln="0089">79</span>: Routing</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>80 · React Hook Form and Zod</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 80</span><!--/crumbs--></p>
+<h1>Form libraries: React Hook Form with Zod</h1>
+<p><strong>Today's win:</strong> you can build a typed, validated, accessible form with field arrays and server errors, and explain what controlled inputs cost and when that cost matters.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://react-hook-form.com/get-started">React Hook Form</a>, <a href="https://zod.dev/basics">Zod</a>, React's <a href="https://react.dev/reference/react-dom/components/input"><code>&lt;input&gt;</code> reference</a>. Versions described: React Hook Form 7 (8 was in beta when this was written), Zod 4. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary</h2>
+<dl class="vocab">
+<dt>Controlled input</dt><dd>React state is the truth: you pass <code>value</code> and update it in <code>onChange</code>.</dd>
+<dt>Uncontrolled input</dt><dd>The DOM element holds the value; you read it when you need it. <code>defaultValue</code> only sets the starting value (<a href="https://react.dev/reference/react-dom/components/input">input reference</a>).</dd>
+<dt>Register</dt><dd>Connect an input to the form library, which then tracks it through a <code>ref</code> and events.</dd>
+<dt>Schema</dt><dd>A description of the shape and rules of data, usable to check it at run time.</dd>
+<dt>Resolver</dt><dd>The adapter that lets React Hook Form validate with a schema library.</dd>
+<dt>Dirty / touched</dt><dd>Dirty: differs from the starting value. Touched: was focused and left.</dd>
+<dt>Field array</dt><dd>A repeating group of fields, such as several payees.</dd>
+</dl>
+
+<h2 id="cost"><span class="secno">2. </span>Controlled or uncontrolled: what it costs</h2>
+<h3 id="controlled"><span class="tier t1">Trivial</span>The two styles</h3>
+<pre><code>// controlled: every keystroke sets state and re-renders this component
+function Search() {
+  const [q, setQ] = useState('');
+  return &lt;input value={q} onChange={(e) =&gt; setQ(e.target.value)} /&gt;;
+}
+
+// uncontrolled: typing does not involve React
+function Signup() {
+  const submit: React.ComponentProps&lt;'form'&gt;['onSubmit'] = (e) =&gt; {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    api.signup(String(data.get('email')));
+  };
+  return (
+    &lt;form onSubmit={submit}&gt;
+      &lt;input name="email" type="email" defaultValue="" /&gt;
+      &lt;button&gt;Join&lt;/button&gt;
+    &lt;/form&gt;
+  );
+}</code></pre>
+<p>A controlled input is not slow by itself. It is slow when the state sits high in a large tree, so each letter re-renders all of it. The React docs' first fix is to move the state down into a smaller component; <code>useDeferredValue</code> helps when something expensive must follow the input (<a href="https://react.dev/reference/react-dom/components/input">input reference</a>, <a href="0073-react-concurrent.html">lesson <span data-ln="0073">63</span></a>).</p>
+<figure>
+<svg viewBox="0 0 400 300" role="img" aria-label="Controlled: a keystroke goes to state, then the whole form re-renders, then React writes the value back to the input. Uncontrolled with a library: a keystroke updates the input itself, the library stores the value without rendering, and only subscribers of a changed piece of form state re-render." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ar90" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <text x="97" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Controlled</text>
+  <text x="302" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">React Hook Form</text>
+  <rect x="5" y="30" width="185" height="42" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="97" y="56" font-size="13" text-anchor="middle" style="fill:var(--fg)">keystroke</text>
+  <rect x="5" y="102" width="185" height="42" rx="8" style="fill:none;stroke:var(--accent)"/><text x="97" y="128" font-size="13" text-anchor="middle" style="fill:var(--fg)">setState</text>
+  <rect x="5" y="174" width="185" height="42" rx="8" style="fill:none;stroke:var(--bad)"/><text x="97" y="200" font-size="13" text-anchor="middle" style="fill:var(--fg)">component re-renders</text>
+  <rect x="5" y="246" width="185" height="42" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="97" y="272" font-size="13" text-anchor="middle" style="fill:var(--fg)">React sets value</text>
+  <rect x="210" y="30" width="185" height="42" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="302" y="56" font-size="13" text-anchor="middle" style="fill:var(--fg)">keystroke</text>
+  <rect x="210" y="102" width="185" height="42" rx="8" style="fill:none;stroke:var(--ok)"/><text x="302" y="128" font-size="13" text-anchor="middle" style="fill:var(--fg)">DOM holds value</text>
+  <rect x="210" y="174" width="185" height="42" rx="8" style="fill:none;stroke:var(--ok)"/><text x="302" y="200" font-size="13" text-anchor="middle" style="fill:var(--fg)">library notes it</text>
+  <rect x="210" y="246" width="185" height="42" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="302" y="264" font-size="13" text-anchor="middle" style="fill:var(--fg)">render only if a</text><text x="302" y="281" font-size="13" text-anchor="middle" style="fill:var(--fg)">watched state flips</text>
+  <path d="M97,72 V100" fill="none" style="stroke:var(--muted)" marker-end="url(#ar90)"/>
+  <path d="M97,144 V172" fill="none" style="stroke:var(--muted)" marker-end="url(#ar90)"/>
+  <path d="M97,216 V244" fill="none" style="stroke:var(--muted)" marker-end="url(#ar90)"/>
+  <path d="M302,72 V100" fill="none" style="stroke:var(--muted)" marker-end="url(#ar90)"/>
+  <path d="M302,144 V172" fill="none" style="stroke:var(--muted)" marker-end="url(#ar90)"/>
+  <path d="M302,216 V244" fill="none" style="stroke:var(--muted)" marker-end="url(#ar90)"/>
+</svg>
+<figcaption>Drawn as separate steps; the point is which column runs your component on each letter.</figcaption>
+</figure>
+<details class="ask example"><summary>the classic warning</summary><pre><code>const [name, setName] = useState&lt;string&gt;();                    // undefined first
+&lt;input value={name} onChange={(e) =&gt; setName(e.target.value)} /&gt;
+// "A component is changing an uncontrolled input to be controlled"
+// fix: useState('')  or  value={name ?? ''}</code></pre></details>
+<div class="angular"><p>React Hook Form is the closest thing to Reactive Forms: one object owns values, errors, dirty and touched. The difference is where the model is declared: Angular builds a <code>FormGroup</code> tree in the class; here inputs register themselves by name and the types come from a schema. <code>[(ngModel)]</code> resembles a controlled input.</p></div>
+
+<details class="ask example"><summary>read many uncontrolled fields at once</summary><pre><code>const data = new FormData(form);
+const values = Object.fromEntries(data);      // { email: 'a@b.c', iban: '...' }
+// repeated names (checkboxes): data.getAll('tags')</code></pre></details>
+
+<h2 id="zod"><span class="secno">3. </span>Zod: one schema, type and validation</h2>
+<pre><code>import * as z from 'zod';
+
+export const transferSchema = z.object({
+  iban: z.string().min(15, 'IBAN is too short'),
+  email: z.email('Enter a valid email'),
+  amount: z.number('Enter an amount').positive('Must be above zero'),
+});
+
+export type Transfer = z.infer&lt;typeof transferSchema&gt;;   // no second interface
+
+const result = transferSchema.safeParse(input);          // no exception
+if (result.success) result.data;                         // typed
+else result.error;                                       // ZodError with a path per issue</code></pre>
+<p><code>parse</code> throws, <code>safeParse</code> returns a result (<a href="https://zod.dev/basics">basics</a>). The same schema can check API responses, because TypeScript types vanish at run time (<a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>). The length check above is only an illustration, not real IBAN validation.</p>
+<details class="ask example"><summary>a rule across two fields</summary><pre><code>z.object({ password: z.string().min(12), confirm: z.string() })
+  .refine((d) =&gt; d.password === d.confirm, {
+    error: 'Passwords do not match',
+    path: ['confirm'],            // show it under the second field
+  });</code></pre></details>
+
+<h2 id="rhf"><span class="secno">4. </span>React Hook Form</h2>
+<h3 id="basic"><span class="tier t2">Intermediate</span>The working form</h3>
+<pre><code>import { zodResolver } from '@hookform/resolvers/zod';
+import { useForm } from 'react-hook-form';
+
+export function TransferForm() {
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm({
+    resolver: zodResolver(transferSchema),
+    defaultValues: { iban: '', email: '' },
+    mode: 'onTouched',
+  });
+
+  const submit = handleSubmit(async (values) =&gt; {   // values: Transfer
+    await api.send(values);
+  });
+
+  return (
+    &lt;form onSubmit={submit} noValidate&gt;
+      &lt;label htmlFor="iban"&gt;IBAN&lt;/label&gt;
+      &lt;input id="iban" {...register('iban')}
+             aria-invalid={!!errors.iban}
+             aria-describedby={errors.iban ? 'iban-error' : undefined} /&gt;
+      {errors.iban &amp;&amp; &lt;p id="iban-error" role="alert"&gt;{errors.iban.message}&lt;/p&gt;}
+
+      &lt;label htmlFor="amount"&gt;Amount&lt;/label&gt;
+      &lt;input id="amount" type="number" {...register('amount', { valueAsNumber: true })} /&gt;
+      {errors.amount &amp;&amp; &lt;p role="alert"&gt;{errors.amount.message}&lt;/p&gt;}
+
+      {/* email field likewise */}
+      &lt;button disabled={isSubmitting}&gt;Send&lt;/button&gt;
+    &lt;/form&gt;
+  );
+}</code></pre>
+<p>What each piece does:</p>
+<ul>
+<li><code>register('iban')</code> returns <code>name</code>, <code>ref</code>, <code>onChange</code> and <code>onBlur</code> to spread onto the input.</li>
+<li><code>valueAsNumber</code> is needed because DOM values are strings (an empty box becomes <code>NaN</code>, which the schema rejects) (<a href="https://react-hook-form.com/docs/useform/register">register</a>).</li>
+<li><code>handleSubmit</code> validates first, and <code>isSubmitting</code> stays true until your promise settles; it does not by itself block a second submit, hence the disabled button (<a href="https://react-hook-form.com/docs/useform/handlesubmit">handleSubmit</a>).</li>
+<li><code>mode</code> says when to validate before the first submit; the default is <code>onSubmit</code> (<a href="https://react-hook-form.com/docs/useform">useForm</a>).</li>
+</ul>
+<p class="note">For money, a floating point number is risky. In real payment forms keep the typed text and convert to integer minor units (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>).</p>
+<details class="ask"><summary>What if input and output types differ?</summary><p>With <code>.default()</code> or a transform, what goes in is not what comes out. Let the resolver infer, or state both: <code>useForm&lt;z.input&lt;typeof s&gt;, unknown, z.output&lt;typeof s&gt;&gt;</code> (<a href="https://github.com/react-hook-form/resolvers">resolvers</a>).</p></details>
+
+<details class="ask example"><summary>what register actually returns</summary><pre><code>const field = register('iban');
+// { name: 'iban', ref, onChange, onBlur }
+&lt;input {...field} /&gt;
+// no value prop: the input stays uncontrolled</code></pre></details>
+
+<h3 id="formstate"><span class="tier t2">Intermediate</span>formState is a subscription</h3>
+<p><code>formState</code> is a Proxy: the form re-renders only for the properties you actually read during render (<a href="https://react-hook-form.com/docs/useform/formstate">formState</a>). So destructure what you need at the top.</p>
+<pre><code>// fragile: isValid is read only when isDirty is already true
+const disabled = !formState.isDirty || !formState.isValid;
+// reliable
+const { isDirty, isValid } = formState;</code></pre>
+
+<h3 id="watch"><span class="tier t2">Intermediate</span>Reacting to values without re-rendering everything</h3>
+<p><code>watch()</code> re-renders the component that called <code>useForm</code>. <code>useWatch</code> re-renders only the component where you call it (<a href="https://react-hook-form.com/docs/usewatch">useWatch</a>).</p>
+<pre><code>function Fee({ control }: { control: Control&lt;FormValues&gt; }) {
+  const amount = useWatch({ control, name: 'amount' });
+  return &lt;p&gt;Fee: {feeFor(amount)}&lt;/p&gt;;          // only this re-renders as you type
+}</code></pre>
+
+<h3 id="controller"><span class="tier t3">Advanced</span>Custom components: Controller</h3>
+<p><code>register</code> needs a real input's <code>ref</code> and events. A date picker or a design-system select often exposes only <code>value</code> and <code>onChange</code>; wrap it in <code>Controller</code>, which makes that one field controlled (<a href="https://react-hook-form.com/docs/usecontroller/controller">Controller</a>).</p>
+<pre><code>&lt;Controller
+  name="currency"
+  control={control}
+  render={({ field, fieldState }) =&gt; (
+    &lt;CurrencySelect
+      value={field.value}
+      onChange={field.onChange}
+      onBlur={field.onBlur}
+      ref={field.ref}              // lets the form focus it on error
+      error={fieldState.error?.message}
+    /&gt;
+  )}
+/&gt;</code></pre>
+<p>This is the role of <code>ControlValueAccessor</code> in Angular, on the consuming side. UI kits are the usual reason to need it (<a href="0091-react-ui-libraries.html">lesson <span data-ln="0091">83</span></a>).</p>
+
+<h3 id="arrays"><span class="tier t3">Advanced</span>Field arrays</h3>
+<pre><code>const { control, register } = useForm&lt;{ payees: { name: string }[] }&gt;({
+  defaultValues: { payees: [{ name: '' }] },
+});
+const { fields, append, remove } = useFieldArray({ control, name: 'payees' });
+
+{fields.map((field, i) =&gt; (
+  &lt;fieldset key={field.id}&gt;                 {/* never the index */}
+    &lt;input aria-label={`Payee ${i + 1}`} {...register(`payees.${i}.name`)} /&gt;
+    &lt;button type="button" onClick={() =&gt; remove(i)}&gt;Remove&lt;/button&gt;
+  &lt;/fieldset&gt;
+))}
+&lt;button type="button" onClick={() =&gt; append({ name: '' })}&gt;Add payee&lt;/button&gt;</code></pre>
+<p>With the index as key, removing the first row would leave its DOM inputs showing the wrong values (<a href="0061-react-reconciliation-keys.html#keys">lesson <span data-ln="0061">51</span></a>). Entries must be objects, and <code>append</code> needs the full default object. Version 8 renames the key property to <code>field.key</code> (<a href="https://react-hook-form.com/docs/usefieldarray">useFieldArray</a>).</p>
+
+<h3 id="server"><span class="tier t3">Advanced</span>Server errors and late data</h3>
+<pre><code>const submit = handleSubmit(async (values) =&gt; {
+  try {
+    await api.send(values);
+    reset();
+  } catch (e) {
+    if (e instanceof ApiFieldError) {
+      setError(e.field, { message: e.message }, { shouldFocus: true });
+    } else {
+      setError('root.serverError', { message: 'Could not send. Try again.' });
+    }
+  }
+});
+// errors.root?.serverError?.message</code></pre>
+<p><code>handleSubmit</code> does not swallow exceptions, so catch them. A <code>root</code> error is cleared on the next submission (<a href="https://react-hook-form.com/docs/useform/seterror">setError</a>).</p>
+<p><code>defaultValues</code> are read once. When the record arrives later, call <code>reset(data)</code> or pass <code>values: data</code>; with background refetching add <code>resetOptions: { keepDirtyValues: true }</code> so that the user's typing is not overwritten (<a href="https://react-hook-form.com/docs/useform">useForm</a>).</p>
+<details class="ask example"><summary>a disabled input vanishes</summary><pre><code>&lt;input {...register('iban')} disabled /&gt;   // submitted as undefined
+&lt;input {...register('iban')} readOnly /&gt;   // value is kept</code></pre></details>
+
+<h2 id="compare"><span class="secno">5. </span>Which approach when</h2>
+<table>
+<tr><th>Situation</th><th>Use</th></tr>
+<tr><td>One or two fields, live filtering</td><td><code>useState</code>, controlled</td></tr>
+<tr><td>Simple submit, little client validation</td><td>Uncontrolled plus <code>FormData</code>, or <a href="0079-react-actions-forms.html">React form Actions</a></td></tr>
+<tr><td>Many fields, cross-field rules, arrays, wizards</td><td>React Hook Form plus Zod</td></tr>
+</table>
+<p>Client validation is for the user's convenience; the server validates again, ideally with a shared schema. Keeping a half-filled form across navigation is covered in <a href="0031-react-answers-2-state-across-navigation.html#forms">lesson <span data-ln="0031">90</span></a>.</p>
+
+<h2 id="interview"><span class="secno">6. </span>Interviewer asks</h2>
+<details class="ask"><summary>Why is React Hook Form faster than state per field?</summary><p>Values stay in the inputs and in a store outside React state, so typing does not re-render the form; only subscribed pieces of form state do. For a small form the difference is not noticeable.</p></details>
+<details class="ask"><summary>Why both a schema and TypeScript types?</summary><p>Types are erased; they cannot check what a user or a server actually sent. With <code>z.infer</code> there is one definition and the type follows from it.</p></details>
+<details class="ask"><summary>What makes a form accessible?</summary><p>A label for every control, <code>aria-invalid</code> and <code>aria-describedby</code> linking the message, errors that are announced, focus moved to the first invalid field (React Hook Form does this by default for registered inputs that forward <code>ref</code>), and alignment that keeps messages next to their fields (<a href="0014-accessibility.html#vocab">accessibility</a>, <a href="0015-css-layout.html">layout</a>).</p></details>
+
+<details><summary>Show the model answer: "How would you build a large form in React?" (say yours out loud first)</summary>
+<div class="answer" id="forms-answer"><p>React Hook Form with a Zod schema through the resolver, so types and validation come from one place. Native inputs are registered and stay uncontrolled, which keeps typing cheap; third-party widgets go through Controller. Values needed live are read with useWatch in small components. Repeating groups use useFieldArray with its ids as keys. Server errors are mapped with setError, the submit button is disabled while submitting, and payment requests carry an idempotency key because the client cannot guarantee a single send.</p></div></details>
+
+<h2 id="quiz"><span class="secno">7. </span>Check yourself</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>When is an input "controlled" in React?</p>
+<button>It has a defaultValue prop set</button>
+<button>It has an attached ref prop</button>
+<button data-correct>It receives its value from props</button>
+<button>It sits inside some form element</button>
+<div class="why">Passing <code>value</code> (or <code>checked</code>) makes React the source of truth.</div></div>
+<div class="q"><p>Why pass <code>valueAsNumber</code> for an amount field?</p>
+<button>It formats the number with separators</button>
+<button>It blocks letters from being typed</button>
+<button data-correct>DOM input values are always strings</button>
+<button>Zod cannot validate without that option</button>
+<div class="why">It converts before validation, so <code>z.number()</code> receives a number.</div></div>
+<div class="q"><p>What should be the key in a <code>useFieldArray</code> list (version 7)?</p>
+<button>The index within the fields array</button>
+<button data-correct>The field.id that the hook provides</button>
+<button>The text currently typed by user</button>
+<button>A random number made during render</button>
+<div class="why">Stable identity. An index or a random value breaks the rows.</div></div>
+<div class="q"><p>Which call limits re-rendering to a small child?</p>
+<button>Calling watch inside the form component</button>
+<button>Reading getValues during every parent render</button>
+<button>Storing each value in separate useState</button>
+<button data-correct>Calling useWatch inside that child component</button>
+<div class="why"><code>useWatch</code> isolates the re-render at the calling component. <code>getValues</code> does not subscribe at all.</div></div>
+
+<h2 id="next"><span class="secno">8. </span>What next</h2>
+<ul>
+<li>Build it: a payment form with IBAN, amount, a list of references and a fake server that rejects one field.</li>
+<li>Read: <a href="https://react-hook-form.com/get-started">React Hook Form</a>, <a href="https://zod.dev/api">Zod API</a>.</li>
+<li>Next: <a href="0091-react-ui-libraries.html">lesson <span data-ln="0091">83</span>: UI libraries</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

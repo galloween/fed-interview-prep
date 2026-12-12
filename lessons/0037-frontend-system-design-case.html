@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>37 · Front-end system design case: a real-time portfolio dashboard</title><link rel="stylesheet" href="../assets/style.css?v=49513966"><script src="../assets/theme.js?v=49513966"></script></head>
+<title>37 · Front-end system design case: a real-time portfolio dashboard</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 37</span><!--/crumbs--> · answers "Design a real-time trading / portfolio dashboard" (front-end system design), plus autocomplete as "your turn"</p>
 <h1>Front-end system design: a real-time portfolio dashboard</h1>
@@ -144,7 +144,7 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <tr><th>Kind</th><th>Examples</th><th>Home</th><th>Why</th></tr>
 <tr><td>Server cache</td><td>Positions, order history, instrument metadata</td><td>Query layer (TanStack Query / RTK Query / Apollo; in Angular a service with signals or NgRx)</td><td>Caching, de-duplication, refetch on focus, invalidation after an order</td></tr>
 <tr><td>Stream state</td><td>Latest quote per symbol, connection status</td><td>Store slice written only by the stream manager</td><td>Single writer, conflated, readable by selectors</td></tr>
-<tr><td>URL state</td><td>Selected tab, chart range, filters</td><td>Router query params</td><td>Shareable, survives reload, back button works (covered later in <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">47</span></a>)</td></tr>
+<tr><td>URL state</td><td>Selected tab, chart range, filters</td><td>Router query params</td><td>Shareable, survives reload, back button works (covered later in <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">90</span></a>)</td></tr>
 <tr><td>Local UI state</td><td>Open dialog, hover, sort column</td><td>Component</td><td>Nobody else cares</td></tr>
 <tr><td>Form state</td><td>Order ticket inputs and validation</td><td>Form library / reactive forms</td><td>Validation, dirty tracking, server errors per field</td></tr>
 </table>
@@ -233,7 +233,7 @@ buffered.filter((seq) =&gt; seq &gt; snapshotSeq);   // [103, 104]</code></pre><
 <h3><span class="secno">9.2 </span>Rendering at frame rate</h3>
 <ul>
 <li><strong>Conflate</strong> in the stream manager: a <code>Map&lt;id, Quote&gt;</code> of pending updates; flush once per <code>requestAnimationFrame</code> (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>). 2,000 messages/s becomes at most 60 store writes/s.</li>
-<li><strong>Granular subscriptions</strong>: each row selects its own quote, so one tick re-renders one row (Angular: signals or <code>OnPush</code> with per-row inputs; React: memoised rows plus selector equality, see the <a href="../React/lessons/0005-render-commit-and-rerenders.html">React course, re-renders</a>).</li>
+<li><strong>Granular subscriptions</strong>: each row selects its own quote, so one tick re-renders one row (Angular: signals or <code>OnPush</code> with per-row inputs; React: memoised rows plus selector equality, see the <a href="0060-react-render-commit.html">lesson <span data-ln="0060">50</span></a> (re-renders)).</li>
 <li><strong>Virtualise</strong> long lists; draw the chart on <code>&lt;canvas&gt;</code>, not thousands of SVG nodes.</li>
 <li><strong>Animate cheaply</strong>: a price flash uses <code>opacity</code>/<code>background-color</code> on a small element, respects <code>prefers-reduced-motion</code>, never triggers layout (<a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>).</li>
 <li>Heavy work (indicators over long histories) goes to a Web Worker.</li>
@@ -372,7 +372,7 @@ export function quotes$(ids: string[]): Observable&lt;ReadonlyMap&lt;string, Quo
 }</code></pre>
 <p><code>retry</code> takes <code>{ count?, delay?, resetOnSuccess? }</code> where <code>delay</code> can be a function returning a notifier (<a href="https://github.com/ReactiveX/rxjs/blob/7.x/src/internal/operators/retry.ts">RxJS source: retry</a>). After a reconnect the gap logic from tier 2 still has to trigger a snapshot re-fetch: <code>retry</code> restores the socket, not the data. <code>multiplex</code> sends the subscribe message on subscription and the unsubscribe message on teardown (<a href="https://rxjs.dev/api/webSocket/webSocket">RxJS: webSocket</a>).</p>
 
-<div class="angular"><p>This is home ground for you. In Angular, the stream manager is a root-provided service exposing signals (<code>toSignal(quotes$(ids))</code>) or an NgRx feature fed by an effect; rows are <code>OnPush</code> or signal-based components keyed with <code>track instrument.id</code>; <code>@angular/cdk/scrolling</code>'s <code>cdk-virtual-scroll-viewport</code> is the virtualiser; an HTTP interceptor adds the <code>Idempotency-Key</code>. Run the socket outside the zone (<code>NgZone.runOutsideAngular</code>) in zone-based apps so 2,000 messages a second do not trigger 2,000 change-detection passes, and bring results back once per frame. The React translation: an external store read with <code>useSyncExternalStore</code> (<a href="../React/reference/syllabus.html">React course, Day 13</a>) and memoised rows.</p></div>
+<div class="angular"><p>This is home ground for you. In Angular, the stream manager is a root-provided service exposing signals (<code>toSignal(quotes$(ids))</code>) or an NgRx feature fed by an effect; rows are <code>OnPush</code> or signal-based components keyed with <code>track instrument.id</code>; <code>@angular/cdk/scrolling</code>'s <code>cdk-virtual-scroll-viewport</code> is the virtualiser; an HTTP interceptor adds the <code>Idempotency-Key</code>. Run the socket outside the zone (<code>NgZone.runOutsideAngular</code>) in zone-based apps so 2,000 messages a second do not trigger 2,000 change-detection passes, and bring results back once per frame. The React translation: an external store read with <code>useSyncExternalStore</code> (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">59</span></a>) and memoised rows.</p></div>
 
 <details class="ask"><summary>How would polling, SSE and WebSocket differ on the wire?</summary><table>
 <tr><th></th><th>Polling</th><th>Server-sent events</th><th>WebSocket</th></tr>
@@ -392,7 +392,7 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <p><strong>Requirements.</strong> Suggestions after 1–2 characters; results within ~100–200 ms of pausing; keyboard and screen-reader operable; recent searches when empty; works with 10k+ instruments; tolerate slow networks without showing results for an old query.</p>
 <p><strong>Architecture.</strong> <code>Combobox</code> component → <code>SuggestionsService</code> (debounce, cancel, cache) → <code>GET /api/instruments/search?q=app&amp;limit=8</code> on the BFF, backed by a search index. Optionally ship a small prefix index of the top few thousand symbols to the client for instant first results.</p>
 <p><strong>Data model.</strong> <code>Suggestion { id, symbol, name, exchange, type }</code>; cache <code>Map&lt;normalisedQuery, { items, at }&gt;</code> with LRU eviction and a short TTL.</p>
-<p><strong>Deep dive: request hygiene.</strong> Debounce input (~150–250 ms, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>); <code>distinctUntilChanged</code>; <code>switchMap</code> to cancel the previous request (it unsubscribes, which aborts the HTTP call), or <code>AbortController</code> with an ignore flag in React (covered later in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a>); serve exact or prefix cache hits instantly; minimum query length; handle errors per request without killing the stream (<code>catchError</code> inside the <code>switchMap</code>).</p>
+<p><strong>Deep dive: request hygiene.</strong> Debounce input (~150–250 ms, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>); <code>distinctUntilChanged</code>; <code>switchMap</code> to cancel the previous request (it unsubscribes, which aborts the HTTP call), or <code>AbortController</code> with an ignore flag in React (covered later in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">89</span></a>); serve exact or prefix cache hits instantly; minimum query length; handle errors per request without killing the stream (<code>catchError</code> inside the <code>switchMap</code>).</p>
 <pre><code>results$ = this.query.valueChanges.pipe(
   map((q) =&gt; q.trim().toLowerCase()),
   debounceTime(200),
@@ -467,7 +467,7 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <details><summary>"How do you avoid showing a wrong portfolio value?"</summary>
 <p>Value = quantity × latest price, computed per frame from fresh inputs. If either input is stale (reconnecting, market closed, snapshot older than a threshold), show the value with a stale marker and timestamp. Never mix a position snapshot from before a fill with a price from after it without re-fetching positions on the fill event.</p></details>
 <details><summary>"Would you use GraphQL subscriptions here?"</summary>
-<p>Possible for order and portfolio events, where the schema and cache normalisation help (covered later in <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">50</span></a>). For high-frequency prices, a lean dedicated stream with conflation is usually simpler and cheaper than pushing every tick through a GraphQL cache.</p></details>
+<p>Possible for order and portfolio events, where the schema and cache normalisation help (covered later in <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">82</span></a>). For high-frequency prices, a lean dedicated stream with conflation is usually simpler and cheaper than pushing every tick through a GraphQL cache.</p></details>
 
 <h2 id="next">What next</h2>
 <ul>
@@ -477,6 +477,6 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "interview me on the autocomplete case and push on accessibility".</p>
 
-<script src="../assets/quiz.js?v=49513966"></script>
-<script src="../assets/nav.js?v=49513966"></script>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
 </main></body></html>

@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>87 · Tables, virtual lists, utilities, motion</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 87</span><!--/crumbs--></p>
+<h1>TanStack Table and Virtual, hook libraries, and Motion</h1>
+<p><strong>Today's win:</strong> you can explain what "headless" buys you, build a sortable table and a virtualised list, decide whether a hook is worth a dependency, and add an animation that respects reduced-motion settings.</p>
+<p class="muted">Time: about 35 minutes. Primary sources: <a href="https://tanstack.com/table/latest/docs/overview">TanStack Table</a>, <a href="https://tanstack.com/virtual/latest/docs/framework/react/react-virtual">TanStack Virtual</a>, <a href="https://motion.dev/docs/react-quick-start">Motion</a>. Library APIs change between major versions: check the version in the project you join. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Headless library</dt><dd>One that supplies logic and state but no markup or styles (<a href="https://tanstack.com/table/latest/docs/overview">Table overview</a>).</dd>
+<dt>Column definition</dt><dd>A description of one column: where its value comes from and how to show its header and cells.</dd>
+<dt>Row model</dt><dd>The rows after a processing step, such as sorting, filtering or pagination.</dd>
+<dt>Virtualisation (windowing)</dt><dd>Keeping only the rows near the visible area in the DOM.</dd>
+<dt>Overscan</dt><dd>Extra rows rendered just outside the view so fast scrolling does not show gaps.</dd>
+<dt>Layout animation</dt><dd>Animating an element from its old position or size to its new one.</dd>
+<dt>Exit animation</dt><dd>Animating an element after React has decided to remove it.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: logic from the library, markup from you</h2>
+<p>A widget library hands you a finished grid and options to bend it. A headless library hands you the calculations (which rows, in what order, where on screen) and you write the <code>&lt;table&gt;</code>. You gain control of markup, styling and accessibility; you pay by writing them.</p>
+<figure>
+<svg viewBox="0 0 360 430" role="img" aria-label="Pipeline: data and column definitions enter the table instance, which applies filtering, sorting and pagination row models; the virtualiser picks the visible slice; your JSX renders it." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="40" y="10" width="280" height="60" rx="8"/><rect x="40" y="110" width="280" height="80" rx="8"/><rect x="40" y="230" width="280" height="60" rx="8"/><rect x="40" y="330" width="280" height="60" rx="8"/></g>
+<g font-size="15" font-weight="700" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="36">data + columns</text><text x="180" y="138">Table (logic)</text><text x="180" y="256">Virtualiser (optional)</text><text x="180" y="356">Your JSX</text></g>
+<g font-size="13" text-anchor="middle" style="fill:var(--muted)"><text x="180" y="58">plain arrays and objects</text><text x="180" y="162">filter, sort, paginate</text><text x="180" y="180">into row models</text><text x="180" y="278">which rows are visible</text><text x="180" y="378">markup, styles, ARIA</text></g>
+<g style="stroke:var(--muted)" stroke-width="2"><path d="M180 70V108"/><path d="M180 190V228"/><path d="M180 290V328"/></g>
+</svg>
+<figcaption>The two libraries are independent; combine them only when you need both.</figcaption>
+</figure>
+<div class="angular"><p>The Angular CDK is the nearest relative: <code>cdk-table</code> and <code>cdk-virtual-scroll-viewport</code> give behaviour and leave styling to you. The React versions are hooks returning an object you render from, rather than directives in a template.</p></div>
+
+<h2 id="table"><span class="secno">3. </span>TanStack Table</h2>
+<p>The documentation currently describes version 9, where the hook is <code>useTable</code> and you register only the features you use. Version 8, very common in existing code, calls it <code>useReactTable</code> (<a href="https://tanstack.com/table/latest/docs/framework/react/guide/migrating">migration guide</a>). The ideas are the same; name the version when you answer.</p>
+<h3 id="t-basic"><span class="tier t1">Trivial</span>Columns and markup (v9)</h3>
+<pre><code>import { useTable, tableFeatures, type ColumnDef } from '@tanstack/react-table';
+
+type Person = { id: string; name: string; age: number };
+const features = tableFeatures({});                       // no optional features yet
+const columns: ColumnDef&lt;typeof features, Person&gt;[] = [  // module level: stable reference
+  { accessorKey: 'name', header: 'Name' },
+  { accessorKey: 'age', header: 'Age' },
+];
+
+function People({ data }: { data: Person[] }) {
+  const table = useTable({ features, columns, data });
+  return (
+    &lt;table&gt;
+      &lt;thead&gt;
+        {table.getHeaderGroups().map((group) =&gt; (
+          &lt;tr key={group.id}&gt;
+            {group.headers.map((header) =&gt; (
+              &lt;th key={header.id}&gt;
+                {header.isPlaceholder ? null : &lt;table.FlexRender header={header} /&gt;}
+              &lt;/th&gt;
+            ))}
+          &lt;/tr&gt;
+        ))}
+      &lt;/thead&gt;
+      &lt;tbody&gt;
+        {table.getRowModel().rows.map((row) =&gt; (
+          &lt;tr key={row.id}&gt;
+            {row.getAllCells().map((cell) =&gt; (
+              &lt;td key={cell.id}&gt;&lt;table.FlexRender cell={cell} /&gt;&lt;/td&gt;
+            ))}
+          &lt;/tr&gt;
+        ))}
+      &lt;/tbody&gt;
+    &lt;/table&gt;
+  );
+}</code></pre>
+<p>Keep <code>columns</code> and <code>data</code> referentially stable: an array created in the component body is new on every render, so the table redoes its work (<a href="0074-react-memoisation.html">memoisation</a>). By default row ids come from the position; give a <code>getRowId</code> option when rows have real ids and you track selection.</p>
+<h3 id="t-sort"><span class="tier t2">Intermediate</span>Sorting</h3>
+<pre><code>const features = tableFeatures({
+  rowSortingFeature,
+  sortedRowModel: createSortedRowModel(),      // client-side sorting
+  sortFns: { alphanumeric: sortFn_alphanumeric, text: sortFn_text },
+});
+
+// header cell: a real button inside the th, and aria-sort on the th
+const sorted = header.column.getIsSorted();    // false | 'asc' | 'desc'
+&lt;th key={header.id} aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'}&gt;
+  &lt;button type="button" onClick={header.column.getToggleSortingHandler()}&gt;
+    &lt;table.FlexRender header={header} /&gt;
+  &lt;/button&gt;
+&lt;/th&gt;</code></pre>
+<p>The row model slot must be listed with its feature, after it (<a href="https://tanstack.com/table/latest/docs/framework/react/guide/sorting">sorting guide</a>). The docs' example attaches the click to a <code>div</code>; a button is better, because it is reachable by keyboard.</p>
+<h3 id="t-server"><span class="tier t3">Advanced</span>Server-side sorting and paging</h3>
+<p>With 100,000 rows you cannot sort in the browser. Set <code>manualSorting: true</code> (and the pagination equivalent), own the sorting state, and put it in the query key so each order is fetched and cached:</p>
+<pre><code>const { data } = useQuery({
+  queryKey: ['people', sorting, pageIndex],
+  queryFn: () =&gt; fetchPeople({ sorting, pageIndex }),
+  placeholderData: keepPreviousData,        // no flash of empty table between pages
+});</code></pre>
+<details class="ask"><summary>Why does the sorted order reset after a refetch, or not?</summary><p>Sorting state is kept when <code>data</code> changes unless <code>autoResetSorting</code> is set, which resets it on every new data reference. With server-side sorting that option could wipe the very order that triggered the request (<a href="https://tanstack.com/table/latest/docs/framework/react/guide/sorting">guide</a>).</p></details>
+<details class="ask"><summary>When is TanStack Table overkill?</summary><p>A static table of twenty rows with one sortable column is a <code>map</code> and a <code>toSorted</code>. Reach for the library when sorting, filtering, grouping, selection, column visibility and pinning start to interact. If product wants a spreadsheet with editing and range selection out of the box, evaluate a full data-grid product instead.</p></details>
+
+<h2 id="virtual"><span class="secno">4. </span>Virtual lists</h2>
+<p>Ten thousand rows mean tens of thousands of DOM nodes to create, style and lay out (<a href="0010-rendering-pipeline.html">pipeline</a>). Virtualisation keeps the scrollbar honest with one tall element and positions only the visible rows inside it.</p>
+<figure>
+<svg viewBox="0 0 360 390" role="img" aria-label="A tall spacer of the total height; only rows in and just around the visible viewport exist in the DOM, the rest is empty space." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+<rect x="90" y="10" width="180" height="360" style="fill:none;stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="100" y="110" width="160" height="28"/><rect x="100" y="142" width="160" height="28"/><rect x="100" y="174" width="160" height="28"/><rect x="100" y="206" width="160" height="28"/><rect x="100" y="238" width="160" height="28"/></g>
+<rect x="75" y="140" width="210" height="96" style="fill:none;stroke:var(--accent)" stroke-width="3"/>
+<g font-size="13" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="129">overscan</text><text x="180" y="161">visible row</text><text x="180" y="193">visible row</text><text x="180" y="225">visible row</text><text x="180" y="257">overscan</text></g>
+<g font-size="13" text-anchor="middle" style="fill:var(--muted)"><text x="180" y="60">no DOM nodes here</text><text x="180" y="320">none here either</text><text x="180" y="387">dashed: total height</text></g>
+<text x="325" y="192" font-size="13" text-anchor="middle" style="fill:var(--accent)">viewport</text>
+</svg>
+<figcaption>The dashed box has the full height; only five rows exist.</figcaption>
+</figure>
+<h3 id="t-virtual"><span class="tier t2">Intermediate</span>useVirtualizer</h3>
+<pre><code>function Rows({ items }: { items: Item[] }) {
+  const parentRef = useRef&lt;HTMLDivElement&gt;(null);
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () =&gt; parentRef.current,
+    estimateSize: () =&gt; 48,
+    overscan: 5,
+  });
+
+  return (
+    &lt;div ref={parentRef} style={{ height: 400, overflow: 'auto' }}&gt;
+      &lt;div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}&gt;
+        {virtualizer.getVirtualItems().map((v) =&gt; (
+          &lt;div
+            key={items[v.index].id}
+            data-index={v.index}
+            ref={virtualizer.measureElement}      // measures real height
+            style={{ position: 'absolute', top: 0, left: 0, width: '100%',
+                     transform: `translateY(${v.start}px)` }}&gt;
+            {items[v.index].label}
+          &lt;/div&gt;
+        ))}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+<p>Options and methods: <a href="https://tanstack.com/virtual/latest/docs/api/virtualizer">Virtualizer API</a>. <code>measureElement</code> needs <code>data-index</code>. In React 19 you may see a warning that <code>flushSync</code> was called inside a lifecycle method; the adapter's <code>useFlushSync: false</code> option avoids it (<a href="https://tanstack.com/virtual/latest/docs/framework/react/react-virtual">React adapter</a>).</p>
+<h3 id="virtual-cost">What virtualisation breaks</h3>
+<table>
+<tr><th>Problem</th><th>Mitigation</th></tr>
+<tr><td>Browser find (Ctrl+F) misses unrendered rows</td><td>offer your own search</td></tr>
+<tr><td>Screen readers see only the rendered rows</td><td>give total size and position (<code>aria-rowcount</code>, <code>aria-rowindex</code>, or <code>aria-setsize</code>, <code>aria-posinset</code>)</td></tr>
+<tr><td>Row state is lost when it scrolls away</td><td>keep it above the list, keyed by id</td></tr>
+<tr><td>A focused row is unmounted</td><td>keep it rendered or move focus deliberately</td></tr>
+<tr><td>Unknown row heights make the scrollbar jump</td><td>measure, and estimate generously</td></tr>
+<tr><td>Component tests in jsdom see zero sizes</td><td>test in a real browser (<a href="0082-react-testing.html">testing</a>)</td></tr>
+</table>
+<details class="ask"><summary>What is the cheaper alternative to try first?</summary><p>Pagination or "Load more", better filtering, and CSS <code>content-visibility: auto</code>, which lets the browser skip rendering work for off-screen content while keeping it in the DOM (<a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>). React still has to render all the elements in that case. Measure which part is slow (<a href="0076-react-performance.html">performance</a>).</p></details>
+
+<h2 id="utilities"><span class="secno">5. </span>Hook utility libraries</h2>
+<p>Collections of ready-made custom hooks exist, so you do not write "debounce a value" for the tenth time. Two well-known ones:</p>
+<table>
+<tr><th>Library</th><th>Examples</th><th>Note</th></tr>
+<tr><td><a href="https://usehooks-ts.com/">usehooks-ts</a></td><td><code>useDebounceValue</code>, <code>useLocalStorage</code>, <code>useEventListener</code>, <code>useMediaQuery</code>, <code>useOnClickOutside</code></td><td>TypeScript, tree-shakable</td></tr>
+<tr><td><a href="https://github.com/streamich/react-use">react-use</a></td><td><code>useAsync</code>, <code>useClickAway</code>, <code>useWindowSize</code>, <code>usePrevious</code></td><td>very large collection</td></tr>
+</table>
+<pre><code>const [term, setTerm] = useDebounceValue('', 300);   // [debounced value, debounced setter]
+const isNarrow = useMediaQuery('(max-width: 40rem)');</code></pre>
+<p>Before adding one: is it a ten-line hook you understand (write it, <a href="0068-react-custom-hooks-composition.html">custom hooks</a>)? Is it safe with server rendering, where <code>window</code> does not exist? Is it maintained? Does a platform feature already do it (CSS media queries need no hook at all)? Avoid using a generic <code>useAsync</code> for server data where a query library belongs.</p>
+<details class="ask example"><summary>Write useMediaQuery yourself</summary>
+<pre><code>function useMediaQuery(query: string) {
+  return useSyncExternalStore(
+    (onChange) =&gt; {
+      const m = window.matchMedia(query);
+      m.addEventListener('change', onChange);
+      return () =&gt; m.removeEventListener('change', onChange);
+    },
+    () =&gt; window.matchMedia(query).matches,
+    () =&gt; false,                               // value used on the server
+  );
+}</code></pre>
+<p>See <a href="0069-react-external-stores.html">external stores</a>.</p></details>
+
+<h2 id="motion"><span class="secno">6. </span>Motion</h2>
+<p>Motion (formerly Framer Motion) is an animation library imported from <code>motion/react</code>. A <code>motion.div</code> accepts animation props (<a href="https://motion.dev/docs/react-quick-start">quick start</a>).</p>
+<pre><code>import { motion, AnimatePresence, MotionConfig } from 'motion/react';
+
+&lt;motion.div animate={{ opacity: visible ? 1 : 0.4 }} transition={{ duration: 0.2 }} /&gt;;
+
+&lt;MotionConfig reducedMotion="user"&gt;          {/* respect the OS setting */}
+  &lt;AnimatePresence&gt;                          {/* stays mounted, around the condition */}
+    {toast &amp;&amp; (
+      &lt;motion.p key={toast.id} initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}&gt;
+        {toast.text}
+      &lt;/motion.p&gt;
+    )}
+  &lt;/AnimatePresence&gt;
+&lt;/MotionConfig&gt;;</code></pre>
+<p>Why exit animations need help: when the condition turns false React removes the node immediately. <code>AnimatePresence</code> keeps it until <code>exit</code> finishes; it must itself stay mounted and its direct children need stable unique keys (<a href="https://motion.dev/docs/react-animate-presence">AnimatePresence</a>). The <code>layout</code> prop animates position and size changes with transforms, and <code>layoutId</code> links two different elements. With <code>reducedMotion="user"</code>, transform and layout animations are skipped while opacity still animates; <code>useReducedMotion()</code> lets you decide yourself (<a href="https://motion.dev/docs/react-accessibility">accessibility</a>).</p>
+<table>
+<tr><th>Need</th><th>Reach for</th></tr>
+<tr><td>hover, focus, simple enter fade</td><td>CSS transition or animation</td></tr>
+<tr><td>animate between two views of the app</td><td>React's <code>&lt;ViewTransition&gt;</code> (<a href="0081-react-new-apis.html">new APIs</a>)</td></tr>
+<tr><td>exit animations, springs, gestures, reordering</td><td>Motion</td></tr>
+</table>
+<div class="angular"><p>Angular's built-in animation support handles enter and leave states declaratively. React core leaves leaving-the-DOM animation to you or a library, which is why <code>AnimatePresence</code> exists.</p></div>
+<details class="ask"><summary>Which CSS properties are cheap to animate?</summary><p><code>transform</code> and <code>opacity</code>, which the browser can composite without redoing layout. Animating <code>width</code>, <code>height</code>, <code>top</code> or <code>left</code> forces layout on every frame (<a href="0010-rendering-pipeline.html#reflow-repaint">reflow and repaint</a>).</p></details>
+
+<h2 id="predict"><span class="secno">7. </span>Predict the count</h2>
+<p>Give the three numbers of rows you expect in the DOM.</p>
+<div class="predict" data-label="Predict the rendered row count" data-answer="13 18 18" data-placeholder="three numbers"><pre><code>// every row is 40px, the viewport is 320px (exactly 8 rows), overscan: 5
+// 1. 1,000 rows, scrolled to the very top
+// 2. 1,000 rows, scrolled to the middle
+// 3. 1,000,000 rows, scrolled to the middle</code></pre>
+<div class="why">At the top there is nothing above to overscan: 8 + 5. In the middle: 5 + 8 + 5. The total number of rows changes the spacer's height, not the number of nodes. (A real library may differ by one at exact row edges; the shape of the answer is the point.)</div></div>
+
+<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What does "headless" mean here?</p>
+<button>It runs only on a server</button>
+<button data-correct>It gives logic without any markup</button>
+<button>It renders without using a DOM</button>
+<button>It ships a prebuilt styled grid</button>
+<div class="why">You own markup, styles and accessibility.</div></div>
+<div class="q"><p>2. Why define columns outside the component?</p>
+<button>Hooks cannot read any local variables</button>
+<button>Columns must be global singleton objects</button>
+<button>It enables automatic server side sorting</button>
+<button data-correct>A stable reference avoids repeated recalculation</button>
+<div class="why">A new array each render invalidates the table's work.</div></div>
+<div class="q"><p>3. What does virtualisation reduce?</p>
+<button>The bytes downloaded from the API</button>
+<button>The size of the JavaScript bundle</button>
+<button data-correct>The number of mounted DOM nodes</button>
+<button>The number of items in memory</button>
+<div class="why">The data is still all there; fewer nodes exist.</div></div>
+<div class="q"><p>4. Why is AnimatePresence needed for exits?</p>
+<button data-correct>React removes unmounted nodes right away</button>
+<button>CSS cannot animate opacity at all</button>
+<button>Motion components never mount without it</button>
+<button>Keys are ignored inside animated lists</button>
+<div class="why">It delays removal until the exit animation ends.</div></div>
+
+<h2 id="turn"><span class="secno">9. </span>Your turn: a 100,000-row trades table</h2>
+<p>Users sort, filter and select rows; prices in visible rows update several times a second. Sketch the design.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="trades-table"><p>Sort, filter and paginate on the server (<code>manualSorting</code> and friends), with the state in the URL and the query key. Fetch in pages with an infinite query and virtualise the loaded rows. Selection is a set of ids held above the table, not row indexes. Live prices go to a small external store keyed by instrument, and each price cell subscribes to its own entry, so a tick re-renders one cell rather than the table (<a href="0069-react-external-stores.html">selectors</a>); batch ticks per animation frame and subscribe only to visible instruments. Use real table semantics or the ARIA grid pattern with row counts, and do not announce every tick. Measure with the Profiler and INP before adding more.</p></div></details>
+
+<h2 id="spoken"><span class="secno">10. </span>Your spoken answer (60 seconds)</h2>
+<p>"A table with 50,000 rows is slow. What do you do?" Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="big-table"><p>First I profile to see whether time goes into fetching, data processing, React rendering or browser layout. If all rows are in the DOM, I paginate or virtualise; virtualisation renders the visible window plus overscan inside a full-height spacer, using something like TanStack Virtual, and I mention what it costs: browser find, accessibility information and per-row state. Heavy sorting and filtering move to the server or a worker. TanStack Table supplies the table logic headlessly, with stable columns and data, and I keep frequently changing cells subscribed individually.</p></div></details>
+
+<h2 id="next"><span class="secno">11. </span>What next</h2>
+<ul>
+<li><a href="https://tanstack.com/table/latest/docs/overview">Table</a>, <a href="https://tanstack.com/virtual/latest/docs/api/virtualizer">Virtual</a>, <a href="https://motion.dev/docs/react-quick-start">Motion</a>.</li>
+<li>Next: <a href="0096-react-mock-4.html">lesson <span data-ln="0096">88</span>: the final React mock</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask follow-up questions in the chat; say which library version your target team uses and the examples can be matched to it.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

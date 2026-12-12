@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>84 · Styling React apps</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 84</span><!--/crumbs--></p>
+<h1>Styling: CSS Modules, Tailwind, CSS-in-JS and the Server Components problem</h1>
+<p><strong>Today's win:</strong> you can compare the styling approaches on scoping, dynamic values, runtime cost and server rendering, and explain exactly why Server Components made runtime CSS-in-JS awkward.</p>
+<p class="muted">Time: about 35 minutes. Primary sources: <a href="https://nextjs.org/docs/app/getting-started/css">Next.js CSS</a>, <a href="https://tailwindcss.com/docs/styling-with-utility-classes">Tailwind</a>, <a href="https://react.dev/reference/react-dom/components/style">React &lt;style&gt;</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Global CSS</dt><dd>Ordinary stylesheets: every selector applies to the whole page.</dd>
+<dt>Scoped styles</dt><dd>Styles that only reach the component they were written for.</dd>
+<dt>CSS Modules</dt><dd>A build-tool feature: a <code>.module.css</code> file is imported as an object that maps your class names to unique generated ones (<a href="https://vite.dev/guide/features#css-modules">Vite</a>).</dd>
+<dt>Utility-first CSS</dt><dd>Styling by combining many single-purpose classes in the markup; Tailwind is the best-known (<a href="https://tailwindcss.com/docs/styling-with-utility-classes">docs</a>).</dd>
+<dt>CSS-in-JS</dt><dd>Writing CSS inside JavaScript. <em>Runtime</em> libraries (styled-components, Emotion) build the CSS while the app runs; <em>build-time</em> ones (for example vanilla-extract) produce static files.</dd>
+<dt>Design token</dt><dd>A named design value such as <code>--color-primary</code>, used instead of a raw colour or number.</dd>
+<dt>Server Component</dt><dd>A component that runs only on the server or at build time and whose code is never sent to the browser (<a href="0080-react-server-components.html">lesson <span data-ln="0080">70</span></a>).</dd>
+</dl>
+<div class="angular"><p>Angular scopes component styles for you (emulated view encapsulation adds attributes to elements and selectors). React ships <strong>no styling system</strong>: scoping is something you choose. CSS Modules are the nearest equivalent to Angular's default.</p></div>
+
+<h2 id="model"><span class="secno">2. </span>The model: where is the CSS made?</h2>
+<figure>
+<svg viewBox="0 0 400 300" role="img" aria-label="Two pipelines. Static approaches, CSS Modules, Tailwind and build-time CSS-in-JS, run a build step that writes a CSS file which the browser downloads and caches. Runtime CSS-in-JS ships a library and style code to the browser, and JavaScript creates style rules while components render." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+<defs><marker id="a92" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="100" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Made at build</text>
+<text x="300" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Made at runtime</text>
+<rect x="10" y="32" width="180" height="56" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="100" y="56" font-size="13" text-anchor="middle" style="fill:var(--fg)">Modules, Tailwind,</text>
+<text x="100" y="74" font-size="13" text-anchor="middle" style="fill:var(--fg)">build-time CSS-in-JS</text>
+<rect x="210" y="32" width="180" height="56" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="300" y="56" font-size="13" text-anchor="middle" style="fill:var(--fg)">styled-components,</text>
+<text x="300" y="74" font-size="13" text-anchor="middle" style="fill:var(--fg)">Emotion</text>
+<path d="M100,88V116" style="stroke:var(--muted)" marker-end="url(#a92)"/>
+<path d="M300,88V116" style="stroke:var(--muted)" marker-end="url(#a92)"/>
+<rect x="10" y="118" width="180" height="50" rx="8" style="fill:none;stroke:var(--accent)"/>
+<text x="100" y="148" font-size="13" text-anchor="middle" style="fill:var(--fg)">build writes .css files</text>
+<rect x="210" y="118" width="180" height="50" rx="8" style="fill:none;stroke:var(--accent)"/>
+<text x="300" y="148" font-size="13" text-anchor="middle" style="fill:var(--fg)">library + styles in JS</text>
+<path d="M100,168V196" style="stroke:var(--muted)" marker-end="url(#a92)"/>
+<path d="M300,168V196" style="stroke:var(--muted)" marker-end="url(#a92)"/>
+<rect x="10" y="198" width="180" height="50" rx="8" style="fill:none;stroke:var(--ok)"/>
+<text x="100" y="228" font-size="13" text-anchor="middle" style="fill:var(--fg)">browser just applies CSS</text>
+<rect x="210" y="198" width="180" height="50" rx="8" style="fill:none;stroke:var(--bad)"/>
+<text x="300" y="220" font-size="13" text-anchor="middle" style="fill:var(--fg)">render creates rules,</text>
+<text x="300" y="238" font-size="13" text-anchor="middle" style="fill:var(--fg)">needs client JavaScript</text>
+<text x="200" y="282" font-size="13" text-anchor="middle" style="fill:var(--muted)">the line that matters for Server Components</text>
+</svg>
+<figcaption>Ask of any styling tool: does it need JavaScript running in order to produce the CSS?</figcaption>
+</figure>
+
+<h2 id="basics"><span class="secno">3. </span>What React itself gives you</h2>
+<p>Two props. <code>className</code> sets the HTML <code>class</code>. <code>style</code> takes an <em>object</em> with camelCase keys (<a href="https://react.dev/reference/react-dom/components/common#applying-css-styles">react.dev</a>).</p>
+<pre><code>&lt;div className={active ? 'tab tab-active' : 'tab'} style={{ marginTop: 8, width: progress + '%' }} /&gt;</code></pre>
+<p>Inline styles cannot express <code>:hover</code> or media queries, so they are for values only known at run time. The best pattern for those is to pass a CSS variable and keep the rules in CSS:</p>
+<pre><code>&lt;div className="bar" style={{ '--p': progress + '%' } as React.CSSProperties} /&gt;
+/* .bar::after { width: var(--p); transition: width .2s; } */</code></pre>
+<p>Cascade and specificity, which every approach below still obeys, are in <a href="0015-css-layout.html#arch">lesson <span data-ln="0015">12</span></a>.</p>
+
+<h2 id="modules"><span class="secno">4. </span>CSS Modules</h2>
+<h3 id="mod-basic"><span class="tier t1">Trivial</span>A scoped class</h3>
+<pre><code>/* Button.module.css */
+.button { padding: .5rem 1rem; }
+.primary { background: var(--color-primary); }</code></pre>
+<pre><code>import styles from './Button.module.css';
+
+export function Button() {
+  return &lt;button className={`${styles.button} ${styles.primary}`}&gt;Save&lt;/button&gt;;
+}
+// rendered class names are generated, so another file's .button cannot collide</code></pre>
+<h3 id="mod-variants"><span class="tier t2">Intermediate</span>Typed variants and caller overrides</h3>
+<pre><code>type Props = React.ComponentProps&lt;'button'&gt; &amp; { variant?: 'primary' | 'danger' };
+
+export function Button({ variant = 'primary', className, ...rest }: Props) {
+  const classes = [styles.button, styles[variant], className].filter(Boolean).join(' ');
+  return &lt;button {...rest} className={classes} /&gt;;
+}</code></pre>
+<p>Strengths: plain CSS, no runtime, works in Server Components. Weaknesses: you switch files, and the class object is not checked by TypeScript unless you generate types.</p>
+<details class="ask"><summary>If the caller's class and yours set the same property, which wins?</summary><p>Not the order inside <code>className</code>. With equal specificity the rule that comes later in the stylesheets wins, and that depends on import order. Next.js says so explicitly and advises checking the production build, because development order can differ (<a href="https://nextjs.org/docs/app/getting-started/css">docs</a>). Cascade layers (<code>@layer</code>) make the priority explicit.</p></details>
+
+<h2 id="tailwind"><span class="secno">5. </span>Tailwind: utility-first</h2>
+<pre><code>&lt;button className="rounded-md bg-blue-600 px-4 py-2 text-white hover:bg-blue-500 sm:px-6 dark:bg-blue-500"&gt;
+  Save
+&lt;/button&gt;</code></pre>
+<p>A prefix is a <strong>variant</strong>: <code>hover:</code> applies on hover, <code>sm:</code> from a breakpoint up, <code>dark:</code> in dark mode. The stylesheet stays small because utilities are reused. Repetition is handled by making a React component, not a new CSS class (<a href="https://tailwindcss.com/docs/styling-with-utility-classes">docs</a>). Design tokens are declared in CSS with <code>@theme</code>, which creates both a CSS variable and utilities (<a href="https://tailwindcss.com/docs/theme">theme</a>):</p>
+<pre><code>@import "tailwindcss";
+@theme { --color-brand: oklch(0.55 0.18 260); }   /* bg-brand, text-brand, var(--color-brand) */</code></pre>
+<h3 id="tw-dynamic">The dynamic class name trap</h3>
+<p>Tailwind reads your source files as <strong>plain text</strong> and generates CSS only for complete class names it finds. It does not run your code (<a href="https://tailwindcss.com/docs/detecting-classes-in-source-files">docs</a>).</p>
+<pre><code>// BROKEN: "bg-red-600" never appears in the source
+&lt;span className={`bg-${color}-600`} /&gt;
+
+// CORRECT: map values to complete strings
+const tone = { ok: 'bg-green-600', bad: 'bg-red-600' } as const;
+&lt;span className={tone[status]} /&gt;</code></pre>
+<div class="predict" data-label="Predict which classes get CSS" data-placeholder="Type the class names that are generated" data-answer="p-2 text-red-600"><pre><code>// the only source file
+const size = 4;
+const bad = true;
+&lt;div className={`p-2 m-${size} ${bad ? 'text-red-600' : ''}`} /&gt;</code></pre>
+<div class="why"><code>p-2</code> and <code>text-red-600</code> appear whole. <code>m-4</code> is assembled at run time, so no CSS is generated for it.</div></div>
+<details class="ask"><summary>Two conflicting utilities on one element: which wins?</summary><p>The one defined later in the generated stylesheet, not the one written later in the attribute (<a href="https://tailwindcss.com/docs/styling-with-utility-classes">managing conflicts</a>). Do not emit both: choose one in code, or use a class-merging helper in components that accept a <code>className</code> override.</p></details>
+
+<h2 id="cssinjs"><span class="secno">6. </span>CSS-in-JS</h2>
+<pre><code>const Button = styled.button&lt;{ $danger?: boolean }&gt;`
+  padding: .5rem 1rem;
+  background: ${(p) =&gt; (p.$danger ? 'crimson' : 'royalblue')};
+  &amp;:hover { filter: brightness(1.1); }
+`;
+&lt;Button $danger&gt;Delete&lt;/Button&gt;</code></pre>
+<p>The attraction: styles sit next to the component, are scoped, and can depend on any prop or theme value. The price of the runtime kind: the library and your style code ship to the browser, and CSS is produced while rendering. A library that injects rules must do it at the right moment; React provides <code>useInsertionEffect</code> for that purpose, intended for library authors only, and recommends static CSS plus inline dynamic values instead (<a href="https://react.dev/reference/react/useInsertionEffect">react.dev</a>).</p>
+<p>Server rendering needs an extra step: collect the CSS produced on the server and put it in the HTML, or the first paint is unstyled. In the Next.js App Router that is a <strong>style registry</strong>, a Client Component using <code>useServerInsertedHTML</code> (<a href="https://nextjs.org/docs/app/guides/css-in-js">guide</a>).</p>
+
+<h2 id="rsc"><span class="secno">7. </span>The Server Components problem</h2>
+<p>Three facts combine:</p>
+<ol>
+<li>Server Components never run in the browser and cannot use state, effects or context (<a href="https://nextjs.org/docs/app/getting-started/server-and-client-components">docs</a>).</li>
+<li>Classic runtime CSS-in-JS depends on context (the theme provider, the style collector) and on running during client rendering.</li>
+<li>So a styled component written that way has to live in a Client Component, marked <code>'use client'</code>, and its code ships to the browser.</li>
+</ol>
+<p>A Client Component still renders to HTML on the server, so this is not "no server rendering". The loss is that the subtree's JavaScript can no longer be left out.</p>
+<table>
+<tr><th>Approach</th><th>In a Server Component</th><th>Client JavaScript for styles</th></tr>
+<tr><td>Global CSS, CSS Modules, Tailwind</td><td>Works</td><td>None</td></tr>
+<tr><td>Build-time CSS-in-JS</td><td>Works, subject to the library's build setup</td><td>Little or none</td></tr>
+<tr><td>Runtime CSS-in-JS</td><td>Depends on the library</td><td>The library plus style code</td></tr>
+</table>
+<p>The library picture changes, so state it with care. Next.js lists styled-components, MUI and others as supported <em>in Client Components</em>, and Emotion as still working on support (<a href="https://nextjs.org/docs/app/guides/css-in-js">list</a>). The styled-components documentation now describes native Server Component support from version 6.3, with limits: its <code>ThemeProvider</code> has no effect there because context is unavailable, and CSS variables are advised for theming (<a href="https://styled-components.com/docs/advanced#react-server-components">docs</a>).</p>
+
+<h3 id="react-style">React's own stylesheet support</h3>
+<p>React 19 can manage stylesheets itself. A <code>&lt;style&gt;</code> with both <code>href</code> (an identity for de-duplication) and <code>precedence</code> (ordering) is moved into <code>&lt;head&gt;</code> and inserted once, however many components render it (<a href="https://react.dev/reference/react-dom/components/style">react.dev</a>).</p>
+<pre><code>function Badge() {
+  return (
+    &lt;&gt;
+      &lt;style href="badge" precedence="default"&gt;{`.badge { border-radius: 99px; }`}&lt;/style&gt;
+      &lt;span className="badge"&gt;New&lt;/span&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>React ignores later changes to such a style's props, and may leave it in the document after the component unmounts: it is for static rules, not per-render values.</p>
+
+<h2 id="tiers"><span class="secno">8. </span>Code, from trivial to advanced: theming that survives the server</h2>
+<p><span class="tier t3">Advanced</span>Put tokens in CSS variables and switch them with an attribute. No context, no re-render, works for Server Components and any styling tool.</p>
+<pre><code>/* tokens.css */
+:root { --color-bg: white; --color-fg: #111; }
+[data-theme='dark'] { --color-bg: #111; --color-fg: #eee; }
+
+/* a module or plain CSS */
+.card { background: var(--color-bg); color: var(--color-fg); }</code></pre>
+<pre><code>'use client';
+export function ThemeToggle() {
+  return (
+    &lt;button onClick={() =&gt; {
+      const root = document.documentElement;
+      root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    }}&gt;Theme&lt;/button&gt;
+  );
+}</code></pre>
+<details class="ask"><summary>Why is this faster than a theme object in context?</summary><p>Changing a context value re-renders every component that reads it (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>). Changing an attribute re-renders nothing: the browser only recalculates style.</p></details>
+<details class="ask"><summary>Why might the page flash the wrong theme on load?</summary><p>The server does not know a preference stored only in the browser, so it sends the default and the client corrects it later. Store the choice in a cookie the server can read, or set the attribute with a small script in the head before first paint. Related: <a href="0080-react-server-components.html">hydration mismatches</a>.</p></details>
+
+<h2 id="compare"><span class="secno">9. </span>Side by side</h2>
+<table>
+<tr><th></th><th>CSS Modules</th><th>Tailwind</th><th>Runtime CSS-in-JS</th></tr>
+<tr><td>Scoping</td><td>Generated class names</td><td>No custom selectors to collide</td><td>Generated class names</td></tr>
+<tr><td>Dynamic values</td><td>CSS variables</td><td>Complete class maps, CSS variables</td><td>Any prop</td></tr>
+<tr><td>Runtime cost</td><td>None</td><td>None</td><td>Library and rule creation</td></tr>
+<tr><td>Learning cost</td><td>Plain CSS</td><td>Utility vocabulary</td><td>Library API</td></tr>
+<tr><td>Fits when</td><td>Team writes CSS well</td><td>Token-driven product UI</td><td>Existing codebase, client-rendered app, highly dynamic styles</td></tr>
+</table>
+<p>There is no need to rewrite a working client-rendered app to remove CSS-in-JS. Say: measure first (<a href="0076-react-performance.html">lesson <span data-ln="0076">66</span></a>), and choose static CSS for new server-rendered work. Component libraries bring their own choice: <a href="0091-react-ui-libraries.html#mui">MUI uses Emotion</a>.</p>
+
+<h2 id="check"><span class="secno">10. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What do CSS Modules scope?</p>
+<button>Custom properties across all files</button>
+<button data-correct>Class names declared per file</button>
+<button>Element selectors on whole pages</button>
+<button>Inline styles set through props</button>
+<div class="why">Class names are rewritten to unique ones. A bare <code>button { }</code> selector in a module still matches every button.</div></div>
+<div class="q"><p>2. Why does <code>`text-${c}-500`</code> fail in Tailwind?</p>
+<button>Template strings are forbidden</button>
+<button>Colours need importing first</button>
+<button data-correct>Full name never appears</button>
+<button>Utilities need static files</button>
+<div class="why">Sources are scanned as text for whole class names.</div></div>
+<div class="q"><p>3. Why is runtime CSS-in-JS awkward with Server Components?</p>
+<button data-correct>It relies on client React features</button>
+<button>It cannot produce any server HTML</button>
+<button>Server Components forbid class name props</button>
+<button>Browsers reject styles added by scripts</button>
+<div class="why">Context, effects and client rendering are unavailable in Server Components.</div></div>
+<div class="q"><p>4. Best way to use a value known only at run time?</p>
+<button>Generate a new stylesheet per value</button>
+<button>Build the utility name with concatenation</button>
+<button>Store it in a global variable</button>
+<button data-correct>Pass it as a CSS variable</button>
+<div class="why">The rules stay static and cacheable; only the value changes.</div></div>
+<div class="q"><p>5. What is <code>precedence</code> on a React <code>&lt;style&gt;</code> for?</p>
+<button>Choosing which component renders first</button>
+<button data-correct>Ordering stylesheets within the head</button>
+<button>Raising specificity of its selectors</button>
+<button>Delaying styles until idle time</button>
+<div class="why">Order in the head decides which equal-specificity rule wins.</div></div>
+
+<h2 id="yourturn"><span class="secno">11. </span>Your turn: fix the status pill</h2>
+<pre><code>const Pill = ({ status }: { status: 'ok' | 'late' | 'failed' }) =&gt; (
+  &lt;span className={`rounded px-2 text-${status === 'ok' ? 'green' : 'red'}-700`}&gt;{status}&lt;/span&gt;
+);</code></pre>
+<p>Make all three states distinct and safe for Tailwind, and not colour-only.</p>
+<details><summary>Show solution</summary><pre><code>const tone = {
+  ok: { cls: 'text-green-700', icon: '✓' },
+  late: { cls: 'text-amber-700', icon: '!' },
+  failed: { cls: 'text-red-700', icon: '✕' },
+} as const;
+
+const Pill = ({ status }: { status: keyof typeof tone }) =&gt; (
+  &lt;span className={`rounded px-2 ${tone[status].cls}`}&gt;
+    &lt;span aria-hidden="true"&gt;{tone[status].icon}&lt;/span&gt; {status}
+  &lt;/span&gt;
+);</code></pre><p>Complete class strings, compiler-checked states, and the text plus icon carry the meaning without colour (<a href="0014-accessibility.html#contrast">contrast and colour</a>).</p></details>
+
+<h2 id="answer"><span class="secno">12. </span>Your spoken answer (60 seconds): "How would you style a new React app?"</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="styling"><p>React has no built-in styling system, so I choose by three criteria: scoping, how dynamic values are handled, and whether CSS needs JavaScript at run time. For a server-rendered app I use static CSS: CSS Modules or Tailwind, with design tokens as CSS variables so theming needs no re-render. Runtime CSS-in-JS is pleasant for dynamic styles but relies on context and client rendering, so with Server Components it pushes code into Client Components and needs a server style registry; support varies by library. I would not migrate a working client-only app without a measured reason.</p></div></details>
+<details class="ask"><summary>Does Tailwind make components unreadable?</summary><p>Long class lists are a real cost. Contain it: small components, variant maps, consistent ordering by a formatter. The gain is that styles change with the component and dead CSS does not pile up.</p></details>
+<details class="ask"><summary>What is the difference between scoping in Angular and CSS Modules?</summary><p>Angular adds attributes so a selector only matches the component's own elements, including element selectors. CSS Modules only rename classes (and similar names), so element selectors stay global.</p></details>
+
+<h2 id="next"><span class="secno">13. </span>What next</h2>
+<ul>
+<li>Primary sources: <a href="https://nextjs.org/docs/app/getting-started/css">Next.js CSS</a>, <a href="https://tailwindcss.com/docs/detecting-classes-in-source-files">Tailwind class detection</a>, <a href="https://react.dev/reference/react-dom/components/style">react.dev style</a>.</li>
+<li>Previous: <a href="0091-react-ui-libraries.html">lesson <span data-ln="0091">83</span></a>. Next: <a href="0093-react-testing-tools.html">lesson <span data-ln="0093">85</span>: testing tools</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/predict.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

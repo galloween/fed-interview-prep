@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>71 · New APIs and legacy React</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 71</span><!--/crumbs--></p>
+<h1>What is new in React 19 to 19.3, and what is now legacy</h1>
+<p><strong>Today's win:</strong> you can answer "what is new in React?" with the problem each feature solves, use <code>&lt;Activity&gt;</code> and <code>&lt;ViewTransition&gt;</code>, and recognise old patterns in an existing code base.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/versions">react.dev: versions</a> and the posts for <a href="https://react.dev/blog/2024/12/05/react-19">19</a>, <a href="https://react.dev/blog/2025/10/01/react-19-2">19.2</a> and <a href="https://react.dev/blog/2026/09/09/react-19-3">19.3</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Minor release</dt><dd>A version such as 19.3 that adds features without breaking changes.</dd>
+<dt>Stable and Canary</dt><dd>Stable releases are for applications. <em>Canary</em> releases carry newer, not yet final features, mainly for frameworks.</dd>
+<dt>Deprecated</dt><dd>Still works, but marked for removal. <em>Removed</em> means it no longer works.</dd>
+<dt>Codemod</dt><dd>A script that rewrites source code automatically during an upgrade.</dd>
+<dt>Activity</dt><dd>A component that hides part of the UI while keeping its state (<a href="https://react.dev/reference/react/Activity">react.dev</a>).</dd>
+<dt>View transition</dt><dd>The browser's way of animating between two states of the page (<a href="https://developer.mozilla.org/en-US/docs/Web/API/View_Transition_API">MDN</a>).</dd>
+</dl>
+
+<h2 id="timeline"><span class="secno">2. </span>The model in one picture</h2>
+<figure>
+<svg viewBox="0 0 400 330" role="img" aria-label="Timeline. December 2024, React 19: Actions, use, ref as a prop. March 2025, 19.1: owner stacks and Suspense improvements. October 2025, 19.2: Activity, useEffectEvent, performance tracks. September 2026, 19.3: ViewTransition and Fragment refs." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <path d="M30,20 V310" stroke-width="2" style="stroke:var(--rule)"/>
+  <g style="fill:var(--accent)"><circle cx="30" cy="35" r="7"/><circle cx="30" cy="115" r="7"/><circle cx="30" cy="195" r="7"/><circle cx="30" cy="275" r="7"/></g>
+  <g font-size="14" font-weight="700" style="fill:var(--fg)"><text x="50" y="40">19.0 · December 2024</text><text x="50" y="120">19.1 · March 2025</text><text x="50" y="200">19.2 · October 2025</text><text x="50" y="280">19.3 · September 2026</text></g>
+  <g font-size="13" style="fill:var(--muted)">
+    <text x="50" y="60">Actions, use, ref as a prop,</text><text x="50" y="78">metadata and resource APIs</text>
+    <text x="50" y="140">owner stacks (debugging),</text><text x="50" y="158">Suspense and hydration work</text>
+    <text x="50" y="220">Activity, useEffectEvent,</text><text x="50" y="238">performance tracks, pre-rendering</text>
+    <text x="50" y="300">ViewTransition, Fragment refs,</text><text x="50" y="318">browser(), Trusted Types</text>
+  </g>
+</svg>
+<figcaption>Release dates from react.dev. The React Compiler reached 1.0 separately, in October 2025.</figcaption>
+</figure>
+
+<h2 id="v19"><span class="secno">3. </span>React 19: what changed daily work</h2>
+<table>
+<tr><th>Feature</th><th>In one line</th><th>Taught in</th></tr>
+<tr><td>Actions, <code>useActionState</code>, <code>useOptimistic</code>, <code>useFormStatus</code>, form <code>action</code></td><td>Pending, errors and optimism without hand-written flags</td><td><a href="0079-react-actions-forms.html">lesson <span data-ln="0079">69</span></a></td></tr>
+<tr><td><code>use</code></td><td>Read a promise or context during render</td><td><a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a></td></tr>
+<tr><td><code>ref</code> as a prop, ref cleanup functions</td><td>No more <code>forwardRef</code> for new function components</td><td><a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">54</span></a></td></tr>
+<tr><td><code>&lt;Context value&gt;</code></td><td>The context itself is the provider</td><td><a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a></td></tr>
+<tr><td><code>&lt;title&gt;</code>, <code>&lt;meta&gt;</code>, <code>&lt;link&gt;</code> anywhere</td><td>React moves them into <code>&lt;head&gt;</code></td><td>below</td></tr>
+<tr><td><code>preload</code>, <code>preconnect</code>, <code>preinit</code>, <code>prefetchDNS</code></td><td>Resource hints from components</td><td>below</td></tr>
+<tr><td>Single hydration error with a diff</td><td>Far easier debugging</td><td><a href="0080-react-server-components.html#hydration">hydration</a></td></tr>
+</table>
+<p>All from the <a href="https://react.dev/blog/2024/12/05/react-19">React 19 post</a>.</p>
+<pre><code>import { preconnect } from 'react-dom';
+
+function Article({ title }: { title: string }) {
+  preconnect('https://images.example.com');
+  return (
+    &lt;article&gt;
+      &lt;title&gt;{title}&lt;/title&gt;
+      &lt;link rel="stylesheet" href="/article.css" precedence="default" /&gt;
+      &lt;h1&gt;{title}&lt;/h1&gt;
+    &lt;/article&gt;
+  );
+}</code></pre>
+<p>A stylesheet with <code>precedence</code> is inserted once however often the component renders, and Suspense waits for it before revealing the content.</p>
+
+<h2 id="activity"><span class="secno">4. </span>Activity: hide without destroying</h2>
+<p>Conditional rendering (<code>{open &amp;&amp; &lt;Panel/&gt;}</code>) destroys state. CSS hiding keeps state but leaves effects running. <code>&lt;Activity&gt;</code> sits between them (<a href="https://react.dev/reference/react/Activity">react.dev</a>).</p>
+<table>
+<tr><th></th><th>Removed with <code>&amp;&amp;</code></th><th>Hidden with CSS</th><th><code>Activity mode="hidden"</code></th></tr>
+<tr><td>State and DOM</td><td>Lost</td><td>Kept</td><td>Kept</td></tr>
+<tr><td>Effects</td><td>Cleaned up</td><td>Keep running</td><td>Cleaned up, re-created on show</td></tr>
+<tr><td>Updates</td><td>None</td><td>Normal priority</td><td>Re-renders at low priority</td></tr>
+</table>
+<h3 id="tabs-that-remember"><span class="tier t1">Trivial</span>Tabs that remember</h3>
+<pre><code>import { Activity } from 'react';
+
+&lt;Activity mode={tab === 'contact' ? 'visible' : 'hidden'}&gt;
+  &lt;ContactForm /&gt;       {/* half-typed text survives tab switches */}
+&lt;/Activity&gt;</code></pre>
+<h3 id="prepare-the-next"><span class="tier t2">Intermediate</span>Prepare the next screen</h3>
+<p>A boundary that is hidden on its first render still renders its children, at low priority and without mounting effects. Code and data read through Suspense can therefore load early. Data fetched in an Effect is not, because the Effect does not run.</p>
+<pre><code>&lt;Suspense fallback={&lt;Spinner /&gt;}&gt;
+  &lt;Activity mode={tab === 'home' ? 'visible' : 'hidden'}&gt;&lt;Home /&gt;&lt;/Activity&gt;
+  &lt;Activity mode={tab === 'posts' ? 'visible' : 'hidden'}&gt;&lt;Posts /&gt;&lt;/Activity&gt;
+&lt;/Suspense&gt;</code></pre>
+<h3 id="dom-side-effects"><span class="tier t3">Advanced</span>DOM side effects do not stop by themselves</h3>
+<p>A hidden <code>&lt;video&gt;</code>, <code>&lt;audio&gt;</code> or <code>&lt;iframe&gt;</code> still exists, so a video keeps playing. Stop it in a layout effect cleanup:</p>
+<pre><code>const ref = useRef&lt;HTMLVideoElement&gt;(null);
+useLayoutEffect(() =&gt; {
+  const video = ref.current!;
+  return () =&gt; video.pause();
+}, []);
+return &lt;video ref={ref} src={src} controls /&gt;;</code></pre>
+<details class="ask"><summary>Why did my subscription disappear when I switched tabs?</summary><p>That is intended: hiding cleans up effects. Write effects so that running cleanup and setup again is harmless, which Strict Mode already checks (<a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">55</span></a>).</p></details>
+<div class="angular"><p>The nearest tool is a custom <code>RouteReuseStrategy</code>, or keeping a view attached but hidden. Angular does not tear down effects for a hidden view in the way Activity does.</p></div>
+
+<h2 id="effect-event"><span class="secno">5. </span>useEffectEvent</h2>
+<p>Stable since 19.2: a function for Effects that always sees the latest props and state without being a dependency (<a href="https://react.dev/blog/2025/10/01/react-19-2">19.2</a>).</p>
+<pre><code>const onConnected = useEffectEvent(() =&gt; notify('Connected', theme));
+useEffect(() =&gt; {
+  const c = connect(roomId);
+  c.on('connected', onConnected);
+  return () =&gt; c.disconnect();
+}, [roomId]);                       // theme changes do not reconnect</code></pre>
+<p>It is for event-like code called from Effects, not a way to silence the linter. Full treatment: <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">55</span></a>.</p>
+
+<h2 id="view-transition"><span class="secno">6. </span>ViewTransition: animate state changes</h2>
+<p>Stable in <a href="https://react.dev/blog/2026/09/09/react-19-3">19.3</a>. Wrap what should animate; React calls the browser's View Transition API for you. It animates only updates from a transition, a Suspense reveal or <code>useDeferredValue</code>, never an ordinary <code>setState</code> (<a href="https://react.dev/reference/react/ViewTransition">react.dev</a>).</p>
+<pre><code>import { startTransition, ViewTransition } from 'react';
+
+&lt;button onClick={() =&gt; startTransition(() =&gt; setOpen(true))}&gt;Show&lt;/button&gt;
+{open &amp;&amp; (
+  &lt;ViewTransition&gt;
+    &lt;Panel /&gt;
+  &lt;/ViewTransition&gt;
+)}</code></pre>
+<table>
+<tr><th>Trigger</th><th>When</th></tr>
+<tr><td><code>enter</code></td><td>The boundary is added</td></tr>
+<tr><td><code>exit</code></td><td>The boundary is removed</td></tr>
+<tr><td><code>update</code></td><td>Something inside changes, or its size or position does</td></tr>
+<tr><td><code>share</code></td><td>One named boundary is removed and another with the same <code>name</code> is added</td></tr>
+</table>
+<p>Caveats worth knowing: <code>enter</code> and <code>exit</code> need the boundary to come before any DOM element in what was inserted or removed; a <code>name</code> must be unique on screen; it is DOM-only; and React does not turn animations off for users who prefer reduced motion, so do it in CSS:</p>
+<pre><code>@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+    animation: none !important;
+  }
+}</code></pre>
+<details class="ask example"><summary>a different animation for "next" and "previous"</summary><pre><code>startTransition(() =&gt; {
+  addTransitionType('next');
+  setSlide(s =&gt; s + 1);
+});
+
+&lt;ViewTransition enter={{ next: 'from-right', previous: 'from-left' }}&gt;
+  &lt;Slide key={slide} /&gt;
+&lt;/ViewTransition&gt;</code></pre></details>
+
+<h2 id="other-193"><span class="secno">7. </span>The rest of 19.3</h2>
+<ul>
+<li><strong>Fragment refs</strong> (stable): <code>&lt;Fragment ref={ref}&gt;</code> gives an object that can add event listeners, move focus and observe the fragment's DOM children without a wrapper element (<a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">54</span></a>).</li>
+<li><strong><code>browser()</code></strong>: skip server rendering for a subtree (<a href="0080-react-server-components.html#hydration">hydration</a>).</li>
+<li><strong>Trusted Types</strong>: values are passed to the DOM without being turned into strings, so a strict security policy works (<a href="0013-frontend-security.html">security</a>).</li>
+<li><strong>Server Components</strong> can render an imported context directly, without a wrapper provider component.</li>
+<li>Separate transitions now render independently, so a slow one does not block an unrelated one.</li>
+</ul>
+
+<h2 id="legacy"><span class="secno">8. </span>Removed and legacy</h2>
+<p>From the <a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">React 19 upgrade guide</a>:</p>
+<table>
+<tr><th>Old</th><th>Status</th><th>Use instead</th></tr>
+<tr><td><code>ReactDOM.render</code>, <code>hydrate</code></td><td>Removed</td><td><code>createRoot</code>, <code>hydrateRoot</code></td></tr>
+<tr><td><code>findDOMNode</code></td><td>Removed</td><td>DOM refs</td></tr>
+<tr><td>String refs, <code>ref="x"</code></td><td>Removed</td><td>Ref objects or callbacks</td></tr>
+<tr><td>Legacy context (<code>contextTypes</code>)</td><td>Removed</td><td><code>createContext</code></td></tr>
+<tr><td><code>propTypes</code>; <code>defaultProps</code> on function components</td><td>Ignored or removed</td><td>TypeScript and default parameters</td></tr>
+<tr><td><code>react-test-renderer</code></td><td>Deprecated</td><td>Testing Library (<a href="0082-react-testing.html">lesson <span data-ln="0082">72</span></a>)</td></tr>
+<tr><td><code>element.ref</code></td><td>Deprecated</td><td><code>element.props.ref</code></td></tr>
+<tr><td><code>forwardRef</code>, <code>&lt;Context.Provider&gt;</code></td><td>Still works; to be deprecated</td><td><code>ref</code> prop, <code>&lt;Context&gt;</code></td></tr>
+<tr><td>Class components</td><td>Supported; not for new code, except error boundaries</td><td>Functions and hooks</td></tr>
+</table>
+<h3 id="before-and-after"><span class="tier t2">Intermediate</span>Before and after</h3>
+<pre><code>// older
+const Input = forwardRef&lt;HTMLInputElement, Props&gt;(function Input(props, ref) {
+  return &lt;input {...props} ref={ref} /&gt;;
+});
+
+// React 19
+function Input({ ref, ...props }: Props &amp; { ref?: Ref&lt;HTMLInputElement&gt; }) {
+  return &lt;input {...props} ref={ref} /&gt;;
+}</code></pre>
+<details class="ask"><summary>How would you upgrade a large app from 18 to 19?</summary><p>Upgrade to the last 18 release and clear its deprecation warnings, check that libraries support 19, run the codemods (including the TypeScript ones), switch to <code>createRoot</code> if not done, move error reporting to <code>onCaughtError</code> and <code>onUncaughtError</code> since render errors are no longer re-thrown, and roll out behind tests and monitoring.</p></details>
+
+<h2 id="predict"><span class="secno">9. </span>Predict the logs</h2>
+<p>Production build. <code>Chat</code> starts visible. Then the user hides it, then shows it again. Type every logged word in order.</p>
+<div class="predict" data-answer="connect disconnect connect"><pre><code>function Chat() {
+  useEffect(() =&gt; {
+    console.log('connect');
+    return () =&gt; console.log('disconnect');
+  }, []);
+  return &lt;input /&gt;;
+}
+
+&lt;Activity mode={show ? 'visible' : 'hidden'}&gt;
+  &lt;Chat /&gt;
+&lt;/Activity&gt;</code></pre>
+<div class="why">Hiding runs the cleanup; showing runs setup again. The input's typed text would still be there, because state and DOM were kept.</div></div>
+
+<h2 id="check"><span class="secno">10. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Hidden Activity treats effects how?</p>
+<button>It keeps them running quietly</button>
+<button data-correct>It cleans them up immediately</button>
+<button>It runs them twice each</button>
+<button>It delays cleanup until unmount</button>
+<div class="why">State stays; effects are destroyed and re-created later.</div></div>
+<div class="q"><p>2. Which update can animate with ViewTransition?</p>
+<button>A plain setState from clicks</button>
+<button>A direct DOM style change</button>
+<button data-correct>A state update inside startTransition</button>
+<button>A ref assignment inside handlers</button>
+<div class="why">Only transitions, Suspense reveals and deferred values activate it.</div></div>
+<div class="q"><p>3. How is ref handled in React 19 functions?</p>
+<button>It is removed from function components</button>
+<button>It requires forwardRef in every case</button>
+<button>It moves into the context object</button>
+<button data-correct>It arrives as an ordinary prop</button>
+<div class="why">New components can simply accept ref.</div></div>
+<div class="q"><p>4. Which was removed in React 19?</p>
+<button data-correct>The old ReactDOM.render function call</button>
+<button>Class components with render methods</button>
+<button>The forwardRef helper for components</button>
+<button>The useContext hook for consumers</button>
+<div class="why">createRoot replaces it. The others still work.</div></div>
+
+<h2 id="turn"><span class="secno">11. </span>Your turn</h2>
+<p><strong>Task.</strong> A wizard has three steps; users lose typed data when going back, and a map on step two keeps polling while hidden in your current CSS-based solution. Fix both.</p>
+<details><summary>Show a solution</summary><pre><code>{steps.map((Step, i) =&gt; (
+  &lt;Activity key={Step.name} mode={i === current ? 'visible' : 'hidden'}&gt;
+    &lt;Step /&gt;
+  &lt;/Activity&gt;
+))}</code></pre>
+<p>State and DOM survive; the polling effect is cleaned up while hidden and restarted on show. Note that all steps now render (hidden ones at low priority), so keep that in mind for heavy steps. Optionally wrap the step change in <code>startTransition</code> and add a <code>ViewTransition</code>.</p></details>
+
+<h2 id="speak"><span class="secno">12. </span>Your spoken answer (60 seconds)</h2>
+<p>"What is new in React, and have you used it?" Say yours out loud first, and only claim what you have tried.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="new-answer"><p>React 19 was about async work: Actions with pending, error and optimistic handling, use for promises and context, ref as a normal prop, and Server Components as stable. 19.2 added Activity, which hides UI while keeping state and cleaning up effects, and useEffectEvent. 19.3 made ViewTransition and Fragment refs stable. The Compiler is a separate 1.0 tool that memoises automatically. On the legacy side, ReactDOM.render, findDOMNode, string refs and legacy context are gone, and forwardRef is on its way out.</p></div></details>
+<details><summary>Follow-up: how do you keep up to date?</summary><p>The React blog and changelog, the versions page, and trying a feature in a small spike before proposing it.</p></details>
+
+<h2 id="next"><span class="secno">13. </span>What next</h2>
+<ul>
+<li>Primary sources: <a href="https://react.dev/blog">React blog</a>, <a href="https://react.dev/reference/react/Activity">Activity</a>, <a href="https://react.dev/reference/react/ViewTransition">ViewTransition</a>.</li>
+<li>Previous: <a href="0080-react-server-components.html">lesson <span data-ln="0080">70</span></a>. Next: <a href="0082-react-testing.html">lesson <span data-ln="0082">72</span></a>, testing.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/predict.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

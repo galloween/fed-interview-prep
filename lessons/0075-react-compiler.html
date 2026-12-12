@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>65 · The React Compiler</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 65</span><!--/crumbs--></p>
+<h1>The React Compiler: automatic memoisation and the rules it relies on</h1>
+<p><strong>Today's win:</strong> you can say what the compiler memoises and what it does not, spot the code that breaks it, and plan its adoption in an existing application.</p>
+<p class="muted">Time: about 35 minutes. Primary sources: <a href="https://react.dev/learn/react-compiler/introduction">React Compiler introduction</a> and <a href="https://react.dev/reference/rules">Rules of React</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>. Before this: <a href="0074-react-memoisation.html">lesson <span data-ln="0074">64</span></a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Build-time compiler</dt><dd>A tool that rewrites your source while the application is built, before it runs.</dd>
+<dt>React Compiler</dt><dd>React's build-time tool that adds memoisation to components and hooks. Version 1.0 was released in October 2025 (<a href="https://react.dev/blog/2025/10/07/react-compiler-1">announcement</a>).</dd>
+<dt>Rules of React</dt><dd>The purity, immutability and hook rules that code must follow (<a href="https://react.dev/reference/rules">reference</a>).</dd>
+<dt>Idempotent</dt><dd>The same props, state and context always give the same output.</dd>
+<dt>Directive</dt><dd>A string such as <code>"use no memo"</code> that changes how a function is compiled (<a href="https://react.dev/reference/react-compiler/directives">directives</a>).</dd>
+<dt>Interior mutability</dt><dd>An object that changes inside while its reference stays the same (<a href="https://react.dev/reference/eslint-plugin-react-hooks/lints/incompatible-library">lint: incompatible-library</a>).</dd>
+</dl>
+
+<div class="plain"><p>In the last lesson you added memoisation by hand and could get it wrong. The compiler reads your component, works out which values depend on which inputs, and writes the caching code itself. It can only do this safely if your component behaves predictably.</p></div>
+<div class="angular"><p>You already work with a compiler: Angular compiles templates into instructions that update only changed bindings. React's compiler does not replace re-rendering with such instructions. Your component still runs when its state changes; the compiler makes it reuse the parts whose inputs did not change. It is also not the AOT step: JSX is turned into element calls separately (<a href="0057-react-jsx.html">lesson <span data-ln="0057">47</span></a>).</p></div>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<figure>
+<svg viewBox="0 0 360 270" width="100%" style="max-width:480px" role="img" aria-label="Source code passes through the compiler at build time and produces components with a cache">
+<g style="fill:var(--code-bg);stroke:var(--rule)">
+<rect x="60" y="8" width="240" height="38" rx="8"/><rect x="60" y="76" width="240" height="56" rx="8" style="stroke:var(--accent);stroke-width:2"/><rect x="60" y="162" width="240" height="38" rx="8"/><rect x="60" y="226" width="240" height="38" rx="8"/>
+</g>
+<g style="fill:var(--fg);font-size:14px" text-anchor="middle">
+<text x="180" y="32">your components and hooks</text>
+<text x="180" y="100">compiler, at build time</text><text x="180" y="120">analyses, or skips if unsafe</text>
+<text x="180" y="186">output with a cache per call</text>
+<text x="180" y="250">runtime: reuse when inputs equal</text>
+</g>
+<g style="stroke:var(--accent);stroke-width:2"><path d="M180 46V76M180 132V162M180 200V226"/></g>
+</svg>
+<figcaption>Skipping means "leave that function as it was", not "fail the build".</figcaption>
+</figure>
+
+<h2 id="what"><span class="secno">3. </span>What it memoises</h2>
+<p>The documented focus is two things (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>):</p>
+<ul>
+<li><strong>Cascading re-renders:</strong> unchanged JSX is reused, so children whose inputs did not change are skipped, without <code>memo</code>.</li>
+<li><strong>Expensive values inside components and hooks:</strong> what you would have written with <code>useMemo</code> or <code>useCallback</code>.</li>
+</ul>
+<pre><code>// you write
+function Invoice({ lines, onPick }: Props) {
+  const total = sum(lines);
+  return &lt;List lines={lines} footer={total} onPick={(l) =&gt; onPick(l.id)} /&gt;;
+}
+
+// conceptually it becomes (illustration, not real output)
+function Invoice({ lines, onPick }: Props) {
+  const $ = useCache();
+  const total = $.changed(0, lines) ? $.store(0, sum(lines)) : $.read(0);
+  const pick  = $.changed(1, onPick) ? $.store(1, (l) =&gt; onPick(l.id)) : $.read(1);
+  // … and the &lt;List/&gt; element is cached on [lines, total, pick]
+}</code></pre>
+<p>The real output imports <code>c</code> from <code>react/compiler-runtime</code> and keeps values in an array, which is how you can check that it ran; React DevTools also shows a "Memo ✨" badge (<a href="https://react.dev/learn/react-compiler/installation">installation</a>).</p>
+<p>It can also memoise after an early <code>return</code>, which hand-written hooks cannot, because hooks may not follow a return (<a href="https://react.dev/blog/2025/10/07/react-compiler-1">1.0 announcement</a>).</p>
+<h3 id="not">What it does not do</h3>
+<table>
+<tr><th>Not done</th><th>So you still</th></tr>
+<tr><td>Memoise ordinary functions that are not components or hooks</td><td>Optimise slow utilities yourself</td></tr>
+<tr><td>Share a cache between components</td><td>Cache expensive shared work yourself</td></tr>
+<tr><td>Make a slow calculation faster the first time</td><td>Improve the algorithm, or move it off the main thread</td></tr>
+<tr><td>Render fewer rows of a huge list</td><td>Virtualise (<a href="0076-react-performance.html">lesson <span data-ln="0076">66</span></a>)</td></tr>
+<tr><td>Stop consumers of a changed context from rendering</td><td>Design context carefully (<a href="0067-react-context-di.html">context</a>)</td></tr>
+</table>
+<details class="ask"><summary>Should I delete my useMemo and useCallback?</summary><p>For new code, rely on the compiler and add them where you need precise control, for example a value an Effect depends on. For existing code, leave them or test carefully before removing: removal can change what the compiler produces (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>).</p></details>
+
+<h2 id="rules"><span class="secno">4. </span>The rules it relies on</h2>
+<table>
+<tr><th>Rule</th><th>Broken</th><th>Fixed</th></tr>
+<tr><td>Render is idempotent</td><td><code>const id = Math.random()</code> in the body</td><td>Create it in <code>useState(() =&gt; …)</code> or in an event</td></tr>
+<tr><td>Do not mutate props or state</td><td><code>items.sort()</code></td><td><code>items.toSorted()</code></td></tr>
+<tr><td>Side effects stay out of render</td><td><code>analytics.send()</code> in the body</td><td>Event handler or Effect</td></tr>
+<tr><td>Do not mutate a value after giving it to JSX</td><td>Push after <code>&lt;List data={arr}/&gt;</code></td><td>Finish building first</td></tr>
+<tr><td>Do not read or write refs during render</td><td><code>ref.current++</code> in the body</td><td>Effects and handlers (<a href="0064-react-refs-layout-effects.html">refs</a>)</td></tr>
+<tr><td>Let React call components</td><td><code>Header()</code></td><td><code>&lt;Header /&gt;</code></td></tr>
+<tr><td>Rules of Hooks</td><td>Hook inside <code>if</code></td><td>Top level (<a href="0072-react-hooks-internals.html">why</a>)</td></tr>
+</table>
+<p>Local mutation is fine: an array you create during this render may be pushed to before you use it.</p>
+
+<h2 id="breaks"><span class="secno">5. </span>What breaks it</h2>
+<p>There are two different failures, and a good answer separates them (<a href="https://react.dev/learn/react-compiler/debugging">debugging</a>):</p>
+<ol>
+<li><strong>Skipped.</strong> The compiler sees something it cannot prove safe and leaves the function alone. You lose the optimisation; behaviour is unchanged.</li>
+<li><strong>Compiled, but wrong at runtime.</strong> The code breaks a rule in a way that was not detected. Cached values are now stale, or an Effect fires differently.</li>
+</ol>
+<h3><span class="tier t2">Intermediate</span>Hidden mutable state</h3>
+<pre><code>const store = { count: 0 };                  // changes, reference never does
+function Badge() {
+  const label = `count ${store.count}`;     // may stay cached: the input "looks" unchanged
+  return &lt;b&gt;{label}&lt;/b&gt;;
+}
+// fix: hold it in state, or subscribe with useSyncExternalStore</code></pre>
+<p>Some libraries are built this way. The lint documentation names React Hook Form's <code>watch()</code> (use <code>useWatch</code>), TanStack Table's <code>useReactTable</code> instance, and MobX <code>observer</code>, which the linter does not yet detect (<a href="https://react.dev/reference/eslint-plugin-react-hooks/lints/incompatible-library">incompatible-library</a>).</p>
+<h3><span class="tier t3">Advanced</span>Correctness that depends on identity</h3>
+<pre><code>const options = { roomId };                   // before: new on every render
+useEffect(() =&gt; { track(options); }, [options]);   // ran after every commit
+// after compilation "options" is cached by roomId, so the Effect runs less often</code></pre>
+<p>Code that relied on the Effect running every time was relying on an accident. Fix the dependencies to say what you mean, here <code>[roomId]</code> (<a href="0065-react-stale-closures-effect-events.html">effect dependencies</a>).</p>
+
+<h2 id="adopt"><span class="secno">6. </span>Adoption</h2>
+<p>It works best with React 19 and also supports 17 and 18; for those you set a target and add <code>react-compiler-runtime</code> (<a href="https://react.dev/learn/react-compiler/installation">installation</a>). It is a Babel plugin that must run first, with support in several build tools:</p>
+<pre><code>npm install -D babel-plugin-react-compiler@latest
+npm install -D eslint-plugin-react-hooks@latest
+
+// vite.config.ts, with @vitejs/plugin-react 6 or later
+import { defineConfig } from 'vite';
+import react, { reactCompilerPreset } from '@vitejs/plugin-react';
+import babel from '@rolldown/plugin-babel';
+
+export default defineConfig({
+  plugins: [react(), babel({ presets: [reactCompilerPreset()] })],
+});</code></pre>
+<p>Tooling setup changes quickly, so check the installation page for your version.</p>
+<h3 id="plan">A rollout plan for a large codebase</h3>
+<figure>
+<svg viewBox="0 0 360 250" width="100%" style="max-width:480px" role="img" aria-label="Rollout steps: lint, pilot, widen, keep tests">
+<g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="40" y="8" width="280" height="36" rx="8"/><rect x="40" y="76" width="280" height="36" rx="8"/><rect x="40" y="144" width="280" height="36" rx="8"/><rect x="40" y="208" width="280" height="36" rx="8"/></g>
+<g style="fill:var(--fg);font-size:14px" text-anchor="middle"><text x="180" y="31">1. lint rules, fix violations</text><text x="180" y="99">2. compile one folder or opt in</text><text x="180" y="167">3. widen; watch tests and metrics</text><text x="180" y="231">4. remove leftover opt-outs</text></g>
+<g style="stroke:var(--accent);stroke-width:2"><path d="M180 44V76M180 112V144M180 180V208"/></g>
+</svg>
+<figcaption>Each step is reversible.</figcaption>
+</figure>
+<p>There are three documented ways to go gradually (<a href="https://react.dev/learn/react-compiler/incremental-adoption">incremental adoption</a>): Babel <code>overrides</code> for chosen folders; <code>compilationMode: 'annotation'</code> so only functions marked <code>"use memo"</code> compile; and runtime <code>gating</code> behind a feature flag. The default mode, <code>infer</code>, compiles functions named like components or hooks that create JSX or call hooks, plus anything marked (<a href="https://react.dev/reference/react-compiler/compilationMode">compilationMode</a>).</p>
+<p>The team's advice: if end-to-end test coverage is thin, pin the compiler to an exact version, because a change in memoisation can change how often an Effect fires (<a href="https://react.dev/blog/2025/10/07/react-compiler-1">announcement</a>).</p>
+<h3 id="lint">The linter</h3>
+<p>The compiler's analysis also powers rules in <code>eslint-plugin-react-hooks</code>, which work even without the compiler: <code>purity</code>, <code>immutability</code>, <code>refs</code>, <code>set-state-in-render</code>, <code>set-state-in-effect</code>, <code>static-components</code>, <code>preserve-manual-memoization</code> and others (<a href="https://react.dev/reference/eslint-plugin-react-hooks">rule list</a>). A violation means that component is skipped, not that the build stops.</p>
+
+<h2 id="optout"><span class="secno">7. </span>Opting out</h2>
+<pre><code>function DataGrid() {
+  "use no memo";   // TODO: remove after replacing the mutable table model
+  // …
+}</code></pre>
+<ul>
+<li>It must be the first statement of the function, in quotes, not backticks. At the top of a file it covers the whole module (<a href="https://react.dev/reference/react-compiler/directives/use-no-memo">use no memo</a>).</li>
+<li>It wins over every compilation mode.</li>
+<li>Treat it as temporary: say why, and remove it once the cause is fixed.</li>
+<li>It is also the diagnostic tool: if a bug disappears with it, suspect a rule violation in that component.</li>
+</ul>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the problem</h2>
+<p>Which of the three functions would be at risk? Type the letters in order.</p>
+<div class="predict" data-answer="B C" data-label="Which ones break a rule?" data-placeholder="Letters, for example A C"><pre><code>function A({ xs }) { const copy = []; for (const x of xs) copy.push(x * 2); return &lt;L v={copy} /&gt;; }
+function B({ xs }) { xs.reverse(); return &lt;L v={xs} /&gt;; }
+let n = 0;
+function C() { n += 1; return &lt;p&gt;{n}&lt;/p&gt;; }</code></pre>
+<div class="why">A only mutates an array it created itself. B mutates a prop. C writes a module variable during render.</div></div>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. When does the React Compiler do its work?</p>
+<button data-correct>While the application is being built</button>
+<button>While React reconciles the two trees</button>
+<button>The first time a component mounts</button>
+<button>Only when profiling shows slow renders</button>
+<div class="why">It is a build step that rewrites the source.</div></div>
+<div class="q"><p>2. The compiler cannot safely handle a component. What happens?</p>
+<button>The whole build fails with errors</button>
+<button>The component is dropped from output</button>
+<button data-correct>That component is simply left uncompiled</button>
+<button>The whole file is left alone</button>
+<div class="why">It skips the function and keeps optimising the rest.</div></div>
+<div class="q"><p>3. Which of these still needs your own work?</p>
+<button>Keeping callbacks stable for child components</button>
+<button data-correct>Rendering only visible rows of lists</button>
+<button>Reusing unchanged JSX inside one component</button>
+<button>Caching a filtered array between renders</button>
+<div class="why">The compiler memoises; it does not virtualise.</div></div>
+<div class="q"><p>4. An Effect fires less often after enabling it. Likely cause?</p>
+<button>The compiler removes unwanted Effects entirely</button>
+<button>The build switched Strict Mode off</button>
+<button>Dependency arrays are all rewritten empty</button>
+<button data-correct>An object dependency is now cached</button>
+<div class="why">The code relied on a new identity every render.</div></div>
+<div class="q"><p>5. What is <code>"use no memo"</code> for?</p>
+<button>Permanently disabling memoisation across the app</button>
+<button data-correct>Temporarily excluding one function or file</button>
+<button>Forcing one component to always re-render</button>
+<button>Marking components that run on servers</button>
+<div class="why">An escape hatch and a debugging aid, scoped to a function or module.</div></div>
+
+<h2 id="your-turn"><span class="secno">10. </span>Your turn: the rollout question</h2>
+<p>"We have 800 components and patchy tests. How would you introduce the compiler?" Answer in about five sentences.</p>
+<details><summary>Show the model answer</summary><div class="answer"><p>"I would start with the hooks lint rules, which help even without the compiler, and fix violations in one area. Then I would compile only that folder, or use annotation mode, with an exact pinned version. I would check behaviour with end-to-end tests on the critical flows and measure render times with the Profiler before and after. Problem components get <code>"use no memo"</code> with a reason and a ticket. I would widen folder by folder and leave existing manual memoisation in place until there is a reason to remove it."</p></div></details>
+
+<h2 id="spoken"><span class="secno">11. </span>Your spoken answer (60 seconds): "What does the React Compiler do?"</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer"><p>"It is a build-time tool that memoises components and hooks for me, so unchanged values and JSX are reused and much manual <code>memo</code>, <code>useMemo</code> and <code>useCallback</code> becomes unnecessary. It can memoise more finely than I would by hand. It relies on the Rules of React: pure render, no mutation of props or state, hooks at the top level. Where it cannot be sure, it skips that function. It does not fix slow algorithms, huge lists or context design. I would adopt it gradually behind the lint rules and tests."</p></div></details>
+
+<h2 id="next"><span class="secno">12. </span>What next</h2>
+<ul>
+<li><a href="0076-react-performance.html">Lesson <span data-ln="0076">66</span>: performance</a>: what memoisation cannot solve.</li>
+<li><a href="0077-react-mock-3.html">Mock interview 3</a> covers lessons <span data-ln="0071">61</span> to <span data-ln="0076">66</span>.</li>
+<li>Primary source again: <a href="https://react.dev/learn/react-compiler/introduction">introduction</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

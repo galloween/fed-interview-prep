@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>74 · Architecture, errors and accessibility</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 74</span><!--/crumbs--></p>
+<h1>React architecture: where state lives, module boundaries, error boundaries and accessibility</h1>
+<p><strong>Today's win:</strong> asked "how would you structure a large React app?", you can give a decision rule for every piece of state, a folder and dependency rule that survives growth, an error-handling layout, and the React-specific accessibility points.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://react.dev/learn/managing-state">react.dev: Managing State</a>, <a href="https://react.dev/reference/react/Component">Component (error boundaries)</a>. Related: <a href="0028-frontend-architecture-at-scale.html">architecture at scale</a>, <a href="0014-accessibility.html">accessibility</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Colocation</dt><dd>Keeping state, styles and helpers next to the component that uses them.</dd>
+<dt>Lifting state up</dt><dd>Moving state to the closest common parent of the components that need it (<a href="https://react.dev/learn/sharing-state-between-components">react.dev</a>).</dd>
+<dt>Single source of truth</dt><dd>Each piece of state has one owner; others read it or derive from it.</dd>
+<dt>Client state and server state</dt><dd>Data the browser owns (a dialog is open) versus a cached copy of data the server owns (an account balance).</dd>
+<dt>Feature folder</dt><dd>A directory holding everything for one business capability.</dd>
+<dt>Module boundary</dt><dd>A rule about which code may import which.</dd>
+<dt>Error boundary</dt><dd>A component that catches errors thrown while rendering its subtree and shows a fallback (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev</a>).</dd>
+<dt>Focus management</dt><dd>Deliberately moving keyboard focus when the UI changes, so keyboard and screen-reader users are not lost.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: ask where each piece of state belongs</h2>
+<p>React prescribes no architecture: it gives you components, props and hooks. Most structural mistakes are state in the wrong place, so start there. Walk this list from the top and stop at the first "yes".</p>
+<figure>
+<svg viewBox="0 0 380 560" role="img" aria-label="Decision flow for state: computable from other values means derive it; owned by the server means query cache; should survive reload or be shareable means URL; used by one component means local state; used by nearby components means lift it; otherwise context or a store." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+<rect x="10" y="10" width="360" height="66" rx="8"/><rect x="10" y="104" width="360" height="66" rx="8"/><rect x="10" y="198" width="360" height="66" rx="8"/><rect x="10" y="292" width="360" height="66" rx="8"/><rect x="10" y="386" width="360" height="66" rx="8"/><rect x="10" y="480" width="360" height="66" rx="8"/></g>
+<g font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">
+<text x="190" y="36">Computable from other data?</text><text x="190" y="130">Owned by the server?</text><text x="190" y="224">Should a link or reload keep it?</text><text x="190" y="318">Used by one component?</text><text x="190" y="412">Used by a few close relatives?</text><text x="190" y="506">Used widely across the tree</text></g>
+<g font-size="13" text-anchor="middle" style="fill:var(--muted)">
+<text x="190" y="60">yes: derive during render</text><text x="190" y="154">yes: query cache or framework loader</text><text x="190" y="248">yes: URL (path, search params)</text><text x="190" y="342">yes: useState or useReducer there</text><text x="190" y="436">yes: lift to common parent</text><text x="190" y="530">context (rarely changes) or a store</text></g>
+<g style="stroke:var(--muted)" stroke-width="2" fill="none"><path d="M190 76V100"/><path d="M190 170V194"/><path d="M190 264V288"/><path d="M190 358V382"/><path d="M190 452V476"/></g>
+</svg>
+<figcaption>Read top to bottom; each "no" falls through to the next question.</figcaption>
+</figure>
+<table>
+<tr><th>Example</th><th>Home</th><th>Why</th></tr>
+<tr><td>Total of a basket</td><td>derived</td><td>a stored copy can disagree</td></tr>
+<tr><td>Transactions list</td><td>query cache (<a href="0088-react-tanstack-query.html">TanStack Query</a>)</td><td>needs staleness, refetch, dedupe</td></tr>
+<tr><td>Search text, page, tab</td><td>URL (<a href="0089-react-routing.html">routing</a>)</td><td>shareable, Back works</td></tr>
+<tr><td>Is this menu open</td><td>local</td><td>nobody else cares</td></tr>
+<tr><td>Theme, current user</td><td>context (<a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>)</td><td>read widely, changes rarely</td></tr>
+<tr><td>Multi-step editor shared by many panels</td><td>store (<a href="0087-react-zustand-jotai.html">Zustand, Jotai</a>, <a href="0032-redux-toolkit.html">Redux Toolkit</a>)</td><td>frequent updates, selective subscriptions</td></tr>
+</table>
+<p>The structure rules from react.dev apply inside each home: group related state, avoid contradictions, avoid redundant and duplicated state, avoid deep nesting (<a href="https://react.dev/learn/choosing-the-state-structure">Choosing the State Structure</a>).</p>
+<div class="angular"><p>In Angular an injectable service is the default home for shared state, and DI scopes it. React has no such default: a module-level object is an app-wide singleton, a context provider is a scoped instance, and a custom hook is reusable <em>logic</em> that creates separate state per caller, not a shared service.</p></div>
+<details class="ask"><summary>Why not put everything in one global store?</summary><p>Everything becomes reachable from everywhere, so features couple through data; local concerns need resets; and server data ends up as a hand-maintained cache without expiry or refetching. A store is for client state that is genuinely shared and changes often.</p></details>
+
+<h2 id="folders"><span class="secno">3. </span>Folders and module boundaries</h2>
+<p>Group by capability, not by file kind. A <code>components/</code>, <code>hooks/</code>, <code>utils/</code> split scatters one change across the tree.</p>
+<pre><code>src/
+  app/            # root, providers, router, global error handling
+  features/
+    payments/
+      index.ts    # public API: what other parts may use
+      PaymentForm.tsx
+      usePayment.ts
+      api.ts      # requests and response schemas
+      model.ts    # types and pure business rules
+      PaymentForm.test.tsx
+    accounts/
+  shared/         # design system, fetch wrapper, date and money helpers</code></pre>
+<figure>
+<svg viewBox="0 0 360 330" role="img" aria-label="Dependency direction: app imports features, features import shared; shared imports nothing above it; features do not import each other's internals." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="80" y="10" width="200" height="56" rx="8"/><rect x="10" y="130" width="155" height="60" rx="8"/><rect x="195" y="130" width="155" height="60" rx="8"/><rect x="80" y="254" width="200" height="56" rx="8"/></g>
+<g font-size="15" font-weight="700" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="44">app</text><text x="87" y="166">payments</text><text x="272" y="166">accounts</text><text x="180" y="288">shared</text></g>
+<g style="stroke:var(--muted)" stroke-width="2" fill="none"><path d="M140 66L92 128"/><path d="M220 66L268 128"/><path d="M92 190L140 252"/><path d="M268 190L220 252"/></g>
+<g style="fill:var(--muted)"><path d="M92 128L94.5 116.7L103 123.1z"/><path d="M268 128L257 123.1L265.5 116.7z"/><path d="M140 252L129 247.1L137.5 240.7z"/><path d="M220 252L222.5 240.7L231 247.1z"/></g>
+<path d="M168 160H192" style="stroke:var(--bad)" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="180" y="218" font-size="13" text-anchor="middle" style="fill:var(--bad)">no deep imports</text>
+</svg>
+<figcaption>Imports point downwards. Sibling features talk through public APIs, or are wired together by <code>app</code>.</figcaption>
+</figure>
+<p>A rule nobody enforces decays. Enforce it with lint (import restrictions) or monorepo tooling such as Nx module boundaries (<a href="0028-frontend-architecture-at-scale.html">architecture at scale</a>). Cycles between features are the signal that something belongs in <code>shared</code> or in a third feature.</p>
+<p>Inside a feature, keep three layers apart: <strong>pure rules</strong> (plain TypeScript, unit-tested without React), <strong>hooks</strong> (state, data and Effects), <strong>components</strong> (markup and events). The "container and presentational" split survives as this separation, with hooks doing what container components used to (<a href="0027-design-patterns.html">patterns</a>).</p>
+<details class="ask example"><summary>Pull a rule out of a component</summary>
+<pre><code>// model.ts: no React
+export const feeFor = (amount: number, plan: Plan) =&gt;
+  plan === 'premium' ? 0 : Math.max(1, amount * 0.005);
+// component: const fee = feeFor(amount, plan);</code></pre></details>
+<details class="ask"><summary>When does a component deserve to be split?</summary><p>When it has two reasons to change, when part of it owns state nobody else needs (moving it down also cuts re-renders, <a href="0060-react-render-commit.html#fixes">fixes</a>), or when you cannot name it in a few words. Line count alone is a weak signal.</p></details>
+<details class="ask"><summary>What is wrong with barrel files?</summary><p>A root <code>index.ts</code> re-exporting everything invites circular imports and can pull more into a bundle or test run than needed. Keep one narrow public entry per feature and import directly from source files inside it.</p></details>
+
+<h2 id="boundaries"><span class="secno">4. </span>Error boundaries</h2>
+<p>By default, if rendering throws, React removes the UI from the screen. A boundary limits the damage to its subtree. It must be a class; there is no hook equivalent (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev</a>).</p>
+<pre><code>class ErrorBoundary extends React.Component&lt;
+  { fallback: React.ReactNode; children: React.ReactNode },
+  { failed: boolean }
+&gt; {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }          // switch to fallback
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    report(error, info.componentStack);                                   // side effects here
+  }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}</code></pre>
+<p>Most teams use the <code>react-error-boundary</code> package instead, which adds a fallback component, <code>resetKeys</code> and <code>onReset</code> for retrying, and a <code>useErrorBoundary()</code> hook whose <code>showBoundary(error)</code> forwards errors from handlers and async code (<a href="https://github.com/bvaughn/react-error-boundary">repository</a>).</p>
+<table>
+<tr><th>Caught</th><th>Not caught</th></tr>
+<tr><td>errors thrown while rendering descendants and in their lifecycle code; errors inside a <code>useTransition</code> action</td><td>event handlers; <code>setTimeout</code> and other async callbacks; server rendering; errors in the boundary itself</td></tr>
+</table>
+<p>So a failed "Pay" click is handled with <code>try/catch</code> and state, not by hoping a boundary sees it.</p>
+<h3 id="granularity">Where to put them</h3>
+<figure>
+<svg viewBox="0 0 360 300" role="img" aria-label="Three levels of boundaries nested: one around the whole app, one around each route, one around each independent widget." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<g fill="none" stroke-width="2"><rect x="10" y="10" width="340" height="280" rx="10" style="stroke:var(--rule)"/><rect x="28" y="70" width="304" height="200" rx="10" style="stroke:var(--muted)"/><rect x="46" y="135" width="126" height="110" rx="8" style="stroke:var(--accent)"/><rect x="188" y="135" width="126" height="110" rx="8" style="stroke:var(--accent)"/></g>
+<g font-size="14" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="42">App boundary: last resort</text><text x="180" y="104">Route boundary: page failed</text><text x="109" y="185">Widget</text><text x="109" y="207">balance</text><text x="251" y="185">Widget</text><text x="251" y="207">chart</text></g>
+</svg>
+<figcaption>A broken chart should not take the balance with it.</figcaption>
+</figure>
+<p>Place a boundary wherever an error message makes sense to the user, not around every component. For reporting from one place, the root options <code>onCaughtError</code>, <code>onUncaughtError</code> and <code>onRecoverableError</code> receive the error and component stack (<a href="https://react.dev/reference/react-dom/client/createRoot">createRoot</a>). Suspense pairs naturally with boundaries: one for waiting, one for failing (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">68</span></a>).</p>
+<pre><code>createRoot(container, {
+  onUncaughtError: (error, { componentStack }) =&gt; report(error, { componentStack, fatal: true }),
+  onCaughtError: (error, { componentStack }) =&gt; report(error, { componentStack }),
+}).render(&lt;App /&gt;);</code></pre>
+<div class="angular"><p>Angular's <code>ErrorHandler</code> is one global hook. React's root callbacks are the counterpart for reporting; boundaries add something Angular lacks by default, a declarative fallback for one part of the screen.</p></div>
+<details class="ask"><summary>A user reports a blank page but the console shows nothing. What now?</summary><p>Check the error tracker fed by the root callbacks and <code>window</code> error and unhandled-rejection listeners; confirm source maps are uploaded so the minified component stack is readable; reproduce with the same data, flags and browser. Then add a boundary with a visible fallback and an error id so the next report is traceable. See also <a href="0046-react-trade-offs.html#r11-q">R11</a>.</p></details>
+
+<h2 id="a11y"><span class="secno">5. </span>Accessibility in React</h2>
+<p>React renders ordinary HTML, so the rules of <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a> apply unchanged: semantic elements first, a name for every control, keyboard support, visible focus. What is React-specific:</p>
+<table>
+<tr><th>Point</th><th>In React</th></tr>
+<tr><td>Attribute names</td><td><code>htmlFor</code>, <code>className</code>, <code>tabIndex</code>; <code>aria-*</code> keep their HTML spelling</td></tr>
+<tr><td>Unique ids for labels and descriptions</td><td><code>useId()</code>, never a hard-coded string in a reusable component</td></tr>
+<tr><td>Extra wrapper elements</td><td>use fragments so lists and tables keep their structure</td></tr>
+<tr><td>Focus after UI changes</td><td>a ref plus an event handler or Effect</td></tr>
+<tr><td>Lint</td><td><a href="https://github.com/jsx-eslint/eslint-plugin-jsx-a11y">eslint-plugin-jsx-a11y</a></td></tr>
+</table>
+<pre><code>function Field({ label, error, ...props }: FieldProps) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  return (
+    &lt;&gt;
+      &lt;label htmlFor={id}&gt;{label}&lt;/label&gt;
+      &lt;input id={id} aria-invalid={!!error} aria-describedby={error ? errorId : undefined} {...props} /&gt;
+      {error &amp;&amp; &lt;p id={errorId} role="alert"&gt;{error}&lt;/p&gt;}
+    &lt;/&gt;
+  );
+}</code></pre>
+<p><code>useId</code> derives the value from the component's position in the tree, so server and client agree during hydration. It is not for list keys (<a href="https://react.dev/reference/react/useId">useId</a>).</p>
+<h3 id="focus">Focus: deletion, dialogs, route changes</h3>
+<pre><code>// after deleting a row, the focused button is gone: move focus somewhere sensible
+function remove(id: string) {
+  flushSync(() =&gt; setRows((r) =&gt; r.filter((x) =&gt; x.id !== id)));
+  headingRef.current?.focus();          // heading has tabIndex={-1}
+}</code></pre>
+<p><code>flushSync</code> (from <code>react-dom</code>) forces the DOM update before the next line. It hurts performance if overused, so keep it for cases like this (<a href="https://react.dev/reference/react-dom/flushSync">flushSync</a>).</p>
+<ul>
+<li><strong>Dialogs:</strong> move focus in, keep it in, restore it on close, close on Escape. The native <code>&lt;dialog&gt;</code> with <code>showModal()</code> or a headless library does this; hand-rolling it is where bugs live (<a href="0091-react-ui-libraries.html">UI libraries</a>).</li>
+<li><strong>Route changes:</strong> a client-side navigation does not reload the page, so move focus to the new heading or announce the title.</li>
+<li><strong>Status messages:</strong> keep a live region mounted and change its text. A region inserted together with its message may not be announced.</li>
+</ul>
+<details class="ask example"><summary>A live region that is always present</summary>
+<pre><code>&lt;p role="status"&gt;{saved ? 'Payee saved' : ''}&lt;/p&gt;</code></pre></details>
+<details class="ask"><summary>What does an accessible autocomplete need?</summary><p>The WAI-ARIA combobox pattern: the input has <code>role="combobox"</code>, a label, <code>aria-expanded</code> and <code>aria-controls</code> pointing at a <code>listbox</code>; DOM focus stays in the input while <code>aria-activedescendant</code> names the highlighted option; Down and Up move, Enter accepts, Escape closes (<a href="https://www.w3.org/WAI/ARIA/apg/patterns/combobox/">APG: combobox</a>). Add a status message with the result count. In production, prefer a tested library.</p></details>
+
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A filtered list's selected filter should survive reload. Where?</p>
+<button>In a ref on list</button>
+<button data-correct>In the URL search parameters</button>
+<button>In a module level variable</button>
+<button>In the context at root</button>
+<div class="why">It is also shareable and works with Back.</div></div>
+<div class="q"><p>2. Which error does a boundary catch?</p>
+<button>A rejected promise in onClick</button>
+<button>A throw inside setTimeout callback</button>
+<button data-correct>A throw while children render</button>
+<button>A throw in boundary itself</button>
+<div class="why">Handlers and async callbacks are outside rendering.</div></div>
+<div class="q"><p>3. Best home for account data from an API?</p>
+<button data-correct>A query cache with staleness rules</button>
+<button>A useState copy inside every component</button>
+<button>A context filled by one Effect</button>
+<button>A module variable updated on fetch</button>
+<div class="why">It is server state: a cache that must expire and refresh.</div></div>
+<div class="q"><p>4. Why useId for a label and its input?</p>
+<button>It stores the field's current value</button>
+<button>It gives list items stable keys</button>
+<button>It focuses the input after mounting</button>
+<button data-correct>It stays unique across several instances</button>
+<div class="why">It also matches between server and client rendering.</div></div>
+<div class="q"><p>5. Feature A needs a helper inside feature B. Best move?</p>
+<button>Deep import the file from B</button>
+<button data-correct>Expose it through B's public API</button>
+<button>Copy and paste it into A</button>
+<button>Put both features in one folder</button>
+<div class="why">Or move it to shared if it is not really B's concern.</div></div>
+
+<h2 id="turn"><span class="secno">7. </span>Your turn: place the state</h2>
+<p>A transfers screen has: the recipient list from the API, the text typed into a recipient search, the chosen recipient, the amount field, a "details" accordion, the exchange rate, the fee, and the logged-in user. Give each a home.</p>
+<details><summary>Show solution</summary>
+<ul>
+<li>Recipients and exchange rate: server state in the query cache; the rate with a short staleness time and a visible expiry.</li>
+<li>Search text: local state; the URL if support staff must share filtered views.</li>
+<li>Chosen recipient: the <em>id</em> in the URL or in the form's parent; derive the object from the list.</li>
+<li>Amount: the form (<a href="0090-react-forms-libraries.html">forms</a>), kept as a string while editing.</li>
+<li>Accordion: local.</li>
+<li>Fee: derived for display from amount, rate and plan; the server's figure is authoritative at submit.</li>
+<li>User: context near the root.</li>
+</ul>
+<p>Boundaries: one around the route, one around the rate panel; submission errors handled in the handler.</p></details>
+
+<h2 id="spoken"><span class="secno">8. </span>Your spoken answer (60 seconds)</h2>
+<p>"How would you structure a large React application?" Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="architecture-answer"><p>I organise by feature, each with a small public API, over a shared layer, and enforce the import direction with lint or monorepo boundaries. Inside a feature, pure business rules are separate from hooks and from components. For state I decide per piece: derive what I can, keep server data in a query cache, put shareable view state in the URL, keep the rest local, lift when siblings need it, and only then use context or a store. Failures are contained by error boundaries at route and widget level with central reporting from the root, while handler errors are handled explicitly. Accessibility is part of the component contract: semantic HTML, labelled fields, focus management, and lint plus tests that query by role.</p></div></details>
+
+<h2 id="next"><span class="secno">9. </span>What next</h2>
+<ul>
+<li><a href="https://react.dev/learn/managing-state">Managing State</a>, <a href="https://react.dev/learn/choosing-the-state-structure">Choosing the State Structure</a>.</li>
+<li>Next: <a href="0085-react-design-a-feature.html">lesson <span data-ln="0085">75</span>: design a feature end to end</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask follow-up questions in the chat; describe a screen you built in Angular and we will place its state the React way.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

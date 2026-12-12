@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>59 · External stores and useSyncExternalStore</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 59</span><!--/crumbs--></p>
+<h1>External stores, useSyncExternalStore and how Redux and Zustand work</h1>
+<p><strong>Today's win:</strong> you can write a tiny store with selectors from scratch, explain tearing and why the hook says "sync", avoid the infinite-loop mistake, and describe how Redux and Zustand connect to React.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://react.dev/reference/react/useSyncExternalStore">react.dev: useSyncExternalStore</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>External store</dt><dd>Data that changes over time and lives outside React state: a library store, or a browser value such as <code>navigator.onLine</code>.</dd>
+<dt>Subscribe</dt><dd>Register a callback to be called on every change; get back a function that unregisters it.</dd>
+<dt>Snapshot</dt><dd>The value of the store at one moment, returned by <code>getSnapshot</code>. It must not be mutated.</dd>
+<dt>Selector</dt><dd>A function that picks the part of the state a component needs.</dd>
+<dt>Tearing</dt><dd>One screen showing two different values of the same data (<a href="https://github.com/reactwg/react-18/discussions/69">React working group</a>).</dd>
+<dt>Concurrent rendering</dt><dd>React may pause a render, let the browser handle other work, and continue later (<a href="0073-react-concurrent.html">concurrency</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: React must be told, and must be able to ask</h2>
+<p>React re-renders when its own state changes. A variable in a module changes silently. To connect the two, React needs exactly two abilities: "tell me when it changes" (<code>subscribe</code>) and "what is it now?" (<code>getSnapshot</code>).</p>
+<div class="plain"><p>A store is a noticeboard outside the office. React signs up for a text message whenever the board changes. When the message arrives, React walks over, reads the board, and redraws only if what it reads is different.</p></div>
+<figure>
+<svg viewBox="0 0 360 300" role="img" aria-label="A component subscribes to the store. An update changes the store, the store calls each listener, React calls getSnapshot, and if the result differs the component re-renders." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <defs><marker id="m69" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="60" y="10" width="240" height="46" rx="8"/><rect x="60" y="90" width="240" height="46" rx="8" style="stroke:var(--accent)"/><rect x="60" y="170" width="240" height="46" rx="8"/><rect x="60" y="250" width="240" height="46" rx="8"/></g>
+  <g font-size="13.5" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="38">setState() changes the store</text><text x="180" y="118">store calls every listener</text><text x="180" y="198">React calls getSnapshot()</text><text x="180" y="278">different? re-render</text></g>
+  <g style="fill:none;stroke:var(--muted)" marker-end="url(#m69)"><path d="M180,56V88"/><path d="M180,136V168"/><path d="M180,216V248"/></g>
+</svg>
+<figcaption>"Different" means <code>Object.is</code> says the new snapshot is not the old one.</figcaption>
+</figure>
+
+<h2 id="api"><span class="secno">3. </span>useSyncExternalStore</h2>
+<pre><code>const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot?);</code></pre>
+<table>
+<tr><th>Argument</th><th>Contract</th></tr>
+<tr><td><code>subscribe(callback)</code></td><td>Start listening, return an unsubscribe function. Keep it stable (declare outside the component or memoise), or React resubscribes on every render</td></tr>
+<tr><td><code>getSnapshot()</code></td><td>Return the current value. Repeated calls without a change must return the <em>same</em> value</td></tr>
+<tr><td><code>getServerSnapshot()</code></td><td>Used on the server and during hydration; must match on both sides. Without it, server rendering this component errors</td></tr>
+</table>
+<p class="muted">From the <a href="https://react.dev/reference/react/useSyncExternalStore">reference</a>. React recommends built-in state where possible; this hook is mainly for integrating things that live outside React.</p>
+<h3 id="browser"><span class="tier t1">Trivial</span>A browser value</h3>
+<pre><code>function subscribe(callback: () =&gt; void) {
+  window.addEventListener('online', callback);
+  window.addEventListener('offline', callback);
+  return () =&gt; {
+    window.removeEventListener('online', callback);
+    window.removeEventListener('offline', callback);
+  };
+}
+
+function useOnlineStatus() {
+  return useSyncExternalStore(subscribe, () =&gt; navigator.onLine, () =&gt; true);
+}</code></pre>
+<p>Compared with <code>useState</code> plus <code>useEffect</code>, there is no first render with a guessed value, no missed event between render and subscribe, and a defined server answer.</p>
+<div class="angular"><p>This is what <code>toSignal(observable$)</code> or the <code>async</code> pipe do for you: subscribe, keep the latest value, mark the view for checking, unsubscribe on destroy.</p></div>
+
+<h2 id="tiny-store"><span class="secno">4. </span>Build a tiny store</h2>
+<h3 id="store-basic"><span class="tier t2">Intermediate</span>Twelve lines</h3>
+<pre><code>function createStore&lt;S extends object&gt;(initial: S) {
+  let state = initial;
+  const listeners = new Set&lt;() =&gt; void&gt;();
+  return {
+    getState: () =&gt; state,
+    setState(partial: Partial&lt;S&gt;) {
+      state = { ...state, ...partial };            // new object: a new snapshot
+      listeners.forEach((l) =&gt; l());
+    },
+    subscribe(listener: () =&gt; void) {
+      listeners.add(listener);
+      return () =&gt; { listeners.delete(listener); };
+    },
+  };
+}</code></pre>
+<pre><code>const cart = createStore({ count: 0, coupon: '' });
+
+function Badge() {
+  const count = useSyncExternalStore(cart.subscribe, () =&gt; cart.getState().count);
+  return &lt;span&gt;{count}&lt;/span&gt;;           // not re-rendered when only coupon changes
+}
+
+cart.setState({ count: 1 });             // callable from anywhere, including outside React</code></pre>
+<h3 id="selectors"><span class="tier t2">Intermediate</span>Selectors</h3>
+<pre><code>function useStore&lt;S extends object, T&gt;(store: Store&lt;S&gt;, select: (s: S) =&gt; T) {
+  return useSyncExternalStore(
+    store.subscribe,
+    () =&gt; select(store.getState()),
+    () =&gt; select(store.getState()),        // same data must be available on server and client
+  );
+}
+
+const coupon = useStore(cart, (s) =&gt; s.coupon);</code></pre>
+<p>All listeners are called on every change, but a component re-renders only if its <em>selected</em> value changed. That is the advantage over context, which re-renders every consumer (<a href="0067-react-context-di.html#rerender">context cost</a>).</p>
+<div class="angular"><p>A selector plays the role of <code>computed()</code> over a signal store: dependants update only when the computed result changes. NgRx selectors are the same idea with memoisation.</p></div>
+
+<h3 id="stability"><span class="tier t3">Advanced</span>getSnapshot stability: the infinite loop</h3>
+<pre><code>// BROKEN: a new object each call, so React always sees "changed"
+const view = useStore(cart, (s) =&gt; ({ count: s.count, coupon: s.coupon }));</code></pre>
+<p>React reports "The result of getSnapshot should be cached" and can loop until it fails (<a href="https://react.dev/reference/react/useSyncExternalStore">troubleshooting</a>). Three fixes:</p>
+<ol>
+<li>Select primitives separately: two calls, one for <code>count</code>, one for <code>coupon</code>.</li>
+<li>Select an existing reference (<code>s.items</code>), then derive in render: <code>const open = items.filter(…)</code>.</li>
+<li>Cache the result and reuse it while it is equal: <code>use-sync-external-store/with-selector</code> (used by React Redux) or Zustand's <code>useShallow</code>.</li>
+</ol>
+<details class="ask example"><summary>the same trap with filter</summary><pre><code>useStore(todos, (s) =&gt; s.items.filter((t) =&gt; !t.done));  // new array every call
+const items = useStore(todos, (s) =&gt; s.items);            // stable until replaced
+const open = items.filter((t) =&gt; !t.done);                // derive afterwards</code></pre></details>
+<details class="ask"><summary>Why must snapshots be immutable?</summary><p>React detects change by reference. If the store mutates its object and returns it, the snapshot is "the same" and nothing updates; a render in progress could also see the data change under its feet. A mutable store must build a new snapshot when data changes and cache it until the next change.</p></details>
+
+<h2 id="tearing"><span class="secno">5. </span>Tearing, and why the hook says "sync"</h2>
+<p>With concurrent rendering, React can render part of the tree, yield to the browser, and continue. If a module variable changes during the pause, components rendered before and after it read different values. The screen is "torn" (<a href="https://github.com/reactwg/react-18/discussions/69">what is tearing?</a>).</p>
+<figure>
+<svg viewBox="0 0 360 260" role="img" aria-label="Component one renders price 10, React pauses, the price changes to 12, component two renders price 12, and both appear on the same screen." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="20" y="10" width="320" height="42" rx="8"/><rect x="20" y="70" width="320" height="42" rx="8" style="stroke:var(--bad)"/><rect x="20" y="130" width="320" height="42" rx="8"/><rect x="20" y="200" width="155" height="46" rx="8" style="stroke:var(--bad)"/><rect x="185" y="200" width="155" height="46" rx="8" style="stroke:var(--bad)"/></g>
+  <g font-size="13.5" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="36">RowA renders, reads price 10</text><text x="180" y="96">pause: socket sets price to 12</text><text x="180" y="156">RowB renders, reads price 12</text><text x="97" y="228">screen: 10</text><text x="262" y="228">screen: 12</text></g>
+</svg>
+<figcaption>Same data, same frame, two answers.</figcaption>
+</figure>
+<p>React's own state does not tear: React keeps the versions itself. It cannot do that for your variable. <code>useSyncExternalStore</code> protects you like this:</p>
+<ul>
+<li>Updates coming from the store are rendered <strong>synchronously</strong>, without yielding, so nothing can change in between. A React maintainer states that the hook forces those updates to be sync (<a href="https://github.com/reactwg/react-18/discussions/86">working group discussion</a>).</li>
+<li>If the store changes during a non-blocking <strong>Transition</strong> (an update marked as interruptible), React calls <code>getSnapshot</code> again before touching the DOM; if the value differs, it restarts the render as a blocking one (<a href="https://react.dev/reference/react/useSyncExternalStore">caveats</a>).</li>
+</ul>
+<h3 id="why-sync">Why "sync"</h3>
+<details class="ask"><summary>Why does useSyncExternalStore say "sync"?</summary><p>The word describes how React <em>renders</em> the store's changes: synchronously, in one go, so that every component on screen reads the same version of the store. It does not mean the data source must be synchronous (you can fill the store from a WebSocket), and it does not mean the store is "kept in sync" with a server. <code>getSnapshot</code> does need to return the value immediately, not a promise.</p></details>
+<details class="ask"><summary>What is the price of "sync"?</summary><p>Store updates cannot be time-sliced: <code>startTransition</code> around a store mutation does not make it interruptible, and suspending because of a store value can replace visible content with a fallback, which React discourages. If you need that behaviour, derive with <code>useDeferredValue</code> or keep the value in React state (<a href="0073-react-concurrent.html">concurrent features</a>).</p></details>
+<details class="ask"><summary>Is useEffect plus useState wrong for subscriptions?</summary><p>It works for simple cases, but it can miss a change between the render and the effect, renders a stale or placeholder value first, and under concurrent rendering cannot prevent tearing when components read the mutable source during render.</p></details>
+
+<h2 id="redux"><span class="secno">6. </span>How Redux works inside</h2>
+<p>Redux is a store whose only way to change is a <strong>reducer</strong> applied to an <strong>action</strong> (<a href="0066-react-use-reducer.html#model">reducers</a>). The core of <code>createStore</code>, simplified from <a href="https://github.com/reduxjs/redux/blob/master/src/createStore.ts">its source</a>:</p>
+<pre><code>function createStore(reducer, preloaded) {
+  let state = preloaded;
+  const listeners = new Set();
+  let dispatching = false;
+
+  function dispatch(action) {
+    if (dispatching) throw new Error('Reducers may not dispatch actions.');
+    try { dispatching = true; state = reducer(state, action); }
+    finally { dispatching = false; }
+    listeners.forEach((l) =&gt; l());          // the real code also handles (un)subscribing mid-loop
+    return action;
+  }
+  dispatch({ type: '@@init' });
+  return {
+    getState: () =&gt; state,
+    dispatch,
+    subscribe: (l) =&gt; { listeners.add(l); return () =&gt; listeners.delete(l); },
+  };
+}</code></pre>
+<p><strong>React Redux</strong> is the binding (<a href="https://github.com/reduxjs/react-redux/blob/master/src/hooks/useSelector.ts">source</a>):</p>
+<ul>
+<li><code>&lt;Provider store={store}&gt;</code> puts the store into context. The store object never changes, so context causes no re-renders.</li>
+<li><code>useSelector(select)</code> uses <code>useSyncExternalStoreWithSelector</code>; the default equality check is <code>===</code>, and you can pass <code>shallowEqual</code>.</li>
+<li><code>useDispatch()</code> returns <code>store.dispatch</code>.</li>
+<li><strong>Middleware</strong> wraps <code>dispatch</code> (thunks, logging); Redux Toolkit adds slices and Immer (<a href="0032-redux-toolkit.html">Redux Toolkit</a>).</li>
+</ul>
+<p>So "context versus Redux" is slightly the wrong question: Redux <em>uses</em> context for delivery and subscriptions for updates.</p>
+<div class="angular"><p>NgRx Store is the same shape: a state observable, reducers, actions and selectors, delivered by DI instead of context.</p></div>
+
+<h2 id="zustand"><span class="secno">7. </span>How Zustand works inside</h2>
+<p>Zustand is small enough to hold in your head (<a href="https://github.com/pmndrs/zustand/blob/main/src/vanilla.ts">vanilla.ts</a>, <a href="https://github.com/pmndrs/zustand/blob/main/src/react.ts">react.ts</a>):</p>
+<ul>
+<li>A state variable and a <code>Set</code> of listeners.</li>
+<li><code>setState(partialOrFunction)</code> does nothing if the result is <code>Object.is</code>-equal to the state; otherwise it shallow-merges by default and calls the listeners with the new and previous state.</li>
+<li>The React hook is <code>useSyncExternalStore(subscribe, () =&gt; selector(getState()), () =&gt; selector(getInitialState()))</code>.</li>
+<li><code>create</code> returns a hook that also carries <code>getState</code>, <code>setState</code> and <code>subscribe</code>.</li>
+</ul>
+<pre><code>import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
+
+const useCart = create&lt;Cart&gt;()((set) =&gt; ({
+  count: 0,
+  coupon: '',
+  add: () =&gt; set((s) =&gt; ({ count: s.count + 1 })),
+}));
+
+const count = useCart((s) =&gt; s.count);
+const both = useCart(useShallow((s) =&gt; ({ count: s.count, coupon: s.coupon })));</code></pre>
+<p><code>useShallow</code> returns the previous result while its top-level entries are equal, which keeps the snapshot stable (<a href="https://github.com/pmndrs/zustand">README</a>). No provider is needed because the store is a module singleton; for server rendering create it per request and pass it by context (<a href="0067-react-context-di.html#ssr">the leak</a>). More in <a href="0087-react-zustand-jotai.html">Zustand and Jotai</a>.</p>
+<table>
+<tr><th></th><th>Context + state</th><th>Zustand</th><th>Redux Toolkit</th></tr>
+<tr><td>Re-renders</td><td>All consumers</td><td>Changed selections</td><td>Changed selections</td></tr>
+<tr><td>Updates</td><td>Setters or dispatch</td><td>Functions calling <code>set</code></td><td>Actions and reducers</td></tr>
+<tr><td>Extras</td><td>Built in</td><td>Small middleware set</td><td>DevTools, middleware, RTK Query</td></tr>
+</table>
+<p>Server data is better in a query cache than in any of these (<a href="0088-react-tanstack-query.html">TanStack Query</a>, <a href="0046-react-trade-offs.html#r4">where server data lives</a>).</p>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<p>A store with <code>{ a: 0, b: 0 }</code>. Which components log after the two calls, in total? Each call happens in its own click.</p>
+<div class="predict" data-answer="A" data-placeholder="Component names"><pre><code>const A = () =&gt; { useStore(store, (s) =&gt; s.a); console.log('A'); return null; };
+const B = () =&gt; { useStore(store, (s) =&gt; s.b); console.log('B'); return null; };
+
+// after mounting:
+store.setState({ a: 1 });
+store.setState({ a: 1 });</code></pre><div class="why">The first call changes <code>a</code>, so only <code>A</code> re-renders. The second creates a new state object but <code>A</code>'s selected value is still 1 and <code>B</code>'s is still 0.</div></div>
+
+<h2 id="check"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>What does "sync" in the hook's name refer to?</p>
+<button>Data is fetched without promises</button>
+<button data-correct>Store updates render without interruption</button>
+<button>Server and client share memory</button>
+<button>Listeners run in alphabetical order</button>
+<div class="why">Synchronous rendering keeps every component on one version of the store.</div></div>
+<div class="q"><p>getSnapshot returns a new object each call. Result?</p>
+<button>React silently ignores the store</button>
+<button>Only the first render happens</button>
+<button data-correct>Endless re-renders and an error</button>
+<button>The object is frozen automatically</button>
+<div class="why">React compares with <code>Object.is</code>, so it always looks changed.</div></div>
+<div class="q"><p>What is tearing?</p>
+<button>Losing state after a remount</button>
+<button>A layout shift during loading</button>
+<button>Requests finishing out of order</button>
+<button data-correct>One screen showing two versions</button>
+<div class="why">It happens when a mutable source changes while a render is paused.</div></div>
+<div class="q"><p>How does React Redux deliver the store?</p>
+<button data-correct>Through context, subscribing for updates</button>
+<button>Through props, drilling every level</button>
+<button>Through a global window variable</button>
+<button>Through refs attached by Provider</button>
+<div class="why">Context carries a stable store; <code>useSelector</code> subscribes to changes.</div></div>
+<div class="q"><p>Why declare subscribe outside the component?</p>
+<button>Hooks cannot accept local functions</button>
+<button data-correct>To avoid resubscribing every render</button>
+<button>To make the snapshot immutable</button>
+<button>To enable server rendering support</button>
+<div class="why">A new <code>subscribe</code> function makes React unsubscribe and subscribe again.</div></div>
+
+<h2 id="your-turn"><span class="secno">10. </span>Your turn: a persisted store</h2>
+<p>Write <code>useLocalStorage(key)</code> that returns the raw string, updates when this tab or another tab changes it, and works with server rendering (10 minutes).</p>
+<details><summary>Show solution</summary>
+<pre><code>const local = new Set&lt;() =&gt; void&gt;();
+
+function subscribe(callback: () =&gt; void) {
+  local.add(callback);
+  window.addEventListener('storage', callback);        // fires for changes made by OTHER tabs
+  return () =&gt; { local.delete(callback); window.removeEventListener('storage', callback); };
+}
+
+function useLocalStorage(key: string) {
+  const value = useSyncExternalStore(subscribe, () =&gt; localStorage.getItem(key), () =&gt; null);
+  const set = useCallback((next: string) =&gt; {
+    localStorage.setItem(key, next);
+    local.forEach((l) =&gt; l());                         // notify this tab ourselves
+  }, [key]);
+  return [value, set] as const;
+}</code></pre>
+<p>Say: the snapshot is a string, a primitive, so it is stable; parse it in render (or memoise), never inside <code>getSnapshot</code> as a new object. Mention quota and privacy errors, and never store tokens there (<a href="0013-frontend-security.html">security</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/storage_event">storage event</a>).</p></details>
+
+<h2 id="spoken"><span class="secno">11. </span>Your spoken answer (60 seconds): external stores</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="spoken-stores"><p>An external store is data React does not manage. <code>useSyncExternalStore</code> takes <code>subscribe</code> and <code>getSnapshot</code>, with a server snapshot for SSR; snapshots must be immutable and cached. It exists because concurrent rendering can pause, and a mutable source could change in the pause, so the screen would tear; React renders store updates synchronously to keep one version. Redux and Zustand are built on it: a state value, a set of listeners, and selectors so a component re-renders only when what it reads changes. Context merely delivers the store.</p></div></details>
+<details class="ask"><summary>Do selectors run for every component on every change?</summary><p>Yes, each subscribed component's selector runs to see whether its value changed. Keep selectors cheap, and memoise expensive derivations (<a href="0032-redux-toolkit.html">Reselect</a>).</p></details>
+
+<h2 id="next"><span class="secno">12. </span>What next</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/reference/react/useSyncExternalStore">useSyncExternalStore</a>. Source worth reading: <a href="https://github.com/pmndrs/zustand/blob/main/src/vanilla.ts">Zustand's vanilla store</a>.</li>
+<li>Previous: <a href="0068-react-custom-hooks-composition.html">custom hooks</a>. Next: <a href="0070-react-mock-2.html">lesson <span data-ln="0070">60</span>: mock interview 2</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

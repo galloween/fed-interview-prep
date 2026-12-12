@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>57 · Context, dependency injection and services</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 57</span><!--/crumbs--></p>
+<h1>Context, dependency injection and "services" in React</h1>
+<p><strong>Today's win:</strong> you can say exactly what <code>createContext</code>, <code>useContext</code> and <code>use</code> do, control what re-renders, name the five ways a React app delivers dependencies, and place React against MVC, MVVM, factory, singleton and observer.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://react.dev/learn/passing-data-deeply-with-context">react.dev: Passing Data Deeply with Context</a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Context</dt><dd>A channel that lets a component hand a value to any component below it without passing it through each level as a prop (<a href="https://react.dev/reference/react/createContext">createContext</a>).</dd>
+<dt>Provider</dt><dd>The element that sets the value for everything inside it: <code>&lt;ThemeContext value="dark"&gt;</code>.</dd>
+<dt>Consumer</dt><dd>A component that reads the value, normally with <code>useContext</code> (<a href="https://react.dev/reference/react/useContext">reference</a>).</dd>
+<dt>Prop drilling</dt><dd>Passing a prop through components that do not use it, only to reach a deeper one.</dd>
+<dt>Dependency injection</dt><dd>A piece of code receives the things it needs from outside instead of creating or importing them itself, so they can be swapped (<a href="0026-solid-and-principles.html">dependency inversion</a>).</dd>
+<dt>Singleton</dt><dd>One shared instance for everybody who asks (<a href="0055-singleton-and-java-vs-javascript.html">singleton lesson</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: look upwards for the nearest provider</h2>
+<p><strong>Props</strong> travel one level at a time, parent to child. Context skips the levels in between.</p>
+<div class="plain"><p>Context is like Wi-Fi in a building. One router (the provider) covers a floor; any device on that floor (a consumer) can connect without cables through every room. A closer router wins. Outside every router you get the fallback.</p></div>
+<figure>
+<svg viewBox="0 0 360 330" role="img" aria-label="A component tree. App provides theme light. A sidebar below it provides theme dark. A button under the sidebar reads dark because it takes the nearest provider above. A button under main reads light." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <g style="stroke:var(--rule);fill:none"><path d="M180,55L90,110M180,55L270,110M90,155V210M270,155V210M90,255V270"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="90" y="10" width="180" height="45" rx="8" style="stroke:var(--accent)"/><rect x="10" y="110" width="160" height="45" rx="8" style="stroke:var(--accent)"/><rect x="190" y="110" width="160" height="45" rx="8"/><rect x="10" y="210" width="160" height="45" rx="8"/><rect x="190" y="210" width="160" height="45" rx="8"/></g>
+  <g font-size="13.5" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="38">provides "light"</text><text x="90" y="138">provides "dark"</text><text x="270" y="138">Main</text><text x="90" y="238">Button reads</text><text x="270" y="238">Button reads</text></g>
+  <g font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--accent)"><text x="90" y="290">"dark"</text><text x="270" y="290">"light"</text></g>
+</svg>
+<figcaption>A consumer gets the value of the closest provider <em>above</em> it. A provider rendered by the consumer itself does not count.</figcaption>
+</figure>
+
+<h2 id="api"><span class="secno">3. </span>createContext, useContext and use: what they really do</h2>
+<h3 id="api-trivial"><span class="tier t1">Trivial</span>Create, provide, read</h3>
+<pre><code>import { createContext, useContext } from 'react';
+
+const ThemeContext = createContext&lt;'light' | 'dark'&gt;('light');   // 'light' = fallback
+
+function App() {
+  return (
+    &lt;ThemeContext value="dark"&gt;
+      &lt;Toolbar /&gt;           {/* Toolbar passes nothing on */}
+    &lt;/ThemeContext&gt;
+  );
+}
+
+function Toolbar() { return &lt;Button /&gt;; }
+
+function Button() {
+  const theme = useContext(ThemeContext);        // 'dark'
+  return &lt;button className={theme}&gt;OK&lt;/button&gt;;
+}</code></pre>
+<p>Since React 19 the context object itself is the provider. In older code you see <code>&lt;ThemeContext.Provider&gt;</code>, which React plans to deprecate (<a href="https://react.dev/blog/2024/12/05/react-19">React 19</a>).</p>
+<table>
+<tr><th>Call</th><th>What it does</th><th>What it does <em>not</em> do</th></tr>
+<tr><td><code>createContext(fallback)</code></td><td>Creates a unique token: "which channel". Call it once, outside components</td><td>Does not store your data; the context object "does not hold any information"</td></tr>
+<tr><td><code>&lt;Ctx value={v}&gt;</code></td><td>Says "below this point, channel Ctx has value v"</td><td>Does not create or watch state</td></tr>
+<tr><td><code>useContext(Ctx)</code></td><td>Returns the value from the nearest provider above <em>and subscribes</em> this component to changes</td><td>Cannot be called conditionally; cannot select part of the value</td></tr>
+<tr><td><code>use(Ctx)</code></td><td>Same lookup and subscription; allowed inside <code>if</code> and loops</td><td>Not available in Server Components for context</td></tr>
+</table>
+<p class="muted">Sources: <a href="https://react.dev/reference/react/createContext">createContext</a>, <a href="https://react.dev/reference/react/useContext">useContext</a>, <a href="https://react.dev/reference/react/use">use</a>.</p>
+<pre><code>function Title({ show }: { show: boolean }) {
+  if (!show) return null;
+  const theme = use(ThemeContext);    // fine after an early return; useContext would not be
+  return &lt;h1 className={theme}&gt;Hello&lt;/h1&gt;;
+}</code></pre>
+<details class="ask"><summary>What is Context for?</summary><p>For <em>delivering</em> a value to a whole subtree: theme, locale, the signed-in user, a router, a form's shared settings, an API client or a store. It answers "how does this reach down there?". It does not answer "where is this state kept?" or "how do I update it efficiently?": state still comes from <code>useState</code>, <code>useReducer</code> or a store (<a href="https://react.dev/learn/passing-data-deeply-with-context">react.dev use cases</a>).</p></details>
+<details class="ask"><summary>What exactly do createContext and useContext do?</summary><p><code>createContext(x)</code> makes an identity, an object used as a lookup key, and records <code>x</code> as the answer when no provider exists. <code>useContext(key)</code> walks up the component tree to the closest provider of that exact object, returns its current <code>value</code>, and registers the component so that React re-renders it when that value changes by <code>Object.is</code>. It is a lookup plus a subscription, nothing more.</p></details>
+<details class="ask example"><summary>the fallback is only used when there is no provider at all</summary><pre><code>const C = createContext('fallback');
+// no provider above           -&gt; 'fallback'
+// &lt;C value={undefined}&gt;       -&gt; undefined (not the fallback)</code></pre></details>
+<details class="ask"><summary>Why would a provided value not arrive?</summary><p>The provider is in the same component that reads it, or in a different branch, or the bundle contains two copies of the module that creates the context, so there are two different objects (<a href="https://react.dev/reference/react/useContext">troubleshooting</a>).</p></details>
+<h3 id="api-safe"><span class="tier t2">Intermediate</span>A typed context that fails loudly</h3>
+<pre><code>const AuthContext = createContext&lt;Auth | null&gt;(null);
+
+export function useAuth(): Auth {
+  const auth = useContext(AuthContext);
+  if (!auth) throw new Error('useAuth must be used inside &lt;AuthProvider&gt;');
+  return auth;
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState&lt;User | null&gt;(null);
+  const logout = useCallback(() =&gt; setUser(null), []);
+  const value = useMemo(() =&gt; ({ user, setUser, logout }), [user, logout]);
+  return &lt;AuthContext value={value}&gt;{children}&lt;/AuthContext&gt;;
+}</code></pre>
+<p>Export the provider and the hook, keep the context object private. Callers cannot read it wrongly.</p>
+<div class="angular"><p>A context object is like an <code>InjectionToken</code> with a fallback factory; a provider is like an entry in a component's <code>providers</code>; <code>useContext</code> is <code>inject()</code>. Two differences: React contexts are resolved through the component tree only (there are no environment or module injectors, and nothing is created for you), and reading a context subscribes you to value changes, whereas <code>inject()</code> returns an object once and reactivity comes from signals or observables inside it.</p></div>
+
+<h2 id="rerender"><span class="secno">4. </span>The re-render cost</h2>
+<p>When a provider receives a <code>value</code> that differs by <code>Object.is</code>, React re-renders <strong>every component that reads that context</strong> below it. <code>memo</code> (a wrapper that skips re-rendering when props are equal) does not stop it (<a href="https://react.dev/reference/react/useContext">caveats</a>). There is no built-in selector: a component that only needs <code>user.name</code> still re-renders when another field gives the value a new identity.</p>
+<h3 id="object-trap"><span class="tier t1">Trivial</span>The new-object trap</h3>
+<pre><code>&lt;AuthContext value={{ user, logout }}&gt;   {/* new object on EVERY render of the parent */}</code></pre>
+<p>Every render creates a different object, so all consumers re-render even when <code>user</code> did not change. Fix with <code>useMemo</code> and <code>useCallback</code> as above (<a href="https://react.dev/reference/react/useContext">react.dev</a>), or rely on the React Compiler (<a href="0075-react-compiler.html">compiler</a>).</p>
+<h3 id="split"><span class="tier t2">Intermediate</span>Split by how often things change</h3>
+<pre><code>const TasksContext = createContext&lt;Task[]&gt;([]);
+const DispatchContext = createContext&lt;Dispatch&lt;Action&gt; | null&gt;(null);
+
+function TasksProvider({ children }: { children: ReactNode }) {
+  const [tasks, dispatch] = useReducer(tasksReducer, []);
+  return (
+    &lt;DispatchContext value={dispatch}&gt;      {/* stable for ever */}
+      &lt;TasksContext value={tasks}&gt;{children}&lt;/TasksContext&gt;
+    &lt;/DispatchContext&gt;
+  );
+}</code></pre>
+<p>An "add task" button reads only the dispatch context and never re-renders because of the list (<a href="0066-react-use-reducer.html#reducer-rules">dispatch is stable</a>).</p>
+<h3 id="children"><span class="tier t3">Advanced</span>Why the children prop matters</h3>
+<p>In <code>TasksProvider</code>, <code>children</code> was created by the parent. When the provider's own state changes, it renders the <em>same element objects</em> again, so React skips them; only consumers update (<a href="https://react.dev/reference/react/memo">react.dev on accepting JSX as children</a>, <a href="0060-react-render-commit.html#children-trick">the children trick</a>). If you instead render <code>&lt;Page /&gt;</code> directly inside the component holding the state, the whole page re-renders on every change.</p>
+<figure>
+<svg viewBox="0 0 360 250" role="img" aria-label="On a task change the provider re-renders, a middle layout component is skipped, and only the task list that reads the context re-renders." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+  <g style="stroke:var(--rule);fill:none"><path d="M180,55V100M180,145L90,190M180,145L270,190"/></g>
+  <g style="fill:var(--code-bg)"><rect x="80" y="10" width="200" height="45" rx="8" style="stroke:var(--accent);stroke-width:2"/><rect x="80" y="100" width="200" height="45" rx="8" style="stroke:var(--rule)"/><rect x="10" y="190" width="160" height="45" rx="8" style="stroke:var(--accent);stroke-width:2"/><rect x="190" y="190" width="160" height="45" rx="8" style="stroke:var(--rule)"/></g>
+  <g font-size="13" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="38">TasksProvider: renders</text><text x="180" y="128">Layout: skipped</text><text x="90" y="218">List: renders</text><text x="270" y="218">AddButton: skipped</text></g>
+</svg>
+<figcaption>Context updates jump over unaffected components.</figcaption>
+</figure>
+<p>When many components need different slices of fast-changing data, use a store with selectors instead (<a href="0069-react-external-stores.html#selectors">external stores</a>, <a href="0046-react-trade-offs.html#r5">context vs Redux</a>).</p>
+
+<h2 id="mutate"><span class="secno">5. </span>Mutating a stable context object is not state</h2>
+<pre><code>const CounterContext = createContext({ count: 0 });
+const store = { count: 0 };
+
+function App() {
+  return (
+    &lt;CounterContext value={store}&gt;
+      &lt;Display /&gt;
+      &lt;button onClick={() =&gt; { store.count++; }}&gt;+&lt;/button&gt;   {/* screen never changes */}
+    &lt;/CounterContext&gt;
+  );
+}</code></pre>
+<details class="ask"><summary>Can mutating a stable context object serve as state?</summary><p><strong>No.</strong> Two things are missing. First, nothing tells React to do any work: an assignment calls no setter, so no component renders. Second, even if the provider re-renders for another reason, it passes the <em>same object</em>; <code>Object.is(old, new)</code> is true, so consumers are not notified. Some may pick up the new number by accident when they re-render for unrelated reasons, so different parts of the screen disagree. It also breaks the purity React and its compiler assume. A stable object <em>can</em> work in context if it is a <strong>store</strong>: it has <code>subscribe</code> and <code>getSnapshot</code>, and consumers subscribe with <code>useSyncExternalStore</code>. Then context only delivers the store, and the subscription delivers changes (<a href="0069-react-external-stores.html#tiny-store">tiny store</a>).</p></details>
+<details class="ask"><summary>What if I also force a re-render after mutating?</summary><p>A forced render of the provider still hands down the same reference, so consumers below skipped subtrees stay stale. Forcing from the root re-renders everything and still leaves memoised components stale. Use state or a subscription.</p></details>
+
+<h2 id="di"><span class="secno">6. </span>How React does dependency injection and services</h2>
+<p>React has no injector and no <code>@Injectable</code>. A "service" is just JavaScript (a function, object or class instance), and you choose how a component gets it.</p>
+<table>
+<tr><th>Way</th><th>Looks like</th><th>Swappable per subtree or test?</th><th>Triggers renders?</th></tr>
+<tr><td>Props</td><td><code>&lt;List load={fetchUsers} /&gt;</code></td><td>Yes, explicit</td><td>When the prop changes</td></tr>
+<tr><td>Context</td><td><code>const api = useApi()</code></td><td>Yes, wrap in another provider</td><td>When the value identity changes</td></tr>
+<tr><td>Module singleton</td><td><code>import { api } from './api'</code></td><td>Only by mocking the module</td><td>Never</td></tr>
+<tr><td>Custom hook</td><td><code>const { pay } = usePayments()</code></td><td>Through what it reads inside</td><td>From the state it uses</td></tr>
+<tr><td>External store</td><td><code>useCart(s =&gt; s.count)</code></td><td>If delivered by context</td><td>When the selected value changes</td></tr>
+</table>
+<h3 id="di-module"><span class="tier t1">Trivial</span>A module is already a singleton</h3>
+<pre><code>// api.ts: evaluated once per JavaScript runtime
+export const api = {
+  getUser: (id: string) =&gt; fetch(`/api/users/${id}`).then((r) =&gt; r.json()),
+};</code></pre>
+<p>For stateless helpers this is the right answer. Do not build a context for something that never varies (<a href="0055-singleton-and-java-vs-javascript.html#esm">ES module singletons</a>).</p>
+<h3 id="di-context"><span class="tier t2">Intermediate</span>An injectable service</h3>
+<pre><code>export interface PaymentService { pay(amountMinor: number, key: string): Promise&lt;Receipt&gt;; }
+
+const PaymentContext = createContext&lt;PaymentService&gt;(httpPaymentService);   // default = real one
+
+export const PaymentProvider = PaymentContext;                              // override where needed
+export const usePaymentService = () =&gt; useContext(PaymentContext);
+
+// in a test or a story
+render(&lt;PaymentProvider value={fakePaymentService}&gt;&lt;Checkout /&gt;&lt;/PaymentProvider&gt;);</code></pre>
+<p>The component depends on the <code>PaymentService</code> interface, not on HTTP. Because the object is stable, this context never causes re-renders.</p>
+<h3 id="di-hook"><span class="tier t3">Advanced</span>A custom hook as the facade</h3>
+<pre><code>function usePayments() {
+  const service = usePaymentService();             // injected
+  const [status, dispatch] = useReducer(payment, initial);
+  const pay = useCallback(async (amountMinor: number) =&gt; {
+    const key = crypto.randomUUID();
+    dispatch({ type: 'submit', key });
+    try { dispatch({ type: 'ok', receiptId: (await service.pay(amountMinor, key)).id }); }
+    catch { dispatch({ type: 'error', message: 'Payment failed' }); }
+  }, [service]);
+  return { status, pay };
+}</code></pre>
+<p>Components see only <code>status</code> and <code>pay</code>. Remember that every component calling this hook gets its <em>own</em> status: hooks share logic, not state (<a href="0068-react-custom-hooks-composition.html#share">custom hooks</a>).</p>
+<div class="angular"><p>An Angular service bundles logic and shared state in one injectable class. In React these are usually separate: plain modules for logic and I/O, a store or lifted state for shared data, a hook to join them to a component, and context only when the implementation must vary by subtree.</p></div>
+
+<h2 id="ssr"><span class="secno">7. </span>The server-side singleton leak</h2>
+<p><strong>Server-side rendering (SSR)</strong> runs your components on a server to produce HTML. A Node server process serves many users, and a module is evaluated once per process. So module-level mutable state is <em>shared between requests</em>.</p>
+<pre><code>// DANGEROUS on a server
+let currentUser: User | null = null;
+export const cache = new Map&lt;string, Account&gt;();     // user B can read user A's account</code></pre>
+<p>Create per-request instances and hand them down by context. Redux's guide for Next.js says the same: a store per request (<a href="https://redux.js.org/usage/nextjs">redux.js.org</a>).</p>
+<pre><code>function StoreProvider({ initial, children }: { initial: CartState; children: ReactNode }) {
+  const [store] = useState(() =&gt; createCartStore(initial));   // once per mounted tree
+  return &lt;CartStoreContext value={store}&gt;{children}&lt;/CartStoreContext&gt;;
+}</code></pre>
+<p>This is the best-known use of "stable object in context": the object never changes, and subscriptions carry the updates. More in <a href="0055-singleton-and-java-vs-javascript.html#ssr">singletons on the server</a> and <a href="0080-react-server-components.html">server components</a>.</p>
+
+<h2 id="patterns"><span class="secno">8. </span>Patterns mapping: MVC, MVP, MVVM, factory, singleton, observer</h2>
+<p>A <strong>design pattern</strong> is a named, reusable shape of solution. The first three are about splitting a user interface into roles:</p>
+<table>
+<tr><th>Name</th><th>Roles</th><th>Who updates the screen</th></tr>
+<tr><td><strong>MVC</strong></td><td>Model (data and rules), View (display), Controller (handles input)</td><td>The view reflects the model, often by observing it (<a href="https://developer.mozilla.org/en-US/docs/Glossary/MVC">MDN</a>)</td></tr>
+<tr><td><strong>MVP</strong></td><td>Model, a thin View, Presenter</td><td>The presenter handles input and tells the view what to show (<a href="https://martinfowler.com/eaaDev/uiArchs.html">Fowler</a>)</td></tr>
+<tr><td><strong>MVVM</strong></td><td>Model, View, ViewModel (screen-ready data and commands)</td><td>Data binding between view and view model; the view model does not know the view (<a href="https://learn.microsoft.com/en-us/dotnet/architecture/maui/mvvm">Microsoft</a>)</td></tr>
+</table>
+<figure>
+<svg viewBox="0 0 360 270" role="img" aria-label="React's loop: state is rendered into UI, the user causes an event, the handler updates state, and rendering happens again." style="display:block;width:100%;max-width:23rem;height:auto;margin:0 auto">
+  <defs><marker id="m67" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--accent)"><rect x="110" y="10" width="140" height="46" rx="8"/><rect x="110" y="110" width="140" height="46" rx="8"/><rect x="110" y="210" width="140" height="46" rx="8"/></g>
+  <g font-size="14" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="38">state</text><text x="180" y="138">UI = f(state)</text><text x="180" y="238">event handler</text></g>
+  <g style="fill:none;stroke:var(--muted)" marker-end="url(#m67)"><path d="M180,56V108"/><path d="M180,156V208"/><path d="M250,233 C330,233 330,33 252,33"/></g>
+  <text x="188" y="87" font-size="12.5" style="fill:var(--muted)">render</text><text x="188" y="187" font-size="12.5" style="fill:var(--muted)">user acts</text><text x="330" y="138" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">set</text>
+</svg>
+<figcaption>One-way data flow: there is no separate controller or presenter object, and no two-way binding.</figcaption>
+</figure>
+<p><strong>Why React is not "MV-anything".</strong> React is a library for rendering UI from data. It prescribes no model layer and no controller, and a component mixes markup with the handlers for it. You <em>can</em> map the roles loosely: a custom hook can act like a view model or presenter, a store or reducer like a model, the component like the view. Treat that as an analogy, not as React's architecture.</p>
+<table>
+<tr><th>Pattern</th><th>Meaning</th><th>In React</th></tr>
+<tr><td><strong>Factory</strong></td><td>A function that builds objects so callers do not use a constructor (<a href="0027-design-patterns.html#factory">patterns</a>)</td><td><code>createCartStore()</code>, <code>createContext()</code>, a function returning a configured API client</td></tr>
+<tr><td><strong>Singleton</strong></td><td>One shared instance (<a href="0027-design-patterns.html#singleton">patterns</a>)</td><td>A module export; unsafe for per-user data on a server</td></tr>
+<tr><td><strong>Observer</strong></td><td>Subscribers are told when a subject changes (<a href="0027-design-patterns.html#observer">patterns</a>)</td><td>Store <code>subscribe</code> with <code>useSyncExternalStore</code>; context behaves similarly, managed by React</td></tr>
+</table>
+<details class="ask"><summary>What do MVC, MVP, MVVM, factory and singleton mean, in one breath?</summary><p><strong>MVC:</strong> data, display and input handling kept apart. <strong>MVP:</strong> a presenter sits between data and a passive view and drives the view. <strong>MVVM:</strong> the view binds to a view model that exposes screen-ready data and commands (Angular components with templates are often described this way). <strong>Factory:</strong> a function whose job is to create things. <strong>Singleton:</strong> exactly one shared instance.</p></details>
+<details class="ask example"><summary>factory and singleton side by side</summary><pre><code>const createLogger = (prefix: string) =&gt; ({ log: (m: string) =&gt; console.log(prefix, m) });
+const a = createLogger('A');                 // factory: a new object per call
+export const logger = createLogger('app');   // singleton: one per module</code></pre></details>
+
+<h2 id="predict"><span class="secno">9. </span>Predict the output</h2>
+<p>No Strict Mode, no compiler. After mounting, the button is clicked once. Which names are logged by the click?</p>
+<div class="predict" data-answer="Provider Reader" data-placeholder="Component names, in order"><pre><code>const Ctx = createContext(0);
+
+function Provider({ children }) {
+  const [n, setN] = useState(0);
+  console.log('Provider');
+  return &lt;Ctx value={n}&gt;&lt;button onClick={() =&gt; setN(n + 1)}&gt;+&lt;/button&gt;{children}&lt;/Ctx&gt;;
+}
+function Middle() { console.log('Middle'); return &lt;Reader /&gt;; }
+function Reader() { console.log('Reader'); return &lt;p&gt;{useContext(Ctx)}&lt;/p&gt;; }
+
+// &lt;Provider&gt;&lt;Middle /&gt;&lt;/Provider&gt;</code></pre><div class="why"><code>Middle</code> arrived as <code>children</code>, the same element as before, so it is skipped. <code>Reader</code> consumes the context, so it re-renders.</div></div>
+
+<h2 id="check"><span class="secno">10. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>What does the context object returned by createContext contain?</p>
+<button>The latest value of state</button>
+<button data-correct>Only an identity, no data</button>
+<button>A list of consumer components</button>
+<button>A copy of every provider</button>
+<div class="why">The docs say the object itself holds no information; it says which context you mean.</div></div>
+<div class="q"><p>A provider passes an inline object. Consumers re-render:</p>
+<button>Only when a field changes</button>
+<button>Only when wrapped in memo</button>
+<button data-correct>Whenever the provider's parent renders</button>
+<button>Never after the first mount</button>
+<div class="why">Each render makes a new object, which differs by <code>Object.is</code>.</div></div>
+<div class="q"><p>You mutate a field of the context object. React:</p>
+<button>Re-renders every consumer at once</button>
+<button>Re-renders only the provider itself</button>
+<button>Warns and reverts the mutation</button>
+<button data-correct>Does nothing, no update scheduled</button>
+<div class="why">No setter was called and the reference is unchanged.</div></div>
+<div class="q"><p>What can use(context) do that useContext cannot?</p>
+<button data-correct>Be called inside an if</button>
+<button>Select one single field only</button>
+<button>Avoid subscribing to any changes</button>
+<button>Read providers below the component</button>
+<div class="why"><code>use</code> may appear in conditions and loops; lookup and subscription are otherwise similar.</div></div>
+<div class="q"><p>Which is unsafe in a server-rendered app?</p>
+<button>A constant list of countries</button>
+<button data-correct>A module-level current user variable</button>
+<button>A store created inside provider</button>
+<button>A pure date formatting function</button>
+<div class="why">Mutable module state is shared by all requests handled by the process.</div></div>
+<div class="q"><p>Best delivery for a service that tests must replace?</p>
+<button>A global variable on window</button>
+<button>A direct import in components</button>
+<button data-correct>A context with real default</button>
+<button>A ref created per component</button>
+<div class="why">A test or story wraps the tree in a provider with a fake; production needs no wrapper.</div></div>
+
+<h2 id="your-turn"><span class="secno">11. </span>Your turn: make a slow context fast</h2>
+<p>One <code>AppContext</code> holds <code>{ user, theme, notifications, setTheme }</code>. Notifications arrive every second and the whole app stutters. What do you change, in what order (8 minutes)?</p>
+<details><summary>Show solution</summary>
+<p>1. Profile to confirm consumers are the cost (<a href="0076-react-performance.html">performance</a>). 2. Split: user, theme, notifications, and a stable actions object. 3. Memoise each provided object. 4. Keep the notifications state in a small component that takes <code>children</code>. 5. If many components need different slices of notifications, move them to a store with selectors. Do not mutate a shared object to avoid renders: the badge would stop updating.</p></details>
+
+<h2 id="spoken"><span class="secno">12. </span>Your spoken answer (90 seconds): dependency injection in React</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="spoken-di"><p>React has no DI container. Dependencies arrive as props, through context, from module imports, or are wrapped in custom hooks. Context is the closest thing to hierarchical injection: <code>createContext</code> makes a token with a default, a provider overrides it for a subtree, <code>useContext</code> reads the nearest one and subscribes. It is a delivery mechanism, not a state manager: every consumer re-renders when the value's identity changes, so I split contexts, memoise the value and pass stable things such as dispatch or a store. Plain modules are fine singletons for stateless code, but on a server per-user state must be created per request.</p></div></details>
+<details class="ask"><summary>Is context a replacement for Redux?</summary><p>It can carry state from <code>useReducer</code> to many components, which covers plenty of apps. It lacks selector subscriptions, middleware and time-travel tooling, so frequent updates with many readers favour a store (<a href="0046-react-trade-offs.html#r3">why context re-renders every consumer</a>).</p></details>
+<details class="ask"><summary>Why does useSyncExternalStore say "sync"?</summary><p>Because updates it triggers are rendered synchronously, without the interruption that concurrent rendering allows, so that the whole screen shows one version of the store. Full explanation in <a href="0069-react-external-stores.html#why-sync">external stores</a>.</p></details>
+
+<h2 id="next"><span class="secno">13. </span>What next</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/reference/react/useContext">useContext</a>, <a href="https://react.dev/learn/scaling-up-with-reducer-and-context">Scaling Up with Reducer and Context</a>.</li>
+<li>Previous: <a href="0066-react-use-reducer.html">useReducer</a>. Next: <a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">58</span>: custom hooks and composition</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

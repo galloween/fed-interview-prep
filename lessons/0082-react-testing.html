@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>72 · Testing React components</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 72</span><!--/crumbs--></p>
+<h1>Testing React: queries, user events, async and <code>act</code></h1>
+<p><strong>Today's win:</strong> you can write a React component test that finds elements the way a user does, performs real interactions, waits correctly for asynchronous updates, and explain to an interviewer what <code>act</code> is for and why the warning about it appears.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://testing-library.com/docs/react-testing-library/intro">React Testing Library</a>, <a href="https://react.dev/reference/react/act">react.dev: act</a>. Testing strategy in general (pyramid, Storybook, end-to-end) is in <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>; the tool landscape is in <a href="0093-react-testing-tools.html">lesson <span data-ln="0093">85</span></a>. Cheat sheet: <a href="../reference/react-vocabulary.html">React vocabulary</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Test runner</dt><dd>The program that finds test files, runs them and reports results, for example Jest or Vitest. It is separate from the testing library (<a href="https://testing-library.com/docs/react-testing-library/intro">RTL is not a runner</a>).</dd>
+<dt>Simulated DOM</dt><dd>A JavaScript implementation of the DOM (jsdom, happy-dom) so component tests can run in Node without a browser.</dd>
+<dt>React Testing Library (RTL)</dt><dd>A small layer over DOM Testing Library that adds React helpers: <code>render</code>, <code>renderHook</code>, <code>act</code> (<a href="https://testing-library.com/docs/react-testing-library/api">API</a>).</dd>
+<dt>Query</dt><dd>A function that finds elements in the rendered DOM, such as <code>getByRole</code> (<a href="https://testing-library.com/docs/queries/about/">About queries</a>).</dd>
+<dt>Role and accessible name</dt><dd>What an element <em>is</em> (button, textbox, heading) and what it is <em>called</em> (its label or text), as assistive technology sees it. See <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>.</dd>
+<dt>user-event</dt><dd>A companion library that simulates whole user interactions rather than one DOM event (<a href="https://testing-library.com/docs/user-event/intro/">docs</a>).</dd>
+<dt>act</dt><dd>A helper that applies pending React updates and Effects before you assert (<a href="https://react.dev/reference/react/act">react.dev</a>).</dd>
+<dt>Mock</dt><dd>A stand-in that replaces a real dependency (a network, a clock, a module) in a test.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<p>A component test has four moves. It renders real React into a simulated DOM, looks for things as a user would, does something, then checks what the user would now see. It does not look inside the component: no state, no hooks, no method calls.</p>
+<figure>
+<svg viewBox="0 0 360 430" role="img" aria-label="Test flow: render, find by role or label, interact with user-event, wait and assert on the visible output, repeating interact and assert." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+<rect x="40" y="10" width="280" height="70" rx="8"/><rect x="40" y="120" width="280" height="70" rx="8"/><rect x="40" y="230" width="280" height="70" rx="8"/><rect x="40" y="340" width="280" height="70" rx="8"/></g>
+<g font-size="15" font-weight="700" text-anchor="middle" style="fill:var(--fg)">
+<text x="180" y="38">1. render(&lt;Login /&gt;)</text><text x="180" y="148">2. Find</text><text x="180" y="258">3. Interact</text><text x="180" y="368">4. Wait and assert</text></g>
+<g font-size="13" text-anchor="middle" style="fill:var(--muted)">
+<text x="180" y="62">real component, simulated DOM</text><text x="180" y="172">screen.getByRole('button')</text><text x="180" y="282">await user.click(button)</text><text x="180" y="392">await screen.findByText(...)</text></g>
+<g style="stroke:var(--muted)" stroke-width="2" fill="none"><path d="M180 80V116"/><path d="M180 190V226"/><path d="M180 300V336"/></g>
+<g style="fill:var(--muted)"><path d="M174 110h12l-6 10z"/><path d="M174 220h12l-6 10z"/><path d="M174 330h12l-6 10z"/></g>
+</svg>
+<figcaption>Render, find, interact, assert. Longer tests repeat steps 2 to 4.</figcaption>
+</figure>
+<p>The library's guiding principle: "The more your tests resemble the way your software is used, the more confidence they can give you" (<a href="https://testing-library.com/docs/guiding-principles">Testing Library</a>). The practical consequence: if you refactor state into a reducer and the screen behaves the same, no test should fail.</p>
+<div class="angular"><p><code>render()</code> plays the part of <code>TestBed.createComponent()</code>, but there is no testing module, no <code>fixture.componentInstance</code> to poke and no <code>fixture.detectChanges()</code>. You test through the DOM only. Angular has its own Testing Library flavour with the same queries, so the query half of this lesson transfers.</p></div>
+<details class="ask"><summary>Why not just assert on the component's state?</summary><p>State is an implementation detail. A test tied to it breaks on harmless refactors and can pass while the screen is wrong. Function components also give you no instance to read from, which pushes you towards testing behaviour.</p></details>
+
+<h2 id="first"><span class="secno">3. </span>A first test</h2>
+<p>Setup needs a runner, a simulated DOM and these packages: <code>@testing-library/react</code> with its peer <code>@testing-library/dom</code> (<a href="https://testing-library.com/docs/react-testing-library/intro">install</a>), usually plus <code>@testing-library/user-event</code> and <code>@testing-library/jest-dom</code> (extra DOM matchers). The examples use Vitest names; in Jest, <code>vi.fn()</code> is <code>jest.fn()</code>.</p>
+<h3 id="t-first"><span class="tier t1">Trivial</span>Render and look</h3>
+<pre><code>// Greeting.tsx
+export function Greeting({ name }: { name: string }) {
+  return &lt;h1&gt;Hello, {name}&lt;/h1&gt;;
+}
+
+// Greeting.test.tsx
+import '@testing-library/jest-dom/vitest';
+import { render, screen } from '@testing-library/react';
+import { expect, test } from 'vitest';
+import { Greeting } from './Greeting';
+
+test('greets the user by name', () =&gt; {
+  render(&lt;Greeting name="Ana" /&gt;);
+  expect(screen.getByRole('heading', { name: 'Hello, Ana' })).toBeInTheDocument();
+});</code></pre>
+<p><code>screen</code> is every query already bound to <code>document.body</code>, so you do not pass a container around (<a href="https://testing-library.com/docs/queries/about/">About queries</a>).</p>
+<details class="ask example"><summary>What does a jest-dom matcher add?</summary><p>Without it you write <code>expect(button.disabled).toBe(true)</code>. With it: <code>expect(button).toBeDisabled()</code>, <code>toHaveTextContent('Saved')</code>, <code>toHaveValue('a@b.io')</code>, and failures print the element.</p></details>
+
+<h2 id="queries"><span class="secno">4. </span>Queries: three verbs, one priority</h2>
+<p>Each query is a verb plus a way of matching: <code>getByRole</code>, <code>queryByText</code>, <code>findByLabelText</code>. The verb decides what happens when nothing is there (<a href="https://testing-library.com/docs/queries/about/">docs</a>):</p>
+<table>
+<tr><th>Verb</th><th>0 matches</th><th>1 match</th><th>Waits?</th><th>Use for</th></tr>
+<tr><td><code>getBy</code></td><td>throws</td><td>element</td><td>no</td><td>it must be there now</td></tr>
+<tr><td><code>queryBy</code></td><td><code>null</code></td><td>element</td><td>no</td><td>proving it is absent</td></tr>
+<tr><td><code>findBy</code></td><td>rejects</td><td>element</td><td>yes</td><td>it will appear soon</td></tr>
+</table>
+<p>With more than one match all three fail; use <code>getAllBy</code>, <code>queryAllBy</code> or <code>findAllBy</code> for lists.</p>
+<p>Which <em>matcher</em> to pick, in the documented order of preference: <code>ByRole</code> first, then <code>ByLabelText</code> (form fields), <code>ByPlaceholderText</code>, <code>ByText</code>, <code>ByDisplayValue</code>; then <code>ByAltText</code> and <code>ByTitle</code>; <code>ByTestId</code> only as the last resort.</p>
+<details class="ask example"><summary>Role with a name</summary>
+<pre><code>screen.getByRole('button', { name: /save/i });       // &lt;button&gt;Save draft&lt;/button&gt;
+screen.getByRole('textbox', { name: 'Email' });      // &lt;label&gt;Email &lt;input /&gt;&lt;/label&gt;
+screen.getByRole('heading', { level: 2 });           // &lt;h2&gt;
+screen.queryByRole('alert');                         // null when there is no error</code></pre></details>
+<details class="ask example"><summary>Searching inside one part of the page</summary>
+<pre><code>const row = screen.getByRole('row', { name: /alice/i });
+await user.click(within(row).getByRole('button', { name: 'Delete' }));</code></pre></details>
+<details class="ask"><summary>Why prefer getByRole over a test id?</summary><p>A role query only succeeds if the element is exposed to assistive technology with that role and name, so the test doubles as a light accessibility check. A test id passes even for an unlabelled <code>div</code> with a click handler. The cost: <code>getByRole</code> can be slow on large DOM trees (<a href="https://testing-library.com/docs/queries/byrole">ByRole</a>).</p></details>
+<details class="ask"><summary>String or regular expression?</summary><p>A string must match the whole text, case included (<code>exact: true</code> is the default). A regex such as <code>/save/i</code> matches part of it and ignores case. Too loose a regex can match two elements and fail the query.</p></details>
+
+<h2 id="events"><span class="secno">5. </span>Interactions: user-event, not fireEvent</h2>
+<p><code>fireEvent</code> dispatches exactly one DOM event. <code>user-event</code> performs an interaction: a click moves the pointer, presses, focuses, releases and clicks; typing produces key events per character. It also refuses what a user could not do, such as typing into a disabled field (<a href="https://testing-library.com/docs/user-event/intro/">intro</a>). Call <code>userEvent.setup()</code> before rendering and <code>await</code> every interaction.</p>
+<h3 id="t-form"><span class="tier t2">Intermediate</span>A form with a callback prop</h3>
+<pre><code>function LoginForm({ onSubmit }: { onSubmit: (email: string) =&gt; void }) {
+  const [email, setEmail] = useState('');
+  return (
+    &lt;form onSubmit={(e) =&gt; { e.preventDefault(); onSubmit(email); }}&gt;
+      &lt;label&gt;Email &lt;input value={email} onChange={(e) =&gt; setEmail(e.target.value)} /&gt;&lt;/label&gt;
+      &lt;button disabled={!email.includes('@')}&gt;Sign in&lt;/button&gt;
+    &lt;/form&gt;
+  );
+}
+
+test('submits the typed email', async () =&gt; {
+  const user = userEvent.setup();
+  const onSubmit = vi.fn();
+  render(&lt;LoginForm onSubmit={onSubmit} /&gt;);
+
+  const button = screen.getByRole('button', { name: 'Sign in' });
+  expect(button).toBeDisabled();
+
+  await user.type(screen.getByRole('textbox', { name: 'Email' }), 'ana@example.com');
+  await user.click(button);
+
+  expect(onSubmit).toHaveBeenCalledExactlyOnceWith('ana@example.com');
+});</code></pre>
+<p>Asserting that a callback prop was called is fine: it is the component's public output, the React counterpart of an <code>@Output()</code> (<a href="0059-react-state-batching.html#lifting">events up</a>).</p>
+<details class="ask example"><summary>Other interactions you will need</summary>
+<pre><code>await user.keyboard('{Enter}');
+await user.tab();                              // test focus order
+await user.clear(input);
+await user.selectOptions(select, 'GBP');
+await user.upload(fileInput, new File(['x'], 'id.png', { type: 'image/png' }));</code></pre></details>
+<details class="ask example"><summary>Testing new props: rerender</summary>
+<pre><code>const { rerender } = render(&lt;Price value={1} /&gt;);
+rerender(&lt;Price value={2} /&gt;);       // same instance, new props: state is kept
+expect(screen.getByText('2')).toBeInTheDocument();</code></pre></details>
+
+<h2 id="async"><span class="secno">6. </span>Asynchronous UI</h2>
+<p>Data arrives later, so the assertion must be able to retry. Three tools (<a href="https://testing-library.com/docs/dom-testing-library/api-async">async API</a>):</p>
+<table>
+<tr><th>Tool</th><th>Waits until</th></tr>
+<tr><td><code>findBy…</code></td><td>the element appears (<code>getBy</code> retried)</td></tr>
+<tr><td><code>waitFor(fn)</code></td><td><code>fn</code> stops throwing; default timeout 1000 ms, interval 50 ms</td></tr>
+<tr><td><code>waitForElementToBeRemoved</code></td><td>something that is there now disappears</td></tr>
+</table>
+<h3 id="t-async"><span class="tier t3">Advanced</span>Loading, success and failure with a fake server</h3>
+<p>Mock the network, not your own modules. MSW (Mock Service Worker) intercepts requests, so the component's real fetching code runs (<a href="https://mswjs.io/docs/quick-start">MSW quick start</a>).</p>
+<pre><code>const server = setupServer(
+  http.get('/api/balance', () =&gt; HttpResponse.json({ amount: 120, currency: 'GBP' })),
+);
+beforeAll(() =&gt; server.listen());
+afterEach(() =&gt; server.resetHandlers());   // drop per-test overrides
+afterAll(() =&gt; server.close());
+
+test('shows the balance', async () =&gt; {
+  render(&lt;Balance /&gt;);
+  expect(screen.getByRole('status')).toHaveTextContent('Loading');
+  expect(await screen.findByText('£120.00')).toBeInTheDocument();
+  expect(screen.queryByRole('status')).not.toBeInTheDocument();
+});
+
+test('shows an error when the request fails', async () =&gt; {
+  server.use(http.get('/api/balance', () =&gt; new HttpResponse(null, { status: 500 })));
+  render(&lt;Balance /&gt;);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load');
+});</code></pre>
+<details class="ask"><summary>What is wrong with putting several assertions and a click inside waitFor?</summary><p>The callback runs repeatedly until it stops throwing. A click inside it happens many times, and a failing second assertion makes you wait the full timeout for an unclear message. Keep one assertion inside, put actions outside. Note that a callback which merely returns <code>false</code> is not retried: it has to throw.</p></details>
+<details class="ask"><summary>How do you prove something never appears?</summary><p>First wait for a positive sign that the work has finished (the data is on screen), then assert <code>expect(screen.queryByRole('alert')).not.toBeInTheDocument()</code>. An absence check made too early passes for the wrong reason.</p></details>
+
+<h2 id="act"><span class="secno">7. </span><code>act</code> and the famous warning</h2>
+<p>React does not apply a state update the instant you call the setter: it schedules work (<a href="0059-react-state-batching.html#batching">batching</a>), and Effects run after the commit (<a href="0062-react-effects.html">Effects</a>). A test that asserts too early sees the old screen. <code>act</code> wraps a unit of work and flushes the resulting updates into the DOM before returning. React recommends the awaited async form and says the synchronous form will be deprecated (<a href="https://react.dev/reference/react/act">act</a>).</p>
+<pre><code>await act(async () =&gt; { root.render(&lt;Counter /&gt;); });
+// now the DOM and Effects are up to date: assert here</code></pre>
+<p>You rarely write it, because RTL's <code>render</code>, user interactions and async helpers already wrap their work in <code>act</code> and set the global flag <code>IS_REACT_ACT_ENVIRONMENT</code> for you. You do need it when <em>you</em> cause an update from outside React: advancing a fake timer, calling a method returned by a hook, pushing a fake WebSocket message.</p>
+<p>The warning "An update to X inside a test was not wrapped in act(...)" usually means the component updated after your test stopped looking. The preferred fix is to wait for the visible result with <code>findBy</code> or <code>waitFor</code>, not to sprinkle <code>act</code> around (<a href="https://testing-library.com/docs/react-testing-library/faq">RTL FAQ</a>).</p>
+<details class="ask example"><summary>Fake timers with user-event</summary>
+<pre><code>vi.useFakeTimers();
+const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+render(&lt;DebouncedSearch onSearch={onSearch} /&gt;);
+await user.type(screen.getByRole('searchbox'), 'ana');
+expect(onSearch).not.toHaveBeenCalled();
+act(() =&gt; vi.advanceTimersByTime(300));      // timer causes the update: wrap it
+expect(onSearch).toHaveBeenCalledWith('ana');
+vi.useRealTimers();</code></pre>
+<p>The <code>advanceTimers</code> option stops user-event's internal delays from hanging under a fake clock (<a href="https://testing-library.com/docs/user-event/options">options</a>). Fake timers and async helpers can interact badly in some runner setups; if a test hangs, check this first.</p></details>
+
+<h2 id="hooks"><span class="secno">8. </span>Testing hooks, context and providers</h2>
+<p>Test a custom hook through a component that uses it when you can. For a reusable hook with its own contract, <code>renderHook</code> runs it in a throwaway component; <code>result.current</code> holds the latest returned value (<a href="https://testing-library.com/docs/react-testing-library/api">API</a>).</p>
+<pre><code>const { result } = renderHook(() =&gt; useCounter(5));
+expect(result.current.count).toBe(5);
+act(() =&gt; result.current.increment());     // you cause the update: act
+expect(result.current.count).toBe(6);       // read result.current again, do not destructure early</code></pre>
+<p>A component that reads context needs the provider around it. Pass a <code>wrapper</code>, and collect your app's providers in one helper so tests stay short:</p>
+<pre><code>function renderWithApp(ui: React.ReactElement, { user = guest } = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Wrapper({ children }: { children: React.ReactNode }) {
+    return (
+      &lt;QueryClientProvider client={client}&gt;
+        &lt;UserContext value={user}&gt;{children}&lt;/UserContext&gt;
+      &lt;/QueryClientProvider&gt;
+    );
+  }
+  return render(ui, { wrapper: Wrapper });
+}</code></pre>
+<p>Create a <strong>new</strong> client or store inside the helper. A module-level one leaks cached data from one test into the next. Turning retries off avoids a failure test timing out while the query library retries (<a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">78</span></a>). Context itself is in <a href="0067-react-context-di.html">lesson <span data-ln="0067">57</span></a>.</p>
+<div class="angular"><p>The wrapper is what <code>providers: [...]</code> in <code>TestBed.configureTestingModule</code> does: substitute a fake service by providing a different value. In React the "service" is often just a prop or a context value, so the substitute is a plain object.</p></div>
+<details class="ask"><summary>Should I shallow-render to isolate a component from its children?</summary><p>RTL deliberately has no shallow rendering: it tests implementation details and lowers confidence (<a href="https://testing-library.com/docs/react-testing-library/faq">FAQ</a>). Render the real tree and mock only the edges: network, time, browser APIs that the simulated DOM lacks.</p></details>
+<details class="ask"><summary>What can a simulated DOM not tell you?</summary><p>It does no layout or painting, so sizes are zero and CSS-driven visibility is unreliable. Scrolling, virtualisation, drag-and-drop and visual regressions need a real browser (Playwright, or a browser test mode), see <a href="0093-react-testing-tools.html">lesson <span data-ln="0093">85</span></a>.</p></details>
+
+<h2 id="predict"><span class="secno">9. </span>Predict the output</h2>
+<p>The DOM contains <code>&lt;button&gt;Save&lt;/button&gt;&lt;button&gt;Cancel&lt;/button&gt;</code>. For each line write <code>ok</code>, <code>null</code> or <code>throws</code>.</p>
+<div class="predict" data-answer="ok throws null throws" data-label="Predict the query result" data-placeholder="ok, null or throws, four times"><pre><code>screen.getByRole('button', { name: 'Save' });   // 1
+screen.getByRole('button');                      // 2
+screen.queryByRole('alert');                     // 3
+screen.getByRole('alert');                       // 4</code></pre>
+<div class="why">Line 2 matches two buttons, and a single-element query throws on more than one match. Line 3 returns <code>null</code> for no match; line 4 throws.</div></div>
+
+<h2 id="quiz"><span class="secno">10. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which query asserts that an error message is absent?</p>
+<button>getByRole, wrapped inside an assertion</button>
+<button data-correct>queryByRole, then expecting no element</button>
+<button>findByRole, expecting a rejected promise</button>
+<button>getAllByRole, then checking the length</button>
+<div class="why">Only the queryBy family returns an empty result instead of failing.</div></div>
+<div class="q"><p>2. Why prefer user-event over fireEvent?</p>
+<button>It runs much faster in jsdom</button>
+<button>It skips the rendering step entirely</button>
+<button data-correct>It simulates the whole interaction sequence</button>
+<button>It removes the need to await</button>
+<div class="why">It fires the related events and respects disabled or hidden elements.</div></div>
+<div class="q"><p>3. What does act do?</p>
+<button data-correct>Flushes pending updates before you assert</button>
+<button>Mocks every network request it makes</button>
+<button>Disables Strict Mode for the test</button>
+<button>Renders the component without any Effects</button>
+<div class="why">It makes the DOM reflect the work before the next line runs.</div></div>
+<div class="q"><p>4. An "not wrapped in act" warning appears after a fetch. Best fix?</p>
+<button>Silence console errors in the setup</button>
+<button>Add a fixed delay with setTimeout</button>
+<button>Wrap the render call in act</button>
+<button data-correct>Await the visible result with findBy</button>
+<div class="why">The update happens after the test stopped waiting; wait for what it changes.</div></div>
+<div class="q"><p>5. Where should the network be faked?</p>
+<button>Inside each component's own useEffect hook</button>
+<button data-correct>At the request boundary with MSW</button>
+<button>By swapping the component for stubs</button>
+<button>By shallow rendering without its children</button>
+<div class="why">Your real fetching, parsing and error code still runs.</div></div>
+<div class="q"><p>6. A test with retries enabled times out on a 500 response. Why?</p>
+<button>MSW cannot return server errors</button>
+<button>findBy never waits for failures</button>
+<button data-correct>The library is still retrying</button>
+<button>Error boundaries are disabled here</button>
+<div class="why">Disable retries in the test client.</div></div>
+
+<h2 id="turn"><span class="secno">11. </span>Your turn: test the typeahead</h2>
+<p>For a <code>UserSearch({ search })</code> component (the live-coding task of <a href="0063-react-mock-1.html">mock 1</a>), list the tests you would write, then write the race-condition one.</p>
+<details><summary>Show solution</summary>
+<p>Tests: empty query shows the hint and calls nothing; loading then results; "No results"; error with <code>role="alert"</code>; an earlier, slower response never overwrites a later one; unmount aborts the request.</p>
+<pre><code>test('ignores a stale response', async () =&gt; {
+  const user = userEvent.setup();
+  const pending = new Map&lt;string, (u: User[]) =&gt; void&gt;();
+  const search = vi.fn((q: string) =&gt; new Promise&lt;User[]&gt;((done) =&gt; pending.set(q, done)));
+  render(&lt;UserSearch search={search} /&gt;);
+
+  await user.type(screen.getByRole('textbox', { name: 'Search users' }), 'an');
+  // resolve the newer request first, then the older one
+  await act(async () =&gt; pending.get('an')!([{ id: '2', name: 'Anna' }]));
+  await act(async () =&gt; pending.get('a')!([{ id: '1', name: 'Alan' }]));
+
+  expect(screen.getByText('Anna')).toBeInTheDocument();
+  expect(screen.queryByText('Alan')).not.toBeInTheDocument();
+});</code></pre>
+<p>Controlling the promises by hand makes the ordering deterministic. The component passes only if it cancels or ignores stale work (<a href="0065-react-stale-closures-effect-events.html">races</a>): with a plain promise that ignores the abort signal, it needs an <code>ignore</code> flag or a <code>signal.aborted</code> check before setting state. A solution that relies only on <code>AbortError</code> being thrown would fail this test, which is a useful finding.</p></details>
+
+<h2 id="interview"><span class="secno">12. </span>Interviewer asks</h2>
+<details class="ask"><summary>What do you test, and what do you not test?</summary><p>Test behaviour users rely on: what is shown for each state, what happens on interaction, accessibility-relevant names and focus, edge and error cases. Do not test React itself, third-party libraries, private state, class names or markup structure.</p></details>
+<details class="ask"><summary>Are snapshot tests useful?</summary><p>Large snapshots fail on any markup change and get approved without reading. A small inline snapshot of a formatter's output can be fine. For visual regressions use screenshot testing in a real browser.</p></details>
+<details class="ask"><summary>How do you test an error boundary?</summary><p>Render a child that throws inside the boundary and assert the fallback is shown with <code>findByRole('alert')</code>; then fix the cause, press "Retry" and assert recovery. React logs caught errors to the console, so silence or assert on <code>console.error</code> for that test (<a href="0084-react-architecture.html#boundaries">error boundaries</a>).</p></details>
+<details class="ask"><summary>Why does my Effect run twice in one test but not another?</summary><p>Strict Mode in development runs setup, cleanup, setup. RTL does not wrap in Strict Mode by default; it can be enabled per render or globally with <code>reactStrictMode</code> (<a href="https://testing-library.com/docs/react-testing-library/api">API</a>). Turning it on is a cheap way to catch missing cleanup.</p></details>
+
+<h2 id="spoken"><span class="secno">13. </span>Your spoken answer (60 seconds)</h2>
+<p>"How do you test React components?" Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="testing-answer"><p>I test behaviour through the DOM with React Testing Library on Vitest or Jest. I query by role and accessible name, so tests survive refactors and catch missing labels, and I drive the UI with user-event because it reproduces real interaction sequences. For asynchronous UI I wait for visible results with findBy or waitFor, and I fake the network at the boundary with MSW so my fetching code really runs. act is what flushes React's work before assertions; the library calls it for me, and when the warning appears it usually means my test finished before the UI did. Hooks I test through components, or with renderHook for reusable ones. Layout and full journeys go to a small set of Playwright tests.</p></div></details>
+
+<h2 id="next"><span class="secno">14. </span>What next</h2>
+<ul>
+<li><a href="https://testing-library.com/docs/queries/about/">About queries</a>, <a href="https://testing-library.com/docs/user-event/intro/">user-event</a>, <a href="https://react.dev/reference/react/act">act</a>.</li>
+<li>Next: <a href="0083-react-typescript.html">lesson <span data-ln="0083">73</span>: TypeScript with React</a>. Related: <a href="0093-react-testing-tools.html">testing tools</a>, <a href="0029-testing-strategy-storybook.html">testing strategy and Storybook</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask follow-up questions in the chat; paste a test that behaves oddly and we will take it apart.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

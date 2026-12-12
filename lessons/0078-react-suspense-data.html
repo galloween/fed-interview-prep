@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>68 · Suspense and data fetching</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 68</span><!--/crumbs--></p>
+<h1>Suspense, use and data fetching: loading states without the flag soup</h1>
+<p><strong>Today's win:</strong> you can explain how a component "suspends", place Suspense and error boundaries deliberately, spot a request waterfall, and say what a query library adds.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://react.dev/reference/react/Suspense">react.dev: Suspense</a>, <a href="https://react.dev/reference/react/use">react.dev: use</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Promise</dt><dd>An object standing for a result that arrives later. It is <em>pending</em>, then <em>fulfilled</em> or <em>rejected</em> (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>).</dd>
+<dt>Suspend</dt><dd>A component tells React "I cannot render yet". React renders something else and tries again later.</dd>
+<dt>Suspense boundary</dt><dd>A <code>&lt;Suspense fallback={…}&gt;</code> element. It shows the fallback while anything inside it is suspended (<a href="https://react.dev/reference/react/Suspense">react.dev</a>).</dd>
+<dt>use</dt><dd>A React API that reads the value of a promise or a context during render. Unlike hooks, it may be called inside <code>if</code> and loops (<a href="https://react.dev/reference/react/use">react.dev</a>).</dd>
+<dt>Error boundary</dt><dd>A component that catches errors thrown while rendering its children and shows a fallback instead (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev</a>).</dd>
+<dt>Waterfall</dt><dd>Requests that start one after another although they could have run at the same time.</dd>
+<dt>Cache</dt><dd>Stored results, so asking again for the same thing does not start a new request.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<p>Without Suspense every component that loads data manages its own flags:</p>
+<pre><code>const [data, setData] = useState&lt;User | null&gt;(null);
+const [error, setError] = useState&lt;Error | null&gt;(null);
+const [loading, setLoading] = useState(true);
+useEffect(() =&gt; { /* fetch, set three things, ignore stale replies */ }, [id]);
+if (loading) return &lt;Spinner /&gt;;
+if (error) return &lt;Oops /&gt;;
+return &lt;h1&gt;{data!.name}&lt;/h1&gt;;</code></pre>
+<p>With Suspense the component is written as if the data were there. "Loading" is handled by the nearest Suspense boundary above it, "failed" by the nearest error boundary.</p>
+<pre><code>function Name({ userPromise }: { userPromise: Promise&lt;User&gt; }) {
+  const user = use(userPromise);
+  return &lt;h1&gt;{user.name}&lt;/h1&gt;;
+}</code></pre>
+<figure>
+<svg viewBox="0 0 400 330" role="img" aria-label="A component calls use on a pending promise and suspends. The nearest Suspense boundary shows its fallback. When the promise is fulfilled React retries the render and shows the content. If the promise is rejected, the nearest error boundary shows its fallback instead." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+  <defs><marker id="sd-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)">
+    <rect x="80" y="10" width="240" height="46" rx="8"/><rect x="80" y="90" width="240" height="46" rx="8"/><rect x="80" y="170" width="240" height="46" rx="8"/>
+    <rect x="10" y="260" width="180" height="56" rx="8" style="stroke:var(--ok)"/><rect x="210" y="260" width="180" height="56" rx="8" style="stroke:var(--bad)"/>
+  </g>
+  <g font-size="14" text-anchor="middle" style="fill:var(--fg)">
+    <text x="200" y="38">render: use(promise)</text>
+    <text x="200" y="118">pending: component suspends</text>
+    <text x="200" y="198">Suspense shows fallback</text>
+    <text x="100" y="284">fulfilled: retry,</text><text x="100" y="303">show content</text>
+    <text x="300" y="284">rejected: error</text><text x="300" y="303">boundary fallback</text>
+  </g>
+  <g fill="none" stroke-width="1.5" style="stroke:var(--muted)" marker-end="url(#sd-a)">
+    <path d="M200,56 V88"/><path d="M200,136 V168"/><path d="M160,216 L110,258"/><path d="M240,216 L290,258"/>
+  </g>
+</svg>
+<figcaption>Loading and failure are declared in the tree, not coded in each component.</figcaption>
+</figure>
+
+<h2 id="activates"><span class="secno">3. </span>What does and does not suspend</h2>
+<table>
+<tr><th>Suspends</th><th>Does not suspend</th></tr>
+<tr><td>A <code>lazy</code> component whose code is loading</td><td>A <code>fetch</code> inside <code>useEffect</code></td></tr>
+<tr><td><code>use(promise)</code> with a cached promise</td><td>A fetch in a click handler</td></tr>
+<tr><td>Data from a Suspense-enabled library or framework</td><td>Plain <code>useState</code> loading flags</td></tr>
+<tr><td>Stylesheets rendered with <code>precedence</code></td><td></td></tr>
+<tr><td>Images and fonts, during a <code>&lt;ViewTransition&gt;</code> reveal (<a href="0081-react-new-apis.html#view-transition">more</a>)</td><td></td></tr>
+</table>
+<p>Source: the <a href="https://react.dev/reference/react/Suspense">Suspense reference</a>.</p>
+<details class="ask"><summary>I wrapped my component in Suspense and the fallback never appears. Why?</summary><p>Almost always because the component fetches in an Effect. Suspense cannot see Effects. The component renders successfully with empty data, so nothing suspends. Move the fetch to a source that can suspend, or keep your own loading flag.</p></details>
+
+<h2 id="boundaries"><span class="secno">4. </span>Where to put boundaries</h2>
+<p>Everything under one boundary appears together, when all of it is ready. Nested boundaries reveal in steps. So a boundary is a product decision: "what may appear on its own?"</p>
+<pre><code>&lt;Suspense fallback={&lt;PageSkeleton /&gt;}&gt;
+  &lt;ProfileHeader /&gt;                      {/* page waits for this */}
+  &lt;Suspense fallback={&lt;FeedSkeleton /&gt;}&gt;
+    &lt;Feed /&gt;                             {/* may arrive later */}
+  &lt;/Suspense&gt;
+&lt;/Suspense&gt;</code></pre>
+<figure>
+<svg viewBox="0 0 400 250" role="img" aria-label="Three stages over time. First the page skeleton. Then the profile header with a feed skeleton below it. Then the header and the full feed." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <g stroke-width="1.5" style="fill:none;stroke:var(--rule)">
+    <rect x="6" y="28" width="120" height="180" rx="8"/><rect x="140" y="28" width="120" height="180" rx="8"/><rect x="274" y="28" width="120" height="180" rx="8"/>
+  </g>
+  <g font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)"><text x="66" y="18">1</text><text x="200" y="18">2</text><text x="334" y="18">3</text></g>
+  <g style="fill:var(--code-bg)"><rect x="16" y="40" width="100" height="40"/><rect x="16" y="90" width="100" height="106"/><rect x="150" y="90" width="100" height="106"/></g>
+  <g style="fill:none;stroke:var(--accent)" stroke-width="2"><rect x="150" y="40" width="100" height="40"/><rect x="284" y="40" width="100" height="40"/><rect x="284" y="90" width="100" height="106"/></g>
+  <g font-size="13" text-anchor="middle" style="fill:var(--fg)">
+    <text x="66" y="128">page</text><text x="66" y="146">skeleton</text>
+    <text x="200" y="65">header</text><text x="200" y="128">feed</text><text x="200" y="146">skeleton</text>
+    <text x="334" y="65">header</text><text x="334" y="148">feed</text>
+  </g>
+  <text x="200" y="234" font-size="13" text-anchor="middle" style="fill:var(--muted)">time →</text>
+</svg>
+<figcaption>Outer content first, inner content when it is ready.</figcaption>
+</figure>
+<p>React also throttles reveals to at most one every 300 ms, so boundaries that finish close together pop in together and the screen does not flicker (<a href="https://react.dev/reference/react/Suspense">react.dev</a>).</p>
+
+<h2 id="use-cache"><span class="secno">5. </span>use and the cached promise</h2>
+<p>The single most common mistake is creating the promise during render:</p>
+<pre><code>const user = use(fetch(`/api/users/${id}`).then(r =&gt; r.json()));   // wrong</code></pre>
+<p>Every attempt creates a <em>new</em> pending promise, so React keeps showing the fallback and warns about an uncached promise (<a href="https://react.dev/reference/react/use">react.dev</a>). The promise must be the same object on every attempt: create it outside render (framework loader, event handler, parent Server Component) or cache it.</p>
+<h3 id="a-tiny-cache"><span class="tier t1">Trivial</span>A tiny cache</h3>
+<pre><code>const cache = new Map&lt;string, Promise&lt;User&gt;&gt;();
+
+function fetchUser(id: string): Promise&lt;User&gt; {
+  let promise = cache.get(id);
+  if (!promise) {
+    promise = fetch(`/api/users/${id}`).then(r =&gt; {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json() as Promise&lt;User&gt;;
+    });
+    cache.set(id, promise);
+  }
+  return promise;
+}
+
+function Profile({ id }: { id: string }) {
+  const user = use(fetchUser(id));
+  return &lt;h1&gt;{user.name}&lt;/h1&gt;;
+}</code></pre>
+<p>This shows the principle only. It never expires entries, never retries, and keeps a rejected promise forever. Those are the jobs a library does.</p>
+<details class="ask"><summary>Why not useMemo to keep the promise?</summary><p>A component that suspends before it has ever mounted keeps no state or memoised values; React retries it from scratch (<a href="https://react.dev/reference/react/Suspense">react.dev</a>). The cache has to live somewhere that survives: outside the component, or in a parent above the boundary.</p></details>
+<details class="ask example"><summary>use can be conditional</summary><pre><code>function Price({ show, pricePromise }: Props) {
+  if (!show) return null;
+  const price = use(pricePromise);   // allowed after an early return
+  return &lt;b&gt;{price}&lt;/b&gt;;
+}</code></pre></details>
+<div class="angular"><p>The nearest things are the <code>async</code> pipe (read a future value in the template) and <code>@defer</code> with <code>@loading</code> and <code>@error</code> blocks. The difference: in React the "loading" block is declared by an <em>ancestor</em>, and covers any number of descendants at once.</p></div>
+
+<h2 id="errors"><span class="secno">6. </span>Errors: the other boundary</h2>
+<p>A rejected promise read with <code>use</code> becomes an error thrown during render, which goes to the nearest error boundary. <code>use</code> cannot be wrapped in <code>try</code>/<code>catch</code> (<a href="https://react.dev/reference/react/use">react.dev</a>). There is still no function-component form of an error boundary: write one class once, or use the <code>react-error-boundary</code> package (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev</a>).</p>
+<pre><code>class ErrorBoundary extends Component&lt;
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+&gt; {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: Error, info: ErrorInfo) { log(error, info.componentStack); }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
+
+&lt;ErrorBoundary key={id} fallback={&lt;p&gt;Could not load the profile.&lt;/p&gt;}&gt;
+  &lt;Suspense fallback={&lt;Spinner /&gt;}&gt;
+    &lt;Profile id={id} /&gt;
+  &lt;/Suspense&gt;
+&lt;/ErrorBoundary&gt;</code></pre>
+<p>Boundaries do <strong>not</strong> catch errors in event handlers, in <code>setTimeout</code> callbacks, during server rendering, or in the boundary itself. Errors thrown inside a <code>startTransition</code> from <code>useTransition</code> are caught.</p>
+<details class="ask"><summary>How do you offer "Try again"?</summary><p>Reset the boundary (change its <code>key</code> or reset its state) <em>and</em> remove the rejected promise from the cache. Resetting only the boundary reads the same rejected promise and fails again immediately.</p></details>
+
+<h2 id="waterfalls"><span class="secno">7. </span>Waterfalls</h2>
+<figure>
+<svg viewBox="0 0 400 230" role="img" aria-label="Sequential requests: user, then posts starting after user ends, then comments after posts. Parallel requests: all three start at the same time and finish much sooner." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <g font-size="14" font-weight="700" style="fill:var(--fg)"><text x="8" y="18">Waterfall</text><text x="8" y="138">Parallel</text></g>
+  <g style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"><rect x="8" y="28" width="110" height="24" rx="4"/><rect x="118" y="58" width="130" height="24" rx="4"/><rect x="248" y="88" width="110" height="24" rx="4"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"><rect x="8" y="146" width="110" height="24" rx="4"/><rect x="8" y="174" width="130" height="24" rx="4"/><rect x="8" y="202" width="110" height="24" rx="4"/></g>
+  <g font-size="13" style="fill:var(--fg)"><text x="16" y="45">user</text><text x="126" y="75">posts</text><text x="256" y="105">comments</text><text x="16" y="163">user</text><text x="16" y="191">posts</text><text x="16" y="219">comments</text></g>
+</svg>
+<figcaption>Sequential cost is the sum of the requests; parallel cost is the slowest one.</figcaption>
+</figure>
+<p>Two ways to create a waterfall by accident:</p>
+<ul>
+<li><strong>In one component:</strong> <code>use(getA())</code> suspends before <code>getB()</code> is even called.</li>
+<li><strong>Parent and child:</strong> the child only starts its request when it renders, which is after the parent's data arrived.</li>
+</ul>
+<h3 id="start-first-read"><span class="tier t2">Intermediate</span>Start first, read later</h3>
+<pre><code>// Waterfall
+const user = use(fetchUser(id));
+const posts = use(fetchPosts(id));     // not called until user has arrived
+
+// Parallel
+const userPromise = fetchUser(id);     // both requests start now
+const postsPromise = fetchPosts(id);
+const user = use(userPromise);
+const posts = use(postsPromise);</code></pre>
+<h3 id="start-on-intent"><span class="tier t3">Advanced</span>Start on intent, above the component</h3>
+<pre><code>function openProfile(id: string) {
+  fetchUser(id); fetchPosts(id);                 // render-as-you-fetch
+  startTransition(() =&gt; setProfileId(id));
+}</code></pre>
+<p>The click starts the requests; rendering only reads them. Route loaders do the same (<a href="0089-react-routing.html">lesson <span data-ln="0089">79</span></a>).</p>
+
+<h2 id="transitions"><span class="secno">8. </span>Keeping the old content while loading new</h2>
+<p>If visible content suspends again because of an ordinary update, React replaces it with the fallback, which looks like a flash. If the update is a <strong>transition</strong> (marked with <code>startTransition</code>) or comes through <code>useDeferredValue</code>, React keeps the old content until the new one is ready (<a href="https://react.dev/reference/react/Suspense">react.dev</a>, <a href="0073-react-concurrent.html">lesson <span data-ln="0073">63</span></a>).</p>
+<pre><code>const [isPending, startTransition] = useTransition();
+const [id, setId] = useState('1');
+
+&lt;button onClick={() =&gt; startTransition(() =&gt; setId('2'))}&gt;Next&lt;/button&gt;
+&lt;div style={{ opacity: isPending ? 0.5 : 1 }}&gt;
+  &lt;Suspense fallback={&lt;Spinner /&gt;}&gt;
+    &lt;Profile id={id} /&gt;
+  &lt;/Suspense&gt;
+&lt;/div&gt;</code></pre>
+<p>Sometimes you want the fallback: a different user's profile is different content. Give the boundary a <code>key={id}</code> and it starts afresh.</p>
+
+<h2 id="query"><span class="secno">9. </span>What a query library adds: TanStack Query briefly</h2>
+<p>Data from a server is a <em>copy</em> that can go out of date. TanStack Query manages those copies. Each query has a <strong>query key</strong> (an array naming the data) and a <strong>query function</strong> (how to fetch it).</p>
+<pre><code>const { data, isPending, error } = useQuery({
+  queryKey: ['user', id],
+  queryFn: ({ signal }) =&gt; getUser(id, signal),
+  staleTime: 30_000,
+});</code></pre>
+<table>
+<tr><th>Default (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/important-defaults">docs</a>)</th><th>Meaning</th></tr>
+<tr><td><code>staleTime</code> 0</td><td>Cached data is immediately considered stale</td></tr>
+<tr><td>Refetch on mount, window focus, reconnect</td><td>Stale data is refreshed in the background</td></tr>
+<tr><td><code>gcTime</code> 5 minutes</td><td>Unused cache entries are then discarded</td></tr>
+<tr><td>3 retries with growing delay</td><td>Failures are retried before an error shows</td></tr>
+</table>
+<p>For Suspense there is <code>useSuspenseQuery</code>, where <code>data</code> is always defined. Several of them in one component run one after another, a waterfall; use <code>useSuspenseQueries</code> or prefetch (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/suspense">docs</a>). Deeper treatment: <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">78</span></a>.</p>
+<div class="angular"><p>Roughly the job of a data service with a cache built from <code>shareReplay</code>, plus refresh, retry and garbage collection that you would otherwise write by hand.</p></div>
+
+<h2 id="predict"><span class="secno">10. </span>Predict the order</h2>
+<p>Both functions return cached promises. <code>getUser</code> takes 100 ms, <code>getPosts</code> 100 ms. Each logs <code>user-start</code> or <code>posts-start</code> when it first creates its request. The component logs <code>done</code> after both values are read. Type the three words in order, then think about the total time.</p>
+<div class="predict" data-answer="user-start posts-start done"><pre><code>function Page() {
+  const user = use(getUser());
+  const posts = use(getPosts());
+  console.log('done');
+  return &lt;List user={user} posts={posts} /&gt;;
+}</code></pre>
+<div class="why">The order looks harmless, but <code>posts-start</code> happens about 100 ms after <code>user-start</code>: the first <code>use</code> suspends before <code>getPosts</code> is reached. Total about 200 ms instead of 100 ms.</div></div>
+
+<h2 id="check"><span class="secno">11. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which of these makes a Suspense fallback appear?</p>
+<button>A fetch inside an effect</button>
+<button data-correct>Reading a pending cached promise</button>
+<button>A fetch inside click handlers</button>
+<button>Setting a loading state flag</button>
+<div class="why">Only Suspense-aware sources suspend; Effects and handlers are invisible to it.</div></div>
+<div class="q"><p>2. Why must the promise given to use be cached?</p>
+<button>Otherwise the browser would block repeated requests</button>
+<button>Otherwise the promise can never be rejected</button>
+<button data-correct>Otherwise each render creates another pending one</button>
+<button>Otherwise context providers stop updating their consumers</button>
+<div class="why">A new promise each attempt means React never sees it finish.</div></div>
+<div class="q"><p>3. Who handles a rejected promise read with use?</p>
+<button data-correct>The nearest error boundary above it</button>
+<button>The nearest Suspense fallback above it</button>
+<button>A try block around the call</button>
+<button>An effect cleanup in the parent</button>
+<div class="why">Suspense covers waiting; error boundaries cover failure.</div></div>
+<div class="q"><p>4. How do you avoid replacing visible content with a fallback?</p>
+<button>Move the boundary into each component</button>
+<button>Wrap the component with memo only</button>
+<button>Call use inside an effect instead</button>
+<button data-correct>Make the triggering update a transition</button>
+<div class="why">Transitions keep the current screen until the next one is ready.</div></div>
+<div class="q"><p>5. Which error does an error boundary miss?</p>
+<button>A throw during a child's render</button>
+<button data-correct>A throw inside a click handler</button>
+<button>A rejection read with use later</button>
+<button>A failed lazy import during render</button>
+<div class="why">Handlers run outside rendering; catch those yourself.</div></div>
+
+<h2 id="turn"><span class="secno">12. </span>Your turn</h2>
+<p><strong>Task (10 minutes).</strong> A dashboard shows an account header, a balance chart and a transaction list. The header is essential; the chart and list are slow and independent. Sketch the boundaries and say where each request starts.</p>
+<details><summary>Show a solution</summary><pre><code>const header = fetchHeader(id), balance = fetchBalance(id), list = fetchList(id);
+// started in a route loader or event handler, cached by id
+
+&lt;ErrorBoundary fallback={&lt;PageError /&gt;}&gt;
+  &lt;Suspense fallback={&lt;PageSkeleton /&gt;}&gt;
+    &lt;Header promise={header} /&gt;
+    &lt;ErrorBoundary fallback={&lt;ChartError /&gt;}&gt;
+      &lt;Suspense fallback={&lt;ChartSkeleton /&gt;}&gt;&lt;Chart promise={balance} /&gt;&lt;/Suspense&gt;
+    &lt;/ErrorBoundary&gt;
+    &lt;ErrorBoundary fallback={&lt;ListError /&gt;}&gt;
+      &lt;Suspense fallback={&lt;ListSkeleton /&gt;}&gt;&lt;Transactions promise={list} /&gt;&lt;/Suspense&gt;
+    &lt;/ErrorBoundary&gt;
+  &lt;/Suspense&gt;
+&lt;/ErrorBoundary&gt;</code></pre>
+<p>All three requests start together. A broken chart does not take the page down.</p></details>
+
+<h2 id="speak"><span class="secno">13. </span>Your spoken answer (60 seconds)</h2>
+<p>"How does Suspense work, and how do you fetch data in React?" Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="suspense-answer"><p>A component can suspend while it waits for code or data; the nearest Suspense boundary shows a fallback and React retries when the promise settles. Failures go to an error boundary. Suspense only works with sources built for it: lazy, use with a cached promise, or a framework or library; it does not see fetches in Effects. I avoid waterfalls by starting requests early and together, and I use transitions so updates keep the old screen. For real applications I use a framework's loader or TanStack Query, which handle caching, deduplication, staleness and retries.</p></div></details>
+<details><summary>Follow-up: is fetching in useEffect wrong?</summary><p>No, but it has costs: it starts only after the first paint of that component, invites waterfalls, and you handle cancellation and stale replies yourself (<a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">55</span></a>).</p></details>
+
+<h2 id="next"><span class="secno">14. </span>What next</h2>
+<ul>
+<li>Primary sources: <a href="https://react.dev/reference/react/Suspense">Suspense</a>, <a href="https://react.dev/reference/react/use">use</a>.</li>
+<li>Previous: <a href="0077-react-mock-3.html">lesson <span data-ln="0077">67</span></a>. Next: <a href="0079-react-actions-forms.html">lesson <span data-ln="0079">69</span></a>, sending data back.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
+<script src="../assets/quiz.js?v=99fabae7"></script>
+<script src="../assets/predict.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
+</main></body></html>

@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>73 · TypeScript with React</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 73</span><!--/crumbs--></p>
+<h1>TypeScript with React: props, events, refs, generics and polymorphism</h1>
+<p><strong>Today's win:</strong> you can type any component a reviewer throws at you, including a generic list and a button that may render as a link, and you know which types React gives you so that you do not invent your own.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://react.dev/learn/typescript">react.dev: Using TypeScript</a>. Type-system background: <a href="0023-typescript-generics.html">generics</a>, <a href="0024-discriminated-unions-typed-apis.html">discriminated unions</a>, <a href="0025-utility-mapped-conditional-types.html">utility types</a>. Cheat sheet: <a href="../reference/react-jsx-syntax.html">JSX syntax</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt><code>@types/react</code></dt><dd>The package holding React's type definitions; React itself is written without shipping them (<a href="https://react.dev/learn/typescript">setup</a>).</dd>
+<dt><code>.tsx</code></dt><dd>The file extension a TypeScript file needs when it contains JSX.</dd>
+<dt><code>ReactNode</code></dt><dd>Anything React can render: elements, strings, numbers, arrays of these, <code>null</code>, booleans.</dd>
+<dt><code>ReactElement</code></dt><dd>Only a JSX element object, not a string or number (<a href="0056-react-elements.html">elements</a>).</dd>
+<dt>Synthetic event</dt><dd>React's wrapper around the browser event, typed by names such as <code>React.ChangeEvent&lt;HTMLInputElement&gt;</code>.</dd>
+<dt>Discriminated union props</dt><dd>Props with a literal "tag" field that decides which other props are allowed.</dd>
+<dt>Generic component</dt><dd>A component with a type parameter, so one prop's type decides another's.</dd>
+<dt>Polymorphic component</dt><dd>A component whose rendered element is chosen by the caller, usually with an <code>as</code> prop.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: a component is a function, so type its argument</h2>
+<p>There is almost nothing React-specific to learn at first. A component is a function taking one object. JSX attributes are the properties of that object, so TypeScript checks <code>&lt;Price amount="5" /&gt;</code> the way it checks <code>Price({ amount: "5" })</code>. There is no template compiler and no second type system: errors come from the ordinary checker.</p>
+<figure>
+<svg viewBox="0 0 360 340" role="img" aria-label="The props type flows to two places: it checks the JSX attributes written by the parent, and it types the variables inside the component." style="display:block;width:100%;max-width:26rem;height:auto;margin:0 auto">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="60" y="130" width="240" height="70" rx="8"/><rect x="40" y="10" width="280" height="70" rx="8"/><rect x="40" y="250" width="280" height="70" rx="8"/></g>
+<g font-size="15" font-weight="700" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="40">Parent's JSX</text><text x="180" y="160">type PriceProps</text><text x="180" y="280">Component body</text></g>
+<g font-size="13" text-anchor="middle" style="fill:var(--muted)"><text x="180" y="62">&lt;Price amount={5} /&gt;</text><text x="180" y="182">amount: number</text><text x="180" y="304">amount.toFixed(2)</text></g>
+<g style="stroke:var(--muted)" stroke-width="2" fill="none"><path d="M180 130V86"/><path d="M180 200V244"/></g>
+<g style="fill:var(--muted)"><path d="M174 92h12l-6-10z"/><path d="M174 238h12l-6 10z"/></g>
+</svg>
+<figcaption>One declaration checks the caller and types the body.</figcaption>
+</figure>
+<div class="angular"><p>Angular types <code>@Input()</code>/<code>input()</code> fields on a class and relies on <code>strictTemplates</code> to check the template. In React the parent's JSX is TypeScript already, so required props, excess props and wrong types are caught with no extra setting.</p></div>
+
+<h2 id="props"><span class="secno">3. </span>Props and children</h2>
+<h3 id="t-props"><span class="tier t1">Trivial</span>A typed component</h3>
+<pre><code>type PriceProps = {
+  amount: number;
+  currency?: 'GBP' | 'EUR';   // optional, with a closed set of values
+};
+
+function Price({ amount, currency = 'GBP' }: PriceProps) {
+  return &lt;span&gt;{new Intl.NumberFormat('en-GB', { style: 'currency', currency }).format(amount)}&lt;/span&gt;;
+}
+
+&lt;Price amount={5} /&gt;;
+&lt;Price amount="5" /&gt;;                  // error: string is not number
+&lt;Price amount={5} currency="XYZ" /&gt;;   // error: not in the union</code></pre>
+<p>Default values go in the destructuring. Either <code>type</code> or <code>interface</code> works; pick one convention. You do not need to annotate the return type: it is inferred, and annotating it mostly adds friction.</p>
+<details class="ask"><summary>Why do many teams avoid React.FC?</summary><p>It is optional sugar that types the function instead of its parameter. It cannot express a generic component, and writing the props on the parameter is shorter. Using it is not wrong; being consistent matters more.</p></details>
+<h3 id="t-children"><span class="tier t1">Trivial</span>Children, style, callbacks</h3>
+<pre><code>type CardProps = {
+  title: string;
+  children: React.ReactNode;                 // the broadest "anything renderable"
+  style?: React.CSSProperties;
+  onClose?: () =&gt; void;                      // no event leaked to the parent
+  renderFooter?: (count: number) =&gt; React.ReactNode;
+};</code></pre>
+<p><code>ReactElement</code> accepts only JSX, not text or numbers. TypeScript cannot restrict children to one element type such as "only <code>&lt;li&gt;</code>" (<a href="https://react.dev/learn/typescript">react.dev</a>); if you need that, take data as a prop instead (<code>items</code> rather than <code>children</code>).</p>
+<div class="angular"><p><code>children</code> is <code>&lt;ng-content&gt;</code> and <code>renderFooter</code> is an <code>ng-template</code> with a typed context, except that both are ordinary typed values here, so no template type guards are needed.</p></div>
+
+<h2 id="events"><span class="secno">4. </span>Events</h2>
+<p>Inline handlers are inferred from context; nothing to write. When you move the handler out, annotate the event (<a href="https://react.dev/learn/typescript">DOM events</a>).</p>
+<pre><code>// inferred
+&lt;input onChange={(e) =&gt; setName(e.target.value)} /&gt;
+
+// extracted: annotate
+function handleChange(e: React.ChangeEvent&lt;HTMLInputElement&gt;) {
+  setName(e.currentTarget.value);
+}
+// or annotate the whole function
+const handleKey: React.KeyboardEventHandler&lt;HTMLInputElement&gt; = (e) =&gt; {
+  if (e.key === 'Escape') e.currentTarget.blur();
+};</code></pre>
+<table>
+<tr><th>Handler</th><th>Event type</th></tr>
+<tr><td><code>onChange</code></td><td><code>React.ChangeEvent&lt;El&gt;</code></td></tr>
+<tr><td><code>onClick</code></td><td><code>React.MouseEvent&lt;El&gt;</code></td></tr>
+<tr><td><code>onKeyDown</code></td><td><code>React.KeyboardEvent&lt;El&gt;</code></td></tr>
+<tr><td><code>onFocus</code> / <code>onBlur</code></td><td><code>React.FocusEvent&lt;El&gt;</code></td></tr>
+<tr><td>anything else</td><td><code>React.SyntheticEvent</code> (the base)</td></tr>
+</table>
+<details class="ask"><summary>Why does e.currentTarget have a better type than e.target?</summary><p><code>currentTarget</code> is the element the handler is attached to, which the type parameter describes. <code>target</code> is where the event started, which may be any descendant (<a href="0009-dom-events.html">propagation</a>). For form change events the two are usually the same element.</p></details>
+
+<h2 id="hooks"><span class="secno">5. </span>Hooks</h2>
+<pre><code>const [count, setCount] = useState(0);                      // inferred: number
+const [user, setUser] = useState&lt;User | null&gt;(null);        // needed: null alone infers "null"
+const [tags, setTags] = useState&lt;string[]&gt;([]);             // needed: [] carries no element type
+
+const inputRef = useRef&lt;HTMLInputElement&gt;(null);            // RefObject&lt;HTMLInputElement | null&gt;
+const timerRef = useRef&lt;number | undefined&gt;(undefined);     // a mutable box, not a DOM node
+inputRef.current?.focus();                                  // always may be null</code></pre>
+<p>Since React 19's types, <code>useRef</code> requires an argument and every ref object is mutable: <code>useRef&lt;T&gt;(null)</code> returns <code>RefObject&lt;T | null&gt;</code>, and <code>MutableRefObject</code> is deprecated (<a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">upgrade guide</a>). Refs themselves are in <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">54</span></a>.</p>
+<p>For <code>useReducer</code>, type the actions as a union and annotate the reducer's parameters; let the hook infer. Passing <code>React.Reducer&lt;S, A&gt;</code> as a type argument is the old style (<a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">changes</a>).</p>
+<pre><code>type Action = { type: 'add'; item: Item } | { type: 'clear' };
+
+function cart(state: Item[], action: Action): Item[] {
+  switch (action.type) {
+    case 'add': return [...state, action.item];
+    case 'clear': return [];
+  }
+}
+const [items, dispatch] = useReducer(cart, []);
+dispatch({ type: 'add' });          // error: item is missing</code></pre>
+<p>Context with no sensible default gets <code>| null</code> plus a hook that throws, so consumers never see the <code>null</code> (<a href="https://react.dev/learn/typescript">useContext</a>):</p>
+<pre><code>const SessionContext = createContext&lt;Session | null&gt;(null);
+
+export function useSession(): Session {
+  const session = useContext(SessionContext);
+  if (!session) throw new Error('useSession must be used within SessionContext');
+  return session;                    // narrowed to Session
+}</code></pre>
+<details class="ask example"><summary>A custom hook returning a pair</summary>
+<pre><code>function useToggle(initial = false) {
+  const [on, setOn] = useState(initial);
+  const toggle = () =&gt; setOn((v) =&gt; !v);
+  return [on, toggle] as const;     // tuple, not (boolean | (() =&gt; void))[]
+}</code></pre></details>
+
+<h2 id="wrapping"><span class="secno">6. </span>Wrapping native elements and passing refs</h2>
+<p>A design-system button must accept everything a <code>&lt;button&gt;</code> accepts. Do not list attributes by hand; borrow them.</p>
+<pre><code>type ButtonProps = React.ComponentProps&lt;'button'&gt; &amp; {
+  variant?: 'primary' | 'ghost';
+};
+
+function Button({ variant = 'primary', className, type = 'button', ...rest }: ButtonProps) {
+  return &lt;button type={type} className={`btn btn-${variant} ${className ?? ''}`} {...rest} /&gt;;
+}
+
+const ref = useRef&lt;HTMLButtonElement&gt;(null);
+&lt;Button ref={ref} onClick={save} aria-busy={saving}&gt;Save&lt;/Button&gt;;</code></pre>
+<p>In React 19 <code>ref</code> is an ordinary prop for function components, so it arrives inside <code>rest</code> and no <code>forwardRef</code> wrapper is needed (<a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">ref as a prop</a>).</p>
+<details class="ask example"><summary>Ref callbacks must not return a value by accident</summary>
+<pre><code>&lt;div ref={(el) =&gt; (node = el)} /&gt;      // type error in React 19: returns the element
+&lt;div ref={(el) =&gt; { node = el; }} /&gt;   // fine
+// a returned function is now treated as cleanup</code></pre></details>
+<details class="ask example"><summary>Replacing one native prop with your own</summary>
+<pre><code>type InputProps = Omit&lt;React.ComponentProps&lt;'input'&gt;, 'onChange' | 'value'&gt; &amp; {
+  value: string;
+  onChange: (value: string) =&gt; void;    // friendlier than the event
+};</code></pre></details>
+
+<h2 id="discriminated"><span class="secno">7. </span>Props that depend on each other</h2>
+<p>Several optional props allow nonsense combinations. A discriminated union removes them (<a href="0024-discriminated-unions-typed-apis.html">the technique</a>).</p>
+<pre><code>// weak: loading with an error and data is allowed
+type Weak = { loading?: boolean; error?: string; rows?: Row[] };
+
+// strong
+type TableProps =
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'ready'; rows: Row[] };
+
+function Table(props: TableProps) {
+  if (props.status === 'loading') return &lt;Spinner /&gt;;
+  if (props.status === 'error') return &lt;p role="alert"&gt;{props.message}&lt;/p&gt;;
+  return &lt;ul&gt;{props.rows.map((r) =&gt; &lt;li key={r.id}&gt;{r.label}&lt;/li&gt;)}&lt;/ul&gt;;
+}</code></pre>
+<p>Note <code>props.message</code>, not a destructured <code>message</code> up front: narrow first, then read. The same tool makes "controlled or uncontrolled" a type rule:</p>
+<pre><code>type Controlled = { value: string; onChange: (v: string) =&gt; void; defaultValue?: never };
+type Uncontrolled = { defaultValue?: string; value?: never; onChange?: (v: string) =&gt; void };
+type FieldProps = Controlled | Uncontrolled;</code></pre>
+<p><code>never</code> means "this property may not be supplied", which stops the two shapes from being mixed (<a href="0068-react-custom-hooks-composition.html">controlled and uncontrolled</a>).</p>
+
+<h2 id="generics"><span class="secno">8. </span>Generic components</h2>
+<h3 id="t-generic"><span class="tier t2">Intermediate</span>A list that knows its item type</h3>
+<pre><code>type ListProps&lt;T&gt; = {
+  items: readonly T[];
+  getKey: (item: T) =&gt; React.Key;
+  renderItem: (item: T) =&gt; React.ReactNode;
+  onSelect?: (item: T) =&gt; void;
+};
+
+function List&lt;T&gt;({ items, getKey, renderItem, onSelect }: ListProps&lt;T&gt;) {
+  return (
+    &lt;ul&gt;
+      {items.map((item) =&gt; (
+        &lt;li key={getKey(item)}&gt;
+          &lt;button type="button" onClick={() =&gt; onSelect?.(item)}&gt;{renderItem(item)}&lt;/button&gt;
+        &lt;/li&gt;
+      ))}
+    &lt;/ul&gt;
+  );
+}
+
+&lt;List items={accounts} getKey={(a) =&gt; a.id} renderItem={(a) =&gt; a.iban}
+      onSelect={(a) =&gt; open(a.id)} /&gt;;   // a is Account everywhere</code></pre>
+<p><code>T</code> is inferred from the props. In a <code>.tsx</code> file an arrow function needs a comma, <code>&lt;T,&gt;(props: ListProps&lt;T&gt;) =&gt; …</code>, otherwise <code>&lt;T&gt;</code> reads as a JSX tag. A function declaration avoids the issue. Also in <code>.tsx</code>, write assertions with <code>as</code>, never <code>&lt;Foo&gt;value</code> (<a href="https://www.typescriptlang.org/docs/handbook/jsx.html">TS handbook: JSX</a>).</p>
+<details class="ask example"><summary>A column definition tied to the row type</summary>
+<pre><code>type Column&lt;T&gt; = {
+  [K in keyof T]: { key: K; header: string; format?: (value: T[K]) =&gt; React.ReactNode };
+}[keyof T];
+// { key: 'amount', format: (v) =&gt; v.toFixed(2) }  -&gt; v is number</code></pre>
+<p>This maps over the keys so each column's <code>format</code> gets that field's type (<a href="0025-utility-mapped-conditional-types.html">mapped types</a>).</p></details>
+
+<h2 id="polymorphic"><span class="secno">9. </span>Polymorphic components: the <code>as</code> prop</h2>
+<h3 id="t-poly"><span class="tier t3">Advanced</span>One Text component, any element</h3>
+<p>The caller picks the element, and the accepted props must follow: <code>href</code> is valid only if it renders a link.</p>
+<pre><code>type TextProps&lt;C extends React.ElementType&gt; = {
+  as?: C;
+  tone?: 'muted' | 'danger';
+} &amp; Omit&lt;React.ComponentPropsWithRef&lt;C&gt;, 'as' | 'tone'&gt;;
+
+function Text&lt;C extends React.ElementType = 'span'&gt;({ as, tone, ...rest }: TextProps&lt;C&gt;) {
+  const Tag: React.ElementType = as ?? 'span';      // capitalised, so JSX treats it as a variable
+  return &lt;Tag data-tone={tone} {...rest} /&gt;;
+}
+
+&lt;Text&gt;plain&lt;/Text&gt;;
+&lt;Text as="a" href="/fees"&gt;Fees&lt;/Text&gt;;      // href allowed
+&lt;Text href="/fees"&gt;Fees&lt;/Text&gt;;             // error: span has no href
+&lt;Text as={Link} to="/fees"&gt;Fees&lt;/Text&gt;;     // Link's own props are checked</code></pre>
+<p>How it reads: <code>C</code> is inferred from <code>as</code>; <code>ComponentPropsWithRef&lt;C&gt;</code> looks up that element's or component's props; <code>Omit</code> avoids clashes with your own. Inside the body TypeScript cannot reason about an unknown <code>C</code>, hence the deliberate widening to <code>ElementType</code>.</p>
+<details class="ask"><summary>What are the costs of polymorphic components?</summary><p>Error messages become long, type checking gets slower when used widely, and it is easy to render a non-interactive element that behaves like a button. Alternatives: separate <code>Button</code> and <code>LinkButton</code> sharing a class-name helper, or the "as child" composition used by headless libraries (<a href="0091-react-ui-libraries.html">lesson <span data-ln="0091">83</span></a>).</p></details>
+
+<h2 id="boundaries"><span class="secno">10. </span>Types stop at the network</h2>
+<p><code>const user = (await res.json()) as User</code> checks nothing: <code>json()</code> gives <code>any</code> and the assertion is your word against the server's. Validate at the boundary and derive the type from the schema (<a href="0024-discriminated-unions-typed-apis.html">typed API responses</a>):</p>
+<pre><code>const User = z.object({ id: z.string(), name: z.string() });
+type User = z.infer&lt;typeof User&gt;;
+
+async function getUser(id: string): Promise&lt;User&gt; {
+  const res = await fetch(`/api/users/${id}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return User.parse(await res.json());      // throws if the shape is wrong
+}</code></pre>
+<details class="ask"><summary>What changed in the React 19 types that a migration would hit?</summary><p><code>useRef</code> needs an argument; ref callbacks may not implicitly return; <code>ReactElement</code>'s <code>props</code> default to <code>unknown</code> instead of <code>any</code>; the global <code>JSX</code> namespace moved to <code>React.JSX</code>; <code>useReducer</code> typing changed. A codemod, <code>types-react-codemod preset-19</code>, handles much of it (<a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">upgrade guide</a>).</p></details>
+
+<h2 id="predict"><span class="secno">11. </span>Predict the type</h2>
+<p>Write each inferred type without spaces inside a token.</p>
+<div class="predict" data-label="Predict the type" data-sep="|" data-answer="number|null|never[]|string" data-placeholder="type1 | type2 | type3 | type4"><pre><code>const [a] = useState(0);          // a: ?
+const [b] = useState(null);       // b: ?
+const [c] = useState([]);         // c: ?
+const [d] = useState('GBP');      // d: ?</code></pre>
+<div class="why"><code>null</code> alone gives a state that can never hold anything else, and <code>[]</code> gives <code>never[]</code> under strict settings: both need a type argument. A string literal widens to <code>string</code>, so a closed set also needs one.</div></div>
+
+<h2 id="quiz"><span class="secno">12. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which children type accepts a plain string?</p>
+<button>React.ReactElement is the one</button>
+<button data-correct>React.ReactNode is the one</button>
+<button>JSX.Element is the one</button>
+<button>React.ComponentType is the one</button>
+<div class="why">ReactNode covers every renderable value.</div></div>
+<div class="q"><p>2. How should a wrapper accept all native button attributes?</p>
+<button>Declare each attribute by hand</button>
+<button>Type all of props any</button>
+<button data-correct>Intersect with ComponentProps of button</button>
+<button>Extend the HTMLButtonElement DOM interface</button>
+<div class="why">HTMLButtonElement is the DOM node, not its JSX attributes.</div></div>
+<div class="q"><p>3. In React 19, how does a function component receive a ref?</p>
+<button>Only through the forwardRef wrapper function</button>
+<button>Through a second argument after props</button>
+<button data-correct>As an ordinary prop named ref</button>
+<button>It cannot receive one at all</button>
+<div class="why">forwardRef is no longer required.</div></div>
+<div class="q"><p>4. Why use a discriminated union for props?</p>
+<button>To make rendering measurably faster</button>
+<button data-correct>To forbid contradictory prop combinations</button>
+<button>To avoid declaring any type</button>
+<button>To allow extra unknown props</button>
+<div class="why">Each tag value lists exactly the props that make sense.</div></div>
+<div class="q"><p>5. What does "as User" do to fetched JSON?</p>
+<button>Validates the fields while running</button>
+<button>Removes fields not in User</button>
+<button>Throws when a field differs</button>
+<button data-correct>Nothing at runtime, only asserts</button>
+<div class="why">Types are erased; validate with a schema.</div></div>
+
+<h2 id="turn"><span class="secno">13. </span>Your turn: type a Select</h2>
+<p>Write the props for <code>Select</code> so that <code>options</code> can be any object type, <code>value</code> and <code>onChange</code> use the same type, and there is an optional "clearable" mode in which <code>onChange</code> may receive <code>null</code> (and only then).</p>
+<details><summary>Show solution</summary>
+<pre><code>type Base&lt;T&gt; = {
+  options: readonly T[];
+  getLabel: (o: T) =&gt; string;
+  getKey: (o: T) =&gt; string;
+};
+type SelectProps&lt;T&gt; = Base&lt;T&gt; &amp; (
+  | { clearable?: false; value: T; onChange: (value: T) =&gt; void }
+  | { clearable: true; value: T | null; onChange: (value: T | null) =&gt; void }
+);
+
+function Select&lt;T&gt;(props: SelectProps&lt;T&gt;) {
+  const { options, getLabel, getKey } = props;
+  return (
+    &lt;select
+      value={props.value != null ? getKey(props.value) : ''}
+      onChange={(e) =&gt; {
+        const next = options.find((o) =&gt; getKey(o) === e.target.value);
+        if (next) props.onChange(next);
+        else if (props.clearable) props.onChange(null);
+      }}&gt;
+      {props.clearable &amp;&amp; &lt;option value=""&gt;None&lt;/option&gt;}
+      {options.map((o) =&gt; &lt;option key={getKey(o)} value={getKey(o)}&gt;{getLabel(o)}&lt;/option&gt;)}
+    &lt;/select&gt;
+  );
+}</code></pre>
+<p>Keep <code>props</code> undestructured for the discriminated part so narrowing on <code>clearable</code> reaches <code>onChange</code>.</p></details>
+
+<h2 id="spoken"><span class="secno">14. </span>Your spoken answer (60 seconds)</h2>
+<p>"How do you type React components?" Say yours out loud first.</p>
+<details><summary>Show the model answer</summary><div class="answer" id="ts-answer"><p>A component is a function, so I type its props object and let the return type be inferred. For wrappers I intersect ComponentProps of the native element so ref and ARIA attributes pass through; in React 19 ref is just a prop. I annotate state only when the initial value does not describe it, model mutually exclusive props as discriminated unions, and use generics when one prop's type determines another's, as in a list or a table. Polymorphic "as" components are possible with ElementType and ComponentPropsWithRef but cost readability, so I use them in the design system only. And I validate data at the network boundary, because types do not exist at runtime.</p></div></details>
+
+<h2 id="next"><span class="secno">15. </span>What next</h2>
+<ul>
+<li><a href="https://react.dev/learn/typescript">Using TypeScript</a>, <a href="https://react.dev/blog/2024/04/25/react-19-upgrade-guide">React 19 upgrade guide</a>.</li>
+<li>Next: <a href="0084-react-architecture.html">lesson <span data-ln="0084">74</span>: architecture, errors and accessibility</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask follow-up questions in the chat; a type error message you cannot read is a good one to bring.</p>
+</main>
+<script src="../assets/quiz.js?v=99fabae7"></script><script src="../assets/predict.js?v=99fabae7"></script><script src="../assets/nav.js?v=99fabae7"></script>
+</body></html>

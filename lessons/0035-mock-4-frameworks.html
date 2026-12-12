@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>51 · Mock interview: TypeScript, architecture and frameworks</title><link rel="stylesheet" href="../assets/style.css?v=49513966"><script src="../assets/theme.js?v=49513966"></script></head>
+<title>92 · Mock interview: TypeScript, architecture and frameworks</title><link rel="stylesheet" href="../assets/style.css?v=99fabae7"><script src="../assets/theme.js?v=99fabae7"></script></head>
 <body><main class="wide">
-<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 51</span><!--/crumbs--> · mock interview covering TypeScript, architecture, React and GraphQL</p>
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 92</span><!--/crumbs--> · mock interview covering TypeScript, architecture, React and GraphQL</p>
 <h1>Mock interview: TypeScript, architecture and frameworks</h1>
 <p><strong>Today's win:</strong> a timed, out-loud rehearsal of the "framework round": TypeScript, SOLID and patterns, front-end architecture, testing, React answers, Redux Toolkit, GraphQL/Apollo and the multi-CMS design. You leave with a list of the topics you were shaky on, each linked back to its lesson.</p>
 <p class="muted">Time: 60–75 minutes. How to run it: start the timer, read a question, answer <strong>out loud</strong> (or type the code in an editor) before opening the model answer, then rate yourself honestly. Aim for about 2 minutes on concept questions, 5–8 minutes on coding tasks, 4–5 minutes on design questions. The summary at the bottom collects your shaky and missed topics. Cheat sheets: <a href="../reference/typescript.html">TypeScript</a>, <a href="../reference/principles-patterns.html">principles, patterns, architecture, testing</a>, <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL</a>.</p>
@@ -183,7 +183,7 @@ const loadHome = async () =&gt; ({ user: await api.user(), news: await cms.news(
 }</code></pre>
 <p>"The cleanup is what prevents stale results: every query change clears the pending timer and aborts the previous request, so a slow response for 'rev' can never overwrite results for 'revolut'. In production I would use TanStack Query (or RTK Query) with the query in the key, a debounced value as input, <code>enabled: q.length &gt; 0</code> and <code>placeholderData: keepPreviousData</code>; it gives caching, dedup and cancellation via its <code>signal</code>. <code>useDeferredValue</code> helps rendering cost, not network. Angular equivalent: <code>debounceTime</code>, <code>distinctUntilChanged</code>, <code>switchMap</code>." Complexity is irrelevant here; correctness under races is the point.</p>
 </details>
-<details class="ask"><summary>The interviewer asks: "why is <code>setState</code> with <code>loading</code> inside the timeout?"</summary><p>So the old results stay on screen while the user is still typing and the spinner appears only once a request really starts. A cost: for 300 ms the list belongs to the previous query. Deriving loading from "which query produced these results" (lesson <span data-ln="0030">46</span>) avoids that. Also note that the automatic abort through <code>signal</code> mentioned above is TanStack Query's behaviour; do not claim it for RTK Query (<a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">49</span></a>).</p></details>
+<details class="ask"><summary>The interviewer asks: "why is <code>setState</code> with <code>loading</code> inside the timeout?"</summary><p>So the old results stay on screen while the user is still typing and the spinner appears only once a request really starts. A cost: for 300 ms the list belongs to the previous query. Deriving loading from "which query produced these results" (lesson <span data-ln="0030">89</span>) avoids that. Also note that the automatic abort through <code>signal</code> mentioned above is TanStack Query's behaviour; do not claim it for RTK Query (<a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">81</span></a>).</p></details>
 </div>
 
 <div class="mq" data-topic="Prop drilling and re-renders (Q11)" data-link="0030-react-answers-1.html#q11">
@@ -230,7 +230,7 @@ const loadHome = async () =&gt; ({ user: await api.user(), news: await cms.news(
 
 <div class="mq" data-topic="Redux selectors, RTK, persistence (Q17–Q20)" data-link="0032-redux-toolkit.html#q17">
 <p class="qtext">12. (Rapid fire, 5 min) (a) Why does <code>useSelector(s =&gt; s.accounts.filter(a =&gt; a.active))</code> hurt, and what is the fix? (b) What does Reselect 5 change about memoisation? (c) Thunk, listener middleware or RTK Query: pick one for a debounced FX quote, for submitting a transfer, for the accounts list. (d) What does Redux Persist do on startup, and what must never be persisted?</p>
-<p class="muted">Stuck on a term? Revise after answering (<a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">49</span></a>).</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">81</span></a>).</p>
 <details><summary>Model answer</summary>
 <p>(a) <code>useSelector</code> compares results with <code>===</code> after every dispatch; <code>filter</code> returns a new array each time, so the component re-renders on every action in the app. Fix: <code>createSelector</code> so the same reference comes back until inputs change, or select a primitive. (b) The default memoiser is <code>weakMapMemoize</code>: one cache entry per argument set, held in WeakMaps, so one parameterised selector serves many components without factories (Reselect 4's <code>lruMemoize</code> had size 1). (c) Debounced quote: listener middleware with <code>cancelActiveListeners</code> + <code>delay</code>. Submitting a transfer: <code>createAsyncThunk</code> or an RTK Query mutation, pessimistic, idempotency key. Accounts list: RTK Query with <code>providesTags</code>. (d) <code>persistStore</code> dispatches <code>PERSIST</code>, reads storage, runs migrations by <code>version</code>, dispatches <code>REHYDRATE</code>, merges one level deep by default, and <code>PersistGate</code> waits for it; afterwards changes are written back through the whitelist. Never persist tokens or PII in <code>localStorage</code>, server data such as balances, the RTK Query slice, or loading flags. Mention the maintenance status: v6 stable and long dormant, v7 in beta in 2026. Full answers: <a href="0032-redux-toolkit.html#q17">Q17</a>, <a href="0032-redux-toolkit.html#q18">Q18</a>, <a href="0032-redux-toolkit.html#q19">Q19</a>, <a href="0032-redux-toolkit.html#q20">Q20</a>.</p>
 </details>
@@ -239,12 +239,12 @@ const loadHome = async () =&gt; ({ user: await api.user(), news: await cms.news(
 
 <div class="mq" data-topic="Apollo cache and partial data (Q25–Q27)" data-link="0033-graphql-apollo.html#q26">
 <p class="qtext">13. (Debugging scenario, 5 min) After a user adds a payee, the payee list does not show it. After renaming an account, the header shows the new name but the account card shows the old one. On the dashboard, when the rewards service is down, the whole page shows an error. Diagnose all three and fix them.</p>
-<p class="muted">Stuck on a term? Revise after answering (<a href="0033-graphql-apollo.html#cache">lesson <span data-ln="0033">50</span></a>).</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0033-graphql-apollo.html#cache">lesson <span data-ln="0033">82</span></a>).</p>
 <details><summary>Model answer</summary>
 <p><strong>1. Missing payee:</strong> Apollo caches the new <code>Payee:id</code> but never adds new objects to list fields. Fix: <code>update</code> with <code>cache.modify</code> appending a ref built with <code>writeFragment</code> (idempotent), or <code>refetchQueries: ['Payees']</code>.</p>
 <p><strong>2. Two names:</strong> the card's query did not select <code>id</code> (or the type is keyed by something else), so its account was not normalised and is a separate embedded copy. Fix: select <code>id</code> + <code>__typename</code> everywhere (fragments help), or set <code>keyFields</code>. Also make sure the mutation returns <code>id</code> and <code>name</code>.</p>
 <p><strong>3. Whole page fails:</strong> default <code>errorPolicy: 'none'</code> discards partial data, and possibly a non-null <code>rewards: Rewards!</code> bubbles the null up to the root. Fix: <code>errorPolicy: 'all'</code>, render sections that arrived, map errors by <code>path</code> to a section-level fallback; on the schema side make fields backed by flaky services nullable. In Apollo Client 4, check <code>CombinedGraphQLErrors.is(error)</code> vs network errors.</p>
-<p>And for Q25: one query replaces the REST waterfall; the server resolves fields from several services with DataLoader per request to avoid N+1 (<a href="0033-graphql-apollo.html#q25">lesson <span data-ln="0033">50</span></a>).</p>
+<p>And for Q25: one query replaces the REST waterfall; the server resolves fields from several services with DataLoader per request to avoid N+1 (<a href="0033-graphql-apollo.html#q25">lesson <span data-ln="0033">82</span></a>).</p>
 </details>
 <details class="ask"><summary>How would you confirm diagnosis 2 before changing code?</summary><p>Open the cache in Apollo DevTools or run <code>client.cache.extract()</code>: a correctly normalised account appears once as <code>Account:id</code>; a broken one is nested inside a query result.</p></details>
 </div>
@@ -283,10 +283,10 @@ const loadHome = async () =&gt; ({ user: await api.user(), news: await cms.news(
 <ul>
 <li>For every shaky or missed item, reopen the linked lesson section, re-read the model answer, then answer the question again out loud tomorrow without looking (spaced retrieval beats re-reading).</li>
 <li>Do the coding items (1, 2, 3, 8) again in a blank editor with a 5-minute limit each, compiling with <code>tsc --strict</code>.</li>
-<li>Next, if the job needs it: the optional browser-extensions track, from <a href="0050-extensions-architecture-mv3.html">lesson <span data-ln="0050">52</span></a>. React depth for anything shaky in items 8–11: the <a href="../React/reference/syllabus.html">React course syllabus</a>.</li>
+<li>Next, if the job needs it: the optional browser-extensions track, from <a href="0050-extensions-architecture-mv3.html">lesson <span data-ln="0050">93</span></a>. React depth for anything shaky in items 8–11: the <a href="../reference/syllabus.html#react-mental-model">the React lessons</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "run this mock with me as a live interviewer and push back on my answers" or "give me three harder Apollo cache scenarios".</p>
 
-<script src="../assets/mock.js?v=49513966"></script>
-<script src="../assets/nav.js?v=49513966"></script>
+<script src="../assets/mock.js?v=99fabae7"></script>
+<script src="../assets/nav.js?v=99fabae7"></script>
 </main></body></html>
