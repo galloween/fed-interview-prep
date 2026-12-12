@@ -136,7 +136,7 @@
   const titleOf = (h) => { const c = h.cloneNode(true); c.querySelectorAll('.tier').forEach((t) => t.remove()); return c.textContent.trim(); };
   const update = () => {
     const header = document.querySelector('.topbar');
-    const line = (header ? header.getBoundingClientRect().bottom : 0) + 8;
+    const line = (header ? header.getBoundingClientRect().bottom : 0) + 100;
     let major = null, minor = null;
     for (const h of main.querySelectorAll('h2, h3')) {
       if (h.getBoundingClientRect().top > line) break;
@@ -152,6 +152,24 @@
     });
     bar.classList.toggle('on', !!major);
   };
+  // The address follows the reader, so it can be shared at any point. replaceState adds no history entries.
+  const address = () => {
+    const header = document.querySelector('.topbar');
+    const line = (header ? header.getBoundingClientRect().bottom : 0) + 100;
+    let current = null;
+    for (const el of main.querySelectorAll('h2[id], h3[id], h4[id], figure[id], details[id], table[id], div[id]')) {
+      if (el.closest('svg') || !el.getClientRects().length) continue;
+      if (el.getBoundingClientRect().top <= line) current = el;
+    }
+    // Near the end of a page a followed link may never reach the top: keep it while it is on screen.
+    const followed = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const atEnd = innerHeight + scrollY >= root.scrollHeight - 2;
+    if (atEnd && followed && followed.getBoundingClientRect().top >= 0) return;
+    const hash = current ? '#' + current.id : '';
+    if (hash !== location.hash) history.replaceState(history.state, '', location.pathname + location.search + hash);
+  };
+  let pending = 0;
+  addEventListener('scroll', () => { clearTimeout(pending); pending = setTimeout(address, 200); }, { passive: true });
   addEventListener('scroll', update, { passive: true });
   addEventListener('resize', update);
   update();

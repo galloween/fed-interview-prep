@@ -251,7 +251,7 @@
       const mark = () => {
         const atEnd = scrollY > 0 && innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
         // At the very bottom, short last sections never reach the top: trust the link just followed, else take the last.
-        const now = atEnd ? entries.find((e) => '#' + e.h.id === location.hash && e.h.getBoundingClientRect().top >= 0) || entries[entries.length - 1] : entries.filter((e) => e.h.getBoundingClientRect().top <= 120).pop() || null;
+        const now = atEnd ? entries.find((e) => '#' + e.h.id === location.hash && e.h.getBoundingClientRect().top >= 0) || entries[entries.length - 1] : entries.filter((e) => e.h.getBoundingClientRect().top <= 160).pop() || null;
         if (now === active) return;
         entries.forEach((e) => { e.a.classList.toggle('on', e === now); e.group.li.classList.toggle('open', !!now && e.group === now.group); });
         active = now;
