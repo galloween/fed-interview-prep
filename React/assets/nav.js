@@ -206,8 +206,9 @@
       b.addEventListener('click', () => { const open = b.getAttribute('aria-expanded') !== 'true'; show(open); onToggle(open); });
       return b;
     };
-    PAGES.flatMap((g) => g.items).forEach((item) => {
-      if (isHere(item.p)) return;
+    // Only pages that have sections get an arrow.
+    loadSections().then((all) => PAGES.flatMap((g) => g.items).forEach((item) => {
+      if (isHere(item.p) || !(all[item.p] || []).length) return;
       const a = [...drawer.querySelectorAll('li > a')].find((x) => x.href === url(item.p));
       if (!a) return;
       const row = a.parentElement;
@@ -239,10 +240,9 @@
               parent = { li };
             }
           });
-          if (!list.children.length) list.appendChild(mk('li', 'nav-wait', 'No sections.'));
         }, () => { list.textContent = ''; list.appendChild(mk('li', 'nav-wait', 'Could not load the list.')); });
       }));
-    });
+    }), () => {});
 
     // Banner, part colour and code highlighting.
     const looks = document.createElement('script');
