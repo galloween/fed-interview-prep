@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>7 · The event loop: tasks, microtasks, rendering</title><link rel="stylesheet" href="../assets/style.css?v=797ba378"><script src="../assets/theme.js?v=797ba378"></script></head>
+<title>7 · The event loop: tasks, microtasks, rendering</title><link rel="stylesheet" href="../assets/style.css?v=4e7b81d7"><script src="../assets/theme.js?v=4e7b81d7"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 7</span><!--/crumbs--> · answers question 4 ("Explain Event Loop, Microtasks, and Macrotasks")</p>
 <h1>The event loop: tasks, microtasks and rendering</h1>
@@ -160,6 +160,12 @@ a();</code></pre><details><summary>Show the answer</summary><p><code>b in, c, b 
 <li><strong>Then the next task, or a frame.</strong> Exactly one task per iteration; rendering happens between tasks only when a frame is due (about every 16.7 ms on a 60 Hz screen).</li>
 </ol>
 <div class="plain" id="stack-not-a-step"><p><strong>The stack is not a turn in the loop.</strong> It is where code sits <em>while it runs</em>, and all code runs there: your script, a timer callback, a click handler, a <code>.then</code>. A <strong>task</strong> is one item the loop picks up and puts on the stack. Running the script file is the first task; each timer or click later is another one. So the cycle is: one task → every microtask → maybe paint → next task. There is no separate "now do the stack" step.</p></div>
+<div class="iv" id="add-to-stack"><p>Can you add work to the end of the current stack? What is printed here?</p><pre><code>let n = 0;
+setTimeout(() =&gt; (n = 100));
+setTimeout(() =&gt; console.log('timer', n));
+queueMicrotask(() =&gt; console.log('micro', n));
+n = n + 1;
+console.log('sync', n);</code></pre><details><summary>Show the answer</summary><p><code>sync 1</code>, <code>micro 1</code>, <code>timer 100</code>.</p><p>Nothing can be appended to the stack: calling a function runs it at once. To run something after the current code, queue a <strong>microtask</strong> (same turn of the loop, before any task) or a <strong>task</strong> (a later turn). The first timer cannot change <code>n</code> in the middle of your code; it waits for an empty stack. That is <em>run to completion</em>.</p></details></div>
 <details class="ask example"><summary>synchronous code cannot be interrupted</summary><pre><code>setTimeout(() =&gt; console.log('timer'), 0);
 const end = Date.now() + 100;
 while (Date.now() &lt; end) {}     // the timer expires, but has to wait
@@ -304,7 +310,7 @@ items.forEach(processItem);
 // Yield to the main thread between chunks
 const yieldToMain = () =&gt;
   'scheduler' in globalThis &amp;&amp; 'yield' in scheduler
-    ? scheduler.yield()                       // continuation keeps priority (Chromium)
+    ? scheduler.yield()                       // continuation keeps priority (not in Safari)
     : new Promise((r) =&gt; setTimeout(r, 0));   // fallback: a new task
 
 async function processAll(items: Item[]) {
@@ -431,6 +437,7 @@ async function processInChunks(chunks: (() =&gt; void)[]) {
 }</code></pre>
 <p><code>resolve()</code> runs inside the message <em>task</em>, so the code after <code>await nextMacrotask()</code> runs as a microtask of that new task. Prefer <code>scheduler.yield()</code> where it exists: its continuation goes ahead of other tasks of the same priority, so you yield without going to the back of the line (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield">MDN: yield</a>).</p>
 <details class="ask"><summary>Why do libraries use <code>MessageChannel</code> instead of <code>setTimeout(fn, 0)</code>?</summary><p>A scheduler that yields thousands of times would hit the nesting clamp and waste at least 4 ms on every hop. 200 chunks would lose most of a second doing nothing. A message is a task with no timer attached.</p></details>
+<details class="ask" id="jump-queue"><summary>Can I put my work in front of other waiting tasks?</summary><p>Only by priority, never at a position you choose. <code>MessageChannel</code> and <code>postMessage</code> do not jump anything: they add an ordinary task, just without the timer delay. <code>await scheduler.yield()</code> lets the rest of <em>your own</em> function resume ahead of other tasks of the same priority, and <code>scheduler.postTask(fn, { priority: 'user-blocking' })</code> ranks your task above your less urgent ones. A microtask runs before every task, but for that reason it does not yield to the browser.</p><p><code>scheduler</code> is not in Safari, on any device, so feature-detect it and fall back to <code>setTimeout</code>; you lose the priority, not the yield (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Scheduler/yield#browser_compatibility">MDN: browser support</a>).</p></details>
 <details class="ask"><summary>When would you still choose <code>setTimeout</code>?</summary><p>When you actually want a delay, when a few milliseconds do not matter, or when the code must run everywhere with the least explanation. Fake clocks in test tools, such as <code>jasmine.clock()</code>, control it directly.</p></details>
 
 <div class="iv"><p>In what order does this print?</p><pre><code>const nextMacrotask = () =&gt; new Promise((resolve) =&gt; {
@@ -785,8 +792,8 @@ window.LOOP_SCENARIOS = {
   },
 };
 </script>
-<script src="../assets/loop-sim.js?v=797ba378"></script>
-<script src="../assets/quiz.js?v=797ba378"></script>
-<script src="../assets/predict.js?v=797ba378"></script>
-<script src="../assets/nav.js?v=797ba378"></script>
+<script src="../assets/loop-sim.js?v=4e7b81d7"></script>
+<script src="../assets/quiz.js?v=4e7b81d7"></script>
+<script src="../assets/predict.js?v=4e7b81d7"></script>
+<script src="../assets/nav.js?v=4e7b81d7"></script>
 </main></body></html>
