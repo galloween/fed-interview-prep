@@ -3,6 +3,7 @@
 (function () {
   const PAGES = [
     { group: 'Start', items: [
+      { t: 'Home: Senior front-end interview prep', p: 'index.html' },
       { t: 'Start here: the course in order', p: 'reference/start-here.html' },
       { t: 'Course map (syllabus)', p: 'reference/syllabus.html' },
     ]},
@@ -160,8 +161,9 @@
     coffee.setAttribute('aria-label', 'Buy me a coffee (opens in a new tab)');
     // Page header that stays on screen: course title, and where you are.
     const header = mk('header', 'topbar');
-    const brand = mk('a', 'brand', 'Senior FED interview prep');
-    brand.href = url('reference/start-here.html');
+    const brand = mk('a', 'brand', 'Senior front-end interview prep');
+    brand.href = url('index.html');
+    brand.dataset.hint = 'Home page';
     const where = mk('p', 'where');
     const crumbs = document.querySelector('main .crumbs');
     const kicker = document.querySelector('main .kicker');

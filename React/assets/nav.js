@@ -2,6 +2,7 @@
 // To add a page, add one line to PAGES below (path is relative to the workspace root).
 (function () {
   const PAGES = [
+    { group: 'Home', items: [{ t: 'Senior front-end interview prep', p: '../index.html' }] },
     { group: 'Start', items: [
       { t: 'Course map (syllabus)', p: 'reference/syllabus.html' },
     ]},
