@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>64 · Concurrent rendering</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>64 · Concurrent rendering</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 64</span><!--/crumbs--></p>
 <h1>Concurrent rendering: urgent and non-urgent updates</h1>
@@ -33,6 +33,11 @@
 }</code></pre>
 <p>One state drives both. Each keystroke must render the whole list before the character appears, so typing stutters. JavaScript has one main thread (<a href="0001-event-loop.html">event loop</a>), so the fix cannot be "do it in parallel". It has to be "do the important part first, and let the rest be interrupted".</p>
 
+<div class="iv"><p>A colleague fixes the laggy search like this. Does it work?</p><pre><code>&lt;input
+  value={query}
+  onChange={(e) =&gt; startTransition(() =&gt; setQuery(e.target.value))}
+/&gt;
+&lt;HugeList filter={query} /&gt;</code></pre><details><summary>Show the answer</summary><p>No. The text of a controlled input must update synchronously, and a Transition cannot do that (<a href="https://react.dev/reference/react/useTransition">troubleshooting</a>). Split it into two states, or defer the value the list reads.</p></details></div>
 <h2 id="model"><span class="secno">3. </span>The model in one picture</h2>
 <figure>
 <svg viewBox="0 0 360 250" width="100%" style="max-width:520px" role="img" aria-label="Blocking rendering delays a keystroke; a transition render yields and restarts after it">
@@ -81,9 +86,21 @@ function select(next: string) {
 });</code></pre>
 <p><code>isPending</code> stays true until the Action's asynchronous work has finished. Responses can still arrive out of order; <code>useActionState</code> and form actions handle ordering (<a href="0079-react-actions-forms.html">lesson <span data-ln="0079">70</span></a>).</p>
 <p>Outside a component, for example in a store or router, import <code>startTransition</code> from <code>react</code>. It has no pending flag (<a href="https://react.dev/reference/react/startTransition">reference</a>).</p>
+<div class="iv"><p>The component shows tab "a". One click calls <code>select</code>. What do the following renders log?</p><pre><code>const [tab, setTab] = useState('a');
+const [isPending, startTransition] = useTransition();
+console.log(tab, isPending);
+
+const select = () =&gt; startTransition(() =&gt; setTab('b'));</code></pre><details><summary>Show the answer</summary><p><code>a true</code>, then <code>b false</code>. First an urgent render announces that work is pending while the old state is still shown; then the Transition renders the new state.</p></details></div>
+<div class="iv"><p>Is this state update a Transition?</p><pre><code>startTransition(() =&gt; {
+  setTimeout(() =&gt; setPage('reports'), 0);
+});</code></pre><details><summary>Show the answer</summary><p>No. Only updates made <em>while</em> the function runs are marked. The callback runs later and its update is ordinary. Put <code>startTransition</code> inside the timeout.</p></details></div>
 <h3 id="suspense">Transitions and Suspense</h3>
 <p>If a new screen is not ready and suspends, an ordinary update shows the nearest fallback spinner. A Transition keeps the already visible content on screen and uses <code>isPending</code> for feedback instead. That is why routers wrap navigation in a Transition (<a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a>).</p>
 
+<div class="iv"><p><code>Reports</code> suspends (its data is not ready) inside a <code>Suspense</code> that already shows Home. Spot the difference.</p><pre><code>// A
+setTab('reports');
+// B
+startTransition(() =&gt; setTab('reports'));</code></pre><details><summary>Show the answer</summary><p>A replaces the visible content with the fallback. B keeps Home on screen until <code>Reports</code> is ready, with <code>isPending</code> available for a hint. A <code>Suspense</code> boundary that is new, inside <code>Reports</code>, would still show its own fallback.</p></details></div>
 <h2 id="deferred"><span class="secno">5. </span>useDeferredValue</h2>
 <p>Use it when you receive a value and cannot wrap the <code>set</code> call, for example a prop. React first re-renders with the <strong>old</strong> deferred value, so urgent parts update at once, then tries a background render with the new one (<a href="https://react.dev/reference/react/useDeferredValue">reference</a>).</p>
 <pre><code>const [query, setQuery] = useState('');
@@ -104,6 +121,10 @@ const HugeList = memo(function HugeList({ filter }: { filter: string }) { /* …
 <details class="ask"><summary>Is there a delay?</summary><p>No fixed one. The background render starts as soon as the urgent one finishes, and further typing interrupts it. On a fast machine you will not notice; on a slow one the list lags in proportion.</p></details>
 <details class="ask"><summary>What is the second argument?</summary><p><code>useDeferredValue(value, initialValue)</code> uses <code>initialValue</code> on the first render and then renders the real value in the background. Without it, the first render is not deferred.</p></details>
 
+<div class="iv"><p><code>query</code> changes from "a" to "ab". What is logged?</p><pre><code>const deferred = useDeferredValue(query);
+console.log(query, deferred);</code></pre><details><summary>Show the answer</summary><p><code>ab a</code>, then <code>ab ab</code>. The urgent render keeps the old deferred value; a background render follows with the new one. If more typing arrives, that background render is abandoned and restarted.</p></details></div>
+<div class="iv"><p>The list is deferred and wrapped in <code>memo</code>, yet typing still lags. Why?</p><pre><code>const deferred = useDeferredValue(query);
+return &lt;HugeList filter={deferred} onPick={(id) =&gt; select(id)} /&gt;;</code></pre><details><summary>Show the answer</summary><p><code>onPick</code> is a new function on every render, so <code>memo</code> sees changed props and renders the list in the urgent pass too. Stabilise it with <code>useCallback</code> (or use the compiler).</p></details></div>
 <h2 id="choose"><span class="secno">6. </span>Transition, deferred value or debounce?</h2>
 <table>
 <tr><th></th><th>useTransition</th><th>useDeferredValue</th><th>Debounce</th></tr>
@@ -138,6 +159,9 @@ const HugeList = memo(function HugeList({ filter }: { filter: string }) { /* …
 <details class="ask"><summary>What happens to the half-done work when an urgent update arrives?</summary><p>React renders the urgent update from the current tree and then starts the Transition render afresh, with both changes applied. Component bodies run again, which is one more reason they must be pure.</p></details>
 <details class="ask"><summary>Can two parts of the screen show different versions of the same data?</summary><p>Not for React state: each render sees a consistent snapshot and is committed whole. An external mutable store could change between slices, which is called tearing. <code>useSyncExternalStore</code> prevents it, at the price that mutations of that store cannot be non-blocking Transitions (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">60</span></a>).</p></details>
 
+<div class="iv"><p>One click runs both lines, and <code>BigList</code> is slow. What does the first committed screen show?</p><pre><code>setCount((c) =&gt; c + 1);
+startTransition(() =&gt; setFilter('done'));
+// &lt;p&gt;{count}&lt;/p&gt;&lt;BigList filter={filter} /&gt;   BigList is memoised</code></pre><details><summary>Show the answer</summary><p>The new count with the old filter. The two updates have different priorities: the urgent one is rendered and committed first, and the filtered list follows when its render is complete.</p></details></div>
 <h2 id="code"><span class="secno">8. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Defer one slow tab</h3>
 <pre><code>const [tab, setTab] = useState&lt;'home' | 'posts'&gt;('home');
@@ -237,5 +261,5 @@ function onChange(value: string) {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

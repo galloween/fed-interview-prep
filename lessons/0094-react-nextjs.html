@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>87 · Next.js App Router essentials</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>87 · Next.js App Router essentials</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 87</span><!--/crumbs--></p>
 <h1>Next.js: the App Router essentials for interviews</h1>
@@ -65,6 +65,15 @@ export default function Error({ error, retry }: { error: unknown; retry: () =&gt
 }</code></pre>
 <p class="muted"><code>retry</code> re-fetches and re-renders the segment and is stable from 16.3; <code>reset</code> only clears the error state (<a href="https://nextjs.org/docs/app/api-reference/file-conventions/error">docs</a>). Error messages from Server Components are replaced in production by a generic one with a <code>digest</code> to match server logs.</p>
 
+<div class="iv"><p>Which of these addresses exist?</p><pre><code>app/page.tsx
+app/settings/SettingsForm.tsx
+app/blog/[slug]/page.tsx</code></pre><details><summary>Show the answer</summary><p><code>/</code> and <code>/blog/anything</code>. <code>/settings</code> has no <code>page</code> or <code>route</code> file, so it is a 404, and so is <code>/blog</code> itself.</p></details></div>
+<div class="iv"><p>What is wrong?</p><pre><code>export default function Page({ params }: { params: Promise&lt;{ slug: string }&gt; }) {
+  return &lt;h1&gt;{params.slug}&lt;/h1&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>params</code> is a promise, so it has no <code>slug</code> property to read and TypeScript rejects it. Make the component <code>async</code> and write <code>const { slug } = await params</code>.</p></details></div>
+<div class="iv"><p>A client counter in <code>app/blog/layout.tsx</code> shows 3. The user follows a link from <code>/blog</code> to <code>/blog/hello</code>. What does it show?</p><pre><code>export default function BlogLayout({ children }: { children: React.ReactNode }) {
+  return &lt;&gt;&lt;Counter /&gt;{children}&lt;/&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>Still 3. A layout stays mounted when you move between the pages below it, so client state inside it is kept. A full reload would reset it.</p></details></div>
 <h2 id="boundary"><span class="secno">3. </span>Server and client: where code runs</h2>
 <table>
 <tr><th></th><th>Runs on server</th><th>Runs in browser</th></tr>
@@ -99,6 +108,7 @@ export default function LikeButton({ likes }: { likes: number }) {
 &lt;/Modal&gt;</code></pre></details>
 <details class="ask"><summary>How do you stop server code leaking to the browser?</summary><p>Add <code>import 'server-only'</code> to the module: importing it from client code fails the build. Only environment variables prefixed <code>NEXT_PUBLIC_</code> are put in the client bundle (<a href="https://nextjs.org/docs/app/getting-started/server-and-client-components#preventing-environment-poisoning">docs</a>). Remember that props you pass down are visible to the user.</p></details>
 
+<div class="iv"><p><code>page.tsx</code> is a Server Component and <code>BuyButton</code> is a Client Component. What happens?</p><pre><code>&lt;BuyButton onBuy={() =&gt; db.order.create({ data: { productId } })} /&gt;</code></pre><details><summary>Show the answer</summary><p>Rendering fails: a plain function cannot be passed from server to client. Put the write in a <code>'use server'</code> function, which crosses as a reference, and check the user's rights inside it.</p></details></div>
 <h2 id="data"><span class="secno">4. </span>Fetching data and streaming</h2>
 <p>A Server Component is <code>async</code> and awaits its data. Identical <code>fetch</code> calls during one render are memoised (asked once); for database calls use React's <code>cache</code>. <code>fetch</code> results are <strong>not cached across requests by default</strong> (<a href="https://nextjs.org/docs/app/getting-started/fetching-data">docs</a>).</p>
 <pre><code><span class="tier t2">Intermediate</span> avoid the waterfall, stream the slow part
@@ -121,6 +131,8 @@ async function Stats({ promise }: { promise: Promise&lt;{ plays: number }&gt; })
 }</code></pre>
 <p><code>loading.tsx</code> is the same Suspense idea applied to a whole segment. A Server Component can also pass an unawaited promise to a Client Component that reads it with <code>use</code>. Waterfalls and Suspense: <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a>.</p>
 
+<div class="iv"><p>Each call takes the time shown. How long until the page is rendered?</p><pre><code>const user = await getUser();     // 1 s
+const orders = await getOrders(); // 2 s</code></pre><details><summary>Show the answer</summary><p>About 3 seconds: the second request starts only after the first has finished. They are independent, so start both first: <code>await Promise.all([getUser(), getOrders()])</code> takes about 2.</p></details></div>
 <h2 id="caching"><span class="secno">5. </span>Caching and revalidation</h2>
 <p>Next.js 16 introduced <strong>Cache Components</strong> (<code>cacheComponents: true</code>), on by default in new projects from <code>create-next-app</code>. You mark what may be reused with <code>'use cache'</code>; everything else that needs the request or fresh data goes behind <code>&lt;Suspense&gt;</code> (<a href="https://nextjs.org/docs/app/getting-started/caching">caching</a>).</p>
 <figure>
@@ -187,6 +199,12 @@ export async function createPost(formData: FormData) {
 <p><strong>Security is the interview point.</strong> A Server Function is a public <code>POST</code> endpoint: anyone can call it directly, not only your form. Check authentication and authorisation inside it and validate the input (<a href="https://nextjs.org/docs/app/getting-started/mutating-data">docs</a>). TypeScript types guarantee nothing about a request (<a href="0024-discriminated-unions-typed-apis.html">runtime validation</a>).</p>
 <p>Such a form works before JavaScript loads when rendered by a Server Component. For pending and error states use <code>useActionState</code> and friends (<a href="0079-react-actions-forms.html">lesson <span data-ln="0079">70</span></a>). The client sends Server Functions one at a time, so do not use them for parallel reads.</p>
 
+<div class="iv"><p>The post is saved. Why does the user get "Could not save" instead of the list?</p><pre><code>try {
+  await db.post.create({ data });
+  redirect('/posts');
+} catch {
+  return { error: 'Could not save' };
+}</code></pre><details><summary>Show the answer</summary><p><code>redirect</code> works by throwing, so this <code>catch</code> swallows it. Call <code>redirect</code> after the <code>try</code> block.</p></details></div>
 <h2 id="edges"><span class="secno">7. </span>Route Handlers, Proxy, navigation, metadata</h2>
 <pre><code>// app/api/rates/route.ts: a Route Handler, for webhooks, mobile clients, third parties
 export async function GET() {
@@ -262,7 +280,7 @@ export default function Hello() { console.log('B'); return &lt;p&gt;Hello&lt;/p&
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/predict.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/predict.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

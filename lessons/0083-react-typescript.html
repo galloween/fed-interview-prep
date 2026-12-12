@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>74 · TypeScript with React</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>74 · TypeScript with React</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 74</span><!--/crumbs--></p>
 <h1>TypeScript with React: props, events, refs, generics and polymorphism</h1>
@@ -13,7 +13,10 @@
 <dt><code>.tsx</code></dt><dd>The file extension a TypeScript file needs when it contains JSX.</dd>
 <dt><code>ReactNode</code></dt><dd>Anything React can render: elements, strings, numbers, arrays of these, <code>null</code>, booleans.</dd>
 <dt><code>ReactElement</code></dt><dd>Only a JSX element object, not a string or number (<a href="0056-react-elements.html">elements</a>).</dd>
-<dt>Synthetic event</dt><dd>React's wrapper around the browser event, typed by names such as <code>React.ChangeEvent&lt;HTMLInputElement&gt;</code>.</dd>
+<dt>Synthetic event</dt><dd>React's wrapper around the browser event, typed by names such as <code>React.ChangeEvent&lt;HTMLInputElement&gt;</code>.<details class="ask example"><summary>Synthetic event in code</summary><pre><code>function onChange(e: React.ChangeEvent&lt;HTMLInputElement&gt;) {
+  e.target.value;     // typed wrapper
+  e.nativeEvent;      // the browser's event
+}</code></pre></details></dd>
 <dt>Discriminated union props</dt><dd>Props with a literal "tag" field that decides which other props are allowed.</dd>
 <dt>Generic component</dt><dd>A component with a type parameter, so one prop's type decides another's.</dd>
 <dt>Polymorphic component</dt><dd>A component whose rendered element is chosen by the caller, usually with an <code>as</code> prop.</dd>
@@ -61,6 +64,12 @@ function Price({ amount, currency = 'GBP' }: PriceProps) {
 <div class="angular"><p><code>children</code> is <code>&lt;ng-content&gt;</code> and <code>renderFooter</code> is an <code>ng-template</code> with a typed context, except that both are ordinary typed values here, so no template type guards are needed.</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Required and optional inputs</td><td><code>input.required&lt;string&gt;()</code>, <code>input(0)</code></td><td>Props type with <code>name: string</code>, <code>count?: number</code></td></tr><tr><td>Report upwards</td><td><code>output&lt;string&gt;()</code></td><td>A prop: <code>onPick: (id: string) =&gt; void</code></td></tr><tr><td>Projected content</td><td><code>&lt;ng-content&gt;</code></td><td><code>children: React.ReactNode</code></td></tr><tr><td>Template with data</td><td><code>&lt;ng-template&gt;</code> with <code>ngTemplateOutlet</code></td><td>A render prop: <code>(item: T) =&gt; React.ReactNode</code></td></tr></table>
+<div class="iv"><p>What does each caller display?</p><pre><code>function Price({ currency = 'GBP' }) {
+  return &lt;b&gt;{String(currency)}&lt;/b&gt;;
+}
+&lt;Price /&gt;
+&lt;Price currency={undefined} /&gt;
+&lt;Price currency={null} /&gt;</code></pre><details><summary>Show the answer</summary><p><code>GBP</code>, <code>GBP</code>, <code>null</code>. A default applies only when the value is <code>undefined</code>. With the lesson's type, the third line would also be a compile error.</p></details></div>
 <h2 id="events"><span class="secno">4. </span>Events</h2>
 <p>Inline handlers are inferred from context; nothing to write. When you move the handler out, annotate the event (<a href="https://react.dev/learn/typescript">DOM events</a>).</p>
 <pre><code>// inferred
@@ -84,6 +93,11 @@ const handleKey: React.KeyboardEventHandler&lt;HTMLInputElement&gt; = (e) =&gt; 
 </table>
 <details class="ask"><summary>Why does e.currentTarget have a better type than e.target?</summary><p><code>currentTarget</code> is the element the handler is attached to, which the type parameter describes. <code>target</code> is where the event started, which may be any descendant (<a href="0009-dom-events.html">propagation</a>). For form change events the two are usually the same element.</p></details>
 
+<div class="iv"><p>The button holds a <code>&lt;span&gt;</code> with the label, and the user clicks the text. What is logged?</p><pre><code>&lt;button onClick={(e) =&gt; {
+  console.log((e.target as Element).tagName, e.currentTarget.tagName);
+}}&gt;
+  &lt;span&gt;Pay&lt;/span&gt;
+&lt;/button&gt;</code></pre><details><summary>Show the answer</summary><p><code>SPAN BUTTON</code>. <code>target</code> is where the event started; <code>currentTarget</code> is the element that owns the handler, which is why its type is known.</p></details></div>
 <h2 id="hooks"><span class="secno">5. </span>Hooks</h2>
 <pre><code>const [count, setCount] = useState(0);                      // inferred: number
 const [user, setUser] = useState&lt;User | null&gt;(null);        // needed: null alone infers "null"
@@ -119,6 +133,15 @@ export function useSession(): Session {
   return [on, toggle] as const;     // tuple, not (boolean | (() =&gt; void))[]
 }</code></pre></details>
 
+<div class="iv"><p>What type error does the second line give, and why?</p><pre><code>const [user, setUser] = useState(null);
+setUser({ name: 'Ann' });</code></pre><details><summary>Show the answer</summary><p>The object is not assignable: the state type was inferred from <code>null</code> alone, so only <code>null</code> fits. Write <code>useState&lt;User | null&gt;(null)</code>.</p></details></div>
+<div class="iv"><p>Why does <code>toggle()</code> not compile?</p><pre><code>function useToggle() {
+  const [on, setOn] = useState(false);
+  const toggle = () =&gt; setOn(v =&gt; !v);
+  return [on, toggle];
+}
+const [on, toggle] = useToggle();
+toggle();</code></pre><details><summary>Show the answer</summary><p>The return type is inferred as an array of <code>boolean | (() =&gt; void)</code>, so each element may be either and a boolean cannot be called. Return <code>[on, toggle] as const</code> to get a tuple.</p></details></div>
 <h2 id="wrapping"><span class="secno">6. </span>Wrapping native elements and passing refs</h2>
 <p>A design-system button must accept everything a <code>&lt;button&gt;</code> accepts. Do not list attributes by hand; borrow them.</p>
 <pre><code>type ButtonProps = React.ComponentProps&lt;'button'&gt; &amp; {
@@ -144,6 +167,10 @@ const ref = useRef&lt;HTMLButtonElement&gt;(null);
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>A button that accepts all native attributes</td><td>An attribute selector: <code>button[appButton]</code></td><td>Props type <code>ComponentProps&lt;'button'&gt;</code>, spread onto <code>&lt;button&gt;</code></td></tr><tr><td>Get at the element</td><td><code>inject(ElementRef)</code> or <code>viewChild()</code></td><td>The <code>ref</code> prop</td></tr></table>
 <p>The bite: in Angular the native element is the host and keeps its attributes for free; in React anything you do not spread is lost.</p>
+<div class="iv"><p>Which <code>type</code> does the rendered button have?</p><pre><code>function Button(props: React.ComponentProps&lt;'button'&gt;) {
+  return &lt;button type="button" {...props} /&gt;;
+}
+&lt;Button type="submit"&gt;Save&lt;/Button&gt;</code></pre><details><summary>Show the answer</summary><p><code>submit</code>. In JSX, whatever comes later wins, so the caller's spread overrides the default. Put the spread first if a value must not be overridden.</p></details></div>
 <h2 id="discriminated"><span class="secno">7. </span>Props that depend on each other</h2>
 <p>Several optional props allow nonsense combinations. A discriminated union removes them (<a href="0024-discriminated-unions-typed-apis.html">the technique</a>).</p>
 <pre><code>// weak: loading with an error and data is allowed
@@ -166,6 +193,8 @@ type Uncontrolled = { defaultValue?: string; value?: never; onChange?: (v: strin
 type FieldProps = Controlled | Uncontrolled;</code></pre>
 <p><code>never</code> means "this property may not be supplied", which stops the two shapes from being mixed (<a href="0068-react-custom-hooks-composition.html">controlled and uncontrolled</a>).</p>
 
+<div class="iv"><p><code>TableProps</code> is the strong union above. Why is the first line an error?</p><pre><code>const { status, message } = props;
+if (status === 'error') return &lt;p&gt;{message}&lt;/p&gt;;</code></pre><details><summary>Show the answer</summary><p><code>message</code> does not exist on every member of the union, so it cannot be destructured before narrowing. Test <code>props.status</code> first, then read <code>props.message</code>.</p></details></div>
 <h2 id="generics"><span class="secno">8. </span>Generic components</h2>
 <h3 id="t-generic"><span class="tier t2">Intermediate</span>A list that knows its item type</h3>
 <pre><code>type ListProps&lt;T&gt; = {
@@ -197,6 +226,9 @@ function List&lt;T&gt;({ items, getKey, renderItem, onSelect }: ListProps&lt;T&g
 // { key: 'amount', format: (v) =&gt; v.toFixed(2) }  -&gt; v is number</code></pre>
 <p>This maps over the keys so each column's <code>format</code> gets that field's type (<a href="0025-utility-mapped-conditional-types.html">mapped types</a>).</p></details>
 
+<div class="iv"><p>In a <code>.tsx</code> file, which declaration fails to parse?</p><pre><code>const first = &lt;T,&gt;(items: T[]) =&gt; items[0];
+function second&lt;T&gt;(items: T[]) { return items[0]; }
+const third = &lt;T&gt;(items: T[]) =&gt; items[0];</code></pre><details><summary>Show the answer</summary><p><code>third</code>: <code>&lt;T&gt;</code> is read as the start of a JSX tag. The trailing comma or a function declaration removes the ambiguity.</p></details></div>
 <h2 id="polymorphic"><span class="secno">9. </span>Polymorphic components: the <code>as</code> prop</h2>
 <h3 id="t-poly"><span class="tier t3">Advanced</span>One Text component, any element</h3>
 <p>The caller picks the element, and the accepted props must follow: <code>href</code> is valid only if it renders a link.</p>
@@ -311,5 +343,5 @@ function Select&lt;T&gt;(props: SelectProps&lt;T&gt;) {
 </ul>
 <p class="note">Stuck on anything? Ask follow-up questions in the chat; a type error message you cannot read is a good one to bring.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

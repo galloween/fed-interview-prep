@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>59 · Custom hooks and composition</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>59 · Custom hooks and composition</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 59</span><!--/crumbs--></p>
 <h1>Custom hooks, composition and component APIs</h1>
@@ -43,6 +43,12 @@
 }
 
 const [open, toggleOpen] = useToggle();</code></pre>
+<div class="iv"><p><code>open</code> is <code>false</code>. One click runs this handler. What is <code>open</code> afterwards?</p><pre><code>const [open, toggle] = useToggle();
+
+function onClick() {
+  toggle();
+  toggle();
+}</code></pre><details><summary>Show the answer</summary><p><code>false</code>. <code>useToggle</code> uses an updater, <code>(v) =&gt; !v</code>, so the two queued calls flip the value twice. Had the hook written <code>setOn(!on)</code>, both calls would set <code>true</code>.</p></details></div>
 <h3 id="hooks-effect"><span class="tier t2">Intermediate</span>Wrapping an effect</h3>
 <pre><code>function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(() =&gt; window.matchMedia(query).matches);
@@ -56,6 +62,14 @@ const [open, toggleOpen] = useToggle();</code></pre>
   return matches;
 }</code></pre>
 <p>This is client-only. A better version for a browser value uses <code>useSyncExternalStore</code> with a server snapshot (<a href="0069-react-external-stores.html#browser">external stores</a>). The caller does not change when you swap the inside: that is the point of a hook.</p>
+<div class="iv"><p>The <code>name</code> prop changes from "Ann" to "Bob". What does the component show?</p><pre><code>function useName(name: string) {
+  const [value] = useState(name);
+  return value;
+}
+
+function Greeting({ name }: { name: string }) {
+  return &lt;p&gt;{useName(name)}&lt;/p&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>"Ann". A hook inside a hook is still ordinary state: the argument is used on the first render only. Return the argument (or a value derived from it) instead of copying it into state.</p></details></div>
 <h3 id="share">Hooks share logic, not state</h3>
 <pre><code>function A() { const [on] = useToggle(); }   // its own state
 function B() { const [on] = useToggle(); }   // a different state</code></pre>
@@ -73,6 +87,12 @@ function B() { const [on] = useToggle(); }   // a different state</code></pre>
 <p>The last row is the one that bites: code in a hook body that you expect to run once runs again each time.</p>
 <details class="ask"><summary>What should a hook return: a tuple or an object?</summary><p>A tuple for two values that callers will want to rename, like <code>useState</code>. An object for three or more, so order does not matter and fields can be added.</p></details>
 
+<div class="iv"><p>How often is <code>load</code> logged while the parent re-renders?</p><pre><code>function useOptions() {
+  return { limit: 10 };
+}
+
+const options = useOptions();
+useEffect(() =&gt; { console.log('load'); }, [options]);</code></pre><details><summary>Show the answer</summary><p>After every render. The hook body runs each time and builds a new object, so the dependency is never equal. Move the constant outside the hook, memoise it, or depend on <code>options.limit</code>.</p></details></div>
 <h2 id="composition"><span class="secno">4. </span>Composition: children and slots</h2>
 <h3 id="children"><span class="tier t1">Trivial</span>A wrapper that does not know its content</h3>
 <pre><code>function Card({ children }: { children: ReactNode }) {
@@ -80,6 +100,12 @@ function B() { const [on] = useToggle(); }   // a different state</code></pre>
 }
 
 &lt;Card&gt;&lt;h2&gt;Balance&lt;/h2&gt;&lt;Amount value={120} /&gt;&lt;/Card&gt;</code></pre>
+<div class="iv"><p>The panel starts closed. Is <code>Clock</code> logged? What happens to its state when the panel closes again?</p><pre><code>function Toggle({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return &lt;&gt;&lt;button onClick={() =&gt; setOpen(!open)}&gt;Toggle&lt;/button&gt;{open &amp;&amp; children}&lt;/&gt;;
+}
+
+&lt;Toggle&gt;&lt;Clock /&gt;&lt;/Toggle&gt;      // Clock logs 'Clock' when rendered</code></pre><details><summary>Show the answer</summary><p>Not while closed: <code>&lt;Clock /&gt;</code> only creates an element, and React calls <code>Clock</code> when that element is rendered. Closing removes it from the tree, so its state is lost and its effects are cleaned up.</p></details></div>
 <h3 id="slots"><span class="tier t2">Intermediate</span>Named slots are just props</h3>
 <p>JSX is a value, so you can pass it in any prop. A <strong>slot</strong> is a hole the caller fills.</p>
 <pre><code>function Panel({ title, actions, children }: { title: ReactNode; actions?: ReactNode; children: ReactNode }) {
@@ -100,6 +126,15 @@ function B() { const [on] = useToggle(); }   // a different state</code></pre>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Named hole</td><td><code>&lt;ng-content select="[actions]" /&gt;</code></td><td><code>actions?: ReactNode</code></td></tr><tr><td>Is it type-checked as required?</td><td>No: projection is matched by selector</td><td>Yes, a non-optional prop</td></tr><tr><td>Hole that receives data</td><td><code>&lt;ng-template&gt;</code> + <code>ngTemplateOutlet</code></td><td>A function prop</td></tr></table>
 <details class="ask"><summary>Can a parent change the props of its children?</summary><p><code>cloneElement</code> and <code>Children.map</code> can, but React calls both uncommon and fragile: it is hidden data flow, and it breaks when a child is wrapped in another component. Prefer a render prop, context, or explicit components (<a href="https://react.dev/reference/react/cloneElement">cloneElement</a>, <a href="https://react.dev/reference/react/Children">Children</a>).</p></details>
 
+<div class="iv"><p>The user types into the draft, then presses "Widen". What happens to the text kept in <code>Draft</code>'s state?</p><pre><code>function Frame({ children }: { children: ReactNode }) {
+  const [wide, setWide] = useState(false);
+  const button = &lt;button onClick={() =&gt; setWide(true)}&gt;Widen&lt;/button&gt;;
+  return wide
+    ? &lt;div&gt;{button}{children}&lt;/div&gt;
+    : &lt;section&gt;{button}{children}&lt;/section&gt;;
+}
+
+&lt;Frame&gt;&lt;Draft /&gt;&lt;/Frame&gt;</code></pre><details><summary>Show the answer</summary><p>It is lost. The element type at that position changes from <code>section</code> to <code>div</code>, so React removes the whole subtree and builds a new one (<a href="0061-react-reconciliation-keys.html">reconciliation</a>). Passing content as <code>children</code> does not protect its state. Keep one element and change its <code>className</code>.</p></details></div>
 <h2 id="compound"><span class="secno">5. </span>Compound components</h2>
 <p>Callers arrange the pieces; a private context connects them. Here is a tabs widget.</p>
 <pre><code>const TabsContext = createContext&lt;{ active: string; select: (id: string) =&gt; void; base: string } | null&gt;(null);
@@ -142,6 +177,11 @@ export function TabPanel({ id, children }: { id: string; children: ReactNode }) 
 <div class="angular"><p>Like <code>mat-tab-group</code> with child tabs, where children find the parent through DI or <code>contentChildren</code>. React's version is context only: the parent does not query its children.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Part finds its parent</td><td><code>inject(Tabs)</code></td><td><code>useContext(TabsContext)</code></td></tr><tr><td>Parent finds its parts</td><td><code>contentChildren(Tab)</code></td><td>No query: parts register, or pass a data array</td></tr><tr><td>Unique ids for ARIA</td><td>Generate them yourself or with the CDK</td><td><code>useId()</code></td></tr></table>
 
+<div class="iv"><p>Spot the difference. The user types in the EUR panel, switches to GBP and back. Which version still has the text?</p><pre><code>// A
+&lt;div role="tabpanel" hidden={active !== id}&gt;{children}&lt;/div&gt;
+
+// B
+{active === id &amp;&amp; &lt;div role="tabpanel"&gt;{children}&lt;/div&gt;}</code></pre><details><summary>Show the answer</summary><p><code>A</code>. The panel stays in the tree and is only hidden, so state and DOM survive. <code>B</code> unmounts it and starts again. <code>A</code> costs more, because every panel is rendered.</p></details></div>
 <h2 id="controlled"><span class="secno">6. </span>Controlled and uncontrolled components</h2>
 <p>You know this from inputs: <code>value</code> plus <code>onChange</code> is controlled, <code>defaultValue</code> is uncontrolled. Your own components can offer both.</p>
 <pre><code>// uncontrolled: keeps its own state
@@ -172,6 +212,10 @@ export function TabPanel({ id, children }: { id: string; children: ReactNode }) 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Offer both modes</td><td><code>active = model('eur')</code></td><td><code>useControllable</code> (your own hook)</td></tr><tr><td>Caller binds</td><td><code>[(active)]="tab"</code></td><td><code>active={tab} onActiveChange={setTab}</code></td></tr><tr><td>Caller leaves it alone</td><td>Omit the binding</td><td>Pass <code>defaultActive</code> or nothing</td></tr></table>
 <details class="ask"><summary>Why are forms often uncontrolled for performance?</summary><p>A controlled field re-renders its owner on every keystroke. Keeping values in the DOM and reading them on submit avoids that; libraries such as React Hook Form build on it (<a href="0090-react-forms-libraries.html">forms libraries</a>).</p></details>
 
+<div class="iv"><p>Using <code>useControllable</code> from above, a caller writes <code>&lt;Tabs active="eur" /&gt;</code> with no <code>onActiveChange</code>. What happens on a click on GBP?</p><pre><code>const set = useCallback((next: T) =&gt; {
+  if (!isControlled) setInner(next);
+  onChange?.(next);
+}, [isControlled, onChange]);</code></pre><details><summary>Show the answer</summary><p>Nothing visible. A value was passed, so the component is controlled: it never writes its own state, and there is no one to report to. This matches <code>&lt;input value="x" /&gt;</code> without <code>onChange</code>. Use <code>defaultActive</code> for a starting value only.</p></details></div>
 <h2 id="legacy"><span class="secno">7. </span>Render props and higher-order components</h2>
 <p>Both were the main ways to share logic before hooks. You will read them in older code; hooks replace most uses.</p>
 <h3 id="render-prop">Render prop</h3>
@@ -202,6 +246,11 @@ const ProtectedSettings = withAuth(Settings);   // create once, outside any comp
 <tr><td>Wrapping many components, legacy APIs</td><td>Higher-order component</td></tr>
 </table>
 
+<div class="iv"><p>Each click on + empties the settings form. Why?</p><pre><code>function Page() {
+  const Protected = withAuth(Settings);
+  const [n, setN] = useState(0);
+  return &lt;&gt;&lt;button onClick={() =&gt; setN(n + 1)}&gt;+&lt;/button&gt;&lt;Protected /&gt;&lt;/&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>withAuth</code> returns a new function on every render, so <code>Protected</code> is a new component type each time. React removes the old subtree with its state and mounts another. Create it once, at module level.</p></details></div>
 <h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
 <p><code>A</code> is clicked twice, <code>B</code> never. What is on screen, A first?</p>
 <div class="predict" data-answer="2 0"><pre><code>function useCounter() {
@@ -271,5 +320,5 @@ function Button() {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

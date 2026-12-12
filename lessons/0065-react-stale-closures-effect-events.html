@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>56 · Stale closures, cleanup and Effect Events</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>56 · Stale closures, cleanup and Effect Events</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 56</span><!--/crumbs--></p>
 <h1>Stale closures, cleanup, races and useEffectEvent</h1>
@@ -48,6 +48,15 @@ useEffect(() =&gt; {
   return () =&gt; clearInterval(id);
 }, []);                                                       // the linter complains, rightly</code></pre>
 <p>The screen shows 1 and stays there: every tick calls <code>setCount(0 + 1)</code>.</p>
+<div class="iv"><p>What appears on screen, and what appears in the console?</p><pre><code>const [n, setN] = useState(0);
+useEffect(() =&gt; {
+  const id = setInterval(() =&gt; {
+    console.log(n);
+    setN((c) =&gt; c + 1);
+  }, 1000);
+  return () =&gt; clearInterval(id);
+}, []);
+return &lt;p&gt;{n}&lt;/p&gt;;</code></pre><details><summary>Show the answer</summary><p>The screen counts 1, 2, 3 and so on; the console prints <code>0</code> every second. The updater receives the latest queued state, but <code>n</code> inside the callback is still the constant of the first render. Fixing the setter does not refresh the variable.</p></details></div>
 <h3 id="stale-fixes"><span class="tier t2">Intermediate</span>Four fixes and when to use each</h3>
 <table>
 <tr><th>Fix</th><th>Code</th><th>Use when</th></tr>
@@ -57,6 +66,12 @@ useEffect(() =&gt; {
 <tr><td>Ref</td><td><code>latest.current = value</code> in an effect</td><td>Something outside effects (a stored callback, a library) needs the latest value</td></tr>
 </table>
 <p>With <code>[count]</code> the interval is torn down and recreated every second: correct, but the timing restarts each time.</p>
+<div class="iv"><p>Within the three seconds the user raises the count to 3. What is logged?</p><pre><code>const [n, setN] = useState(0);
+const latest = useRef(n);
+
+useEffect(() =&gt; {
+  setTimeout(() =&gt; console.log(n, latest.current), 3000);
+}, []);</code></pre><details><summary>Show the answer</summary><p><code>0 0</code>. The effect closed over the first <code>n</code>. <code>useRef(n)</code> uses its argument on the first render only, so the ref is not updated by itself. The "latest ref" pattern needs a second effect, <code>latest.current = n</code>. The timeout also lacks a cleanup.</p></details></div>
 <h3 id="stale-handlers"><span class="tier t2">Intermediate</span>It is not only effects</h3>
 <pre><code>function Composer({ roomId }: { roomId: string }) {
   const [text, setText] = useState('');
@@ -110,6 +125,10 @@ const submit2 = useCallback(() =&gt; api.send(form), [form]);  // correct</code>
 <div class="angular"><p>This is <code>ngOnDestroy</code>, <code>DestroyRef.onDestroy</code> and <code>takeUntilDestroyed()</code>, with one difference: React also runs the cleanup <em>between</em> two runs when inputs change, like the <code>onCleanup</code> of a signals <code>effect()</code>.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Clean up on destroy</td><td><code>DestroyRef.onDestroy</code></td><td>Effect's returned function</td></tr><tr><td>Clean up before the next run</td><td><code>onCleanup</code> in <code>effect()</code></td><td>The same returned function</td></tr><tr><td>End a subscription</td><td><code>takeUntilDestroyed()</code></td><td>Call <code>unsubscribe()</code> in the cleanup</td></tr></table>
 
+<div class="iv"><p>Find the bug. <code>id</code> changes from 1 to 2 to 3, then the window is resized. What is logged?</p><pre><code>useEffect(() =&gt; {
+  window.addEventListener('resize', () =&gt; console.log(id));
+  return () =&gt; window.removeEventListener('resize', () =&gt; console.log(id));
+}, [id]);</code></pre><details><summary>Show the answer</summary><p><code>1</code>, <code>2</code>, <code>3</code>: nothing was ever removed. <code>removeEventListener</code> needs the very same function object, and each arrow is a new one. Keep it in a constant and pass that to both calls, or use an <code>AbortController</code> signal.</p></details></div>
 <h2 id="strict"><span class="secno">5. </span>Strict Mode: why things run twice</h2>
 <p><code>&lt;StrictMode&gt;</code> is a wrapper that turns on extra checks <strong>in development only</strong> (<a href="https://react.dev/reference/react/StrictMode">reference</a>):</p>
 <table>
@@ -130,6 +149,11 @@ useEffect(() =&gt; {
 <details class="ask"><summary>What if the action must happen only once, such as buying something?</summary><p>Then it is not synchronisation and does not belong in an effect. Put it in the event handler that the user triggers. "Once per app load" initialisation can live at module level (<a href="0062-react-effects.html#no-effect">you might not need an effect</a>).</p></details>
 <details class="ask"><summary>Does React ever run cleanup and setup again in production?</summary><p>Yes: whenever dependencies change, when a component is removed and added again, and when an <code>&lt;Activity&gt;</code> boundary hides a subtree, which unmounts its effects and mounts them again when shown (<a href="https://react.dev/blog/2025/10/01/react-19-2">React 19.2</a>, <a href="0081-react-new-apis.html">new APIs</a>). Symmetrical cleanup is not only about Strict Mode.</p></details>
 
+<div class="iv"><p>Development, Strict Mode. How many greetings are in the list, and why?</p><pre><code>const [messages, setMessages] = useState&lt;string[]&gt;([]);
+
+useEffect(() =&gt; {
+  setMessages((m) =&gt; [...m, 'hello']);
+}, []);</code></pre><details><summary>Show the answer</summary><p>Two. Strict Mode runs setup, cleanup, setup, and there is no cleanup to undo the first append. Production shows one, but the effect is still wrong: a later remount or an <code>&lt;Activity&gt;</code> show would add another. Put the greeting in the initial state instead, or give the effect a cleanup that reverses it.</p></details></div>
 <h2 id="effect-event"><span class="secno">6. </span>useEffectEvent: read the latest without restarting</h2>
 <p>Split an effect's code into two kinds. <strong>Reactive</strong> logic must rerun when its values change ("connect to <em>this</em> room"). <strong>Non-reactive</strong> logic happens <em>because</em> of something the effect set up and only wants current values ("when connected, show a toast in the current theme"). <code>useEffectEvent</code> (React 19.2) wraps the second kind.</p>
 <pre><code>function ChatRoom({ roomId, theme }: { roomId: string; theme: Theme }) {
@@ -147,6 +171,14 @@ useEffect(() =&gt; {
 <p>Pass reactive values that the event is <em>about</em> as arguments, so they stay dependencies:</p>
 <pre><code>const onVisit = useEffectEvent((url: string) =&gt; logVisit(url, cart.length));
 useEffect(() =&gt; { onVisit(url); }, [url]);         // runs per url; reads the latest cart</code></pre>
+<div class="iv"><p>The chat connects for room "general", then the prop becomes "travel". Is anything wrong?</p><pre><code>const onConnected = useEffectEvent(() =&gt; showToast('Joined ' + roomId));
+
+useEffect(() =&gt; {
+  const c = createConnection(roomId);
+  c.on('connected', () =&gt; onConnected());
+  c.connect();
+  return () =&gt; c.disconnect();
+}, []);</code></pre><details><summary>Show the answer</summary><p>Yes. The effect never restarts, so the user stays connected to "general". The Effect Event reads the latest props, so a later reconnect would even announce "travel". <code>roomId</code> is what the effect synchronises with: it belongs in the dependencies, and only non-reactive reading belongs in the Effect Event.</p></details></div>
 <h3 id="effect-event-rules"><span class="tier t3">Advanced</span>The rules</h3>
 <ul>
 <li>Call it only from effects (including layout and insertion effects) or other Effect Events of the same component. Not during render, not from ordinary click handlers.</li>
@@ -160,6 +192,10 @@ useEffect(() =&gt; { onVisit(url); }, [url]);         // runs per url; reads the
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Restart when <code>roomId</code> changes</td><td>Read <code>roomId()</code> in the effect</td><td>List <code>roomId</code> as a dependency</td></tr><tr><td>Read <code>theme</code> without restarting</td><td><code>untracked(this.theme)</code></td><td><code>useEffectEvent</code></td></tr><tr><td>Callback that fires later</td><td>Reading a signal there gives the current value</td><td>Call the Effect Event inside it</td></tr></table>
 <p>In Angular you opt one read out of tracking; in React you move the non-reactive code into its own function.</p>
 
+<div class="iv"><p>One item is in the cart when <code>url</code> changes. A second item is added two seconds later. What length is logged?</p><pre><code>const onVisit = useEffectEvent((url: string) =&gt; {
+  setTimeout(() =&gt; console.log(url, cart.length), 5000);
+});
+useEffect(() =&gt; { onVisit(url); }, [url]);</code></pre><details><summary>Show the answer</summary><p><code>1</code>. "Always the latest" is true at the moment the Effect Event is <em>called</em>. The timeout callback closes over the <code>cart</code> of that call and ages like any other closure. To read at timeout time, call an Effect Event <em>inside</em> the <code>setTimeout</code> callback.</p></details></div>
 <h2 id="races"><span class="secno">7. </span>Race conditions and AbortController</h2>
 <p>Requests do not finish in the order they were sent. Without protection, a slow reply for "re" can overwrite the reply for "react".</p>
 <figure>
@@ -181,6 +217,11 @@ useEffect(() =&gt; { onVisit(url); }, [url]);         // runs per url; reads the
   return () =&gt; { ignore = true; };
 }, [query]);</code></pre>
 <p>Each run has its own <code>ignore</code> variable: a closure used on purpose.</p>
+<div class="iv"><p><code>id</code> goes from 1 to 2. The request for 1 takes 300 ms, the one for 2 takes 100 ms. What is shown, and is the first request cancelled?</p><pre><code>useEffect(() =&gt; {
+  let ignore = false;
+  loadUser(id).then((user) =&gt; { if (!ignore) setUser(user); });
+  return () =&gt; { ignore = true; };
+}, [id]);</code></pre><details><summary>Show the answer</summary><p>User 2 is shown and stays. The first request is not cancelled: it runs to the end and its answer is discarded, because the cleanup set that run's own <code>ignore</code> to <code>true</code>.</p></details></div>
 <h3 id="race-abort"><span class="tier t2">Intermediate</span>Cancel the request</h3>
 <p>An <code>AbortController</code> is a browser object with a <code>signal</code> you give to <code>fetch</code> and an <code>abort()</code> method. After <code>abort()</code>, the pending <code>fetch</code> rejects with an error named <code>AbortError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController">MDN</a>).</p>
 <pre><code>type State =
@@ -212,6 +253,15 @@ fetch(url, { signal });</code></pre><p>See <a href="https://developer.mozilla.or
 <div class="angular"><p>In RxJS this is <code>switchMap</code>: the new request unsubscribes the old one, and <code>HttpClient</code> aborts it. In React you write the same idea by hand with cleanup.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Latest query wins</td><td><code>switchMap</code>, or <code>httpResource</code></td><td>Ignore flag or <code>AbortController</code> in cleanup</td></tr><tr><td>HTTP 404 or 500</td><td><code>HttpClient</code> reports an error</td><td><code>fetch</code> resolves: check <code>res.ok</code></td></tr></table>
 
+<div class="iv"><p>Find the bug in this error handling. <code>id</code> changes while a request is still pending.</p><pre><code>useEffect(() =&gt; {
+  const controller = new AbortController();
+  setState({ status: 'loading' });
+  fetch('/api/users/' + id, { signal: controller.signal })
+    .then((res) =&gt; res.json())
+    .then((data) =&gt; setState({ status: 'ok', data }))
+    .catch((error) =&gt; setState({ status: 'error', error }));
+  return () =&gt; controller.abort();
+}, [id]);</code></pre><details><summary>Show the answer</summary><p>The abort makes the old <code>fetch</code> reject, and its <code>catch</code> sets an error, so an error message flashes over the new loading state. In the <code>catch</code>, return early when <code>controller.signal.aborted</code> is true. There is also no <code>res.ok</code> check.</p></details></div>
 <h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
 <p>No Strict Mode. The component mounts, then the button is clicked once. List the logs.</p>
 <div class="predict" data-answer="setup:0 cleanup:0 setup:1"><pre><code>function Counter() {
@@ -294,5 +344,5 @@ function onClick() {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

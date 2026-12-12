@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>73 · Testing React components</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>73 · Testing React components</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 73</span><!--/crumbs--></p>
 <h1>Testing React: queries, user events, async and <code>act</code></h1>
@@ -16,7 +16,8 @@
 <dt>Role and accessible name</dt><dd>What an element <em>is</em> (button, textbox, heading) and what it is <em>called</em> (its label or text), as assistive technology sees it. See <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>.</dd>
 <dt>user-event</dt><dd>A companion library that simulates whole user interactions rather than one DOM event (<a href="https://testing-library.com/docs/user-event/intro/">docs</a>).</dd>
 <dt>act</dt><dd>A helper that applies pending React updates and Effects before you assert (<a href="https://react.dev/reference/react/act">react.dev</a>).</dd>
-<dt>Mock</dt><dd>A stand-in that replaces a real dependency (a network, a clock, a module) in a test.</dd>
+<dt>Mock</dt><dd>A stand-in that replaces a real dependency (a network, a clock, a module) in a test.<details class="ask example"><summary>Mock in code</summary><pre><code>const onSubmit = vi.fn();
+render(&lt;LoginForm onSubmit={onSubmit} /&gt;);</code></pre></details></dd>
 </dl>
 
 <h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
@@ -81,6 +82,10 @@ await user.click(within(row).getByRole('button', { name: 'Delete' }));</code></p
 <details class="ask"><summary>Why prefer getByRole over a test id?</summary><p>A role query only succeeds if the element is exposed to assistive technology with that role and name, so the test doubles as a light accessibility check. A test id passes even for an unlabelled <code>div</code> with a click handler. The cost: <code>getByRole</code> can be slow on large DOM trees (<a href="https://testing-library.com/docs/queries/byrole">ByRole</a>).</p></details>
 <details class="ask"><summary>String or regular expression?</summary><p>A string must match the whole text, case included (<code>exact: true</code> is the default). A regex such as <code>/save/i</code> matches part of it and ignores case. Too loose a regex can match two elements and fail the query.</p></details>
 
+<div class="iv"><p>The DOM is <code>&lt;p&gt;Saved draft&lt;/p&gt;</code>. Which lines throw?</p><pre><code>screen.getByText('Saved draft');   // 1
+screen.getByText('Saved');         // 2
+screen.getByText(/saved/i);        // 3
+screen.getByText('saved draft');   // 4</code></pre><details><summary>Show the answer</summary><p>Lines 2 and 4. A string must match the whole text with the same case; a regular expression may match part of it, and <code>i</code> ignores case.</p></details></div>
 <h2 id="events"><span class="secno">5. </span>Interactions: user-event, not fireEvent</h2>
 <p><code>fireEvent</code> dispatches exactly one DOM event. <code>user-event</code> performs an interaction: a click moves the pointer, presses, focuses, releases and clicks; typing produces key events per character. It also refuses what a user could not do, such as typing into a disabled field (<a href="https://testing-library.com/docs/user-event/intro/">intro</a>). Call <code>userEvent.setup()</code> before rendering and <code>await</code> every interaction.</p>
 <h3 id="t-form"><span class="tier t2">Intermediate</span>A form with a callback prop</h3>
@@ -119,6 +124,17 @@ await user.upload(fileInput, new File(['x'], 'id.png', { type: 'image/png' }));<
 rerender(&lt;Price value={2} /&gt;);       // same instance, new props: state is kept
 expect(screen.getByText('2')).toBeInTheDocument();</code></pre></details>
 
+<div class="iv"><p>Find the bug. The test fails although the form works.</p><pre><code>const user = userEvent.setup();
+render(&lt;LoginForm onSubmit={onSubmit} /&gt;);
+user.type(screen.getByRole('textbox'), 'ana@example.com');
+user.click(screen.getByRole('button'));
+expect(onSubmit).toHaveBeenCalled();</code></pre><details><summary>Show the answer</summary><p>Both interactions return promises and neither is awaited, so the assertion runs before the typing and clicking have happened. Add <code>await</code> to each.</p></details></div>
+<div class="iv"><p>What is in the paragraph after <code>rerender</code>?</p><pre><code>function Counter({ start }) {
+  const [n] = useState(start);
+  return &lt;p&gt;{n}&lt;/p&gt;;
+}
+const { rerender } = render(&lt;Counter start={1} /&gt;);
+rerender(&lt;Counter start={5} /&gt;);</code></pre><details><summary>Show the answer</summary><p>Still <code>1</code>. <code>rerender</code> updates the same instance, so its state is kept, and the argument of <code>useState</code> is used only on the first render.</p></details></div>
 <h2 id="async"><span class="secno">6. </span>Asynchronous UI</h2>
 <p>Data arrives later, so the assertion must be able to retry. Three tools (<a href="https://testing-library.com/docs/dom-testing-library/api-async">async API</a>):</p>
 <table>
@@ -153,6 +169,10 @@ test('shows an error when the request fails', async () =&gt; {
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Fake the HTTP layer</td><td><code>provideHttpClientTesting()</code>, <code>HttpTestingController</code></td><td>MSW intercepts the requests</td></tr><tr><td>Wait for asynchronous UI</td><td><code>await fixture.whenStable()</code></td><td><code>findBy…</code>, <code>waitFor</code></td></tr></table>
 <p>The bite: React tests usually wait for something visible, not for the framework to become stable.</p>
+<div class="iv"><p>The request is slow. Does this test wait for it?</p><pre><code>render(&lt;Balance /&gt;);
+await waitFor(() =&gt; screen.queryByText('£120.00') !== null);</code></pre><details><summary>Show the answer</summary><p>No. <code>waitFor</code> retries only while the callback throws; returning <code>false</code> counts as success, so it finishes at once. Put an assertion inside, or use <code>await screen.findByText('£120.00')</code>.</p></details></div>
+<div class="iv"><p>The request fails after 200 ms. Does this test catch that?</p><pre><code>render(&lt;Balance /&gt;);
+expect(screen.queryByRole('alert')).not.toBeInTheDocument();</code></pre><details><summary>Show the answer</summary><p>No, it passes. At the moment of the check no response has arrived, so there is no alert yet. First await a sign that loading has finished, then assert the absence.</p></details></div>
 <h2 id="act"><span class="secno">7. </span><code>act</code> and the famous warning</h2>
 <p>React does not apply a state update the instant you call the setter: it schedules work (<a href="0059-react-state-batching.html#batching">batching</a>), and Effects run after the commit (<a href="0062-react-effects.html">Effects</a>). A test that asserts too early sees the old screen. <code>act</code> wraps a unit of work and flushes the resulting updates into the DOM before returning. React recommends the awaited async form and says the synchronous form will be deprecated (<a href="https://react.dev/reference/react/act">act</a>).</p>
 <pre><code>await act(async () =&gt; { root.render(&lt;Counter /&gt;); });
@@ -194,6 +214,14 @@ expect(result.current.count).toBe(6);       // read result.current again, do not
 <details class="ask"><summary>Should I shallow-render to isolate a component from its children?</summary><p>RTL deliberately has no shallow rendering: it tests implementation details and lowers confidence (<a href="https://testing-library.com/docs/react-testing-library/faq">FAQ</a>). Render the real tree and mock only the edges: network, time, browser APIs that the simulated DOM lacks.</p></details>
 <details class="ask"><summary>What can a simulated DOM not tell you?</summary><p>It does no layout or painting, so sizes are zero and CSS-driven visibility is unreliable. Scrolling, virtualisation, drag-and-drop and visual regressions need a real browser (Playwright, or a browser test mode), see <a href="0093-react-testing-tools.html">lesson <span data-ln="0093">86</span></a>.</p></details>
 
+<div class="iv"><p>Why does the last line fail?</p><pre><code>const { result } = renderHook(() =&gt; useCounter(0));
+const { count, increment } = result.current;
+act(() =&gt; increment());
+expect(count).toBe(1);</code></pre><details><summary>Show the answer</summary><p><code>count</code> is a copy taken before the update; it stays <code>0</code>. <code>result.current</code> holds the latest return value, so assert <code>expect(result.current.count).toBe(1)</code>.</p></details></div>
+<div class="iv"><p>The second test sometimes shows the first test's balance. Why?</p><pre><code>const client = new QueryClient();           // top of the test file
+const renderApp = (ui) =&gt; render(
+  &lt;QueryClientProvider client={client}&gt;{ui}&lt;/QueryClientProvider&gt;,
+);</code></pre><details><summary>Show the answer</summary><p>One client, and so one cache, is shared by all tests in the file. Create the client inside <code>renderApp</code> so that every test starts empty.</p></details></div>
 <h2 id="predict"><span class="secno">9. </span>Predict the output</h2>
 <p>The DOM contains <code>&lt;button&gt;Save&lt;/button&gt;&lt;button&gt;Cancel&lt;/button&gt;</code>. For each line write <code>ok</code>, <code>null</code> or <code>throws</code>.</p>
 <div class="predict" data-answer="ok throws null throws" data-label="Predict the query result" data-placeholder="ok, null or throws, four times"><pre><code>screen.getByRole('button', { name: 'Save' });   // 1
@@ -278,5 +306,5 @@ screen.getByRole('alert');                       // 4</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask follow-up questions in the chat; paste a test that behaves oddly and we will take it apart.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

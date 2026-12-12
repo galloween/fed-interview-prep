@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>62 · Fiber and the work loop</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>62 · Fiber and the work loop</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 62</span><!--/crumbs--></p>
 <h1>Fiber: how React renders, pauses and commits</h1>
@@ -75,6 +75,7 @@ function step(deadline) {
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Long-lived record on screen</td><td>A view per template instance</td><td>A Fiber per element position</td></tr><tr><td>Who says what may change</td><td>Compiled template instructions with known binding slots</td><td>Calling the component and comparing the new elements</td></tr><tr><td>Where state lives</td><td>Fields and signals on the class instance</td><td>Hook records on the Fiber</td></tr></table>
 <p>In practice: a React component has no instance, so a local variable is gone on the next render, while an Angular class field survives.</p>
+<div class="iv"><p>For <code>&lt;ul&gt;&lt;li /&gt;&lt;li /&gt;&lt;li /&gt;&lt;/ul&gt;</code>, how do you get from the <code>ul</code> Fiber to the third <code>li</code>, and back?</p><pre><code>const third = ul /* ? */;</code></pre><details><summary>Show the answer</summary><p><code>ul.child.sibling.sibling</code>, and <code>third.return</code> goes back to the <code>ul</code>. There is no array of children: only the first child, then a chain of siblings. (Internal shape.)</p></details></div>
 <h2 id="loop"><span class="secno">4. </span>The work loop: begin, then complete</h2>
 <p>Each unit of work is one Fiber, and it is visited twice (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberWorkLoop.js">source: the work loop</a>):</p>
 <ul>
@@ -93,6 +94,10 @@ function performUnitOfWork(fiber) {
   else completeUnitOfWork(fiber);        // then sibling, or parent
 }</code></pre>
 <p>For the tree in the picture the order is: begin App, begin Header, begin h1, complete h1, complete Header, begin main, complete main, complete App.</p>
+<div class="iv"><p>List the begin and complete steps for this tree.</p><pre><code>App
+  A
+    A1
+  B</code></pre><details><summary>Show the answer</summary><p>begin App, begin A, begin A1, complete A1, complete A, begin B, complete B, complete App. A node is completed only when everything below it is complete, and before its next sibling begins.</p></details></div>
 <h3 id="bailout">Skipping work: the bailout</h3>
 <p>At "begin", if the props object is the very same one as last time, no context it reads has changed and it has no pending update, React does not call the component. If <code>childLanes</code> also shows no work below, the entire subtree is skipped (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiberBeginWork.js">source: <code>bailoutOnAlreadyFinishedWork</code></a>). This is the mechanism behind two things you already know:</p>
 <pre><code>function Panel({ children }) {
@@ -107,6 +112,13 @@ function performUnitOfWork(fiber) {
 <p>That is why passing content as <code>children</code> saves renders (<a href="0060-react-render-commit.html#children-trick">lesson <span data-ln="0060">51</span></a>), and why <code>memo</code> exists: it relaxes "same props object" to "each prop is equal" (<a href="0074-react-memoisation.html">lesson <span data-ln="0074">65</span></a>).</p>
 <details class="ask"><summary>Why is <code>&lt;Footer /&gt;</code> re-rendered when its props are visibly empty?</summary><p>Each evaluation of <code>&lt;Footer /&gt;</code> creates a new element with a new <code>{}</code> props object. The default check is identity of the props object, not equality of its contents. Without <code>memo</code> or the compiler, React therefore calls <code>Footer</code> again.</p></details>
 
+<div class="iv"><p>The panel is clicked once. Which names are logged by the update? Assume no compiler.</p><pre><code>function Panel({ children }) {
+  const [open, setOpen] = useState(false);
+  console.log('Panel');
+  return &lt;section onClick={() =&gt; setOpen(!open)}&gt;{children}&lt;Footer /&gt;&lt;/section&gt;;
+}
+// Body and Footer each log their name
+&lt;Panel&gt;&lt;Body /&gt;&lt;/Panel&gt;</code></pre><details><summary>Show the answer</summary><p><code>Panel</code>, <code>Footer</code>. <code>Body</code> arrives as the same element object with the same props object, so React bails out. <code>&lt;Footer /&gt;</code> is a new element on each render of <code>Panel</code>.</p></details></div>
 <h2 id="buffers"><span class="secno">5. </span>Two trees: double buffering</h2>
 <p>React never edits the tree that matches the screen while it is still working out the next one. It builds a second, <strong>work-in-progress</strong> tree. Each Fiber is paired with its twin through <code>alternate</code>. The source comment explains the pooling: at most two versions of a tree are ever needed, and the twin is created lazily, only for things that update (<a href="https://github.com/facebook/react/blob/main/packages/react-reconciler/src/ReactFiber.js">source: <code>createWorkInProgress</code></a>).</p>
 <figure>
@@ -133,6 +145,10 @@ function performUnitOfWork(fiber) {
 </figure>
 <p>The pay-off: an unfinished or abandoned render cannot leave the screen half-updated, because the screen only ever reflects the current tree. React's public promise is that the UI stays consistent even if a render is interrupted (<a href="https://react.dev/blog/2022/03/29/react-v18">React 18 announcement</a>).</p>
 
+<div class="iv"><p>A Transition is halfway through rendering the next page. What does the query return?</p><pre><code>// screen shows &lt;h1&gt;Home&lt;/h1&gt;
+startTransition(() =&gt; setPage('reports'));
+// ... a timer fires while React has yielded:
+console.log(document.querySelector('h1')?.textContent);</code></pre><details><summary>Show the answer</summary><p><code>Home</code>. The new page exists only in the work-in-progress tree. The DOM changes in the commit, which happens after the whole render has finished.</p></details></div>
 <h2 id="phases"><span class="secno">6. </span>Render phase and commit phase, from inside</h2>
 <table>
 <tr><th></th><th>Render phase</th><th>Commit phase</th></tr>
@@ -165,6 +181,18 @@ function performUnitOfWork(fiber) {
 <details class="ask"><summary>Is rendering always done in small slices?</summary><p>No. In the current source, synchronous, input and default priority updates are rendered without yielding; time slicing applies to lower-priority work such as Transitions. This is internal and configurable, so answer at the behaviour level: React <em>can</em> interrupt a Transition render; do not assume it interrupts an ordinary <code>setState</code>. See <a href="0073-react-concurrent.html">lesson <span data-ln="0073">64</span></a>.</p></details>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Work out what changed</td><td>Change detection runs template functions</td><td>Render phase: components are called, the tree is reconciled</td></tr><tr><td>Write to the DOM</td><td>In the same change detection pass</td><td>A separate commit phase</td></tr><tr><td>Run code after the DOM is written</td><td><code>afterNextRender()</code>, <code>afterEveryRender()</code></td><td><code>useLayoutEffect</code>, <code>useEffect</code></td></tr><tr><td>Abandon half-done work</td><td>Not possible: a pass runs to the end</td><td>Possible in the render phase, never in commit</td></tr></table>
+<div class="iv"><p>Production, first mount. In what order are the six lines logged?</p><pre><code>function Parent() {
+  console.log('render P');
+  useEffect(() =&gt; console.log('effect P'), []);
+  useLayoutEffect(() =&gt; console.log('layout P'), []);
+  return &lt;Child /&gt;;
+}
+function Child() {
+  console.log('render C');
+  useEffect(() =&gt; console.log('effect C'), []);
+  useLayoutEffect(() =&gt; console.log('layout C'), []);
+  return null;
+}</code></pre><details><summary>Show the answer</summary><p><code>render P</code>, <code>render C</code>, <code>layout C</code>, <code>layout P</code>, <code>effect C</code>, <code>effect P</code>. Rendering goes down the tree; then all layout effects run, children before parents; then the passive effects, again children first.</p></details></div>
 <h2 id="consequences"><span class="secno">7. </span>What this explains in everyday code</h2>
 <table>
 <tr><th>Behaviour you see</th><th>Mechanism</th></tr>
@@ -175,6 +203,13 @@ function performUnitOfWork(fiber) {
 <tr><td>A component defined inside a component loses its state each time</td><td><code>type</code> is a new function on every render, so the Fiber never matches</td></tr>
 </table>
 
+<div class="iv"><p>The user types one character and the input loses focus. Why?</p><pre><code>function Form() {
+  const [name, setName] = useState('');
+  function Field() {
+    return &lt;input value={name} onChange={(e) =&gt; setName(e.target.value)} /&gt;;
+  }
+  return &lt;Field /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>Field</code> is a new function on each render of <code>Form</code>. The type does not match, so React deletes the old Fiber and its DOM input and creates new ones. Declare components at module level, or return the <code>&lt;input&gt;</code> directly.</p></details></div>
 <h2 id="code"><span class="secno">8. </span>Code, from trivial to advanced</h2>
 <h3><span class="tier t1">Trivial</span>Render is not commit</h3>
 <pre><code>function Price({ value }: { value: number }) {
@@ -285,5 +320,5 @@ function Sibling() {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

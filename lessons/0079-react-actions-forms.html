@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>70 · Actions and forms</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>70 · Actions and forms</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 70</span><!--/crumbs--></p>
 <h1>Actions and forms: pending, errors and optimistic updates</h1>
@@ -15,7 +15,8 @@
 <dt>FormData</dt><dd>The browser's object holding a form's named fields and their values.</dd>
 <dt>Pending state</dt><dd>"The request is in flight": used to disable buttons and show progress.</dd>
 <dt>Optimistic update</dt><dd>Showing the expected result before the server confirms it.</dd>
-<dt>Uncontrolled field</dt><dd>An input whose value lives in the DOM, not in React state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">59</span></a>).</dd>
+<dt>Uncontrolled field</dt><dd>An input whose value lives in the DOM, not in React state (<a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">59</span></a>).<details class="ask example"><summary>Uncontrolled field in code</summary><pre><code>&lt;input name="city" defaultValue="Leeds" /&gt;
+// read it on submit: formData.get('city')</code></pre></details></dd>
 <dt>Progressive enhancement</dt><dd>The page works with plain HTML first and gets better when JavaScript loads.</dd>
 </dl>
 
@@ -77,6 +78,11 @@ function save() {
 }</code></pre>
 <details class="ask"><summary>Why wrap the update after await in a second startTransition?</summary><p>React marks only the updates made while the function passed to <code>startTransition</code> is running synchronously. After an <code>await</code> that context is lost, so later updates are not marked unless wrapped again (<a href="https://react.dev/reference/react/useTransition">react.dev</a>).</p></details>
 
+<div class="iv"><p>Find the gap. Which update is not part of the transition?</p><pre><code>startTransition(async () =&gt; {
+  setStep('saving');
+  await save();
+  setStep('done');
+});</code></pre><details><summary>Show the answer</summary><p><code>setStep('done')</code>. It runs after an <code>await</code>, outside the synchronous part of the function, so React does not mark it. Wrap it in another <code>startTransition</code> (<a href="https://react.dev/reference/react/useTransition">useTransition</a>).</p></details></div>
 <h2 id="form-action"><span class="secno">5. </span>The form action prop</h2>
 <p>Give <code>&lt;form&gt;</code> a function as <code>action</code>. React prevents the reload, runs it in a transition and passes it the <code>FormData</code> (<a href="https://react.dev/reference/react-dom/components/form">react.dev</a>).</p>
 <h3 id="search-action"><span class="tier t1">Trivial</span>One field, one function</h3>
@@ -101,6 +107,23 @@ function save() {
 <div class="angular"><p>Angular's template-driven and reactive forms keep a model object with validity, dirty and touched flags. React's form action gives you none of that: it is only "collect the fields, run a function, track pending". For rich field-level state see <a href="0090-react-forms-libraries.html">lesson <span data-ln="0090">81</span></a>.</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular (reactive forms)</th><th>React (form action)</th></tr><tr><td>Handle submit</td><td><code>[formGroup]</code> with <code>(ngSubmit)</code></td><td><code>&lt;form action={fn}&gt;</code></td></tr><tr><td>Read the values</td><td><code>form.getRawValue()</code></td><td><code>formData.get('name')</code></td></tr><tr><td>Validate</td><td><code>Validators</code> on each control</td><td>Native attributes, your action, or a library</td></tr><tr><td>After success</td><td>Call <code>form.reset()</code> yourself</td><td>Uncontrolled fields reset automatically</td></tr></table>
+<div class="iv"><p>The server rejects the name. What is in the input afterwards?</p><pre><code>async function rename(formData) {
+  const error = await api.rename(formData.get('name'));
+  setError(error);
+}
+&lt;form action={rename}&gt;
+  &lt;input name="name" /&gt;
+  &lt;button&gt;Save&lt;/button&gt;
+&lt;/form&gt;</code></pre><details><summary>Show the answer</summary><p>Nothing: it is reset. The action returned without throwing, so React counts it as successful and resets the uncontrolled field, although your server said no. Return the typed value and use it as <code>defaultValue</code>.</p></details></div>
+<div class="iv"><p>The user types <code>x</code> in the first field and <code>y</code> in the second, leaves the box unticked and submits. What is logged?</p><pre><code>function save(formData) {
+  console.log(formData.get('a'), formData.get('b'), formData.get('c'));
+}
+&lt;form action={save}&gt;
+  &lt;input name="a" /&gt;
+  &lt;input id="b" /&gt;
+  &lt;input type="checkbox" name="c" /&gt;
+  &lt;button&gt;Send&lt;/button&gt;
+&lt;/form&gt;</code></pre><details><summary>Show the answer</summary><p><code>x null null</code>. Only fields with a <code>name</code> are collected (an <code>id</code> is not enough), and an unticked checkbox sends nothing.</p></details></div>
 <h2 id="action-state"><span class="secno">6. </span>useActionState</h2>
 <p>It holds the <em>result</em> of an action together with its pending flag.</p>
 <pre><code>const [state, dispatchAction, isPending] = useActionState(action, initialState);
@@ -136,6 +159,18 @@ function Subscribe() {
 <p>It was called <code>useFormState</code> in early releases; that name is deprecated.</p>
 <details class="ask"><summary>How is this different from useReducer?</summary><p>A <a href="0066-react-use-reducer.html">reducer</a> must be pure and synchronous. The function given to <code>useActionState</code> may be async and have side effects, is not double-invoked by Strict Mode, and comes with a pending flag.</p></details>
 
+<div class="iv"><p>Find the bug. What happens on the first submit?</p><pre><code>async function save(formData) {
+  await api.save(formData.get('name'));
+  return 'saved';
+}
+const [state, formAction] = useActionState(save, null);
+&lt;form action={formAction}&gt;&lt;input name="name" /&gt;&lt;/form&gt;</code></pre><details><summary>Show the answer</summary><p>A <code>TypeError</code>. The first argument of the action is the previous state, here <code>null</code>, and the <code>FormData</code> is the second. The signature must be <code>save(previousState, formData)</code>.</p></details></div>
+<div class="iv"><p>The user triggers two dispatches quickly. What is the final count, and after roughly how long?</p><pre><code>async function addOne(count) {
+  await sleep(1000);
+  return count + 1;
+}
+const [count, dispatch, isPending] = useActionState(addOne, 0);
+const onClick = () =&gt; startTransition(dispatch);</code></pre><details><summary>Show the answer</summary><p><code>2</code>, after about two seconds. The calls are queued, not run in parallel, and the second receives the first one's result. <code>isPending</code> stays true until the queue is empty.</p></details></div>
 <h2 id="form-status"><span class="secno">7. </span>useFormStatus</h2>
 <p>A button deep inside a design system needs to know the form is submitting, without a prop. <code>useFormStatus</code> (from <code>react-dom</code>) reads the status of the <strong>parent</strong> form (<a href="https://react.dev/reference/react-dom/hooks/useFormStatus">react.dev</a>).</p>
 <pre><code>import { useFormStatus } from 'react-dom';
@@ -151,6 +186,14 @@ function SubmitButton() {
 &lt;/form&gt;</code></pre>
 <p>The classic bug: calling it in the component that <em>renders</em> the form. There is no parent form there, so <code>pending</code> stays false.</p>
 
+<div class="iv"><p>What does the button read while the form is sending?</p><pre><code>function Form() {
+  const { pending } = useFormStatus();
+  return (
+    &lt;form action={send}&gt;
+      &lt;button&gt;{pending ? 'Sending' : 'Send'}&lt;/button&gt;
+    &lt;/form&gt;
+  );
+}</code></pre><details><summary>Show the answer</summary><p>"Send", all the time. <code>useFormStatus</code> reports on a form <em>above</em> the calling component, and <code>Form</code> renders its own form below itself. Move the button into a child component.</p></details></div>
 <h2 id="optimistic"><span class="secno">8. </span>useOptimistic</h2>
 <p>It returns a copy of a real value that you may override while an Action is running. When the Action ends, React shows the real value again. There is no rollback call to write (<a href="https://react.dev/reference/react/useOptimistic">react.dev</a>).</p>
 <h3 id="a-like-button"><span class="tier t2">Intermediate</span>A like button</h3>
@@ -196,6 +239,12 @@ function Thread({ messages, send }: { messages: Msg[]; send: (m: Msg) =&gt; Prom
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Show the result before the server answers</td><td>Set a signal at once</td><td>Call the <code>useOptimistic</code> setter inside an Action</td></tr><tr><td>Undo on failure</td><td>Restore the old value in your error handler</td><td>Automatic: the real value shows again when the Action ends</td></tr></table>
 <p>The bite: do not copy the Angular habit of writing a manual rollback; in React, update the real state only on success.</p>
+<div class="iv"><p>Find the bug. The heart flickers and React reports an error. Why?</p><pre><code>const [shown, setShown] = useOptimistic(liked);
+
+function onClick() {
+  setShown(!liked);
+  api.setLike(!liked);
+}</code></pre><details><summary>Show the answer</summary><p>The optimistic setter is called outside an Action. An optimistic value lasts only while an Action is pending, so here it reverts straight away and React warns. Put both lines inside <code>startTransition(async () =&gt; …)</code>, or use a form action, and update the real state on success (<a href="https://react.dev/reference/react/useOptimistic">useOptimistic</a>).</p></details></div>
 <h2 id="choose"><span class="secno">9. </span>Which tool</h2>
 <table>
 <tr><th>Need</th><th>Use</th></tr>
@@ -290,7 +339,7 @@ function AddPayee() {
 <li>Previous: <a href="0078-react-suspense-data.html">lesson <span data-ln="0078">69</span></a>. Next: <a href="0080-react-server-components.html">lesson <span data-ln="0080">71</span></a>, Server Components and SSR.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/predict.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/predict.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </main></body></html>

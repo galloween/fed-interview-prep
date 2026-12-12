@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>77 · React tooling: Vite, lint, DevTools</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>77 · React tooling: Vite, lint, DevTools</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 77</span><!--/crumbs--></p>
 <h1>React tooling: Vite, the hooks linter and React DevTools</h1>
@@ -89,6 +89,9 @@ import { Price } from './Price';
 <p class="note">In a generated project with several <code>tsconfig</code> files linked by references, the check command is <code>tsc -b</code>. Look at the <code>build</code> script of your template.</p>
 <div class="angular"><p><code>ng build</code> fails on a type or template type error. A plain Vite project gives you that only if your own scripts run <code>tsc</code>.</p></div>
 
+<div class="iv"><p><code>npm run dev</code> is running. What happens when this file is loaded?</p><pre><code>// src/total.ts
+const total: number = 'ten';
+console.log(total);</code></pre><details><summary>Show the answer</summary><p>It logs <code>ten</code>. Vite only removes the types, so the dev server does not complain. Your editor or <code>tsc --noEmit</code> reports that a string is not assignable to a number.</p></details></div>
 <h3 id="vite-env"><span class="tier t2">Intermediate</span>Environment variables are public</h3>
 <pre><code>// .env
 VITE_API_URL=https://api.example.com
@@ -103,6 +106,18 @@ import.meta.env.DEV            // true under the dev server</code></pre>
 if (import.meta.env.VITE_BETA) { /* runs! "false" is a non-empty string */ }
 if (import.meta.env.VITE_BETA === 'true') { /* correct */ }</code></pre></details>
 
+<div class="iv"><p>What is <code>next</code>?</p><pre><code>// .env
+VITE_PAGE_SIZE=10
+
+// list.ts
+const next = import.meta.env.VITE_PAGE_SIZE + 5;</code></pre><details><summary>Show the answer</summary><p>The string <code>"105"</code>. Every value from a <code>.env</code> file arrives as a string, so <code>+</code> joins text. Convert first: <code>Number(import.meta.env.VITE_PAGE_SIZE) + 5</code> gives <code>15</code>.</p></details></div>
+<div class="iv"><p>This request fails with "unauthorised". Why, and is renaming the variable to <code>VITE_PAYMENT_KEY</code> a fix?</p><pre><code>// .env
+PAYMENT_KEY=sk_live_123
+
+// pay.ts
+fetch('https://pay.example.com/charges', {
+  headers: { Authorization: `Bearer ${import.meta.env.PAYMENT_KEY}` },
+});</code></pre><details><summary>Show the answer</summary><p>Without the <code>VITE_</code> prefix the value is not exposed, so the header is <code>Bearer undefined</code>. Renaming would make it work and publish the secret to every visitor, because the value is written into the bundle. Call your own server and keep the key there.</p></details></div>
 <h3 id="fast-refresh"><span class="tier t2">Intermediate</span>HMR and Fast Refresh</h3>
 <p>HMR replaces modules. <strong>Fast Refresh</strong> is the React layer on top (supplied by <code>@vitejs/plugin-react</code>) that re-renders the edited component <em>and keeps its state</em> when that is safe. The practical rule: keep component files exporting components only. If a file also exports, say, a constant used elsewhere, an edit can reload more than you expected or reset state (the rules are described in the <a href="https://nextjs.org/docs/architecture/fast-refresh">Fast Refresh guide</a> of Next.js, which uses the same React feature; exact behaviour differs between tools).</p>
 <details class="ask example"><summary>a file that refreshes badly, and the fix</summary><pre><code>// Price.tsx: mixed exports
@@ -167,6 +182,18 @@ export default defineConfig([
 <details class="ask"><summary>May I silence exhaustive-deps with a comment?</summary><p>Treat it as a code smell. The array is not a way to choose when the effect runs; it describes what the effect reads. A suppressed warning usually hides a <a href="0065-react-stale-closures-effect-events.html">stale closure</a>. Change the code instead: move the value out of the component, move the function inside the effect, use an updater function, or use <code>useEffectEvent</code>.</p></details>
 <div class="angular"><p>Signals track their own dependencies at run time, so Angular needs no equivalent rule. React's arrays are written by hand and checked by the linter, which is why the linter is not optional.</p></div>
 
+<div class="iv"><p>What does the linter report, and what could go wrong?</p><pre><code>function Basket({ items }: { items: Item[] }) {
+  return items.map((item) =&gt; {
+    const [qty, setQty] = useState(item.qty);
+    return &lt;Row key={item.id} qty={qty} onChange={setQty} /&gt;;
+  });
+}</code></pre><details><summary>Show the answer</summary><p><code>rules-of-hooks</code>: a hook is called inside a callback. React matches state to hooks by call order, so adding or removing an item changes how many hooks run, which breaks that matching. Make a <code>BasketRow</code> component and call <code>useState</code> inside it.</p></details></div>
+<div class="iv"><p>The button is clicked three times. What does the timer log, and which lint rule points at the cause?</p><pre><code>const [count, setCount] = useState(0);
+useEffect(() =&gt; {
+  const id = setInterval(() =&gt; console.log(count), 1000);
+  return () =&gt; clearInterval(id);
+}, []);
+return &lt;button onClick={() =&gt; setCount(count + 1)}&gt;{count}&lt;/button&gt;;</code></pre><details><summary>Show the answer</summary><p>It keeps logging <code>0</code> while the button shows <code>3</code>. The effect ran once and its callback still sees the <code>count</code> of the first render. <code>exhaustive-deps</code> reports the missing <code>count</code>; adding it restarts the timer whenever the value changes.</p></details></div>
 <h2 id="devtools"><span class="secno">4. </span>React DevTools: the Components panel</h2>
 <p>A browser extension for Chrome, Firefox and Edge adds two tabs, <strong>Components</strong> and <strong>Profiler</strong>. For Safari and other browsers there is a standalone <code>react-devtools</code> app (<a href="https://react.dev/learn/react-developer-tools">install guide</a>).</p>
 <p>Components shows the <em>component tree</em> (not the DOM tree). Select one and you can read and edit its props and state, which lets you force a UI state (an error flag, an empty list) without changing code.</p>
@@ -219,6 +246,21 @@ const onRender: ProfilerOnRenderCallback = (id, phase, actualDuration, baseDurat
 <p>Current React also adds its own <strong>Performance tracks</strong> to the browser's Performance panel, showing scheduler work and component render and effect durations next to network and JavaScript activity. They are on in development builds (<a href="https://react.dev/reference/dev-tools/react-performance-tracks">Performance tracks</a>). The method of measuring before fixing is in <a href="0076-react-performance.html">lesson <span data-ln="0076">67</span></a> and <a href="0011-web-performance.html#tools">lesson <span data-ln="0011">20</span></a>.</p>
 <details class="ask"><summary>Are development timings trustworthy?</summary><p>Use them to compare and to find <em>which</em> component is heavy, not to quote milliseconds. The development build does extra work, and Strict Mode calls your components twice. Confirm on a production profiling build, on a slow device or with CPU throttling.</p></details>
 
+<div class="iv"><p>You record one typed letter in the Profiler (no React Compiler). Does <code>BigChart</code> show as rendered, and what reason is given?</p><pre><code>function App() {
+  const [q, setQ] = useState('');
+  return (
+    &lt;&gt;
+      &lt;input value={q} onChange={(e) =&gt; setQ(e.target.value)} /&gt;
+      &lt;BigChart /&gt;
+    &lt;/&gt;
+  );
+}</code></pre><details><summary>Show the answer</summary><p>Yes. Its reason is that the parent rendered: <code>BigChart</code> takes no props, but React re-runs children when their parent re-renders. Move <code>q</code> and the input into a <code>SearchBox</code> component, and <code>BigChart</code> stays grey.</p></details></div>
+<div class="iv"><p>How many times is <code>render</code> logged when this first appears, in development and in production?</p><pre><code>function Price() {
+  console.log('render');
+  return &lt;b&gt;£5&lt;/b&gt;;
+}
+
+createRoot(root).render(&lt;StrictMode&gt;&lt;Price /&gt;&lt;/StrictMode&gt;);</code></pre><details><summary>Show the answer</summary><p>Twice in development, once in production. Strict Mode calls components a second time to expose impure rendering. Do not read the doubled line in DevTools or the console as a performance problem.</p></details></div>
 <h2 id="interview"><span class="secno">6. </span>Interviewer asks</h2>
 <details class="ask"><summary>Why Vite and not Create React App?</summary><p>Create React App was deprecated in 2025. React recommends a framework first, and a build tool such as Vite when a framework does not fit (<a href="https://react.dev/blog/2025/02/14/sunsetting-create-react-app">announcement</a>).</p></details>
 <details class="ask"><summary>Vite or a framework such as Next.js?</summary><p>Vite builds a client-rendered app and leaves routing and data loading to libraries. A framework adds server rendering, routing and data conventions (<a href="0094-react-nextjs.html">lesson <span data-ln="0094">87</span></a>). For an internal dashboard behind a login, client rendering is often enough; for public pages where first load and search indexing matter, it often is not.</p></details>
@@ -267,6 +309,6 @@ const onRender: ProfilerOnRenderCallback = (id, phase, actualDuration, baseDurat
 <li>Related: <a href="0075-react-compiler.html">React Compiler</a>, <a href="0076-react-performance.html">performance</a>, <a href="0083-react-typescript.html">TypeScript with React</a>. Next: <a href="0087-react-zustand-jotai.html">lesson <span data-ln="0087">78</span>: Zustand and Jotai</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </main></body></html>

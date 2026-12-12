@@ -1,13 +1,27 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>49 · Props, composition and purity</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>49 · Props, composition and purity</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 49</span><!--/crumbs--></p>
 <h1>Props flow down, events flow up, and render must be pure</h1>
 <p><strong>Today's win:</strong> you can design a component's props like a senior (typed, read-only, composable), and you can explain, with a concrete bug, why React requires render to be pure. Purity is the rule that makes everything later (re-renders, Strict Mode, concurrent rendering, the compiler) possible. Look up unfamiliar words in the <a href="../reference/react-vocabulary.html">vocabulary</a>.</p>
 
-<h2 id="props">1. Props: a component's only input</h2>
-<h3><span class="tier t1">Trivial</span>Receiving and destructuring</h3>
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Props</dt><dd>The one object of inputs a component receives from its parent. Read it, never change it (<a href="https://react.dev/learn/passing-props-to-a-component">Passing props</a>).</dd>
+<dt>Default value</dt><dd>The value written in the destructuring, used when a prop is missing or <code>undefined</code> (<a href="https://react.dev/learn/passing-props-to-a-component#specifying-a-default-value-for-a-prop">default values</a>).</dd>
+<dt>Callback prop</dt><dd>A function passed down as a prop, which the child calls to report that something happened (<a href="https://react.dev/learn/responding-to-events">Responding to events</a>).</dd>
+<dt>One-way data flow</dt><dd>Data travels from parent to child only; a child asks for a change by calling a function it was given (<a href="https://react.dev/learn/thinking-in-react">Thinking in React</a>).</dd>
+<dt>children prop</dt><dd>The JSX placed between a component’s tags (<a href="https://react.dev/learn/passing-props-to-a-component">Passing props</a>).</dd>
+<dt>Composition</dt><dd>Building UI by putting components inside one another, instead of subclassing or adding many flags (<a href="https://react.dev/learn/passing-props-to-a-component">Passing props</a>; <a href="0068-react-custom-hooks-composition.html">more patterns</a>).</dd>
+<dt>Discriminated union</dt><dd>A TypeScript union whose members are told apart by one shared field, so that impossible prop combinations do not compile (<a href="https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions">TypeScript handbook</a>).</dd>
+<dt>Pure function</dt><dd>The same inputs give the same output, and nothing that existed before the call is changed (<a href="https://react.dev/learn/keeping-components-pure">Keeping components pure</a>).</dd>
+<dt>Side effect</dt><dd>Anything a function does besides returning a value, such as writing storage or sending a request (<a href="https://react.dev/learn/keeping-components-pure#where-you-_can_-cause-side-effects">where effects belong</a>).</dd>
+<dt>Strict Mode</dt><dd>A development-only wrapper that, among other checks, calls components twice to expose impure ones (<a href="https://react.dev/reference/react/StrictMode">StrictMode</a>).</dd>
+</dl>
+
+<h2 id="props"><span class="secno">2. </span>Props: a component's only input</h2>
+<h3 id="receiving"><span class="tier t1">Trivial</span>Receiving and destructuring</h3>
 <pre><code>type AvatarProps = { name: string; size?: number };
 
 function Avatar({ name, size = 48 }: AvatarProps) {
@@ -19,14 +33,27 @@ function Avatar({ name, size = 48 }: AvatarProps) {
 <p>A component takes <strong>one</strong> argument: the props object. Destructuring in the signature is just JavaScript. Defaults apply when a prop is <code>undefined</code> (missing), <strong>not</strong> when it is <code>null</code> or <code>0</code> (<a href="https://react.dev/learn/passing-props-to-a-component">react.dev</a>).</p>
 <div class="angular"><p><code>@Input() size = 48</code> or <code>size = input(48)</code>. Same idea, but there is no decorator, no <code>input()</code> signal wrapper, no template-side declaration. If it is in the parameter type, it is an input.</p></div>
 
-<h3><span class="tier t1">Trivial</span>Props are read-only snapshots</h3>
+<div class="iv"><p>What do the four paragraphs show, and why?</p><pre><code>function A({ size = 100 }: { size?: number | null }) {
+  return &lt;p&gt;[{size}]&lt;/p&gt;;
+}
+
+&lt;A /&gt;
+&lt;A size={undefined} /&gt;
+&lt;A size={null} /&gt;
+&lt;A size={0} /&gt;</code></pre><details><summary>Show the answer</summary><p><code>[100]</code>, <code>[100]</code>, <code>[]</code>, <code>[0]</code>. The default replaces only <code>undefined</code>. <code>null</code> and <code>0</code> are values the caller chose: <code>null</code> renders nothing and <code>0</code> renders as text.</p></details></div>
+<h3 id="readonly"><span class="tier t1">Trivial</span>Props are read-only snapshots</h3>
 <pre><code>function Avatar(props: AvatarProps) {
   props.size = 200;        // BUG: never mutate props
   /* … */
 }</code></pre>
 <p>Each render receives a <em>new</em> props object. To show different data, the parent passes different props; to change over time on its own, a component uses state (<a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span></a>).</p>
 
-<h3><span class="tier t2">Intermediate</span>Events up: callback props</h3>
+<div class="iv"><p>What happens in development, and why?</p><pre><code>function Title(props: { text: string }) {
+  props.text = props.text.toUpperCase();
+  return &lt;h1&gt;{props.text}&lt;/h1&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>A <code>TypeError</code>: the property is read-only, because in development React freezes the element’s <code>props</code> object (<a href="https://react.dev/reference/react/createElement#caveats">createElement caveats</a>; TypeScript itself allows the assignment here). Compute a local instead: <code>const title = props.text.toUpperCase();</code>. The freeze is shallow, so an array or object held in a prop can still be mutated by mistake.</p></details></div>
+<details class="ask"><summary>If a component cannot change its props, how does anything ever change?</summary><p>Its owner renders it again with a new props object. Ownership of changing data is called state, and it is the next idea: <a href="0059-react-state-batching.html">state as a snapshot</a>.</p></details>
+<h3 id="callbacks"><span class="tier t2">Intermediate</span>Events up: callback props</h3>
 <pre><code>type SearchBoxProps = { value: string; onChange: (next: string) =&gt; void };
 
 function SearchBox({ value, onChange }: SearchBoxProps) {
@@ -38,7 +65,18 @@ function SearchBox({ value, onChange }: SearchBoxProps) {
 <div class="angular"><p><code>@Output() changed = new EventEmitter()</code> / <code>output()</code> becomes an ordinary function prop. There is <strong>no two-way binding</strong> (<code>[(ngModel)]</code>) in React: data goes down as a prop, changes come up through a callback, and the owner updates its state. This "one-way data flow" is a favourite interview topic.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Declare an input</td><td><code>name = input&lt;string&gt;()</code></td><td>A field in the props type</td></tr><tr><td>Required input</td><td><code>input.required&lt;string&gt;()</code></td><td>A non-optional field</td></tr><tr><td>Default</td><td><code>input(48)</code></td><td><code>{ size = 48 }</code></td></tr><tr><td>Read it</td><td><code>this.size()</code></td><td><code>size</code></td></tr><tr><td>Tell the parent</td><td><code>output()</code> + <code>emit()</code></td><td>Call a function prop</td></tr><tr><td>Two-way value</td><td><code>model()</code>, <code>[(value)]</code></td><td><code>value</code> + <code>onChange</code></td></tr></table>
 
-<h3><span class="tier t2">Intermediate</span>children and slots-as-props</h3>
+<figure>
+<svg viewBox="0 0 360 194" role="img" aria-label="The parent passes value down to SearchBox. SearchBox calls onChange to send the next text up to the parent." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+<rect x="70" y="4" width="220" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--accent);stroke-width:1.5"/><text x="180" y="29" text-anchor="middle" style="fill:var(--fg);font-size:13px;font-weight:700">Parent</text><text x="180" y="46" text-anchor="middle" style="fill:var(--muted);font-size:12px;font-weight:400">owns the query state</text><line x1="120" y1="62" x2="120" y2="132" style="stroke:var(--accent);stroke-width:2"/><polygon points="120,132 123.5,124.8 116.5,124.8" style="fill:var(--accent)"/><line x1="240" y1="132" x2="240" y2="62" style="stroke:var(--accent);stroke-width:2"/><polygon points="240,62 236.5,69.2 243.5,69.2" style="fill:var(--accent)"/><text x="112" y="101" text-anchor="end" style="fill:var(--muted);font-size:12px">value</text><text x="248" y="101" text-anchor="start" style="fill:var(--muted);font-size:12px">onChange(next)</text><rect x="70" y="132" width="220" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule);stroke-width:1.5"/><text x="180" y="157" text-anchor="middle" style="fill:var(--fg);font-size:13px;font-weight:700">SearchBox</text><text x="180" y="174" text-anchor="middle" style="fill:var(--muted);font-size:12px;font-weight:400">shows it, reports typing</text>
+</svg>
+<figcaption>Data goes down as props; news goes up by calling a function.</figcaption>
+</figure>
+<div class="iv"><p>The parent expects no argument to mean a new item. What is logged on click, and why?</p><pre><code>function AddButton({ onAdd }: { onAdd: (id?: any) =&gt; void }) {
+  return &lt;button onClick={onAdd}&gt;Add&lt;/button&gt;;
+}
+
+&lt;AddButton onAdd={(id = 'new') =&gt; console.log(id)} /&gt;</code></pre><details><summary>Show the answer</summary><p>The click event object, not <code>new</code>. React calls the handler with the event, so the parameter is not <code>undefined</code> and the default never applies. Wrap it: <code>onClick={() =&gt; onAdd()}</code>.</p></details></div>
+<h3 id="slots"><span class="tier t2">Intermediate</span>children and slots-as-props</h3>
 <pre><code>function Panel({ title, actions, children }: { title: string; actions?: ReactNode; children: ReactNode }) {
   return (
     &lt;section&gt;
@@ -50,7 +88,19 @@ function SearchBox({ value, onChange }: SearchBoxProps) {
 &lt;Panel title="Users" actions={&lt;button&gt;Add&lt;/button&gt;}&gt;&lt;UserTable /&gt;&lt;/Panel&gt;</code></pre>
 <p>This is <strong>composition</strong>: React's answer to inheritance and to Angular's <code>ng-content</code>. The parent decides what goes inside, and <code>Panel</code> never needs to know. A useful consequence: <code>&lt;UserTable /&gt;</code> was created by the <em>caller</em>, so when <code>Panel</code> re-renders for its own reasons, that element object is identical and React can skip it (we exploit this on <a href="0060-react-render-commit.html#children-trick">lesson <span data-ln="0060">51</span></a>).</p>
 
-<h3><span class="tier t2">Intermediate</span>Typing props like a senior</h3>
+<div class="iv"><p><code>Panel</code> holds its own state. What is logged on mount, and then on one click? (No Strict Mode.)</p><pre><code>function Child() {
+  console.log('Child');
+  return &lt;b&gt;hi&lt;/b&gt;;
+}
+
+function Panel({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  console.log('Panel');
+  return &lt;div onClick={() =&gt; setOpen(!open)}&gt;{children}&lt;/div&gt;;
+}
+
+&lt;Panel&gt;&lt;Child /&gt;&lt;/Panel&gt;</code></pre><details><summary>Show the answer</summary><p>Mount: <code>Panel</code>, <code>Child</code>. Click: only <code>Panel</code>. The <code>&lt;Child /&gt;</code> element was created by the outer component, which did not render again, so <code>Panel</code> returns the very same element object and React skips it (<a href="https://react.dev/reference/react/memo#should-you-add-memo-everywhere">accepting JSX as children</a>).</p></details></div>
+<h3 id="typing"><span class="tier t2">Intermediate</span>Typing props like a senior</h3>
 <pre><code>// Discriminated union: impossible states are unrepresentable
 type ButtonProps =
   | { as: 'button'; onClick: () =&gt; void; href?: never }
@@ -70,7 +120,9 @@ function List&lt;T&gt;({ items, renderItem, getKey }: {
 }</code></pre>
 <p>Your TypeScript strength is a genuine advantage here: many React interview "code review" questions are really "can you model this prop API so misuse does not compile".</p>
 
-<h2 id="purity">2. Purity: the rule everything else rests on</h2>
+<details class="ask"><summary>Should a component with five optional booleans get a sixth?</summary><p>Usually not. Flags multiply the combinations you must support. Either let the caller pass the content as <code>children</code> or a named prop, or, when the modes really are exclusive, model them as a discriminated union so invalid mixes do not compile.</p></details>
+
+<h2 id="purity"><span class="secno">3. </span>Purity: the rule everything else rests on</h2>
 <p>React assumes every component is a pure function: <strong>same props, state and context in, same JSX out</strong>, and it must not change anything that existed before it was called (<a href="https://react.dev/learn/keeping-components-pure">react.dev: Keeping Components Pure</a>). Try breaking it:</p>
 <pre><code>let guest = 0;                       // lives outside the component
 
@@ -80,14 +132,31 @@ function Cup() {
 }
 function TeaSet() { return &lt;&gt;&lt;Cup /&gt;&lt;Cup /&gt;&lt;Cup /&gt;&lt;/&gt;; }</code></pre>
 <div class="sim" data-sim="tea"></div>
-<p>Switch on Strict Mode with the impure version: guests #2, #4, #6. Strict Mode (development only) calls each component function twice precisely to expose this. In production you would see #1, #2, #3, and the bug would hide until React decided to render in a different order or number of times, which concurrent rendering (<a href="../reference/syllabus.html#react-mental-model" title="planned lesson">lesson <span data-ln="0073">64</span></a>) does routinely.</p>
+<p>Switch on Strict Mode with the impure version: guests #2, #4, #6. Strict Mode (development only) calls each component function twice precisely to expose this. In production you would see #1, #2, #3, and the bug would hide until React decided to render in a different order or number of times, which concurrent rendering (<a href="0073-react-concurrent.html">lesson <span data-ln="0073">64</span></a>) does routinely.</p>
 
-<h3>What is allowed</h3>
+<div class="iv"><p>In development with Strict Mode, what ids do the two inputs get, and why?</p><pre><code>let n = 0;
+
+function Field() {
+  n++;
+  return &lt;input id={'field-' + n} /&gt;;
+}
+
+&lt;&gt;&lt;Field /&gt;&lt;Field /&gt;&lt;/&gt;</code></pre><details><summary>Show the answer</summary><p><code>field-2</code> and <code>field-4</code>. Each component is called twice and the second result is used, while both calls increment the shared variable. Without Strict Mode you would see 1 and 2, and they would still change on any later render. For stable unique ids use <a href="https://react.dev/reference/react/useId">useId</a>.</p></details></div>
+<details class="ask example"><summary>pure and impure, side by side</summary><pre><code>// pure: depends only on the input
+function Total({ cents }: { cents: number }) {
+  return &lt;p&gt;{(cents / 100).toFixed(2)}&lt;/p&gt;;
+}
+
+// impure: the output depends on when it runs
+function Clock() {
+  return &lt;p&gt;{Date.now()}&lt;/p&gt;;
+}</code></pre></details>
+<h3 id="allowed">What is allowed</h3>
 <ul>
 <li><strong>Local mutation is fine:</strong> an array you create <em>during this render</em> and fill is "your component's little secret" (react.dev). <code>const rows = []; for (…) rows.push(…); return rows;</code> is pure.</li>
 <li><strong>Not fine:</strong> mutating props, state, context values, module variables, the DOM, <code>Math.random()</code>/<code>Date.now()</code> output used in JSX, <code>fetch</code>, <code>localStorage</code> writes, <code>console</code>-based logic.</li>
 </ul>
-<h3>The gotcha that catches seniors: mutating a prop array</h3>
+<h3 id="sort">The gotcha that catches seniors: mutating a prop array</h3>
 <pre><code>function Leaderboard({ scores }: { scores: number[] }) {
   const top = scores.sort((a, b) =&gt; b - a).slice(0, 3);   // BUG: sort() mutates the PARENT's array
   return &lt;ol&gt;{top.map((s) =&gt; &lt;li key={s}&gt;{s}&lt;/li&gt;)}&lt;/ol&gt;;
@@ -97,7 +166,16 @@ const top = [...scores].sort((a, b) =&gt; b - a).slice(0, 3);
 const top2 = scores.toSorted((a, b) =&gt; b - a).slice(0, 3);     // ES2023, non-mutating</code></pre>
 <p>Mutating methods to distrust: <code>sort</code>, <code>reverse</code>, <code>splice</code>, <code>push</code>, <code>pop</code>, <code>shift</code>, <code>unshift</code>. Non-mutating: <code>toSorted</code>, <code>toReversed</code>, <code>toSpliced</code>, <code>slice</code>, <code>map</code>, <code>filter</code>, spread.</p>
 
-<h3>Where do side effects go, then?</h3>
+<div class="iv"><p>On the first render, what do the two paragraphs show, and why?</p><pre><code>const scores = [3, 9, 5];
+
+function Best({ list }: { list: number[] }) {
+  return &lt;p&gt;best: {list.sort((a, b) =&gt; b - a)[0]}&lt;/p&gt;;
+}
+
+function Board() {
+  return &lt;&gt;&lt;Best list={scores} /&gt;&lt;p&gt;first: {scores[0]}&lt;/p&gt;&lt;/&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>best: 9</code> and <code>first: 3</code>. <code>&lt;Best /&gt;</code> only creates an element, so <code>Board</code> reads <code>scores[0]</code> before <code>Best</code> has been called. The sort then reorders the shared array, and the next render of <code>Board</code> shows <code>first: 9</code> for no visible reason.</p></details></div>
+<h3 id="side-effects">Where do side effects go, then?</h3>
 <ol>
 <li><strong>Event handlers</strong> (first choice): they run in response to a user action, not during render, so they do not have to be pure.</li>
 <li><strong>Effects</strong> (<code>useEffect</code>), when the side effect is caused by <em>rendering</em> itself, like syncing with a non-React system (<a href="0062-react-effects.html">lesson <span data-ln="0062">53</span></a>).</li>
@@ -106,7 +184,16 @@ const top2 = scores.toSorted((a, b) =&gt; b - a).slice(0, 3);     // ES2023, non
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Derive a value</td><td><code>computed()</code></td><td>Plain code in the component body</td></tr><tr><td>Respond to a click</td><td>Event handler method</td><td>Event handler function</td></tr><tr><td>Sync an outside system</td><td><code>effect()</code>, lifecycle hooks</td><td><code>useEffect</code></td></tr><tr><td>Catch impurity</td><td>No double-invoking mode</td><td><code>&lt;StrictMode&gt;</code> calls components twice in development</td></tr></table>
 <p>In both, <code>sort()</code> on an array you received mutates the owner's array: a read-only input does not freeze the object inside it.</p>
 
-<h3>Why does React care? (interview answer)</h3>
+<div class="iv"><p>Find the bug. After typing one letter the input loses focus.</p><pre><code>function Form() {
+  const [name, setName] = useState('');
+
+  function NameInput() {
+    return &lt;input value={name} onChange={(e) =&gt; setName(e.target.value)} /&gt;;
+  }
+
+  return &lt;NameInput /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>NameInput</code> is a new function on every render of <code>Form</code>, so React sees a different component type at the same position, removes the old input and mounts a new one. Declare components at the top level and pass <code>name</code> and <code>setName</code> as props (<a href="https://react.dev/learn/preserving-and-resetting-state#different-components-at-the-same-position-reset-state">different types reset state</a>).</p></details></div>
+<h3 id="why-care">Why does React care? (interview answer)</h3>
 <ul>
 <li>It can <strong>skip</strong> re-rendering a component when inputs did not change (<code>memo</code>, compiler).</li>
 <li>It can <strong>interrupt, restart or discard</strong> a render (concurrent rendering), which is only safe if rendering has no side effects.</li>
@@ -114,7 +201,10 @@ const top2 = scores.toSorted((a, b) =&gt; b - a).slice(0, 3);     // ES2023, non
 <li>Strict Mode can <strong>double-invoke</strong> to find violations cheaply.</li>
 </ul>
 
-<h2>3. Retrieval practice (8 questions)</h2>
+<details class="ask"><summary>Is logging in a component body a purity violation?</summary><p>Strictly it is a side effect, but a harmless one for debugging: nothing your UI depends on changes. Expect it to appear twice in Strict Mode (<a href="https://react.dev/reference/react/StrictMode">StrictMode</a>).</p></details>
+<details class="ask"><summary>Does Strict Mode fix impure components?</summary><p>No. It only makes the mistake show up in development by calling functions twice, which changes nothing for a pure one. Production calls are not doubled, and the fix is always in your code.</p></details>
+
+<h2 id="check"><span class="secno">4. </span>Retrieval practice (8 questions)</h2>
 <div class="q"><p>1. <code>function A({ size = 100 })</code> is rendered as <code>&lt;A size={null} /&gt;</code>. Result?</p>
 <button>Size becomes 100 by default</button>
 <button>React throws a type error</button>
@@ -172,7 +262,7 @@ const top2 = scores.toSorted((a, b) =&gt; b - a).slice(0, 3);     // ES2023, non
 <div class="why">An explicitly passed <code>undefined</code> is treated like a missing prop, so the default applies.</div></div>
 <p class="score" id="score"></p>
 
-<h2>4. Interview drills</h2>
+<h2 id="drills"><span class="secno">5. </span>Interview drills</h2>
 <ol>
 <li><strong>Code review (3 min).</strong> Find at least five problems:
 <pre><code>let renders = 0;
@@ -200,12 +290,12 @@ type ModalProps = ModalBase &amp; (
   | { dismissible?: false; onClose?: never }
 );</code></pre></details>
 
-<h2>Read next (primary sources)</h2>
+<h2 id="next"><span class="secno">6. </span>Read next (primary sources)</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/passing-props-to-a-component">Passing Props to a Component</a> and <a href="https://react.dev/learn/keeping-components-pure">Keeping Components Pure</a>.</li>
 <li>Next lesson: <a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span>: State as a snapshot, batching and immutability</a>.</li>
 </ul>
 <p class="note">Questions? Ask your teacher (me). Tell me your score and which drills felt shaky.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/react-sims.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/react-sims.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

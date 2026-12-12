@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>88 · Tables, virtual lists, utilities, motion</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>88 · Tables, virtual lists, utilities, motion</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 88</span><!--/crumbs--></p>
 <h1>TanStack Table and Virtual, hook libraries, and Motion</h1>
@@ -73,6 +73,11 @@ function People({ data }: { data: Person[] }) {
   );
 }</code></pre>
 <p>Keep <code>columns</code> and <code>data</code> referentially stable: an array created in the component body is new on every render, so the table redoes its work (<a href="0074-react-memoisation.html">memoisation</a>). By default row ids come from the position; give a <code>getRowId</code> option when rows have real ids and you track selection.</p>
+<div class="iv"><p>What is the problem?</p><pre><code>function People({ users }: { users: Person[] }) {
+  const data = users.filter((u) =&gt; u.active);
+  const table = useTable({ features, columns, data });
+  // ...
+}</code></pre><details><summary>Show the answer</summary><p><code>data</code> is a new array on every render, so the table rebuilds its rows each time. With features that reset state when rows change, such as pagination, it can even loop. Keep the reference stable with <code>useMemo</code>.</p></details></div>
 <h3 id="t-sort"><span class="tier t2">Intermediate</span>Sorting</h3>
 <pre><code>const features = tableFeatures({
   rowSortingFeature,
@@ -98,6 +103,13 @@ const sorted = header.column.getIsSorted();    // false | 'asc' | 'desc'
 <details class="ask"><summary>Why does the sorted order reset after a refetch, or not?</summary><p>Sorting state is kept when <code>data</code> changes unless <code>autoResetSorting</code> is set, which resets it on every new data reference. With server-side sorting that option could wipe the very order that triggered the request (<a href="https://tanstack.com/table/latest/docs/framework/react/guide/sorting">guide</a>).</p></details>
 <details class="ask"><summary>When is TanStack Table overkill?</summary><p>A static table of twenty rows with one sortable column is a <code>map</code> and a <code>toSorted</code>. Reach for the library when sorting, filtering, grouping, selection, column visibility and pinning start to interact. If product wants a spreadsheet with editing and range selection out of the box, evaluate a full data-grid product instead.</p></details>
 
+<div class="iv"><p>The user clicks a column header. The sort arrow changes but the rows do not. Why?</p><pre><code>const { data = NO_ROWS } = useQuery({
+  queryKey: ['people'],
+  queryFn: () =&gt; fetchPeople({ sorting }),
+});
+
+const table = useTable({ /* ... */ data, manualSorting: true,
+  state: { sorting }, onSortingChange: setSorting });</code></pre><details><summary>Show the answer</summary><p><code>manualSorting</code> means the table does not sort: the server must. The query key lacks <code>sorting</code>, so changing it starts no new request. Use <code>['people', sorting]</code>.</p></details></div>
 <h2 id="virtual"><span class="secno">4. </span>Virtual lists</h2>
 <p>Ten thousand rows mean tens of thousands of DOM nodes to create, style and lay out (<a href="0010-rendering-pipeline.html">pipeline</a>). Virtualisation keeps the scrollbar honest with one tall element and positions only the visible rows inside it.</p>
 <figure>
@@ -151,6 +163,16 @@ const sorted = header.column.getIsSorted();    // false | 'asc' | 'desc'
 </table>
 <details class="ask"><summary>What is the cheaper alternative to try first?</summary><p>Pagination or "Load more", better filtering, and CSS <code>content-visibility: auto</code>, which lets the browser skip rendering work for off-screen content while keeping it in the DOM (<a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>). React still has to render all the elements in that case. Measure which part is slow (<a href="0076-react-performance.html">performance</a>).</p></details>
 
+<div class="iv"><p>A row is ticked, scrolled far out of view, and scrolled back. Is it still ticked?</p><pre><code>function Row({ label }: { label: string }) {
+  const [checked, setChecked] = useState(false);
+  return (
+    &lt;label&gt;
+      &lt;input type="checkbox" checked={checked}
+             onChange={(e) =&gt; setChecked(e.target.checked)} /&gt;
+      {label}
+    &lt;/label&gt;
+  );
+}</code></pre><details><summary>Show the answer</summary><p>No. A virtual list unmounts rows that leave the window, and their state goes with them. Keep the set of ticked ids above the list.</p></details></div>
 <h2 id="utilities"><span class="secno">5. </span>Hook utility libraries</h2>
 <p>Collections of ready-made custom hooks exist, so you do not write "debounce a value" for the tenth time. Two well-known ones:</p>
 <table>
@@ -175,6 +197,12 @@ const isNarrow = useMediaQuery('(max-width: 40rem)');</code></pre>
 }</code></pre>
 <p>See <a href="0069-react-external-stores.html">external stores</a>.</p></details>
 
+<div class="iv"><p>A server-rendered page is opened on a narrow phone. What does it render first?</p><pre><code>const isNarrow = useSyncExternalStore(
+  subscribe,
+  () =&gt; window.matchMedia('(max-width: 40rem)').matches,
+  () =&gt; false,
+);
+return isNarrow ? &lt;Menu /&gt; : &lt;Sidebar /&gt;;</code></pre><details><summary>Show the answer</summary><p>The sidebar. The server and the hydration pass use the third function, which says <code>false</code>; React then re-renders with the real value and shows the menu, so it flashes. If only the layout differs, use a CSS media query.</p></details></div>
 <h2 id="motion"><span class="secno">6. </span>Motion</h2>
 <p>Motion (formerly Framer Motion) is an animation library imported from <code>motion/react</code>. A <code>motion.div</code> accepts animation props (<a href="https://motion.dev/docs/react-quick-start">quick start</a>).</p>
 <pre><code>import { motion, AnimatePresence, MotionConfig } from 'motion/react';
@@ -201,6 +229,11 @@ const isNarrow = useMediaQuery('(max-width: 40rem)');</code></pre>
 <div class="angular"><p>Angular's built-in animation support handles enter and leave states declaratively. React core leaves leaving-the-DOM animation to you or a library, which is why <code>AnimatePresence</code> exists.</p></div>
 <details class="ask"><summary>Which CSS properties are cheap to animate?</summary><p><code>transform</code> and <code>opacity</code>, which the browser can composite without redoing layout. Animating <code>width</code>, <code>height</code>, <code>top</code> or <code>left</code> forces layout on every frame (<a href="0010-rendering-pipeline.html#reflow-repaint">reflow and repaint</a>).</p></details>
 
+<div class="iv"><p>The toast disappears without fading. Why?</p><pre><code>{toast &amp;&amp; (
+  &lt;AnimatePresence&gt;
+    &lt;motion.p key={toast.id} exit={{ opacity: 0 }}&gt;{toast.text}&lt;/motion.p&gt;
+  &lt;/AnimatePresence&gt;
+)}</code></pre><details><summary>Show the answer</summary><p>When <code>toast</code> becomes empty, <code>AnimatePresence</code> is removed together with the paragraph, so nothing is left to hold it for the exit. Keep <code>AnimatePresence</code> mounted and put the condition inside it.</p></details></div>
 <h2 id="predict"><span class="secno">7. </span>Predict the count</h2>
 <p>Give the three numbers of rows you expect in the DOM.</p>
 <div class="predict" data-label="Predict the rendered row count" data-answer="13 18 18" data-placeholder="three numbers"><pre><code>// every row is 40px, the viewport is 320px (exactly 8 rows), overscan: 5
@@ -251,5 +284,5 @@ const isNarrow = useMediaQuery('(max-width: 40rem)');</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask follow-up questions in the chat; say which library version your target team uses and the examples can be matched to it.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>78 · Zustand and Jotai</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>78 · Zustand and Jotai</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 78</span><!--/crumbs--></p>
 <h1>Zustand and Jotai: stores, atoms and Angular signals</h1>
@@ -82,6 +82,19 @@ set({ user: { name: 'Bo' } });  // vip is gone: nested objects are replaced
 set((s) =&gt; ({ user: { ...s.user, name: 'Bo' } }));   // correct</code></pre></details>
 <div class="angular"><p>This is a signal service in one call: <code>count</code> is the signal, <code>increment</code> the method, and the selector is the read in the template. Updates must be immutable, as with <code>signal.update()</code> (<a href="0059-react-state-batching.html#immutability">immutability</a>).</p></div>
 
+<div class="iv"><p><code>Badge</code> and <code>AddButton</code> are on screen and the button is clicked once. Which of them re-renders?</p><pre><code>function Badge() {
+  const count = useCounter((s) =&gt; s.count);
+  return &lt;span&gt;{count}&lt;/span&gt;;
+}
+function AddButton() {
+  const increment = useCounter((s) =&gt; s.increment);
+  return &lt;button onClick={increment}&gt;Add&lt;/button&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>Only <code>Badge</code>. Its selected number changed. <code>AddButton</code> selects the function, which is the same reference before and after, so its subscription sees no change.</p></details></div>
+<div class="iv"><p>What is logged?</p><pre><code>const useList = create(() =&gt; ({ total: 5, filter: { page: 1, q: 'rent' } }));
+
+useList.setState({ filter: { page: 2 } });
+const s = useList.getState();
+console.log(s.total, s.filter.q);</code></pre><details><summary>Show the answer</summary><p><code>5 undefined</code>. The update is merged one level deep: <code>total</code> survives, but <code>filter</code> is replaced as a whole. Write <code>setState((s) =&gt; ({ filter: { ...s.filter, page: 2 } }))</code>.</p></details></div>
 <h3 id="z-select"><span class="tier t2">Intermediate</span>Selecting several things</h3>
 <p>By default the hook compares the selector's result with strict equality. A selector that builds a <em>new</em> array or object returns something "different" every time, and in version 5 this can throw <code>Maximum update depth exceeded</code> (<a href="https://zustand.docs.pmnd.rs/reference/migrations/migrating-to-v5">v5 migration</a>). Wrap it in <code>useShallow</code>, which compares the contents one level deep:</p>
 <pre><code>import { useShallow } from 'zustand/react/shallow';
@@ -99,6 +112,7 @@ const count3 = useStore((s) =&gt; s.count);</code></pre>
 <details class="ask example"><summary>a derived value in a Zustand store</summary><pre><code>// do not store totals; compute them in the selector
 const total = useBasket((s) =&gt; s.items.reduce((sum, i) =&gt; sum + i.price, 0));
 // a number: re-renders only when the sum changes</code></pre></details>
+<div class="iv"><p>Find the bug (Zustand 5).</p><pre><code>const { ids, add } = useBasket((s) =&gt; ({ ids: s.ids, add: s.add }));</code></pre><details><summary>Show the answer</summary><p>The selector returns a new object on every call, so React sees a changed value each time and the component can fail with <code>Maximum update depth exceeded</code>. Use <code>useShallow</code>, or call <code>useBasket</code> once for each value.</p></details></div>
 <h3 id="z-async"><span class="tier t2">Intermediate</span>Async actions, reading state, persistence</h3>
 <pre><code>import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
@@ -121,6 +135,10 @@ useBasket.getState().add('a1');           // outside React: tests, interceptors
 const stop = useBasket.subscribe((s) =&gt; console.log(s.ids.length));</code></pre>
 <p>An action is just a function: call <code>set</code> whenever the data arrives. <code>persist</code> saves to <code>localStorage</code> unless you pass another <code>storage</code> (<a href="https://github.com/pmndrs/zustand">README</a>). Do not persist tokens or personal data there (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p>
 
+<div class="iv"><p>A component reads <code>useBasket((s) =&gt; s.ids)</code> and <code>add</code> is called. What does the screen show?</p><pre><code>add: (id) =&gt; set((s) =&gt; {
+  s.ids.push(id);
+  return { ids: s.ids };
+}),</code></pre><details><summary>Show the answer</summary><p>The old list. The array was changed in place and the same reference is returned, so the selector result is equal to the previous one and nothing re-renders. Return a new array: <code>({ ids: [...s.ids, id] })</code>.</p></details></div>
 <h3 id="z-scope"><span class="tier t3">Advanced</span>One store per tree: vanilla store plus context</h3>
 <p>The hook from <code>create</code> is a module-level singleton. That is a problem when two widgets on one page need separate copies, when the initial value comes from props, when tests must not share state, and on a server, where a module-level store lives as long as the process and can leak one user's data into another's page (<a href="https://zustand.docs.pmnd.rs/learn/guides/nextjs">Next.js guide</a>). The fix is to create the store per provider:</p>
 <pre><code>import { createContext, useContext, useState, type ReactNode } from 'react';
@@ -168,6 +186,15 @@ const useWrite = () =&gt; useSetAtom(countAtom);    // write only: does not subs
 const nAtom = atom(0);
 function Good() { const [n] = useAtom(nAtom); }</code></pre></details>
 
+<div class="iv"><p>The button is clicked. Which component re-renders?</p><pre><code>const countAtom = atom(0);
+
+function Value() {
+  return &lt;p&gt;{useAtomValue(countAtom)}&lt;/p&gt;;
+}
+function Plus() {
+  const setCount = useSetAtom(countAtom);
+  return &lt;button onClick={() =&gt; setCount((c) =&gt; c + 1)}&gt;+&lt;/button&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>Only <code>Value</code>. <code>useSetAtom</code> gives a write function without subscribing. With <code>const [, setCount] = useAtom(countAtom)</code>, <code>Plus</code> would subscribe too and re-render although it shows nothing.</p></details></div>
 <h3 id="j-derived"><span class="tier t2">Intermediate</span>Derived atoms</h3>
 <p>Pass a function and the atom is computed. <code>get</code> inside it both reads and subscribes; dependencies are refreshed on each run.</p>
 <pre><code>const priceAtom = atom(20);
@@ -179,6 +206,11 @@ const addAtom = atom(null, (get, set, extra: number) =&gt; {             // writ
 });</code></pre>
 <div class="angular"><p>The closest match in this lesson: <code>atom(1)</code> is <code>signal(1)</code>, and a derived atom is <code>computed()</code>, including run-time dependency tracking (<a href="https://angular.dev/guide/signals">Angular signals</a>). The differences: an atom is a key into a store, not the value itself, and reading it re-renders a whole component rather than one template binding.</p></div>
 
+<div class="iv"><p>A component reads <code>labelAtom</code>, <code>showAtom</code> is <code>false</code>, and <code>priceAtom</code> is set to <code>30</code>. Does the component re-render?</p><pre><code>const showAtom = atom(false);
+const priceAtom = atom(20);
+const labelAtom = atom((get) =&gt;
+  get(showAtom) ? get(priceAtom) : 'hidden',
+);</code></pre><details><summary>Show the answer</summary><p>No. Dependencies are whatever <code>get</code> was called with on the last run. That run never read <code>priceAtom</code>, so changing it does not recompute <code>labelAtom</code>. Once <code>showAtom</code> becomes <code>true</code> the price is read and tracked.</p></details></div>
 <h3 id="j-async"><span class="tier t3">Advanced</span>Async atoms and Suspense</h3>
 <pre><code>const userIdAtom = atom('u1');
 const userAtom = atom(async (get, { signal }) =&gt; {
@@ -276,6 +308,6 @@ store.get(totalAtom);   // 15</code></pre></details>
 <li>Next: <a href="0088-react-tanstack-query.html">lesson <span data-ln="0088">79</span>: TanStack Query</a>.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </main></body></html>

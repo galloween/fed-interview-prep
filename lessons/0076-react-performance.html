@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>67 · Performance: measure, then fix</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>67 · Performance: measure, then fix</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 67</span><!--/crumbs--></p>
 <h1>React performance: measure first, then fix the right thing</h1>
@@ -79,6 +79,9 @@ const report: ProfilerOnRenderCallback = (id, phase, actualDuration, baseDuratio
 <details class="ask"><summary>The Profiler says a component rendered 40 times. Is that the bug?</summary><p>Not necessarily. Forty renders of 0.1 ms cost 4 ms in total; one render of 300 ms is a visible freeze. Sort by time, not by count, and tie it to the action the user complained about.</p></details>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Which components did work, and for how long</td><td>Angular DevTools Profiler</td><td>React DevTools Profiler</td></tr><tr><td>Framework track in the Chrome Performance panel</td><td><code>enableProfiling()</code>, development mode only</td><td>React Performance tracks (19.2)</td></tr><tr><td>Timings from code</td><td>No direct twin of <code>&lt;Profiler&gt;</code></td><td><code>&lt;Profiler onRender&gt;</code></td></tr></table>
+<div class="iv"><p>A normal production build. What is logged on mount and after later updates?</p><pre><code>&lt;Profiler id="Orders" onRender={(id, phase) =&gt; console.log(id, phase)}&gt;
+  &lt;Orders /&gt;
+&lt;/Profiler&gt;</code></pre><details><summary>Show the answer</summary><p>Nothing. Profiling is switched off in ordinary production builds. In a development or profiling build you would see <code>Orders mount</code> first and <code>Orders update</code> for later renders (<a href="https://react.dev/reference/react/Profiler">Profiler</a>).</p></details></div>
 <h2 id="update-cost"><span class="secno">4. </span>Fixing slow updates</h2>
 <p>By default, when a component's state changes, React renders that component and everything below it. Fix update cost in this order, cheapest first.</p>
 <ol>
@@ -110,6 +113,29 @@ function Search() {
 <p><code>useDeferredValue</code> does not make the list faster; it lets typing interrupt the list's render. The <code>memo</code> wrapper is required: without it the list renders again during the urgent update anyway (<a href="https://react.dev/reference/react/useDeferredValue">react.dev</a>).</p>
 <div class="angular"><p>In Angular work is narrow by default since v22 (<code>OnPush</code>), and signals narrow it further. React's default goes the other way: render the subtree, then you narrow it with structure and memoisation. <code>useDeferredValue</code> has no direct Angular twin; the nearest habit is debouncing an RxJS stream, which waits a fixed time instead of yielding to input.</p></div>
 
+<div class="iv"><p>Production build. What is logged by one click on the <code>div</code>?</p><pre><code>function Slow() {
+  console.log('Slow');
+  return null;
+}
+function Box({ children }) {
+  const [open, setOpen] = useState(false);
+  console.log('Box');
+  return &lt;div onClick={() =&gt; setOpen(!open)}&gt;Toggle {children}&lt;/div&gt;;
+}
+function App() {
+  console.log('App');
+  return &lt;Box&gt;&lt;Slow /&gt;&lt;/Box&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>Only <code>Box</code>. The state lives in <code>Box</code>, so <code>App</code> does not render. The <code>&lt;Slow /&gt;</code> element was created by <code>App</code>, so <code>Box</code> receives the same element object and React skips <code>Slow</code>, with no <code>memo</code> anywhere.</p></details></div>
+<div class="iv"><p>Find the bug: typing is still slow although the value is deferred.</p><pre><code>function SlowList({ query }) { /* renders 3,000 rows */ }
+
+function Search() {
+  const [query, setQuery] = useState('');
+  const deferred = useDeferredValue(query);
+  return &lt;&gt;
+    &lt;input value={query} onChange={e =&gt; setQuery(e.target.value)} /&gt;
+    &lt;SlowList query={deferred} /&gt;
+  &lt;/&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>SlowList</code> is not memoised. The urgent render of <code>Search</code> renders it too, with the old <code>deferred</code> value, and pays the full cost on every keystroke. Wrap it in <code>memo</code> (or let the compiler), so that an unchanged <code>query</code> prop skips it.</p></details></div>
 <h2 id="virtual"><span class="secno">5. </span>Long lists: virtualisation</h2>
 <p>Ten thousand rows mean tens of thousands of DOM nodes. The browser must create, style and lay out all of them, although the user sees perhaps twenty. Virtualisation renders the visible rows plus a few spare ones (the <em>overscan</em>), and keeps the scrollbar honest with a tall empty spacer.</p>
 <figure>
@@ -184,6 +210,9 @@ function Orders({ orders }: { orders: Order[] }) {
 <p>API: <a href="https://tanstack.com/virtual/latest/docs/introduction">TanStack Virtual docs</a>; more in <a href="0095-react-tables-virtual-utilities.html">lesson <span data-ln="0095">88</span></a>. Angular's counterpart is the CDK's <code>cdk-virtual-scroll-viewport</code>.</p>
 <details class="ask"><summary>What does virtualisation break?</summary><p>Rows that are not in the DOM cannot be found by the browser's page search, cannot be focused, and are not available to screen readers. A row that leaves the window unmounts, so its local state is lost unless you keep it higher up. Variable row heights need measuring. For a few hundred simple rows, CSS <code>content-visibility</code> (<a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>) or pagination may be enough.</p></details>
 
+<div class="iv"><p>Rows are 32 px high, the viewport is 480 px and <code>scrollTop</code> is 1000. With the hand-written list above and 10,000 items, which indexes are in the DOM?</p><pre><code>const first = Math.floor(top / ROW);
+const count = Math.ceil(HEIGHT / ROW) + 1;
+items.slice(first, first + count);</code></pre><details><summary>Show the answer</summary><p>Indexes 31 to 46: <code>first</code> is 31 and <code>count</code> is 16. The spacer is still 320,000 px tall, so the scrollbar behaves as if all the rows existed.</p></details></div>
 <h2 id="split"><span class="secno">6. </span>Code splitting with lazy and Suspense</h2>
 <p>A bundler puts all statically imported code in the initial download. A <strong>dynamic import</strong>, <code>import('./Chart')</code>, returns a promise and lets the bundler emit a separate chunk. React's <code>lazy</code> turns such a promise into a component, and <code>Suspense</code> shows a fallback while it loads.</p>
 <h3 id="split-basic"><span class="tier t1">Trivial</span>One lazy component</h3>
@@ -199,6 +228,14 @@ function Report() {
   );
 }</code></pre>
 <p>Rules from the <a href="https://react.dev/reference/react/lazy">lazy reference</a>: the module's component must be the <code>default</code> export; <code>load</code> is not called until the component is first rendered, and then only once; if the download fails, the error goes to the nearest <a href="0078-react-suspense-data.html#errors">error boundary</a>. Declaring <code>lazy</code> inside a component creates a new component type on each render and resets its state.</p>
+<div class="iv"><p>Find the bug. What happens to text typed into <code>Chart</code> when <code>Report</code> renders again?</p><pre><code>function Report({ title }) {
+  const Chart = lazy(() =&gt; import('./Chart'));
+  return (
+    &lt;Suspense fallback={&lt;Spinner /&gt;}&gt;
+      &lt;Chart title={title} /&gt;
+    &lt;/Suspense&gt;
+  );
+}</code></pre><details><summary>Show the answer</summary><p>It is lost. Every render of <code>Report</code> calls <code>lazy</code> again and creates a new component type, so React unmounts the old chart and mounts a new one, which can show the fallback again. Declare <code>Chart</code> at the top level of the module (<a href="https://react.dev/reference/react/lazy">lazy</a>).</p></details></div>
 <h3 id="split-route"><span class="tier t2">Intermediate</span>Split by route, keep the old page while the next loads</h3>
 <pre><code>const Settings = lazy(() =&gt; import('./Settings'));
 const Reports = lazy(() =&gt; import('./Reports'));
@@ -231,6 +268,7 @@ const Reports = lazy(loadReports);
 <div class="angular"><p>This is <code>loadComponent</code> / <code>loadChildren</code> in routes and <code>@defer</code> in templates. <code>@defer</code> has built-in triggers such as viewport and hover; in React you write the trigger yourself or rely on the router.</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Lazy route</td><td><code>loadComponent</code>, <code>loadChildren</code></td><td><code>lazy</code> or the router's lazy option</td></tr><tr><td>Lazy part of a view</td><td><code>@defer (on viewport)</code></td><td><code>lazy</code>, rendered when your condition says so</td></tr><tr><td>While loading, and on failure</td><td><code>@loading</code>, <code>@error</code></td><td><code>&lt;Suspense&gt;</code>, an error boundary</td></tr><tr><td>Fetch the code early</td><td><code>@defer (on interaction; prefetch on hover)</code></td><td>Call <code>import()</code> on hover or focus</td></tr></table>
+<div class="iv"><p><code>Chart.tsx</code> contains <code>export function Chart()</code>. Why does this fail, and how do you fix it without editing that file?</p><pre><code>const Chart = lazy(() =&gt; import('./Chart'));</code></pre><details><summary>Show the answer</summary><p><code>lazy</code> renders the <code>default</code> property of the resolved module, and this module has none. Map it: <code>lazy(() =&gt; import('./Chart').then(m =&gt; ({ default: m.Chart })))</code>.</p></details></div>
 <h2 id="load"><span class="secno">7. </span>Other load-time wins</h2>
 <ul>
 <li>Do not fetch in a chain when requests are independent (<a href="0078-react-suspense-data.html#waterfalls">waterfalls</a>).</li>
@@ -319,7 +357,7 @@ function App() {
 <li>Previous: <a href="0075-react-compiler.html">lesson <span data-ln="0075">66</span></a>. Next: <a href="0077-react-mock-3.html">lesson <span data-ln="0077">68</span></a>, a mock interview.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/predict.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/predict.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </main></body></html>

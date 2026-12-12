@@ -23,7 +23,7 @@ window.GLOSSARY = window.GLOSSARY || [];
     { term: 'reducer', aka: ['reducers'], def: 'A pure function that takes the state and an action and returns the next state.', href: at(red, 'reducer'), pages, code: '(count, action) =>\n  action.type === "inc" ? count + 1 : count' },
     { term: 'action', aka: ['actions'], def: 'A value describing what happened, usually an object with a type field.', href: at(red, 'reducer'), pages: ['0066'], code: "{ type: 'added', text: 'Milk' }" },
     { term: 'dispatch', def: 'The function that hands an action to React, which computes the next state with the reducer.', href: at(red, 'reducer-rules'), pages, code: "const [s, dispatch] = useReducer(reducer, init);\ndispatch({ type: 'reset' });" },
-    { term: 'discriminated union', aka: ['discriminated unions'], def: 'A union of object types sharing a literal tag field, so TypeScript knows which shape it has.', href: at(red, 'unions'), pages, code: "type R =\n  | { status: 'loading' }\n  | { status: 'ok'; data: User };" },
+    { term: 'discriminated union', aka: ['discriminated unions'], def: 'A union of object types sharing a literal tag field, so TypeScript knows which shape it has.', href: at(red, 'unions'), pages: [...pages, '0057', '0058'], code: "type R =\n  | { status: 'loading' }\n  | { status: 'ok'; data: User };" },
     { term: 'state machine', aka: ['state machines'], def: 'A fixed set of states plus the allowed moves between them.', href: at(red, 'machine'), pages, code: "if (state.status === 'submitting' && e.type === 'submit')\n  return state;   // illegal move: ignored" },
     { term: 'derived state', def: 'A value calculated from props or other state instead of being stored.', href: at(red, 'derived'), code: 'const total = items.reduce((s, i) => s + i.price, 0);' },
     { term: 'context', def: 'A channel that hands a value to any component below a provider without passing props through each level.', href: at(ctx, 'model'), pages, code: "const Theme = createContext('light');\n<Theme value=\"dark\"><App /></Theme>\nconst t = useContext(Theme);" },
@@ -38,11 +38,11 @@ window.GLOSSARY = window.GLOSSARY || [];
     { term: 'MVP', aka: ['Model-View-Presenter'], def: 'A presenter sits between the data and a passive view and tells the view what to show.', href: at(ctx, 'patterns'), pages, code: 'presenter.onClick();\nview.showTotal(total);' },
     { term: 'MVVM', aka: ['Model-View-ViewModel'], def: 'The view binds to a view model that exposes screen-ready data and commands.', href: at(ctx, 'patterns'), code: '<button (click)="vm.pay()">{{ vm.total }}</button>' },
     { term: 'custom hook', aka: ['custom hooks'], def: 'Your own function starting with "use" that calls hooks. Callers share logic, not state.', href: at(comp, 'hooks'), code: 'function useToggle() {\n  const [on, set] = useState(false);\n  return [on, () => set((v) => !v)] as const;\n}' },
-    { term: 'composition', def: 'Building behaviour or UI by combining small pieces rather than configuring or inheriting.', href: at(comp, 'composition'), pages, code: '<Panel actions={<AddButton />}>\n  <CardList />\n</Panel>' },
+    { term: 'composition', def: 'Building behaviour or UI by combining small pieces rather than configuring or inheriting.', href: at(comp, 'composition'), pages: [...pages, '0058'], code: '<Panel actions={<AddButton />}>\n  <CardList />\n</Panel>' },
     { term: 'children prop', def: 'The JSX placed between a component’s tags, received as the prop named children.', href: at(comp, 'children'), code: 'function Card({ children }) {\n  return <section>{children}</section>;\n}' },
     { term: 'compound components', aka: ['compound component'], def: 'Components designed to work together and share hidden state.', href: at(comp, 'compound'), pages, code: '<Tabs initial="a">\n  <Tab id="a">A</Tab>\n  <TabPanel id="a">…</TabPanel>\n</Tabs>' },
     { term: 'controlled component', aka: ['controlled components'], def: 'A component whose important value is driven by props; an uncontrolled one keeps it itself.', href: at(comp, 'controlled'), code: '<Tabs active={tab} onActiveChange={setTab} />  // controlled\n<Tabs defaultActive="eur" />                    // uncontrolled' },
-    { term: 'render prop', aka: ['render props'], def: 'A function prop that returns UI and receives the component’s data.', href: at(comp, 'render-prop'), pages, code: '<Mouse>{({ x }) => <p>{x}</p>}</Mouse>' },
+    { term: 'render prop', aka: ['render props'], def: 'A function prop that returns UI and receives the component’s data.', href: at(comp, 'render-prop'), pages: [...pages, '0057'], code: '<Mouse>{({ x }) => <p>{x}</p>}</Mouse>' },
     { term: 'higher-order component', aka: ['higher-order components', 'HOC', 'HOCs'], def: 'A function that takes a component and returns a new component.', href: at(comp, 'hoc'), pages, code: 'const Protected = withAuth(Settings);' },
     { term: 'external store', aka: ['external stores'], def: 'Changing data that lives outside React state, such as a library store or a browser value.', href: at(stores, 'model'), code: 'let state = 0;\nconst listeners = new Set<() => void>();' },
     { term: 'subscribe', def: 'Register a callback for changes and get back a function that unregisters it.', href: at(stores, 'api'), pages: ['0069'], code: 'const off = store.subscribe(listener);\noff();' },
@@ -51,5 +51,41 @@ window.GLOSSARY = window.GLOSSARY || [];
     { term: 'tearing', def: 'One screen showing two different values of the same data.', href: at(stores, 'tearing'), pages, code: '// RowA rendered: price 10\n// store changes during a pause\n// RowB renders:  price 12' },
     { term: 'useSyncExternalStore', def: 'The hook that subscribes a component to a store outside React and renders its changes synchronously.', href: at(stores, 'api'), code: 'const online = useSyncExternalStore(\n  subscribe, () => navigator.onLine, () => true);' },
     { term: 'concurrent rendering', def: 'React can pause a render, let other work run, and continue later.', href: at(stores, 'tearing'), code: "startTransition(() => setQuery(q));  // interruptible" }
+  );
+})();
+
+// Tooltip glossary: React lessons on elements, JSX, props, purity and state.
+window.GLOSSARY = window.GLOSSARY || [];
+(function () {
+  const pages = ['0056', '0057', '0058', '0059'];
+  const at = (file, id) => 'lessons/' + file + '.html#' + id;
+  const el = '0056-react-elements';
+  const jsx = '0057-react-jsx';
+  const props = '0058-react-props-purity';
+  const state = '0059-react-state-batching';
+  window.GLOSSARY.push(
+    { term: 'JSX', def: 'HTML-like syntax inside JavaScript that is turned into function calls at build time.', href: at(el, 'jsx'), code: "<b id=\"a\">Hi</b>\n// becomes\njsx('b', { id: 'a', children: 'Hi' })" },
+    { term: 'React element', aka: ['React elements', 'element object', 'element tree'], def: 'A plain, immutable object that describes what should be on screen. Not a DOM node.', href: at(el, 'jsx'), code: "const el = <Badge n={2} />;\n// { type: Badge, props: { n: 2 }, key: null }" },
+    { term: 'component instance', aka: ['component instances'], def: 'One use of a component at one place in the tree. React keeps its state there.', href: at(el, 'consequences'), code: '<Counter />   // one instance, its own count\n<Counter />   // another' },
+    { term: 'React key', aka: ['key', 'keys', 'key prop'], def: 'A label that lets React tell siblings apart between renders. The component does not receive it.', href: at(jsx, 'lists'), pages, code: '{todos.map((t) => <li key={t.id}>{t.text}</li>)}' },
+    { term: 'JSX transform', aka: ['jsx runtime', 'automatic runtime'], def: 'The build step that rewrites JSX tags as jsx() calls.', href: at(jsx, 'emits'), code: "import { jsx } from 'react/jsx-runtime';  // added for you" },
+    { term: 'curly braces', aka: ['expression slot'], def: 'The { } in JSX that hold a JavaScript expression.', href: at(jsx, 'hello'), pages, code: '<h1>{user.name.toUpperCase()}</h1>' },
+    { term: 'conditional rendering', def: 'Choosing what to show with ordinary JavaScript such as if, ?: or &&.', href: at(jsx, 'conditionals'), code: '{count > 0 ? <Badge /> : null}' },
+    { term: 'React fragment', aka: ['Fragment', 'Fragments'], def: 'A wrapper that groups elements without adding a DOM node.', href: at(jsx, 'attributes'), pages, code: '<>\n  <dt>Name</dt>\n  <dd>Ada</dd>\n</>' },
+    { term: 'spread props', aka: ['prop spreading', 'spreading props'], def: 'Passing every property of an object as a prop. Later props win.', href: at(jsx, 'spread'), code: '<button {...rest} type="button" />' },
+    { term: 'default value', aka: ['default values', 'default prop value'], def: 'The value used when a prop is missing or undefined, but not when it is null.', href: at(props, 'receiving'), pages, code: 'function Avatar({ size = 48 }) { … }' },
+    { term: 'callback prop', aka: ['callback props'], def: 'A function passed to a child so that it can report that something happened.', href: at(props, 'callbacks'), code: '<SearchBox onChange={setQuery} />' },
+    { term: 'one-way data flow', def: 'Data goes from parent to child; changes are requested by calling a function upwards.', href: at(props, 'callbacks'), code: '<Field value={name} onChange={setName} />' },
+    { term: 'useState', def: 'The hook that gives a component a value it remembers and a function to change it.', href: at(state, 'usestate'), code: 'const [count, setCount] = useState(0);' },
+    { term: 'state setter', aka: ['setter', 'setters', 'set function'], def: 'The function from useState that queues a change and asks for a render.', href: at(state, 'usestate'), pages, code: 'setCount(5);\nsetCount((c) => c + 1);' },
+    { term: 'state snapshot', aka: ['snapshot', 'snapshots'], def: 'The fixed state values that belong to one render and its handlers.', href: at(state, 'snapshot'), pages: ['0056', '0059'], code: 'setN(n + 1);\nconsole.log(n);  // still the old value' },
+    { term: 'batching', aka: ['batched', 'batches'], def: 'React applying all queued state updates together, in one render.', href: at(state, 'batching'), pages, code: 'setA(1);\nsetB(2);   // one render, not two' },
+    { term: 'updater function', aka: ['updater functions', 'updater', 'updaters'], def: 'A function given to a state setter that computes the next value from the pending one.', href: at(state, 'batching'), pages, code: 'setCount((c) => c + 1);' },
+    { term: 'initialiser function', aka: ['initialiser', 'initializer function', 'lazy initial state'], def: 'A function given to useState that runs to produce the first value only.', href: at(state, 'lazy'), code: 'useState(createTodos);    // pass it\nuseState(createTodos());  // runs every render' },
+    { term: 'same-value bail-out', aka: ['bail-out'], def: 'React skipping work because the new state is the same by Object.is.', href: at(state, 'lazy'), pages, code: 'items.push(x);\nsetItems(items);  // same array: no update' },
+    { term: 'lifting state up', aka: ['lift state up', 'lifting'], def: 'Moving state to the closest common parent so that components can share it.', href: at(state, 'lifting'), code: 'const [q, setQ] = useState("");\n<Search value={q} onChange={setQ} />\n<Results query={q} />' },
+    { term: 'single source of truth', def: 'Each piece of data has exactly one owner.', href: at(state, 'lifting'), code: 'const visible = items.filter(match);  // not copied into state' },
+    { term: 'Immer', def: 'A library that lets you write mutating code against a draft and returns a new immutable object.', href: at(state, 'immer'), code: "update((draft) => { draft.city = 'Paris'; });" },
+    { term: 'flushSync', def: 'A react-dom function that forces queued updates into the DOM immediately. Rarely needed.', href: at(state, 'batching'), code: 'flushSync(() => setOpen(true));\ninput.focus();' }
   );
 })();

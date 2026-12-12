@@ -10,73 +10,10 @@
   const part = /Part (\d)/.exec(crumbs);
   root.dataset.part = part ? part[1] : /React/.test(crumbs) ? 'react' : /extensions/i.test(crumbs) ? 'ext' : 'ref';
 
-  // Banner: a soft drawing picked from the page's tags, in the colours of its course part.
-  const key = location.pathname.split('/').pop().replace(/\.html$/, '') || 'index';
-  let seed = [...key].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7);
-  const random = () => { seed = (Math.imul(seed, 1103515245) + 12345) | 0; return ((seed >>> 16) & 0x7fff) / 0x8000; };
-  const pick = (n) => Math.floor(random() * n);
-  // base, three washes, line tone, highlight, shape; the values live in style.css so both themes restyle live.
-  const P = ['base', 'w1', 'w2', 'w3', 'line', 'hot', 'shape'].map((n) => `var(--art-${n})`);
-  const circle = (x, y, r, fill, o = 1) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" opacity="${o}"/>`;
-  const ring = (x, y, r, stroke, w, o = 0.8, dash = '') => `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${stroke}" stroke-width="${w}" opacity="${o}" stroke-dasharray="${dash}"/>`;
-  const dot = (x, y, r, c) => circle(x, y, r * 2.1, c, 0.25) + circle(x, y, r, c) + circle(x - r * 0.3, y - r * 0.3, r * 0.34, P[6], 0.8);
-  const line = (d, c, w = 2, o = 0.9, dash = '') => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" opacity="${o}" stroke-linecap="round" stroke-dasharray="${dash}"/>`;
-  const pill = (x, y, w, h, c, o = 0.55, r = 9) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c}" opacity="${o}"/>`;
-  const cross = (x, y) => circle(x, y, 13, P[6]) + line(`M${x - 5} ${y - 5} l10 10 M${x + 5} ${y - 5} l-10 10`, P[5], 2.6);
-
-  const ART = {
-    loop: () => { const hot = pick(3); let s = ''; [18, 31, 44].forEach((r, i) => { s += ring(470, 56, r, i % 2 ? P[6] : P[4], i === 1 ? 5 : 2, i === 1 ? 0.85 : 0.65, i === 2 && hot ? '2 8' : ''); });
-      for (let i = 0; i < 6; i++) s += pill(62 + i * 34, 43, 26, 26, i === hot ? P[5] : P[6], i === hot ? 0.95 : 0.85 - i * 0.09);
-      return s + line('M270 56 H410', P[4], 2, 0.6, '1 9') + dot(340, 56, 5, P[5]) + dot(443, 72, 5, P[4]); },
-    tree: () => { const N = [[320, 20], [200, 55], [440, 55], [140, 94], [260, 94], [380, 94], [500, 94]], E = [[0, 1], [0, 2], [1, 3], [1, 4], [2, 5], [2, 6]];
-      const leaf = 3 + pick(4), mid = leaf < 5 ? 1 : 2, lit = [0, mid, leaf];
-      return E.map(([a, b]) => { const hot = lit.includes(a) && lit.includes(b); return line(`M${N[a][0]} ${N[a][1]} C${N[a][0]} ${N[b][1] - 12} ${N[b][0]} ${N[a][1] + 12} ${N[b][0]} ${N[b][1]}`, hot ? P[5] : P[6], hot ? 5 : 4, hot ? 0.8 : 0.95); }).join('')
-        + N.map(([x, y], i) => lit.includes(i) ? dot(x, y, 8, P[5]) : circle(x, y, 8, P[6]) + circle(x, y, 3.5, P[4], 0.8)).join(''); },
-    bars: () => { const hot = 4 + pick(5); let s = ''; for (let i = 0; i < 9; i++) { const h = 20 + pick(62); s += pill(122 + i * 46, 100 - h, 22, h, i === hot ? P[4] : P[6], i === hot ? 0.85 : 0.78, 11); }
-      return s + line('M133 44 Q178 -2 225 40', P[5], 2.5, 0.75, '2 8') + line('M271 30 Q340 -14 409 34', P[5], 2.5, 0.75, '2 8') + dot(225, 40, 3.5, P[5]) + dot(409, 34, 3.5, P[5]); },
-    branch: () => { const x = 200 + pick(80); return line(`M60 56 H${x}`, P[6], 6) + circle(x, 56, 15, P[6]) + dot(x, 56, 6, P[4])
-      + line(`M${x + 10} 52 C${x + 70} 52 ${x + 70} 26 ${x + 140} 26 H570`, P[5], 4, 0.85) + line(`M${x + 10} 60 C${x + 70} 60 ${x + 70} 88 ${x + 140} 88 H470`, P[4], 3, 0.6, '2 9')
-      + dot(60, 56, 5, P[4]) + [x + 90, 450, 530].map((cx, i) => dot(cx, i ? 26 : 33, 5, P[5])).join('') + cross(486, 88); },
-    services: () => { let s = line('M160 52 C200 52 210 31 250 31', P[6], 5) + line('M160 62 C200 62 210 83 250 83', P[6], 5) + line('M340 31 C390 31 400 52 450 52', P[6], 5) + line('M340 83 C390 83 400 62 450 62', P[4], 2, 0.7, '2 8');
-      [[70, 42], [250, 16], [250, 68], [450, 42]].forEach(([x, y], i) => { s += pill(x, y, 90, 30, i === 3 ? P[4] : P[6], i === 3 ? 0.65 : 0.85, 12) + pill(x + 12, y + 12, 28 + pick(34), 6, i === 3 ? P[6] : P[4], i === 3 ? 0.9 : 0.45, 3); });
-      return s + [[205, 41], [398, 40], [205, 73]].map(([x, y]) => dot(x, y, 4.5, P[5])).join(''); },
-    scopes: () => { const x = 250 + pick(140); return ring(x, 56, 82, P[6], 3, 0.8) + ring(x + 8, 60, 56, P[6], 8, 0.9) + ring(x + 16, 64, 31, P[4], 3, 0.85) + dot(x + 16, 64, 9, P[5])
-      + line(`M${x + 16} 64 C${x - 60} 20 ${x - 120} 30 ${x - 170} 56`, P[4], 2.5, 0.7, '2 8') + dot(x - 170, 56, 6, P[4]); },
-    shapes: () => { let s = ''; const hot = pick(5); for (let i = 0; i < 5; i++) { const x = 110 + i * 92; s += pill(x, 34, 56, 44, i === hot ? P[5] : P[6], i === hot ? 0.9 : 0.82, i % 2 ? 22 : 10) + circle(x + 56, 56, 11, i === hot ? P[5] : P[6], 0.9); }
-      return line('M60 56 H600', P[4], 2, 0.55, '2 9') + s; },
-    // requests from the left stop short of the shield; the one that passed carries on to the right
-    shield: () => { const x = 320; return ring(x, 56, 74, P[6], 2, 0.5) + [28, 84].map((y) => line(`M70 ${y} C150 ${y} 170 ${y < 56 ? 40 : 72} ${214 + pick(20)} ${y < 56 ? 42 : 70}`, P[4], 2.5, 0.7, '2 8') + dot(70, y, 5, P[4])).join('')
-      + cross(248, 40) + cross(248, 72) + line('M70 56 H286', P[5], 3, 0.85) + dot(70, 56, 6, P[5]) + line('M354 56 H560', P[5], 3, 0.85) + dot(480 + pick(70), 56, 6, P[5])
-      + `<path d="M${x} 18 L${x + 34} 30 V58 C${x + 34} 78 ${x + 18} 90 ${x} 97 C${x - 18} 90 ${x - 34} 78 ${x - 34} 58 V30 Z" fill="${P[6]}"/>` + line(`M${x - 13} 57 l10 10 l19 -22`, P[5], 5); },
-    packets: () => { let s = ''; [30, 56, 82].forEach((y, i) => { s += line(`M70 ${y} H570`, P[6], i === 1 ? 6 : 3, 0.9); for (let j = 0; j < 3; j++) s += pill(120 + pick(380), y - 7, 22 + pick(16), 14, (i + j) % 3 ? P[4] : P[5], 0.75, 7); });
-      return s + dot(70, 56, 8, P[4]) + dot(570, 56, 8, P[5]); },
-    waves: () => { let s = ''; const lift = pick(14) - 7; for (let i = 0; i < 7; i++) s += line(`M-10 ${30 + i * 11} C120 ${-6 + i * 13 + lift} 200 ${96 - i * 4} 330 ${50 + i * 5} S540 ${10 + i * 15 - lift} 650 ${44 + i * 7}`, i === 3 ? P[5] : i % 2 ? P[6] : P[4], i === 3 ? 3 : i % 2 ? 5 : 1.6, i === 3 ? 0.85 : i % 2 ? 0.9 : 0.45);
-      return s + dot(330, 65, 6, P[5]); },
-  };
-  const MOTIFS = [['event-loop', 'loop'], ['security', 'shield'], ['typescript', 'shapes'], ['closures', 'scopes'], ['scope', 'scopes'], ['this', 'scopes'], ['prototypes', 'scopes'], ['objects', 'scopes'],
-    ['system-design', 'services'], ['architecture', 'services'], ['backend', 'services'], ['patterns', 'services'], ['algorithms', 'bars'], ['data-structures', 'bars'], ['promises', 'branch'], ['async', 'branch'], ['errors', 'branch'], ['testing', 'branch'],
-    ['networking', 'packets'], ['caching', 'packets'], ['graphql', 'packets'], ['storage', 'packets'], ['dom', 'tree'], ['events', 'tree'], ['rendering', 'tree'], ['react', 'tree']];
-  const draw = () => {
-    const tags = (window.PAGE_TAGS || {})[key] || [];
-    const found = tags.map((t) => MOTIFS.find(([tag]) => tag === t)).find(Boolean);
-    const wash = (id, c) => `<radialGradient id="${id}"><stop offset="0" stop-color="${c}" stop-opacity=".95"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
-    const box = document.createElement('div');
-    box.innerHTML = `<svg class="soft-banner" viewBox="0 0 640 112" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs>${wash('sb-a', P[1])}${wash('sb-b', P[2])}${wash('sb-c', P[3])}</defs>`
-      + `<rect x="-200" width="1040" height="112" fill="${P[0]}"/><ellipse cx="${60 + pick(80)}" cy="10" rx="220" ry="120" fill="url(#sb-a)"/><ellipse cx="${330 + pick(130)}" cy="118" rx="230" ry="110" fill="url(#sb-b)"/><ellipse cx="${560 + pick(70)}" cy="6" rx="190" ry="110" fill="url(#sb-c)"/>`
-      + `${ART[found ? found[1] : 'waves']()}</svg>`;
-    box.querySelectorAll('svg *').forEach((el) => ['fill', 'stroke', 'stop-color'].forEach((name) => {
-      const value = el.getAttribute(name);
-      if (value && value.startsWith('var(')) { el.style.setProperty(name, value); el.removeAttribute(name); }
-    }));
-    main.prepend(box.firstChild);
-  };
-  if (window.PAGE_TAGS) draw();
-  else {
-    const tagsScript = document.createElement('script');
-    tagsScript.src = new URL('tags.js', here).href + (window.ASSET_V || '');
-    tagsScript.onload = tagsScript.onerror = draw;
-    document.body.appendChild(tagsScript);
-  }
+  // The drawings live in their own file.
+  const art = document.createElement('script');
+  art.src = new URL('art.js', here).href + (window.ASSET_V || '');
+  document.body.appendChild(art);
 
   // Code highlighting with highlight.js (BSD-3, kept in assets/vendor so nothing comes from a CDN).
   const language = (text) => {
@@ -239,6 +176,17 @@
   idle.src = new URL('idle.js', here).href + (window.ASSET_V || '');
   document.body.appendChild(idle);
 
+  // Previous / Next stays out of the way at the top of a page: it slides in after some scrolling, or near the end.
+  const pagerState = () => {
+    const short = root.scrollHeight <= innerHeight + 800;
+    const nearEnd = scrollY + innerHeight >= root.scrollHeight - 200;
+    root.classList.toggle('pager-away', !short && !nearEnd && scrollY < 800);
+  };
+  addEventListener('scroll', pagerState, { passive: true });
+  addEventListener('resize', pagerState);
+  addEventListener('load', pagerState);
+  pagerState();
+
   // "You are here": the current section and sub-section stay stacked under the page header.
   const bar = document.createElement('nav');
   bar.className = 'where-bar';
@@ -269,6 +217,13 @@
       if (h.id) a.href = '#' + h.id; else a.removeAttribute('href');
     });
     bar.classList.toggle('on', !!major);
+    // The titles line up with the left edge of the text column below, at any width and with the menu pinned or not.
+    if (major) {
+      const column = main.getBoundingClientRect(), style = getComputedStyle(main);
+      const left = column.left + parseFloat(style.paddingLeft), width = column.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const inset = left - bar.getBoundingClientRect().left - parseFloat(getComputedStyle(bar).paddingLeft);
+      rows.forEach((a) => { a.style.marginInline = `${Math.max(0, inset)}px 0`; a.style.maxWidth = `${width}px`; });
+    }
     // Sit flush under the header, whatever its height at this width or zoom: 1px of overlap leaves no slit.
     if (header) bar.style.top = `${Math.max(0, Math.floor(header.getBoundingClientRect().bottom) - 1)}px`;
   };

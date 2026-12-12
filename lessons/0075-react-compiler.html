@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>66 · The React Compiler</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>66 · The React Compiler</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-internals-and-performance">Track: React: internals and performance</a> · Lesson 66</span><!--/crumbs--></p>
 <h1>The React Compiler: automatic memoisation and the rules it relies on</h1>
@@ -38,6 +38,9 @@
 </figure>
 
 <table class="vs"><tr><th>Job</th><th>Angular compiler</th><th>React Compiler</th></tr><tr><td>What it reads</td><td>Templates and decorators</td><td>JavaScript or TypeScript of components and hooks</td></tr><tr><td>What it produces</td><td>Instructions that create and update the DOM</td><td>The same component with cached values</td></tr><tr><td>Is it needed to run the app?</td><td>Yes, templates must be compiled</td><td>No, it is an optional optimisation</td></tr></table>
+<div class="iv"><p>Can the compiler safely cache what this component shows?</p><pre><code>function Stamp({ label }) {
+  return &lt;p&gt;{label} {new Date().toLocaleTimeString()}&lt;/p&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>No rule-abiding cache can: the same props give different output, so the component is not idempotent. Once memoised by <code>label</code>, the time may stay frozen at its first value, and without memoisation it changes on unrelated renders. Hold the time in state and update it from an Effect or an event. The <code>purity</code> lint exists for this kind of code (<a href="https://react.dev/reference/eslint-plugin-react-hooks/lints/purity">purity</a>).</p></details></div>
 <h2 id="what"><span class="secno">3. </span>What it memoises</h2>
 <p>The documented focus is two things (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>):</p>
 <ul>
@@ -70,6 +73,16 @@ function Invoice({ lines, onPick }: Props) {
 </table>
 <details class="ask"><summary>Should I delete my useMemo and useCallback?</summary><p>For new code, rely on the compiler and add them where you need precise control, for example a value an Effect depends on. For existing code, leave them or test carefully before removing: removal can change what the compiler produces (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>).</p></details>
 
+<div class="iv"><p>Both components pass the same <code>rows</code> array. How often can <code>formatAll</code> run for it, and is <code>formatAll</code> itself memoised?</p><pre><code>export function formatAll(rows) {
+  return rows.map(format);
+}
+
+function Table({ rows }) {
+  return &lt;Grid cells={formatAll(rows)} /&gt;;
+}
+function Export({ rows }) {
+  return &lt;Download cells={formatAll(rows)} /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>At least once for each component instance. The compiler can cache the result <em>inside</em> <code>Table</code> and inside <code>Export</code>, but those caches are not shared, and <code>formatAll</code> is neither a component nor a hook, so it is left as it is. Shared expensive work needs a cache of your own (<a href="https://react.dev/learn/react-compiler/introduction">introduction</a>).</p></details></div>
 <h2 id="rules"><span class="secno">4. </span>The rules it relies on</h2>
 <table>
 <tr><th>Rule</th><th>Broken</th><th>Fixed</th></tr>
@@ -85,6 +98,12 @@ function Invoice({ lines, onPick }: Props) {
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Change an array in state</td><td><code>items.update(a =&gt; [...a, x])</code></td><td><code>setItems(a =&gt; [...a, x])</code></td></tr><tr><td>Derive a value</td><td><code>computed()</code>, kept free of side effects</td><td>Plain code in the render body, which must be pure</td></tr><tr><td>Run a side effect</td><td><code>effect()</code> or an event handler</td><td><code>useEffect</code> or an event handler</td></tr></table>
 <p>The bite: an Angular derivation reruns only when its signals change; a React render body can rerun at any time, so purity matters more.</p>
+<div class="iv"><p>Two loops mutate arrays. Which one is the bug?</p><pre><code>function List({ items }) {
+  const sorted = items.sort((a, b) =&gt; a.n - b.n);
+  const rows = [];
+  for (const item of sorted) rows.push(&lt;li key={item.id}&gt;{item.n}&lt;/li&gt;);
+  return &lt;ul&gt;{rows}&lt;/ul&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>items.sort</code> is the bug: it reorders the array that belongs to the parent. <code>rows.push</code> is fine, because <code>rows</code> was created during this render and nobody else has seen it. Use <code>items.toSorted(...)</code>.</p></details></div>
 <h2 id="breaks"><span class="secno">5. </span>What breaks it</h2>
 <p>There are two different failures, and a good answer separates them (<a href="https://react.dev/learn/react-compiler/debugging">debugging</a>):</p>
 <ol>
@@ -105,6 +124,13 @@ useEffect(() =&gt; { track(options); }, [options]);   // ran after every commit
 // after compilation "options" is cached by roomId, so the Effect runs less often</code></pre>
 <p>Code that relied on the Effect running every time was relying on an accident. Fix the dependencies to say what you mean, here <code>[roomId]</code> (<a href="0065-react-stale-closures-effect-events.html">effect dependencies</a>).</p>
 
+<div class="iv"><p>Which of the two calculations is allowed, and can the compiler memoise it?</p><pre><code>function Row({ open, id }) {
+  if (!open) return null;
+
+  const label = describe(id);                          // A
+  const total = useMemo(() =&gt; sumFor(id), [id]);       // B
+  return &lt;p&gt;{label} {total}&lt;/p&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>A is allowed, and the compiler can memoise it even though it follows an early <code>return</code>. B breaks the Rules of Hooks: a hook is called on some renders and not on others. Hand-written memoisation cannot go there; automatic memoisation can.</p></details></div>
 <h2 id="adopt"><span class="secno">6. </span>Adoption</h2>
 <p>It works best with React 19 and also supports 17 and 18; for those you set a target and add <code>react-compiler-runtime</code> (<a href="https://react.dev/learn/react-compiler/installation">installation</a>). It is a Babel plugin that must run first, with support in several build tools:</p>
 <pre><code>npm install -D babel-plugin-react-compiler@latest
@@ -133,6 +159,16 @@ export default defineConfig({
 <h3 id="lint">The linter</h3>
 <p>The compiler's analysis also powers rules in <code>eslint-plugin-react-hooks</code>, which work even without the compiler: <code>purity</code>, <code>immutability</code>, <code>refs</code>, <code>set-state-in-render</code>, <code>set-state-in-effect</code>, <code>static-components</code>, <code>preserve-manual-memoization</code> and others (<a href="https://react.dev/reference/eslint-plugin-react-hooks">rule list</a>). A violation means that component is skipped, not that the build stops.</p>
 
+<div class="iv"><p>With <code>compilationMode: 'annotation'</code>, which of these are compiled?</p><pre><code>function Header() {
+  return &lt;h1&gt;Accounts&lt;/h1&gt;;
+}
+function Balance({ value }) {
+  "use memo";
+  return &lt;b&gt;{value}&lt;/b&gt;;
+}
+function useRates() {
+  return useContext(Rates);
+}</code></pre><details><summary>Show the answer</summary><p>Only <code>Balance</code>: annotation mode compiles functions that carry the directive. In the default <code>infer</code> mode <code>Header</code> and <code>useRates</code> would qualify too, by their names and because they create JSX or call a hook (<a href="https://react.dev/reference/react-compiler/compilationMode">compilationMode</a>).</p></details></div>
 <h2 id="optout"><span class="secno">7. </span>Opting out</h2>
 <pre><code>function DataGrid() {
   "use no memo";   // TODO: remove after replacing the mutable table model
@@ -145,6 +181,11 @@ export default defineConfig({
 <li>It is also the diagnostic tool: if a bug disappears with it, suspect a rule violation in that component.</li>
 </ul>
 
+<div class="iv"><p>Find the bug: the developer expects this grid to be left uncompiled.</p><pre><code>function Grid() {
+  const model = useGridModel();
+  "use no memo";
+  return &lt;Cells model={model} /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>The directive is not the first statement of the function, so it has no effect and <code>Grid</code> is compiled. Move it above the hook call (<a href="https://react.dev/reference/react-compiler/directives/use-no-memo">use no memo</a>).</p></details></div>
 <h2 id="predict"><span class="secno">8. </span>Predict the problem</h2>
 <p>Which of the three functions would be at risk? Type the letters in order.</p>
 <div class="predict" data-answer="B C" data-label="Which ones break a rule?" data-placeholder="Letters, for example A C"><pre><code>function A({ xs }) { const copy = []; for (const x of xs) copy.push(x * 2); return &lt;L v={copy} /&gt;; }
@@ -202,5 +243,5 @@ function C() { n += 1; return &lt;p&gt;{n}&lt;/p&gt;; }</code></pre>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

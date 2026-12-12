@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>84 · UI libraries: headless or styled</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>84 · UI libraries: headless or styled</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 84</span><!--/crumbs--></p>
 <h1>UI libraries: headless primitives, copy-in components and ready-made kits</h1>
@@ -74,6 +74,9 @@
   );
 }</code></pre><p>Refs and why the imperative call is needed: <a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">55</span></a>.</p></details>
 
+<div class="iv"><p>Spot the difference between these two dialogs.</p><pre><code>&lt;dialog open&gt;Delete this file?&lt;/dialog&gt;
+
+ref.current.showModal();   // on &lt;dialog ref={ref}&gt;</code></pre><details><summary>Show the answer</summary><p><code>open</code> shows a non-modal dialog: the page behind stays clickable and focusable, and <code>Escape</code> does not close it. <code>showModal()</code> makes the rest of the page inert and closes on <code>Escape</code>.</p></details></div>
 <h2 id="code"><span class="secno">4. </span>Code, from trivial to advanced</h2>
 <h3 id="headless"><span class="tier t1">Trivial</span>A headless dialog: parts you assemble</h3>
 <p>Radix splits a dialog into named parts. <code>Root</code> holds the open state; <code>Portal</code> renders the content elsewhere in the DOM (by default at the end of <code>body</code>) so parent CSS cannot clip it (<a href="https://www.radix-ui.com/primitives/docs/components/dialog">Radix Dialog</a>).</p>
@@ -95,6 +98,12 @@
 <details class="ask example"><summary>controlled or uncontrolled</summary><pre><code>&lt;Dialog.Root&gt;…&lt;/Dialog.Root&gt;                               // library keeps the state
 &lt;Dialog.Root open={open} onOpenChange={setOpen}&gt;…&lt;/Dialog.Root&gt; // you keep it</code></pre><p>Use the second form when something else must open or close it, for instance after a successful save. More on the pattern: <a href="0068-react-custom-hooks-composition.html">lesson <span data-ln="0068">59</span></a>.</p></details>
 
+<div class="iv"><p>The user clicks the trigger. What happens?</p><pre><code>const [open, setOpen] = useState(false);
+
+&lt;Dialog.Root open={open}&gt;
+  &lt;Dialog.Trigger&gt;Edit&lt;/Dialog.Trigger&gt;
+  &lt;Dialog.Portal&gt;&lt;Dialog.Content&gt;…&lt;/Dialog.Content&gt;&lt;/Dialog.Portal&gt;
+&lt;/Dialog.Root&gt;</code></pre><details><summary>Show the answer</summary><p>Nothing. Passing <code>open</code> makes the dialog controlled: it shows what your state says and reports wishes through <code>onOpenChange</code>, which is missing. Add <code>onOpenChange={setOpen}</code>.</p></details></div>
 <h3 id="composition"><span class="tier t2">Intermediate</span>Rendering your own element</h3>
 <p>A trigger renders a default <code>&lt;button&gt;</code>. To use your design-system button or a router link without nesting one button inside another, use the composition prop. The library then puts its props and event handlers on your element.</p>
 <pre><code>// Radix
@@ -115,6 +124,9 @@ function MyButton({ className, ...rest }: React.ComponentProps&lt;'button'&gt;) 
   return &lt;button {...rest} className={`btn ${className ?? ''}`} /&gt;;
 }</code></pre>
 
+<div class="iv"><p>The button is passed to <code>&lt;Dialog.Trigger asChild&gt;</code>. The click is tracked but the dialog never opens. Why?</p><pre><code>function TrackedButton(props: React.ComponentProps&lt;'button'&gt;) {
+  return &lt;button {...props} onClick={() =&gt; track('edit')} /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p>Radix hands its own <code>onClick</code> to the child in <code>props</code>, and the later <code>onClick</code> attribute replaces it. Take <code>onClick</code> out of the props and call both: <code>onClick={(e) =&gt; { track('edit'); onClick?.(e); }}</code>.</p></details></div>
 <h3 id="shadcn"><span class="tier t2">Intermediate</span>Copy-in components: shadcn/ui</h3>
 <p>shadcn/ui says of itself that it is not a component library but a way to build your own: a command-line tool copies component source into your repository, and from then on the files are yours (<a href="https://ui.shadcn.com/docs">docs</a>). The components are styled with <a href="0092-react-styling.html#tailwind">Tailwind</a> and sit on a headless library. Since July 2026 new projects get <strong>Base UI</strong> by default; Radix remains supported with the <code>-b radix</code> flag, and existing projects do not have to move (<a href="https://ui.shadcn.com/docs/changelog/2026-07-base-ui-default">announcement</a>).</p>
 <pre><code>pnpm dlx shadcn@latest init        # once per project
@@ -163,6 +175,14 @@ export function ConfirmDialog({ title, trigger, onConfirm }: ConfirmProps) {
   );
 }</code></pre>
 
+<div class="iv"><p>The dialog content is portalled to <code>body</code>. What is logged when <code>OK</code> is clicked?</p><pre><code>&lt;div onClick={() =&gt; console.log('row clicked')}&gt;
+  &lt;Dialog.Root&gt;
+    &lt;Dialog.Trigger&gt;Info&lt;/Dialog.Trigger&gt;
+    &lt;Dialog.Portal&gt;
+      &lt;Dialog.Content&gt;&lt;button&gt;OK&lt;/button&gt;&lt;/Dialog.Content&gt;
+    &lt;/Dialog.Portal&gt;
+  &lt;/Dialog.Root&gt;
+&lt;/div&gt;</code></pre><details><summary>Show the answer</summary><p><code>row clicked</code>. A portal moves the DOM node, but React events bubble through the React tree, where the content is still inside the row. Stop propagation in the content, or move the dialog outside the clickable element.</p></details></div>
 <h2 id="a11y"><span class="secno">5. </span>Accessibility: what the library does not do</h2>
 <table>
 <tr><th>Usually handled</th><th>Still yours</th></tr>
@@ -175,6 +195,9 @@ export function ConfirmDialog({ title, trigger, onConfirm }: ConfirmProps) {
 <details class="ask"><summary>Why can a headless library still produce an inaccessible product?</summary><p>It cannot know your content or colours. An icon-only trigger without a label is nameless; a CSS reset that removes outlines hides focus; a <code>div</code> passed to <code>asChild</code> is unreachable by keyboard.</p></details>
 <details class="ask"><summary>How do you keep a dialog title off the screen but still announced?</summary><p>Keep the <code>Title</code> part and visually hide it, for example with Radix's <code>VisuallyHidden</code> wrapper. Removing it removes the accessible name.</p></details>
 
+<div class="iv"><p>What is missing for a screen reader user?</p><pre><code>&lt;Dialog.Trigger&gt;
+  &lt;TrashIcon aria-hidden="true" /&gt;
+&lt;/Dialog.Trigger&gt;</code></pre><details><summary>Show the answer</summary><p>A name. The icon is hidden, so this is announced only as "button". The library cannot know what it does: add <code>aria-label="Delete file"</code> to the trigger, or visually hidden text inside it.</p></details></div>
 <h2 id="choose"><span class="secno">6. </span>Choosing: the questions to ask out loud</h2>
 <table>
 <tr><th>Situation</th><th>Leaning</th><th>Because</th></tr>
@@ -237,6 +260,6 @@ export function ConfirmDialog({ title, trigger, onConfirm }: ConfirmProps) {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

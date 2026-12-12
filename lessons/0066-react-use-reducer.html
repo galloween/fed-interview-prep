@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>57 · useReducer and modelling state</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>57 · useReducer and modelling state</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 57</span><!--/crumbs--></p>
 <h1>useReducer, state modelling and state machines</h1>
@@ -51,6 +51,11 @@ function Counter() {
   const [count, dispatch] = useReducer(reducer, 0);
   return &lt;button onClick={() =&gt; dispatch({ type: 'inc' })}&gt;{count}&lt;/button&gt;;
 }</code></pre>
+<div class="iv"><p>The count is 3 and someone dispatches <code>{ type: 'reset' }</code>. What is shown?</p><pre><code>function reducer(count, action) {
+  switch (action.type) {
+    case 'inc': return count + 1;
+  }
+}</code></pre><details><summary>Show the answer</summary><p>Nothing: the reducer has no <code>reset</code> case, so it returns <code>undefined</code>, which becomes the state, and <code>&lt;button&gt;{undefined}&lt;/button&gt;</code> is empty. TypeScript catches this when the action type and the return type are declared; in plain JavaScript add a <code>default</code> that throws.</p></details></div>
 <h3 id="reducer-list"><span class="tier t2">Intermediate</span>A to-do list, immutably</h3>
 <pre><code>interface Todo { id: string; text: string; done: boolean; }
 type Action =
@@ -69,6 +74,13 @@ function todos(state: Todo[], action: Action): Todo[] {
 // the handler creates the id: the reducer stays pure
 dispatch({ type: 'added', id: crypto.randomUUID(), text });</code></pre>
 <p>Note two habits. Name actions after what the user did (<code>added</code>), not after the setter you wish for (<code>set_todos</code>). And never mutate: return new arrays and objects (<a href="0059-react-state-batching.html#immutability">immutability</a>).</p>
+<div class="iv"><p>Development, Strict Mode. One <code>added</code> action is dispatched. How many copies of the item appear?</p><pre><code>function todos(state, action) {
+  if (action.type === 'added') {
+    state.push(action.item);
+    return [...state];
+  }
+  return state;
+}</code></pre><details><summary>Show the answer</summary><p>Two. The returned array is new, so the screen does update, but React calls the reducer twice with the same input and both calls <code>push</code> into the old array. Return <code>[...state, action.item]</code> without touching <code>state</code>.</p></details></div>
 <h3 id="reducer-rules"><span class="tier t3">Advanced</span>What React does with it</h3>
 <ul>
 <li>Actions are queued and the reducer runs during rendering, so it must be pure: no requests, no timers, no id generation. In Strict Mode React calls it twice to expose impurity (<a href="https://react.dev/reference/react/useReducer">useReducer</a>).</li>
@@ -84,6 +96,13 @@ dispatch({ type: 'added', id: crypto.randomUUID(), text });</code></pre>
 }</code></pre></details>
 <details class="ask"><summary>Where do side effects go, then?</summary><p>In the event handler that dispatches (send the request, then dispatch the outcome), or in an effect if the side effect synchronises with something external. There is no built-in equivalent of a Redux thunk or an NgRx effect; you write a function or a custom hook around <code>dispatch</code>.</p></details>
 
+<div class="iv"><p><code>step</code> is 1 and <code>total</code> is 0. One click. What is <code>total</code>?</p><pre><code>const [step, setStep] = useState(1);
+const [total, dispatch] = useReducer((t: number) =&gt; t + step, 0);
+
+function onClick() {
+  dispatch();
+  setStep(10);
+}</code></pre><details><summary>Show the answer</summary><p><code>10</code>, although <code>dispatch</code> came first. The action is only queued; the reducer runs during the next render, and that render's reducer closes over <code>step = 10</code>. A reducer defined inside a component reads the values of the render that processes the action. If the old value matters, send it in the action.</p></details></div>
 <h2 id="modelling"><span class="secno">4. </span>Modelling state so bad states cannot exist</h2>
 <p>React's guidance for state shape: group values that change together, avoid contradictions, avoid redundant and duplicated data, and avoid deep nesting (<a href="https://react.dev/learn/choosing-the-state-structure">react.dev</a>).</p>
 <h3 id="booleans"><span class="tier t1">Trivial</span>The boolean soup</h3>
@@ -115,6 +134,14 @@ function View({ req }: { req: Request&lt;User&gt; }) {
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Hold one union</td><td><code>signal&lt;Request&lt;User&gt;&gt;(…)</code></td><td><code>useState</code> or <code>useReducer</code></td></tr><tr><td>Branch on status</td><td><code>@switch</code> on <code>@let r = req();</code></td><td><code>switch (req.status)</code></td></tr><tr><td>Catch a missed case</td><td><code>@default never;</code></td><td><code>never</code> check or return type</td></tr></table>
 <p>Angular cannot narrow a signal call repeated in a template, hence the <code>@let</code>; a React prop or state variable narrows as usual.</p>
 
+<div class="iv"><p>Which lines fail to type-check?</p><pre><code>type Req =
+  | { status: 'loading' }
+  | { status: 'success'; data: string };
+
+declare const req: Req;
+console.log(req.status);                                  // A
+console.log(req.data);                                    // B
+if (req.status === 'success') console.log(req.data);      // C</code></pre><details><summary>Show the answer</summary><p>Only B. <code>status</code> exists on every member of the union, <code>data</code> only on one, so it is readable only after the check on C has narrowed the type.</p></details></div>
 <h3 id="machine"><span class="tier t3">Advanced</span>A state machine in a reducer</h3>
 <p>A union says which states exist. A <strong>state machine</strong> also says which moves are legal. Here is a payment button:</p>
 <figure>
@@ -160,6 +187,7 @@ function payment(state: State, event: Event): State {
 }</code></pre>
 <p>Switching on the <em>state</em> first, then on the event, makes illegal moves fall through harmlessly. A retry reuses the same key so the server can detect a repeat. The state blocks double dispatches that React has already processed; the server-side key is what really protects money (<a href="0039-concurrency-consistency.html">concurrency</a>). For big machines there are libraries such as XState; the idea is the same.</p>
 
+<div class="iv"><p>Using the <code>payment</code> reducer above, the state starts as <code>editing</code> with an empty amount. Which state do these events end in?</p><pre><code>typed '5', submit k1, submit k2, error 'no', typed '7', retry</code></pre><details><summary>Show the answer</summary><p><code>{ status: 'editing', amount: '7' }</code>. The second <code>submit</code> is ignored while submitting. <code>typed</code> in <code>failed</code> returns to editing, and <code>retry</code> means nothing there, so it is ignored too.</p></details></div>
 <h2 id="derived"><span class="secno">5. </span>Derived state: calculate, do not store</h2>
 <pre><code>// stored twice: must be kept in step by hand
 const [items, setItems] = useState&lt;Item[]&gt;([]);
@@ -176,6 +204,13 @@ const selected = items.find((i) =&gt; i.id === selectedId) ?? null;   // updates
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Total of a list</td><td><code>total = computed(…)</code></td><td><code>const total = items.reduce(…)</code></td></tr><tr><td>Cached</td><td>Yes, until a signal it read changes</td><td>Only with <code>useMemo</code> or the compiler</td></tr><tr><td>Selected item</td><td><code>computed</code> from a <code>selectedId</code> signal</td><td><code>find</code> by <code>selectedId</code> during render</td></tr></table>
 <details class="ask"><summary>Is it ever right to copy a prop into state?</summary><p>When the prop is only a starting value and later changes should be ignored: name it <code>initialText</code> or <code>defaultValue</code> so the intent is visible (<a href="https://react.dev/learn/choosing-the-state-structure">react.dev</a>). To reset when identity changes, give the component a <code>key</code>.</p></details>
 
+<div class="iv"><p>The user renames the first item. What does the details pane show?</p><pre><code>const [items, setItems] = useState(initialItems);
+const [selected, setSelected] = useState(initialItems[0]);
+
+function rename(id: string, name: string) {
+  setItems(items.map((i) =&gt; (i.id === id ? { ...i, name } : i)));
+}
+return &lt;Details item={selected} /&gt;;</code></pre><details><summary>Show the answer</summary><p>The old name. <code>selected</code> is a second copy, still pointing at the object from before the update. Store <code>selectedId</code> and find the item during render.</p></details></div>
 <h2 id="compare"><span class="secno">6. </span>useState, useReducer, Redux, signals</h2>
 <table>
 <tr><th></th><th><code>useState</code></th><th><code>useReducer</code></th><th>Redux Toolkit</th><th>Angular signals</th></tr>
@@ -191,6 +226,8 @@ const selected = items.find((i) =&gt; i.id === selectedId) ?? null;   // updates
 <details class="ask"><summary>When do you move from useState to useReducer?</summary><p>When many handlers change the same state in related ways, when updates must obey rules, or when bugs come from wrong state transitions. React's docs treat the two as interchangeable and suggest a reducer where incorrect updates keep appearing (<a href="https://react.dev/learn/extracting-state-logic-into-a-reducer">comparison</a>).</p></details>
 <details class="ask"><summary>How do you share a reducer's state with distant children?</summary><p>Put <code>state</code> and <code>dispatch</code> into two separate contexts. <code>dispatch</code> never changes, so components that only send actions are not re-rendered by state changes (<a href="0067-react-context-di.html#split">context lesson</a>, <a href="https://react.dev/learn/scaling-up-with-reducer-and-context">react.dev</a>).</p></details>
 
+<div class="iv"><p>Row 2 is already selected and <code>{ type: 'selected', id: 2 }</code> is dispatched again. Is there a new render with a new state?</p><pre><code>case 'selected':
+  return { ...state, selectedId: action.id };</code></pre><details><summary>Show the answer</summary><p>Yes. The spread creates a new object, which is not <code>Object.is</code>-equal to the old state, even though every field matches. To let React skip it, return <code>state</code> itself when <code>action.id === state.selectedId</code>.</p></details></div>
 <h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
 <p>One click on a freshly mounted component, no Strict Mode. What does the handler log?</p>
 <div class="predict" data-answer="0"><pre><code>const [n, dispatch] = useReducer((s: number) =&gt; s + 1, 0);
@@ -269,5 +306,5 @@ function history&lt;T&gt;(s: History&lt;T&gt;, a: HistoryAction&lt;T&gt;): Histo
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/predict.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/predict.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

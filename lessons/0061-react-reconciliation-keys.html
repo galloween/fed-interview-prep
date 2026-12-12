@@ -1,22 +1,50 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>52 · Reconciliation, keys and state identity</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>52 · Reconciliation, keys and state identity</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 52</span><!--/crumbs--></p>
 <h1>Where does state live? In the tree position, and keys decide identity</h1>
 <p><strong>Today's win:</strong> you can predict when a component's state survives and when it is destroyed, fix "my input lost its text" and "my list shows the wrong data" bugs, and explain React's diffing in a way an interviewer recognises. In <a href="0060-react-render-commit.html#commit">lesson <span data-ln="0060">51</span>'s commit step</a> we said React "diffs the new tree against the old": this lesson is that diff.</p>
 
-<h2 id="diff">1. The diffing heuristic: two assumptions</h2>
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Reconciliation</dt><dd>React comparing the new element tree with the previous one to decide what to keep, update, add or remove (<a href="https://react.dev/learn/preserving-and-resetting-state">preserving and resetting state</a>).</dd>
+<dt>React element</dt><dd>The description JSX returns: a <code>type</code>, props and a key (<a href="0056-react-elements.html">elements lesson</a>).</dd>
+<dt>Element type</dt><dd>What the element is: a tag name such as <code>"div"</code>, or a component <em>function</em>. Two different functions are two different types, even with identical code (<a href="https://react.dev/learn/preserving-and-resetting-state#different-components-at-the-same-position-reset-state">different components reset state</a>).</dd>
+<dt>Position in the tree</dt><dd>Where something sits in the tree you return: which parent, and which child slot. State is tied to it, not to a line of JSX (<a href="https://react.dev/learn/preserving-and-resetting-state">react.dev</a>).</dd>
+<dt>Key</dt><dd>A label that identifies a child among its siblings; React uses it in place of the order (<a href="https://react.dev/learn/rendering-lists#why-does-react-need-keys">why keys</a>).</dd>
+<dt>Mount</dt><dd>Adding a component to the screen for the first time: its state starts from the initial value.</dd>
+<dt>Unmount</dt><dd>Removing a component from the screen: its state and DOM nodes are thrown away.</dd>
+<dt>State reset</dt><dd>React discarding a component's state because its type, key or position changed (<a href="https://react.dev/learn/preserving-and-resetting-state#resetting-state-at-the-same-position">resetting state</a>).</dd>
+<dt><span data-tip="Fiber">Fiber</span></dt><dd>React's internal record for one component or DOM node, where its state is kept. An implementation detail (<a href="0071-react-fiber.html#node">Fiber lesson</a>).<details class="ask example"><summary>Element and Fiber</summary><pre><code>&lt;Counter /&gt;          // element: a new object each render
+// Fiber: kept between renders, holds Counter's state</code></pre></details></dd>
+<dt>Uncontrolled input</dt><dd>An input that keeps its own value in the DOM; React does not set it after the first render (<a href="https://react.dev/reference/react-dom/components/input">input</a>).</dd>
+</dl>
+
+<h2 id="diff"><span class="secno">2. </span>The diffing heuristic: two assumptions</h2>
 <p>A general tree diff is far too expensive, so React uses two assumptions (<a href="https://legacy.reactjs.org/docs/reconciliation.html">React reconciliation docs</a>, legacy site but still the clearest statement):</p>
 <ol>
 <li><strong>Elements of different types produce different trees.</strong> Compare the old and new element at the same position: different <code>type</code> (<code>div</code> vs <code>span</code>, <code>Counter</code> vs <code>Profile</code>) means unmount the old subtree entirely (all state lost) and mount a new one.</li>
 <li><strong>A <code>key</code> tells React which children are "the same one" across renders.</strong></li>
 </ol>
 <p>If the type is the same: for DOM elements React keeps the node and updates only changed attributes/styles; for components it keeps the instance (so state persists), updates props, re-renders, and recurses into the result.</p>
-<p>Vocabulary: this process is <strong>reconciliation</strong>. The tree of elements being compared is what people informally call the "virtual DOM"; the work is carried by internal objects called <strong>fibers</strong> (one per component or DOM node), which you will meet properly on <a href="../reference/syllabus.html#react-mental-model" title="planned lesson">lesson <span data-ln="0071">62</span></a>. For now: a fiber is where a component's state is stored.</p>
+<p>Vocabulary: this process is <strong>reconciliation</strong>. The tree of elements being compared is what people informally call the "virtual DOM"; the work is carried by internal objects called <strong>fibers</strong> (one per component or DOM node), which you will meet properly on <a href="0071-react-fiber.html#node">lesson <span data-ln="0071">62</span></a>. For now: a fiber is where a component's state is stored.</p>
 <div class="angular"><p>Angular's equivalent: the view instance is tied to the template location, and <code>@if</code> creates/destroys embedded views; <code>@for ... track</code> reconciles lists. React has no template: identity comes from "type + key + position in the returned tree". <code>track</code> ≈ <code>key</code>, and the same warnings apply (never track by index when items reorder).</p></div>
 
-<h2 id="position">2. State belongs to a position in the tree</h2>
+<details class="ask example"><summary>Same type and different type, side by side</summary><pre><code>&lt;div className="a" /&gt;  -&gt;  &lt;div className="b" /&gt;   // same node, class updated
+&lt;div /&gt;                -&gt;  &lt;span /&gt;                // node replaced, state below lost
+&lt;Counter step={1} /&gt;   -&gt;  &lt;Counter step={2} /&gt;    // same instance, new props</code></pre></details>
+<details class="ask" id="ask-on3"><summary>Why two assumptions instead of a real tree diff?</summary><p>A general algorithm that finds the minimal changes between two trees is about O(n³) for n elements, too slow to run on every update. With "different type means different tree" and keys for siblings, React compares in roughly linear time (<a href="https://legacy.reactjs.org/docs/reconciliation.html">reconciliation, legacy docs</a>; <a href="0017-big-o-arrays-hashmaps.html">Big-O</a>).</p></details>
+
+<h2 id="position"><span class="secno">3. </span>State belongs to a position in the tree</h2>
+<figure>
+<svg viewBox="0 0 360 250" role="img" aria-label="A div with two child slots. Slot one holds a Counter, slot two a label. Ticking the box changes the Counter props but not its type or slot, so its state stays." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+<g style="stroke:var(--rule);fill:none"><path d="M180,55L90,110M180,55L270,110M90,155V190"/></g>
+<g style="fill:var(--code-bg);stroke:var(--rule)"><rect x="110" y="10" width="140" height="45" rx="8"/><rect x="10" y="110" width="160" height="45" rx="8" style="stroke:var(--accent)"/><rect x="190" y="110" width="160" height="45" rx="8"/><rect x="10" y="190" width="160" height="45" rx="8" style="stroke:var(--accent)"/></g>
+<g font-size="13.5" text-anchor="middle" style="fill:var(--fg)"><text x="180" y="38">div</text><text x="90" y="138">slot 1: Counter</text><text x="270" y="138">slot 2: label</text><text x="90" y="218">state: count = 3</text></g>
+</svg>
+<figcaption>React stores the count against "first child of this <code>div</code>, of type <code>Counter</code>". As long as that stays true, the state stays.</figcaption>
+</figure>
 <pre><code>function App() {
   const [fancy, setFancy] = useState(false);
   return (
@@ -35,7 +63,17 @@
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Same component in both branches of a condition</td><td><code>@if</code> and <code>@else</code> are separate views: switching creates a new instance</td><td>Same type at the same position: state survives</td></tr><tr><td>Remove, then show again</td><td><code>@if</code> destroys and recreates</td><td><code>{show &amp;&amp; …}</code> unmounts and remounts</td></tr></table>
 <p>The first row is the surprise: a React ternary does not give you two instances. Add different <code>key</code>s if you want them.</p>
 
-<h3><span class="tier t2">Intermediate</span>The nested component definition trap</h3>
+<div class="iv" id="iv-two-counters"><p>B shows 5 and A shows 3. The user unticks the box (<code>showB</code> becomes false), then ticks it again. What do the two counters show?</p><pre><code>// B shows 5, A shows 3
+&lt;div&gt;
+  {showB &amp;&amp; &lt;Counter name="B" /&gt;}
+  &lt;Counter name="A" /&gt;
+&lt;/div&gt;</code></pre><details><summary>Show the answer</summary><p><code>A</code> keeps <strong>3</strong> throughout; <code>B</code> comes back at <strong>0</strong>. While <code>showB</code> is false, the value <code>false</code> still fills the first slot, so <code>A</code> stays in the second one. <code>B</code> was removed, so its 5 was destroyed.</p></details></div>
+<div class="iv" id="iv-different-keys"><p>The user counts to 4, ticks the box, then unticks it. What is shown?</p><pre><code>{fancy
+  ? &lt;Counter key="fancy" isFancy /&gt;
+  : &lt;Counter key="plain" /&gt;}</code></pre><details><summary>Show the answer</summary><p><strong>0</strong>. The keys differ, so these are two different components at that position. Each switch destroys one and mounts the other; React does not put the old 4 aside for later.</p></details></div>
+<details class="ask" id="ask-keep-hidden"><summary>How do I keep the state of something I hide?</summary><p>Lift the state to a parent that stays mounted, keep the component rendered and hide it with CSS, or wrap it in <code>&lt;Activity mode="hidden"&gt;</code> (React 19.2), which hides it and keeps its state and DOM, though its Effects are cleaned up while hidden (<a href="https://react.dev/reference/react/Activity">Activity</a>; <a href="0081-react-new-apis.html#tabs-that-remember">tabs that remember</a>).</p></details>
+
+<h3 id="nested-def"><span class="tier t2">Intermediate</span>The nested component definition trap</h3>
 <pre><code>function Parent() {
   const [n, setN] = useState(0);
   function Child() {                 // BUG: a NEW function (new type) on every Parent render
@@ -46,8 +84,19 @@
 }</code></pre>
 <p>Each render creates a new <code>Child</code> function, which React sees as a different <em>type</em>: unmount, remount, typed text vanishes (and the input loses focus). Fix: declare components at module level, pass dependencies as props. A classic "my input loses focus after every keystroke" interview bug.</p>
 
-<h2 id="keys">3. Keys</h2>
-<h3><span class="tier t1">Trivial</span>Lists</h3>
+<div class="iv" id="iv-nested-wrapper"><p>Find the bug: the user types in the input, then clicks the button. What happens to the text?</p><pre><code>function Form() {
+  const [dark, setDark] = useState(false);
+  const Card = ({ children }: { children: ReactNode }) =&gt; &lt;div&gt;{children}&lt;/div&gt;;
+  return (
+    &lt;Card&gt;
+      &lt;input /&gt;
+      &lt;button onClick={() =&gt; setDark(!dark)}&gt;theme&lt;/button&gt;
+    &lt;/Card&gt;
+  );
+}</code></pre><details><summary>Show the answer</summary><p>It is lost. <code>Card</code> is a new function on every render of <code>Form</code>, so React sees a different type, throws away the whole subtree and builds a new <code>input</code>. It does not matter that <code>Card</code> only passes <code>children</code> through. Declare it outside <code>Form</code>.</p></details></div>
+
+<h2 id="keys"><span class="secno">4. </span>Keys</h2>
+<h3 id="keys-lists"><span class="tier t1">Trivial</span>Lists</h3>
 <pre><code>{people.map((p) =&gt; &lt;Person key={p.id} person={p} /&gt;)}      // key on the component call, not inside it</code></pre>
 <p>Rules (<a href="https://react.dev/learn/rendering-lists">react.dev: Rendering Lists</a>): keys are <strong>unique among siblings</strong> and <strong>must not change</strong> (never generate them during render). The component does not receive <code>key</code> as a prop; pass the id separately if it needs it. For several nodes per item use <code>&lt;Fragment key={id}&gt;</code> (the <code>&lt;&gt;</code> shorthand cannot take a key).</p>
 <ul>
@@ -55,21 +104,33 @@
 <li><strong>Array index:</strong> only for static lists that never reorder, insert or delete.</li>
 <li><strong><code>Math.random()</code>:</strong> every render, every item remounts: slow, loses input state and focus.</li>
 </ul>
-<h3><span class="tier t2">Intermediate</span>See the identity bug yourself</h3>
+<div class="iv" id="iv-key-prop"><p>What is logged?</p><pre><code>function Row(props: { name: string }) {
+  console.log((props as any).key, props.name);
+  return &lt;li&gt;{props.name}&lt;/li&gt;;
+}
+&lt;Row key="7" name="Ann" /&gt;</code></pre><details><summary>Show the answer</summary><p><code>undefined "Ann"</code>. <code>key</code> is for React and is not passed to the component. Pass the value again under another name, such as <code>id</code>, if the component needs it.</p></details></div>
+<details class="ask"><summary>Are keys unique across the whole app?</summary><p>No, only among siblings. Two different lists may both use the key <code>1</code> (<a href="https://react.dev/learn/rendering-lists#rules-of-keys">rules of keys</a>).</p></details>
+<details class="ask" id="ask-index-key"><summary>There is no key warning with <code>key={index}</code>. So is it fine?</summary><p>It only silences the warning: the index is what React falls back to anyway. It is safe when the list never reorders, inserts or deletes; otherwise state sticks to positions.</p></details>
+
+<h3 id="keys-bug"><span class="tier t2">Intermediate</span>See the identity bug yourself</h3>
 <div class="sim" data-sim="keys"></div>
 <ol>
 <li>With <strong>key = item.id</strong>, type a different note in each row, then click Reverse: each note follows its person.</li>
 <li>Switch to <strong>key = array index</strong>, type notes again, click Reverse: the notes stay in their <em>positions</em> and now sit beside the wrong names. Same bug as uncontrolled inputs in an index-keyed list. Watch the instance counters: with ids, items are moved; with indexes, React re-uses the wrong instances.</li>
 <li>With ids, "Add to top" creates exactly one instance. With indexes, the new item inherits the old first row's state.</li>
 </ol>
-<h3><span class="tier t2">Intermediate</span>Keys to <em>reset</em> state</h3>
+<div class="iv" id="iv-index-prepend"><p>The list shows Ann and Bo. The user types "hi" in Ann's input, then "Zed" is added at the <em>start</em> of the array. Where is "hi"?</p><pre><code>{names.map((name, i) =&gt; (
+  &lt;li key={i}&gt;{name} &lt;input /&gt;&lt;/li&gt;
+))}</code></pre><details><summary>Show the answer</summary><p>Beside <strong>Zed</strong>. The keys are 0 and 1 before, and 0, 1, 2 after. React keeps the nodes for 0 and 1, rewrites their name text, and adds a new <code>li</code> at the end. The typed text lives in the first input, which now sits next to "Zed". With <code>key={name}</code> (assuming names are unique) it stays with Ann.</p></details></div>
+<div class="iv" id="iv-random-key"><p>Tricky. Each <code>Row</code> holds its own text in <code>useState</code>. Typing seems to work. When is the text lost?</p><pre><code>{items.map((item) =&gt; &lt;Row key={Math.random()} item={item} /&gt;)}</code></pre><details><summary>Show the answer</summary><p>When the component that runs this <code>map</code> re-renders. Typing changes state inside one <code>Row</code>, which re-renders only that row, so the keys above it are not recalculated and the text survives. As soon as the list itself renders again, every key is new: every row is unmounted and mounted fresh.</p></details></div>
+<h3 id="keys-reset"><span class="tier t2">Intermediate</span>Keys to <em>reset</em> state</h3>
 <pre><code>&lt;Profile key={userId} userId={userId} /&gt;        // new userId → new instance → fresh state
 &lt;Form key={version} /&gt;                           // bump `version` to clear the whole form</code></pre>
 <p>Keys are not only for lists: changing a key makes React treat it as a different component and destroy the old one. This is the recommended way to "reset state when a prop changes" instead of an Effect (<a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>; <a href="0062-react-effects.html#no-effect">lesson <span data-ln="0062">53</span></a>).</p>
 <div class="angular"><p>In Angular you reset a component by recreating it, e.g. <code>@if</code> toggle, or <code>*ngFor</code> with <code>trackBy</code>, or <code>ngOnChanges</code> hand-rolled reset code. In React, <code>key</code> is the one-line equivalent of "treat this as a brand-new instance".</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>List identity</td><td><code>track item.id</code> (required)</td><td><code>key={item.id}</code> (a warning if missing)</td></tr><tr><td>Static list</td><td><code>track $index</code></td><td><code>key={index}</code></td></tr><tr><td>Identity outside lists</td><td><code>track</code> belongs to <code>@for</code> only</td><td><code>key</code> works on any element</td></tr><tr><td>Reset local state when an id changes</td><td><code>linkedSignal</code>, or recreate the view</td><td><code>&lt;Profile key={userId} /&gt;</code></td></tr></table>
 
-<h2 id="more">4. Other consequences interviewers like</h2>
+<h2 id="more"><span class="secno">5. </span>Other consequences interviewers like</h2>
 <ul>
 <li><strong>Moving a subtree to a different parent</strong> remounts it: React handles moves among siblings (with keys) but not across parents.</li>
 <li><strong>Conditional siblings shift positions:</strong> <code>{a &amp;&amp; &lt;X /&gt;}&lt;Y /&gt;</code> keeps <code>Y</code> in a stable slot because <code>false</code> still occupies a position. Rendering children in arrays by index vs. in fixed slots affects identity; fixed JSX slots are stable.</li>
@@ -78,7 +139,9 @@
 <li><strong>Reconciliation is an implementation detail:</strong> the visible result should be the same as if the entire app re-rendered; keys and types only influence what is reused.</li>
 </ul>
 
-<h2>5. Retrieval practice (8 questions)</h2>
+<details class="ask" id="ask-key-cost"><summary>Is changing a key expensive?</summary><p>It costs a full unmount and mount of that subtree: DOM nodes are recreated, state is lost and Effects are cleaned up and run again. That is what you want when resetting a form, and waste if the key changes by accident.</p></details>
+
+<h2 id="practice"><span class="secno">6. </span>Retrieval practice (8 questions)</h2>
 <div class="q"><p>1. <code>{x ? &lt;Counter isFancy /&gt; : &lt;Counter /&gt;}</code>. After toggling x, Counter's state:</p>
 <button>Resets because the props differ</button>
 <button>Resets because JSX lines differ</button>
@@ -136,7 +199,7 @@
 <div class="why">React matches children among siblings; a new parent is a new position, so state is lost.</div></div>
 <p class="score" id="score"></p>
 
-<h2>6. Interview drills</h2>
+<h2 id="drills"><span class="secno">7. </span>Interview drills</h2>
 <ol>
 <li><strong>Debug (3 min).</strong> A chat app shows <code>&lt;Chat contact={contact} /&gt;</code> with a draft-message <code>useState</code>. Switching contacts keeps the previous contact's draft. Give two fixes and prefer one.</li>
 <li><strong>Debug (3 min).</strong> A sortable table uses <code>rows.map((r, i) =&gt; &lt;Row key={i} row={r} /&gt;)</code> where each <code>Row</code> has an uncontrolled <code>&lt;input defaultValue=… /&gt;</code>. Describe the visible bug when sorting, and the fix.</li>
@@ -146,7 +209,7 @@
 <details><summary>Check</summary>
 <p>1: Best: <code>&lt;Chat key={contact.id} contact={contact} /&gt;</code> (reset by key). Alternative: lift the draft to the parent, storing drafts per contact id. 2: Typed values stay in row positions while data reorders; fix with <code>key={r.id}</code>. 3: No: <code>false</code> still occupies the first child slot, so <code>Counter</code> stays in the second slot and keeps state (with <code>&amp;&amp;</code>, the slot holds <code>false</code> or <code>&lt;Banner/&gt;</code>). 4: Compare type and key at each position; same type and key reuse the instance (state kept, props updated); anything different unmounts and mounts a new one.</p></details>
 
-<h2>Read next (primary sources)</h2>
+<h2 id="next"><span class="secno">8. </span>Read next (primary sources)</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/preserving-and-resetting-state">Preserving and Resetting State</a>, <a href="https://react.dev/learn/rendering-lists">Rendering Lists</a>.</li>
 <li><a href="https://legacy.reactjs.org/docs/reconciliation.html">Reconciliation (legacy docs)</a>.</li>
@@ -154,5 +217,5 @@
 </ul>
 <p class="note">Questions? Ask me. Report your score, and whether the key simulator made the index bug click.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/react-sims.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/react-sims.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>72 · New APIs and legacy React</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>72 · New APIs and legacy React</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 72</span><!--/crumbs--></p>
 <h1>What is new in React 19 to 19.3, and what is now legacy</h1>
@@ -59,6 +59,23 @@ function Article({ title }: { title: string }) {
 }</code></pre>
 <p>A stylesheet with <code>precedence</code> is inserted once however often the component renders, and Suspense waits for it before revealing the content.</p>
 
+<div class="iv"><p>React 19. What does <code>inputRef.current</code> hold after mounting, in each case?</p><pre><code>function A(props) { return &lt;input {...props} /&gt;; }
+function B({ label }) { return &lt;input aria-label={label} /&gt;; }
+
+&lt;A ref={inputRef} /&gt;
+&lt;B ref={inputRef} label="Name" /&gt;</code></pre><details><summary>Show the answer</summary><p>With <code>A</code>, the DOM input: <code>ref</code> is now an ordinary prop and the spread passes it on. With <code>B</code>, <code>null</code>: the component received <code>ref</code> and never used it.</p></details></div>
+<div class="iv"><p>What is logged when the component renders again after a click?</p><pre><code>function Box() {
+  const [n, setN] = useState(0);
+  return (
+    &lt;div
+      onClick={() =&gt; setN(n + 1)}
+      ref={() =&gt; {
+        console.log('attach');
+        return () =&gt; console.log('detach');
+      }}
+    &gt;{n}&lt;/div&gt;
+  );
+}</code></pre><details><summary>Show the answer</summary><p><code>detach</code>, then <code>attach</code>. The inline function is new on every render, so React cleans up the old ref callback and calls the new one (<a href="https://react.dev/reference/react-dom/components/common#ref-callback">ref callback</a>).</p></details></div>
 <h2 id="activity"><span class="secno">4. </span>Activity: hide without destroying</h2>
 <p>Conditional rendering (<code>{open &amp;&amp; &lt;Panel/&gt;}</code>) destroys state. CSS hiding keeps state but leaves effects running. <code>&lt;Activity&gt;</code> sits between them (<a href="https://react.dev/reference/react/Activity">react.dev</a>).</p>
 <table>
@@ -91,6 +108,12 @@ return &lt;video ref={ref} src={src} controls /&gt;;</code></pre>
 <div class="angular"><p>The nearest tool is a custom <code>RouteReuseStrategy</code>, or keeping a view attached but hidden. Angular does not tear down effects for a hidden view in the way Activity does.</p></div>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Remove a part and lose its state</td><td><code>@if</code></td><td><code>&amp;&amp;</code> or a ternary</td></tr><tr><td>Hide, keep state, keep side effects running</td><td><code>[hidden]</code></td><td>CSS <code>display: none</code></td></tr><tr><td>Hide, keep state, stop side effects</td><td>No built-in template equivalent</td><td><code>&lt;Activity mode="hidden"&gt;</code></td></tr><tr><td>Keep a left route for coming back</td><td>A custom <code>RouteReuseStrategy</code></td><td><code>&lt;Activity&gt;</code> around the pages, if your router allows it</td></tr></table>
+<div class="iv"><p><code>Child</code> is hidden from its very first render. What is logged?</p><pre><code>function Child() {
+  console.log('render');
+  useEffect(() =&gt; { console.log('effect'); }, []);
+  return &lt;p&gt;Hi&lt;/p&gt;;
+}
+&lt;Activity mode="hidden"&gt;&lt;Child /&gt;&lt;/Activity&gt;</code></pre><details><summary>Show the answer</summary><p>Only <code>render</code> (twice under Strict Mode). A hidden boundary renders its children at low priority but does not run their Effects until it becomes visible.</p></details></div>
 <h2 id="effect-event"><span class="secno">5. </span>useEffectEvent</h2>
 <p>Stable since 19.2: a function for Effects that always sees the latest props and state without being a dependency (<a href="https://react.dev/blog/2025/10/01/react-19-2">19.2</a>).</p>
 <pre><code>const onConnected = useEffectEvent(() =&gt; notify('Connected', theme));
@@ -101,6 +124,11 @@ useEffect(() =&gt; {
 }, [roomId]);                       // theme changes do not reconnect</code></pre>
 <p>It is for event-like code called from Effects, not a way to silence the linter. Full treatment: <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">56</span></a>.</p>
 
+<div class="iv"><p>Spot the difference. The user types into the input, switches away and back. Where is the text still there?</p><pre><code>{tab === 'a' &amp;&amp; &lt;input /&gt;}
+
+&lt;Activity mode={tab === 'a' ? 'visible' : 'hidden'}&gt;
+  &lt;input /&gt;
+&lt;/Activity&gt;</code></pre><details><summary>Show the answer</summary><p>Only in the second. <code>&amp;&amp;</code> removes the input and its state; <code>Activity</code> hides it and keeps both state and DOM.</p></details></div>
 <h2 id="view-transition"><span class="secno">6. </span>ViewTransition: animate state changes</h2>
 <p>Stable in <a href="https://react.dev/blog/2026/09/09/react-19-3">19.3</a>. Wrap what should animate; React calls the browser's View Transition API for you. It animates only updates from a transition, a Suspense reveal or <code>useDeferredValue</code>, never an ordinary <code>setState</code> (<a href="https://react.dev/reference/react/ViewTransition">react.dev</a>).</p>
 <pre><code>import { startTransition, ViewTransition } from 'react';
@@ -134,6 +162,8 @@ useEffect(() =&gt; {
 &lt;/ViewTransition&gt;</code></pre></details>
 
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Animate between routes with the View Transition API</td><td><code>provideRouter(routes, withViewTransitions())</code></td><td><code>&lt;ViewTransition&gt;</code> plus a router that navigates in a Transition</td></tr><tr><td>Animate an element entering or leaving</td><td><code>animate.enter</code>, <code>animate.leave</code></td><td><code>&lt;ViewTransition enter="…" exit="…"&gt;</code></td></tr></table>
+<div class="iv"><p>Does the panel animate?</p><pre><code>&lt;button onClick={() =&gt; setOpen(true)}&gt;Show&lt;/button&gt;
+{open &amp;&amp; &lt;ViewTransition&gt;&lt;Panel /&gt;&lt;/ViewTransition&gt;}</code></pre><details><summary>Show the answer</summary><p>No. A plain <code>setState</code> does not activate <code>ViewTransition</code>. Wrap the update in <code>startTransition</code> (a Suspense reveal or <code>useDeferredValue</code> also works).</p></details></div>
 <h2 id="other-193"><span class="secno">7. </span>The rest of 19.3</h2>
 <ul>
 <li><strong>Fragment refs</strong> (stable): <code>&lt;Fragment ref={ref}&gt;</code> gives an object that can add event listeners, move focus and observe the fragment's DOM children without a wrapper element (<a href="0064-react-refs-layout-effects.html">lesson <span data-ln="0064">55</span></a>).</li>
@@ -169,6 +199,10 @@ function Input({ ref, ...props }: Props &amp; { ref?: Ref&lt;HTMLInputElement&gt
 }</code></pre>
 <details class="ask"><summary>How would you upgrade a large app from 18 to 19?</summary><p>Upgrade to the last 18 release and clear its deprecation warnings, check that libraries support 19, run the codemods (including the TypeScript ones), switch to <code>createRoot</code> if not done, move error reporting to <code>onCaughtError</code> and <code>onUncaughtError</code> since render errors are no longer re-thrown, and roll out behind tests and monitoring.</p></details>
 
+<div class="iv"><p>React 19. What does <code>&lt;Price /&gt;</code> show?</p><pre><code>function Price({ currency }) {
+  return &lt;b&gt;{currency ?? 'none'}&lt;/b&gt;;
+}
+Price.defaultProps = { currency: 'GBP' };</code></pre><details><summary>Show the answer</summary><p><code>none</code>. React 19 removed <code>defaultProps</code> support for function components. Write <code>function Price({ currency = 'GBP' })</code>.</p></details></div>
 <h2 id="predict"><span class="secno">9. </span>Predict the logs</h2>
 <p>Production build. <code>Chat</code> starts visible. Then the user hides it, then shows it again. Type every logged word in order.</p>
 <div class="predict" data-answer="connect disconnect connect"><pre><code>function Chat() {
@@ -231,7 +265,7 @@ function Input({ ref, ...props }: Props &amp; { ref?: Ref&lt;HTMLInputElement&gt
 <li>Previous: <a href="0080-react-server-components.html">lesson <span data-ln="0080">71</span></a>. Next: <a href="0082-react-testing.html">lesson <span data-ln="0082">73</span></a>, testing.</li>
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/predict.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/predict.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </main></body></html>

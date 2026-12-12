@@ -1,34 +1,56 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>48 · JSX syntax, and render vs compile vs commit</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>48 · JSX syntax, and render vs compile vs commit</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-mental-model">Track: React: mental model</a> · Lesson 48</span><!--/crumbs--></p>
 <h1>Writing JSX fluently, and untangling "render"</h1>
 <p><strong>Today's win:</strong> you can read and write any everyday JSX without hesitation, and you can state, without mixing them up, what happens at <em>compile</em> time, <em>render</em> time and <em>commit</em> time. You mixed these up in part 1's quiz, so we fix that first, then build the syntax from trivial to advanced.</p>
 <p>Companions: <a href="../reference/react-jsx-syntax.html">JSX syntax cheat sheet</a> (print it) and <a href="../reference/react-vocabulary.html">vocabulary</a> (look up "fiber", "hydration" and friends any time).</p>
 
-<h2 id="three">1. Three words that are not the same thing</h2>
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Compile time</dt><dd>The build step, before the app runs. This is when JSX becomes ordinary function calls (<a href="https://react.dev/learn/writing-markup-with-jsx">Writing markup with JSX</a>).</dd>
+<dt>Render</dt><dd>React calling your components while the app runs, to get elements back (<a href="https://react.dev/learn/render-and-commit">Render and commit</a>).</dd>
+<dt>Commit</dt><dd>React applying the changes to the DOM after rendering (<a href="https://react.dev/learn/render-and-commit">Render and commit</a>).</dd>
+<dt>Curly braces</dt><dd>The way into JavaScript from inside JSX. They take an expression (something with a value), not a statement (<a href="https://react.dev/learn/javascript-in-jsx-with-curly-braces">JavaScript in JSX</a>).</dd>
+<dt>Conditional rendering</dt><dd>Choosing what to show with ordinary JavaScript: <code>if</code>, <code>?:</code> or <code>&amp;&amp;</code> (<a href="https://react.dev/learn/conditional-rendering">Conditional rendering</a>).</dd>
+<dt>React key</dt><dd>The <code>key</code> attribute, which gives each item in a list an identity that survives reordering (<a href="https://react.dev/learn/rendering-lists">Rendering lists</a>).</dd>
+<dt>React fragment</dt><dd><code>&lt;&gt;…&lt;/&gt;</code>, a wrapper that groups elements without adding a DOM node (<a href="https://react.dev/reference/react/Fragment">Fragment</a>).</dd>
+<dt>children prop</dt><dd>Whatever is written between a component’s opening and closing tags (<a href="https://react.dev/learn/passing-props-to-a-component">Passing props</a>).</dd>
+<dt>Spread props</dt><dd><code>{...props}</code> in a tag, which passes every property of an object as a prop (<a href="https://react.dev/learn/passing-props-to-a-component">Passing props</a>).</dd>
+<dt>Render prop</dt><dd>A function passed as a prop, which the component calls to find out what to show (<a href="https://react.dev/reference/react/Children#calling-a-render-prop-to-customize-rendering">calling a render prop</a>).</dd>
+</dl>
+
+<h2 id="three"><span class="secno">2. </span>Three words that are not the same thing</h2>
 <table>
 <tr><th>Word</th><th>When</th><th>What happens</th><th>Angular analogue</th></tr>
 <tr><td><strong>Compile</strong></td><td>Build time, in your bundler (Babel, SWC, <code>tsc</code>)</td><td>JSX tags become <code>jsx(...)</code> calls. Nothing more. There is no template compiler, no AOT of bindings.</td><td>AOT compiling templates into Ivy instructions</td></tr>
 <tr><td><strong>Render</strong></td><td>Runtime, on mount and on every update</td><td>React <em>calls your component functions</em> and gets back an element tree. Pure computation.</td><td>Roughly "evaluating the template's bindings", but you re-evaluate everything</td></tr>
 <tr><td><strong>Commit</strong></td><td>Runtime, right after render</td><td>React compares the new tree to the old one and applies the minimal DOM changes, then runs effects.</td><td>Change detection writing to the DOM</td></tr>
 </table>
+<figure>
+<svg viewBox="0 0 360 254" role="img" aria-label="Compile happens once at build time. In the browser React renders, then commits. An update goes back to render, never to compile." style="display:block;width:100%;max-width:24rem;height:auto;margin:0 auto">
+<rect x="30" y="4" width="300" height="60" rx="8" style="fill:var(--code-bg);stroke:var(--rule);stroke-width:1.5"/><text x="180" y="30" text-anchor="middle" style="fill:var(--fg);font-size:13px;font-weight:700">Compile time (your machine)</text><text x="180" y="47" text-anchor="middle" style="fill:var(--muted);font-size:12px;font-weight:400">&lt;p&gt;{n}&lt;/p&gt; becomes jsx(...)</text><line x1="180" y1="64" x2="180" y2="86" style="stroke:var(--accent);stroke-width:2"/><polygon points="180,86 183.5,78.8 176.5,78.8" style="fill:var(--accent)"/><rect x="30" y="86" width="300" height="60" rx="8" style="fill:var(--code-bg);stroke:var(--rule);stroke-width:1.5"/><text x="180" y="112" text-anchor="middle" style="fill:var(--fg);font-size:13px;font-weight:700">Render (browser)</text><text x="180" y="129" text-anchor="middle" style="fill:var(--muted);font-size:12px;font-weight:400">React calls components, gets elements</text><line x1="180" y1="146" x2="180" y2="168" style="stroke:var(--accent);stroke-width:2"/><polygon points="180,168 183.5,160.8 176.5,160.8" style="fill:var(--accent)"/><rect x="30" y="168" width="300" height="60" rx="8" style="fill:var(--code-bg);stroke:var(--rule);stroke-width:1.5"/><text x="180" y="194" text-anchor="middle" style="fill:var(--fg);font-size:13px;font-weight:700">Commit (browser)</text><text x="180" y="211" text-anchor="middle" style="fill:var(--muted);font-size:12px;font-weight:400">DOM changes, then effects run</text><path d="M330 198 C 356 182, 356 112, 330 100" style="fill:none;stroke:var(--accent);stroke-width:2;stroke-dasharray:4 3"/><polygon points="330,100 339,99 336,108" style="fill:var(--accent)"/><text x="180" y="246" text-anchor="middle" style="fill:var(--muted);font-size:12px">Dashed: every update renders again</text>
+</svg>
+<figcaption>Compile once; render and commit again for each update.</figcaption>
+</figure>
 <div class="angular">
 <p>In Angular, the template compiler is a big deal: it understands your bindings and generates per-component update code, then change detection runs that code. React has no such step. The "compiler" step is a dumb syntax translation, and all the intelligence is at runtime: re-call the function, diff the result. (React Compiler, <a href="0075-react-compiler.html">lesson <span data-ln="0075">66</span></a>, is something different: an optional optimiser that adds memoization. It does not compile JSX bindings.)</p>
 </div>
 <p>One sentence to memorise: <strong>JSX compiles at build time; components render at run time; the DOM changes at commit time.</strong> Part 1's quiz Q3 asked what "rendering" means: it is the middle one.</p>
 
-<h2>2. JSX syntax, trivial to advanced</h2>
+<details class="ask"><summary>Does JSX still exist when the app is running?</summary><p>No. The browser receives ordinary calls such as <code>jsx('p', { children: n })</code>. Those calls run on every render and produce fresh element objects; nothing parses markup at run time.</p></details>
 
-<h3><span class="tier t1">Trivial</span>Markup and one expression</h3>
+<h2 id="syntax"><span class="secno">3. </span>JSX syntax, trivial to advanced</h2>
+
+<h3 id="hello"><span class="tier t1">Trivial</span>Markup and one expression</h3>
 <pre><code>function Hello() {
   const name = 'Alex';
   return &lt;h1 className="title"&gt;Hello, {name}!&lt;/h1&gt;;
 }</code></pre>
 <p><code>{name}</code> is a JavaScript expression slot, like <code>{{ name }}</code> in Angular. <code>className</code> because <code>class</code> is reserved in JS. Components are used like tags: <code>&lt;Hello /&gt;</code>.</p>
 
-<h3><span class="tier t1">Trivial</span>Attributes, expressions, one root</h3>
+<h3 id="attributes"><span class="tier t1">Trivial</span>Attributes, expressions, one root</h3>
 <pre><code>function Avatar({ user }: { user: { name: string; url: string } }) {
   return (
     &lt;&gt;                                   {/* Fragment: one root, no extra DOM node */}
@@ -41,13 +63,19 @@
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Text</td><td><code>{{ name() }}</code></td><td><code>{name}</code></td></tr><tr><td>Property or input</td><td><code>[src]="url"</code></td><td><code>src={url}</code></td></tr><tr><td>Toggle a class</td><td><code>[class.done]="done"</code></td><td><code>className={done ? 'done' : undefined}</code></td></tr><tr><td>One style</td><td><code>[style.width.px]="w"</code></td><td><code>style={{ width: w }}</code></td></tr><tr><td>Extra wrapper-free group</td><td><code>&lt;ng-container&gt;</code></td><td>Fragment <code>&lt;&gt;…&lt;/&gt;</code></td></tr></table>
 <p>The difference that bites: Angular adds bound classes to the static ones, while in JSX <code>className</code> is one string that you assemble yourself.</p>
 
-<h3><span class="tier t1">Trivial</span>Events: pass the function, do not call it</h3>
+<h3 id="events"><span class="tier t1">Trivial</span>Events: pass the function, do not call it</h3>
 <pre><code>&lt;button onClick={save}&gt;Save&lt;/button&gt;          {/* correct: React calls save on click */}
 &lt;button onClick={save()}&gt;Save&lt;/button&gt;        {/* BUG: runs save() during render */}
 &lt;button onClick={() =&gt; remove(id)}&gt;Del&lt;/button&gt; {/* arrow wrapper when you need arguments */}</code></pre>
 <div class="angular"><p><code>(click)="save()"</code> in Angular is a string that Angular turns into a handler. In React, <code>onClick</code> takes a real function value, so <code>save()</code> means "call it now and hand over whatever it returned".</p></div>
 
-<h3><span class="tier t2">Intermediate</span>Conditionals</h3>
+<div class="iv"><p>A list of two items renders, then nobody clicks anything. What is logged, and why?</p><pre><code>function List({ ids }: { ids: string[] }) {      // ids = ['a', 'b']
+  return ids.map((id) =&gt; (
+    &lt;button key={id} onClick={console.log(id)}&gt;Delete&lt;/button&gt;
+  ));
+}</code></pre><details><summary>Show the answer</summary><p><code>a</code> and <code>b</code> are logged during rendering (and a second time under Strict Mode in development). <code>console.log(id)</code> runs while the JSX is evaluated and returns <code>undefined</code>, so clicking does nothing. The fix is <code>onClick={() =&gt; console.log(id)}</code>.</p></details></div>
+<details class="ask"><summary>Why does <code>onClick={setCount(count + 1)}</code> crash rather than just misbehave?</summary><p>The call runs during render, setting state asks for another render, which calls it again. React stops the loop with "Too many re-renders" (<a href="https://react.dev/reference/react/useState#im-getting-an-error-too-many-re-renders">useState troubleshooting</a>). Pass a function: <code>onClick={() =&gt; setCount(count + 1)}</code>.</p></details>
+<h3 id="conditionals"><span class="tier t2">Intermediate</span>Conditionals</h3>
 <pre><code>function Inbox({ count, user }: { count: number; user?: string }) {
   if (!user) return &lt;p&gt;Please sign in&lt;/p&gt;;            // early return: simplest form
 
@@ -61,7 +89,13 @@
 <p>Never write <code>{count &amp;&amp; &lt;Badge /&gt;}</code> with a number on the left: <code>0</code> renders as text. Make the left side a boolean (<code>count &gt; 0</code>).</p>
 <div class="angular"><p><code>@if (...) {} @else {}</code> is template syntax; in React you reuse plain JavaScript control flow. Statements (<code>if</code>) go <em>above</em> the <code>return</code>; only expressions (ternary, <code>&amp;&amp;</code>) go inside <code>{ }</code>.</p></div>
 
-<h3><span class="tier t2">Intermediate</span>Lists and keys</h3>
+<div class="iv"><p>What text does this <code>div</code> show, and why?</p><pre><code>&lt;div&gt;
+  {0 &amp;&amp; 'a'}
+  {'' || 'b'}
+  {NaN &amp;&amp; 'c'}
+  {null ?? 'd'}
+&lt;/div&gt;</code></pre><details><summary>Show the answer</summary><p><code>0bNaNd</code>. These are plain JavaScript operators: <code>0 &amp;&amp; …</code> gives <code>0</code>, <code>'' || …</code> gives <code>'b'</code>, <code>NaN &amp;&amp; …</code> gives <code>NaN</code>, and <code>null ?? …</code> gives <code>'d'</code>. React then renders whatever values come out, and numbers are rendered.</p></details></div>
+<h3 id="lists"><span class="tier t2">Intermediate</span>Lists and keys</h3>
 <pre><code>type Todo = { id: string; text: string; done: boolean };
 
 function TodoList({ todos }: { todos: Todo[] }) {
@@ -79,7 +113,19 @@ function TodoList({ todos }: { todos: Todo[] }) {
 <div class="angular"><p>This is exactly <code>@for (t of todos; track t.id)</code>. Angular makes <code>track</code> mandatory; React only warns in the console if you forget <code>key</code>. Same purpose: tell the framework which item is which.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Either/or</td><td><code>@if (x) {…} @else {…}</code></td><td>Ternary, or <code>if</code> before <code>return</code></td></tr><tr><td>Many cases</td><td><code>@switch</code> / <code>@case</code></td><td><code>switch</code> or a lookup object, outside JSX</td></tr><tr><td>List</td><td><code>@for (t of todos; track t.id)</code></td><td><code>todos.map(t =&gt; &lt;li key={t.id}&gt;…)</code></td></tr><tr><td>Empty list</td><td><code>@empty {…}</code></td><td><code>todos.length === 0 ? … : …</code></td></tr><tr><td>Name a computed value</td><td><code>@let total = …;</code></td><td><code>const total = …</code></td></tr></table>
 
-<h3><span class="tier t2">Intermediate</span>Children and composition</h3>
+<div class="iv"><p>Find the bug. The array has three names, but the list is empty.</p><pre><code>&lt;ul&gt;
+  {names.map((name) =&gt; {
+    &lt;li key={name}&gt;{name}&lt;/li&gt;;
+  })}
+&lt;/ul&gt;</code></pre><details><summary>Show the answer</summary><p>The arrow function has a block body <code>{ }</code> and no <code>return</code>, so <code>map</code> produces three <code>undefined</code> values, which render nothing. Use round brackets, or add <code>return</code> (<a href="https://react.dev/learn/rendering-lists">Rendering lists</a>).</p></details></div>
+<div class="iv"><p>Each term needs two rows. React still warns about a missing key. Why?</p><pre><code>terms.map((t) =&gt; (
+  &lt;&gt;
+    &lt;dt key={t.id}&gt;{t.word}&lt;/dt&gt;
+    &lt;dd&gt;{t.meaning}&lt;/dd&gt;
+  &lt;/&gt;
+))</code></pre><details><summary>Show the answer</summary><p>The outermost element of each item is the fragment, so the key must be on it, and <code>&lt;&gt;</code> cannot take one. Write <code>&lt;Fragment key={t.id}&gt;…&lt;/Fragment&gt;</code>, importing <code>Fragment</code> from <code>react</code> (<a href="https://react.dev/reference/react/Fragment#rendering-a-list-of-fragments">a list of fragments</a>).</p></details></div>
+<details class="ask"><summary>Why not use <code>Math.random()</code> as the key?</summary><p>A new key on every render tells React that every item is new: it throws away the old DOM nodes and component state and creates them again, losing anything typed into the rows. Use an id that comes with the data (<a href="0061-react-reconciliation-keys.html">reconciliation and keys</a>).</p></details>
+<h3 id="children"><span class="tier t2">Intermediate</span>Children and composition</h3>
 <pre><code>type CardProps = { title: string; footer?: ReactNode; children: ReactNode };
 
 function Card({ title, footer, children }: CardProps) {
@@ -98,7 +144,7 @@ function Card({ title, footer, children }: CardProps) {
 <div class="angular"><p><code>children</code> is <code>&lt;ng-content&gt;</code>. Named slots (<code>&lt;ng-content select="[footer]"&gt;</code>) become ordinary props that happen to hold elements (<code>footer={...}</code>). It is more flexible because elements are just values you can pass, store in arrays, or return from functions.</p></div>
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Default slot</td><td><code>&lt;ng-content /&gt;</code></td><td><code>{children}</code></td></tr><tr><td>Named slot</td><td><code>&lt;ng-content select="[footer]" /&gt;</code></td><td>A prop such as <code>footer={…}</code></td></tr><tr><td>Show a slot only sometimes</td><td><code>&lt;ng-template&gt;</code> fragments; do not wrap <code>ng-content</code> in <code>@if</code></td><td><code>{open &amp;&amp; children}</code></td></tr></table>
 
-<h3><span class="tier t2">Intermediate</span>Spreading props, defaults, and the rest pattern</h3>
+<h3 id="spread"><span class="tier t2">Intermediate</span>Spreading props, defaults, and the rest pattern</h3>
 <pre><code>type BtnProps = ComponentProps&lt;'button'&gt; &amp; { variant?: 'primary' | 'ghost' };
 
 function Button({ variant = 'primary', className, ...rest }: BtnProps) {
@@ -108,7 +154,15 @@ function Button({ variant = 'primary', className, ...rest }: BtnProps) {
 &lt;Button variant="ghost" onClick={close} disabled&gt;Close&lt;/Button&gt;</code></pre>
 <p>A wrapper that forwards everything unknown to the native element is the single most common reusable-component pattern. <code>disabled</code> with no value means <code>true</code>.</p>
 
-<h3><span class="tier t3">Advanced</span>Elements are values: store them, return them, pass them as props</h3>
+<div class="iv"><p>What are the button’s final <code>className</code> and <code>type</code>, and why?</p><pre><code>const rest = { type: 'submit', className: 'wide' } as const;
+
+&lt;button className="btn" {...rest} type="button" /&gt;</code></pre><details><summary>Show the answer</summary><p><code>className</code> is <code>wide</code> and <code>type</code> is <code>button</code>. Props are applied from left to right and the last one wins, as in an object literal. A wrapper that wants to keep its own classes must merge them, and must decide which props a caller may override by where it puts the spread.</p></details></div>
+<details class="ask example"><summary>pass an object as separate props</summary><pre><code>const person = { name: 'Ada', size: 40 };
+
+&lt;Avatar {...person} /&gt;
+// same as
+&lt;Avatar name={person.name} size={person.size} /&gt;</code></pre></details>
+<h3 id="values"><span class="tier t3">Advanced</span>Elements are values: store them, return them, pass them as props</h3>
 <pre><code>const icons = { ok: &lt;CheckIcon /&gt;, err: &lt;CrossIcon /&gt; };       // an element in a lookup table
 
 function Status({ kind }: { kind: 'ok' | 'err' }) {
@@ -120,7 +174,7 @@ function pick(row: Row): ReactNode {            // functions returning elements:
 }</code></pre>
 <p>Because an element is just an object, none of this is special. This is why React feels like "just JavaScript" and Angular feels like "a framework with a template language".</p>
 
-<h3><span class="tier t3">Advanced</span>Render props and dynamic components</h3>
+<h3 id="render-prop"><span class="tier t3">Advanced</span>Render props and dynamic components</h3>
 <pre><code>// render prop: the child is a function, the parent calls it with data
 function DataList&lt;T&gt;({ items, children }: { items: T[]; children: (item: T) =&gt; ReactNode }) {
   return &lt;ul&gt;{items.map((item, i) =&gt; &lt;li key={i}&gt;{children(item)}&lt;/li&gt;)}&lt;/ul&gt;;
@@ -136,7 +190,10 @@ function Box({ as: Tag = 'div', ...rest }: { as?: ElementType } &amp; Record&lt;
 <table class="vs"><tr><th>Job</th><th>Angular</th><th>React</th></tr><tr><td>Caller decides how an item looks</td><td><code>&lt;ng-template let-item&gt;</code> + <code>ngTemplateOutlet</code> with a context</td><td>A function prop: <code>{(item) =&gt; …}</code></td></tr><tr><td>Choose a component at run time</td><td><code>*ngComponentOutlet="cmp; inputs: data"</code></td><td><code>const Tag = cmp; &lt;Tag {...data} /&gt;</code></td></tr></table>
 <p>In React, TypeScript checks both as ordinary function calls and props.</p>
 
-<h3><span class="tier t3">Advanced</span>What the compiler actually emits</h3>
+<div class="iv"><p>What appears in the DOM, and why?</p><pre><code>const tag = 'h2';
+return &lt;tag&gt;Hello&lt;/tag&gt;;</code></pre><details><summary>Show the answer</summary><p>A literal <code>&lt;tag&gt;</code> element, not an <code>&lt;h2&gt;</code>, with a development warning that the browser does not know it. A lowercase name in JSX is always a DOM tag name; only a capitalised name refers to your variable. Write <code>const Tag = 'h2'; return &lt;Tag&gt;Hello&lt;/Tag&gt;;</code> (<a href="https://react.dev/learn/your-first-component">Your first component</a>).</p></details></div>
+<details class="ask"><summary>When is a render prop better than <code>children</code>?</summary><p>Use <code>children</code> when the caller can write the content without knowing anything from inside the component. Use a function when the component has data the caller needs, such as the current item. Custom hooks now cover many older render-prop cases; see <a href="0068-react-custom-hooks-composition.html">custom hooks and composition</a>.</p></details>
+<h3 id="emits"><span class="tier t3">Advanced</span>What the compiler actually emits</h3>
 <pre><code>&lt;Card title="Hi"&gt;&lt;p&gt;x&lt;/p&gt;&lt;/Card&gt;
 
 // modern automatic runtime (react/jsx-runtime):
@@ -149,7 +206,9 @@ jsxs('ul', { children: [jsx('li', {}), jsx('li', {})] })
 { type: Card, props: { title: 'Hi', children: { type: 'p', props: { children: 'x' } } }, key: null }</code></pre>
 <p>You do not need to <code>import React</code> in files that use JSX anymore; the build tool imports <code>jsx</code> automatically. Remember, this runs at <em>build</em> time. At runtime, only the <code>jsx(...)</code> calls remain.</p>
 
-<h2>3. Predict the output</h2>
+<details class="ask"><summary>Do I need <code>import React from 'react'</code> to use JSX?</summary><p>Not with the modern JSX transform: the build tool adds the import of <code>jsx</code> itself (<a href="https://legacy.reactjs.org/blog/2020/09/22/introducing-the-new-jsx-transform.html">the new JSX transform</a>). You still import the hooks and other things you use by name.</p></details>
+
+<h2 id="predict"><span class="secno">4. </span>Predict the output</h2>
 <p>Read, decide what renders, then open the answer.</p>
 <pre><code>function Demo() {
   const items = ['a', 'b'];
@@ -166,7 +225,7 @@ jsxs('ul', { children: [jsx('li', {}), jsx('li', {})] })
 }</code></pre>
 <details><summary>Answer</summary><p>One <code>div</code> containing the text <code>0</code>, then a paragraph <code>Many</code>, then nothing for <code>null</code>/<code>false</code>/<code>undefined</code>, then <code>123</code> (arrays flatten into adjacent text), then spaces and <code>x</code>. The surprise is the leading <code>0</code>. <code>{[1,2,3]}</code> also triggers no key warning because the items are strings/numbers, not elements.</p></details>
 
-<h2>4. Retrieval practice (8 questions)</h2>
+<h2 id="check"><span class="secno">5. </span>Retrieval practice (8 questions)</h2>
 <div class="q"><p>1. When does a component's function body run?</p>
 <button>Only once during initial application bootstrap</button>
 <button>Once for every JSX tag written</button>
@@ -224,7 +283,7 @@ jsxs('ul', { children: [jsx('li', {}), jsx('li', {})] })
 <div class="why">You never edit an element. State changes cause a re-render that returns a fresh element tree; React diffs it against the previous one and commits the difference.</div></div>
 <p class="score" id="score"></p>
 
-<h2>5. Interview drills</h2>
+<h2 id="drills"><span class="secno">6. </span>Interview drills</h2>
 <ol>
 <li><em>Whiteboard (3 min):</em> Write a <code>Tabs</code> component that takes <code>tabs: { id: string; label: string; content: ReactNode }[]</code> and renders the buttons plus the active content. Do not use state yet: take <code>activeId</code> and <code>onChange</code> as props. (You are practising JSX, lists, keys, and the controlled-component pattern, which is <a href="0059-react-state-batching.html">lesson <span data-ln="0059">50</span></a>'s setup.)</li>
 <li><em>Speak (45 s):</em> "What is the difference between compile time, render time and commit time in React? How does that differ from Angular?"</li>
@@ -249,7 +308,7 @@ function Tabs({ tabs, activeId, onChange }: TabsProps) {
   );
 }</code></pre></details>
 
-<h2>Read next (primary sources)</h2>
+<h2 id="next"><span class="secno">7. </span>Read next (primary sources)</h2>
 <ul>
 <li>react.dev: <a href="https://react.dev/learn/writing-markup-with-jsx">Writing Markup with JSX</a> and <a href="https://react.dev/learn/javascript-in-jsx-with-curly-braces">JavaScript in JSX with Curly Braces</a>.</li>
 <li>react.dev: <a href="https://react.dev/learn/conditional-rendering">Conditional Rendering</a> and <a href="https://react.dev/learn/rendering-lists">Rendering Lists</a>.</li>
@@ -258,5 +317,5 @@ function Tabs({ tabs, activeId, onChange }: TabsProps) {
 <p class="note">Stuck on anything, or want a different Angular comparison? Ask your teacher (me). Report your score and which questions you missed; <a href="0058-react-props-purity.html">lesson <span data-ln="0058">49</span></a> (props, purity, Strict Mode) is built from that.</p>
 <nav class="foot"><a href="0056-react-elements.html">← Part 1</a> · <a href="../reference/react-jsx-syntax.html">JSX cheat sheet</a> · <a href="../reference/react-vocabulary.html">Vocabulary</a></nav>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script></body></html>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script></body></html>

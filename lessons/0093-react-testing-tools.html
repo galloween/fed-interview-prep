@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>86 · Testing tools and what each is for</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>86 · Testing tools and what each is for</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 86</span><!--/crumbs--></p>
 <h1>Vitest, Jest, Testing Library, MSW and Playwright: what each is for</h1>
@@ -77,6 +77,18 @@ expect(onSave).toHaveBeenCalledTimes(1);
 vi.useRealTimers();</code></pre><p>Debounce itself: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>.</p></details>
 <details class="ask"><summary>Why does vi.mock work even when written below the imports?</summary><p>Vitest <em>hoists</em> it: it rewrites static imports into dynamic ones and moves the mock registration to the top, so the mock exists before the module loads (<a href="https://vitest.dev/guide/mocking/modules">docs</a>). The surprise: it cannot see a variable declared later in the file.</p></details>
 
+<div class="iv"><p>Why does this file fail before any test runs?</p><pre><code>import { getRate } from './rates';
+
+const fake = 0.85;
+vi.mock('./rates', () =&gt; ({ RATE: fake, getRate: () =&gt; fake }));</code></pre><details><summary>Show the answer</summary><p><code>vi.mock</code> is hoisted above the imports, so the factory runs before <code>const fake</code> exists, and reading it for <code>RATE</code> throws. Create the value with <code>vi.hoisted(() =&gt; 0.85)</code>, or put the literal inside the factory.</p></details></div>
+<div class="iv"><p>What do the two assertions see?</p><pre><code>vi.useFakeTimers();
+const save = debounce(onSave, 300);
+save(); save(); save();
+
+vi.advanceTimersByTime(299);
+expect(onSave).toHaveBeenCalledTimes(0);
+vi.advanceTimersByTime(1);
+expect(onSave).toHaveBeenCalledTimes(1);</code></pre><details><summary>Show the answer</summary><p>Both pass. A debounce runs once, 300 ms after the last call, and all three calls happened at the same fake moment. Fake timers make this exact, with no real waiting.</p></details></div>
 <h2 id="rtl"><span class="secno">4. </span>React Testing Library and user-event</h2>
 <p>The guiding idea: the more a test resembles how the software is used, the more confidence it gives (<a href="https://testing-library.com/docs/react-testing-library/intro">docs</a>). So you do not read component state; you look at the DOM.</p>
 <table>
@@ -106,6 +118,9 @@ it('submits the typed name', async () =&gt; {
 <details class="ask"><summary>Why can this test survive a rewrite from useState to useReducer?</summary><p>It only touches what a user sees and the public callback. Internal state shape is an implementation detail, so changing it does not break the test.</p></details>
 <details class="ask"><summary>Why is a test with a 2-second sleep a bad sign?</summary><p>It is either too slow or too short on a busy machine. Wait for the thing itself: <code>await screen.findByText(…)</code> or <code>waitFor</code>. React's <code>act</code> warnings mean something updated outside the test's knowledge (<a href="0082-react-testing.html">lesson <span data-ln="0082">73</span></a>).</p></details>
 
+<div class="iv"><p>No error message is on screen. Does the test pass?</p><pre><code>expect(screen.getByText('Payment failed')).not.toBeInTheDocument();</code></pre><details><summary>Show the answer</summary><p>No. <code>getByText</code> throws as soon as nothing matches, before <code>not</code> is considered. To assert absence use <code>screen.queryByText(...)</code>, which returns <code>null</code>.</p></details></div>
+<div class="iv"><p>The text never appears. What does this assertion do?</p><pre><code>expect(screen.findByText('Saved')).toBeTruthy();</code></pre><details><summary>Show the answer</summary><p>It passes. <code>findByText</code> returns a promise, and a promise is truthy. Write <code>expect(await screen.findByText('Saved')).toBeVisible()</code>, which rejects when the text never arrives.</p></details></div>
+<div class="iv"><p>The list has two rows, each with a <code>Delete</code> button. What happens?</p><pre><code>screen.getByRole('button', { name: 'Delete' });</code></pre><details><summary>Show the answer</summary><p>It throws, because more than one element matches. That applies to <code>queryBy</code> and <code>findBy</code> too. Narrow the search with <code>within(row)</code>, or use <code>getAllByRole</code>.</p></details></div>
 <h2 id="msw"><span class="secno">5. </span>Mock Service Worker: mock the network, not your code</h2>
 <p>MSW describes fake server answers once and intercepts real requests: in the browser through a Service Worker, in Node by hooking the request layer. Your <code>fetch</code>, client library and parsing all run for real (<a href="https://mswjs.io/docs/">docs</a>).</p>
 <pre><code><span class="tier t2">Intermediate</span> handlers and setup (MSW 3)
@@ -135,6 +150,11 @@ it('offers a retry when rates fail', async () =&gt; {
 <details class="ask"><summary>Why not simply stub fetch?</summary><p>A stubbed function proves your code called something in a particular way. Intercepting the request keeps URL building, headers, status handling and JSON parsing inside the test, and the same handlers can serve local development and Storybook.</p></details>
 <details class="ask"><summary>What can mocked tests never tell you?</summary><p>That the real server agrees. If the API renames a field, every mock still passes. Cover that with generated types, contract tests or a few E2E runs against a real backend (<a href="0029-testing-strategy-storybook.html#vocab">contract tests</a>, <a href="0083-react-typescript.html">typing responses</a>).</p></details>
 
+<div class="iv"><p>The second test sometimes gets a 503 it never asked for. There is no <code>resetHandlers</code> in the setup. Why?</p><pre><code>it('shows an error', async () =&gt; {
+  server.use(http.get(url, () =&gt; new HttpResponse(null, { status: 503 })));
+  // ...
+});
+it('shows the rates', async () =&gt; { /* ... */ });</code></pre><details><summary>Show the answer</summary><p><code>server.use</code> adds a handler to the running server, and it stays for later tests in that file. Call <code>server.resetHandlers()</code> in <code>afterEach</code>.</p></details></div>
 <h2 id="playwright"><span class="secno">6. </span>Playwright: the whole app in a real browser</h2>
 <p>Playwright drives Chromium, Firefox and WebKit (<a href="https://playwright.dev/docs/intro">docs</a>). Two ideas make its tests steadier:</p>
 <ul>
@@ -155,6 +175,8 @@ test('sends money', async ({ page }) =&gt; {
 <details class="ask"><summary>What cannot jsdom tell you?</summary><p>Anything needing layout: sizes, overlap, what is scrolled into view, whether CSS hides something because of the cascade from your stylesheets. A virtualised list is the classic case (<a href="0095-react-tables-virtual-utilities.html">lesson <span data-ln="0095">88</span></a>).</p></details>
 <details class="ask"><summary>Can unit tools test async Server Components?</summary><p>Support is incomplete; the Next.js documentation recommends E2E tests for <code>async</code> components for now (<a href="https://nextjs.org/docs/app/guides/testing">testing guide</a>). Keep their data logic in plain functions you can unit test (<a href="0094-react-nextjs.html">lesson <span data-ln="0094">87</span></a>).</p></details>
 
+<div class="iv"><p>Why is this flaky?</p><pre><code>await page.getByRole('button', { name: 'Send' }).click();
+expect(await page.getByRole('status').textContent()).toBe('Sent');</code></pre><details><summary>Show the answer</summary><p><code>textContent()</code> reads once. If the status still says "Sending", the test fails. <code>await expect(page.getByRole('status')).toHaveText('Sent')</code> retries until it matches or times out.</p></details></div>
 <h2 id="plan"><span class="secno">7. </span>A plan for one feature</h2>
 <table>
 <tr><th>Money transfer form</th><th>Level and tool</th></tr>
@@ -221,6 +243,6 @@ test('sends money', async ({ page }) =&gt; {
 </ul>
 <p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script>
-<script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script>
+<script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>

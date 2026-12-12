@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>76 · Design a React feature</title><link rel="stylesheet" href="../assets/style.css?v=c6bb9bf2"><script src="../assets/theme.js?v=c6bb9bf2"></script></head>
+<title>76 · Design a React feature</title><link rel="stylesheet" href="../assets/style.css?v=72fa1595"><script src="../assets/theme.js?v=72fa1595"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-modern-and-senior">Track: React: modern and senior</a> · Lesson 76</span><!--/crumbs--></p>
 <h1>The feature design round: from requirement to React, out loud</h1>
@@ -9,13 +9,14 @@
 
 <h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
 <dl class="vocab">
-<dt>Functional and non-functional requirements</dt><dd>What the feature does, versus how well: speed, accessibility, security, offline behaviour.</dd>
+<dt>Functional and non-functional requirements</dt><dd>What the feature does, versus how well: speed, accessibility, security, offline behaviour.<details class="ask example"><summary>Functional and non-functional requirements in code</summary><pre><code>functional:     "users can send a payment again"
+non-functional: "first rows within 2 s on a phone"</code></pre></details></dd>
 <dt>Component tree</dt><dd>The breakdown of the screen into nested components, and which of them owns which state.</dd>
 <dt>Data contract</dt><dd>The typed shape of requests and responses agreed with the back end.</dd>
 <dt>Cursor pagination</dt><dd>Asking for "the next items after this marker" instead of "page 7", so inserts do not shift the pages.</dd>
 <dt>Optimistic update</dt><dd>Showing the expected result before the server confirms, and undoing on failure.</dd>
 <dt>Idempotency key</dt><dd>A client-generated id that lets the server treat a repeated request as the same one (<a href="0039-concurrency-consistency.html">concurrency</a>).</dd>
-<dt>Feature flag</dt><dd>A runtime switch that releases a feature to some users and can turn it off without a deploy.</dd>
+<dt>Feature flag</dt><dd>A runtime switch that releases a feature to some users and can turn it off without a deploy.<details class="ask example"><summary>Feature flag in code</summary><pre><code>if (flags.sendAgain) return &lt;SendAgainButton /&gt;;</code></pre></details></dd>
 </dl>
 
 <h2 id="model"><span class="secno">2. </span>The model: eight moves in order</h2>
@@ -98,6 +99,17 @@ useEffect(() =&gt; {                                                 // sync inp
             { replace: true });                                   // no history entry per word
 }, [debounced]);</code></pre>
 <p>Say the caveat: two copies of the text now exist, so a Back navigation must also reset <code>text</code> (for example by giving the filter bar a <code>key</code> from the location), and the lint rule will ask you to deal with <code>setParams</code> as a dependency. Debounce limits requests; <code>useDeferredValue</code> only defers rendering (<a href="https://react.dev/reference/react/useDeferredValue">comparison</a>).</p>
+<div class="iv"><p>What is logged?</p><pre><code>const a = 0.1 + 0.2;
+const b = 10 + 20;          // the same amounts in pence
+console.log(a === 0.3, b === 30);</code></pre><details><summary>Show the answer</summary><p><code>false true</code>. Binary floating point cannot hold 0.1 or 0.2 exactly, so amounts travel as integers in minor units and are formatted only for display.</p></details></div>
+<div class="iv"><p>The URL is <code>?status=pending&amp;status=failed&amp;q=</code>. What is logged?</p><pre><code>const p = new URLSearchParams('status=pending&amp;status=failed&amp;q=');
+console.log(p.get('status'), p.getAll('status').length);
+console.log(p.get('q') === '', p.get('page'));</code></pre><details><summary>Show the answer</summary><p><code>pending 2</code>, then <code>true null</code>. <code>get</code> returns only the first value, and an empty parameter differs from a missing one.</p></details></div>
+<div class="iv"><p>Do these two calls share a cache entry? And these two?</p><pre><code>useQuery({ queryKey: ['tx', { q: 'tea', status: 'failed' }], queryFn });
+useQuery({ queryKey: ['tx', { status: 'failed', q: 'tea' }], queryFn });
+
+useQuery({ queryKey: ['tx', 'tea', 'failed'], queryFn });
+useQuery({ queryKey: ['tx', 'failed', 'tea'], queryFn });</code></pre><details><summary>Show the answer</summary><p>The first pair does: the order of properties inside an object does not matter. The second pair does not: the order of items in the key array does (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-keys">query keys</a>).</p></details></div>
 <h3 id="states">5. Every state of the screen</h3>
 <table>
 <tr><th>Situation</th><th>UI</th></tr>
@@ -108,6 +120,9 @@ useEffect(() =&gt; {                                                 // sync inp
 <tr><td>next page failed</td><td>keep loaded rows, inline retry</td></tr>
 <tr><td>offline</td><td>show cached rows marked with their age; disable payments</td></tr>
 </table>
+<div class="iv"><p>Find the bug. What does an empty result show?</p><pre><code>return &lt;section&gt;
+  {items.length &amp;&amp; &lt;TransactionList items={items} /&gt;}
+&lt;/section&gt;;</code></pre><details><summary>Show the answer</summary><p>A stray <code>0</code>. <code>&amp;&amp;</code> returns its left operand when that is falsy, and React renders numbers. Write <code>items.length &gt; 0 &amp;&amp;</code>, or better, render the empty state explicitly.</p></details></div>
 <h3 id="mutation">6. The mutation: sending money</h3>
 <figure>
 <svg viewBox="0 0 360 420" role="img" aria-label="Payment states: editing, then confirming, then sending; sending leads to sent, rejected, or unknown; unknown is resolved by checking status with the same idempotency key." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
@@ -136,6 +151,19 @@ useEffect(() =&gt; {                                                 // sync inp
 }</code></pre>
 <p>Why no optimistic update: rolling back "money sent" destroys trust. For a reversible action such as starring a transaction, optimistic is right (<a href="0046-react-trade-offs.html#r6-q">rollback</a>). The disabled button stops double clicks; the key is what protects against retries and reloads of the request. The amount is re-validated by the server regardless.</p>
 <details class="ask"><summary>Where does the key break down?</summary><p>If the dialog closes and reopens, a new key is made, so a user retrying after "unknown" could pay twice. Keep the pending intent (key and body) until its outcome is known, for example in the feature's store or session storage, and resume it instead of creating a new one.</p></details>
+<div class="iv"><p>Spot the difference: which component keeps one key for one payment intent?</p><pre><code>function A() {
+  const key = crypto.randomUUID();
+  return &lt;PayButton idempotencyKey={key} /&gt;;
+}
+function B() {
+  const [key] = useState(() =&gt; crypto.randomUUID());
+  return &lt;PayButton idempotencyKey={key} /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>B</code>. <code>A</code> makes a new key on every render (a pending flag changing is enough), so a retry looks like a new payment. <code>B</code> keeps the key while the component stays mounted.</p></details></div>
+<div class="iv"><p>The user picks another transaction while the dialog stays open. Which idempotency key is sent with the second payment?</p><pre><code>function RepeatPaymentDialog({ source }) {
+  const [key] = useState(() =&gt; crypto.randomUUID());
+  return &lt;button onClick={() =&gt; post(source, key)}&gt;Send&lt;/button&gt;;
+}
+{selected &amp;&amp; &lt;RepeatPaymentDialog source={selected} /&gt;}</code></pre><details><summary>Show the answer</summary><p>The same key as the first. The element stays in the same position, so React keeps its state while the <code>source</code> prop changes. A server may then treat the second payment as a repeat of the first. Render it with <code>key={selected.id}</code>.</p></details></div>
 <h3 id="quality">7. Performance, accessibility, security</h3>
 <ul>
 <li><strong>Performance:</strong> route-level code splitting with <code>lazy</code> for the dialog and details (<a href="https://react.dev/reference/react/lazy">lazy</a>); virtualise only if the loaded row count makes the profiler complain (<a href="0095-react-tables-virtual-utilities.html#virtual">virtual lists</a>); stable keys from ids.</li>
@@ -207,5 +235,5 @@ useEffect(() =&gt; {                                                 // sync inp
 </ul>
 <p class="note">Stuck on anything? Ask follow-up questions in the chat, or ask for a fresh prompt and answer it as if it were the real round.</p>
 </main>
-<script src="../assets/quiz.js?v=c6bb9bf2"></script><script src="../assets/nav.js?v=c6bb9bf2"></script>
+<script src="../assets/quiz.js?v=72fa1595"></script><script src="../assets/nav.js?v=72fa1595"></script>
 </body></html>
