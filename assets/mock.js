@@ -15,6 +15,8 @@
   if (summary) new ResizeObserver(() => {
     const cover = summary.offsetHeight + (parseFloat(getComputedStyle(summary).bottom) || 0);
     document.documentElement.style.scrollPaddingBottom = cover + 12 + 'px';
+    // The summary's own links sit inside that padding; without this each Tab between them scrolls the page.
+    document.documentElement.style.setProperty('--mock-pad', cover + 12 + 'px');
   }).observe(summary);
   const paint = () => {
     if (!summary) return;

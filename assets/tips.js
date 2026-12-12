@@ -96,7 +96,7 @@
     el.tabIndex = 0;
     el.setAttribute('role', 'button');
     el.setAttribute('aria-expanded', 'false');
-    el.addEventListener('mouseenter', () => show(el, g));
+    el.addEventListener('mouseenter', () => { if (!(pop && pop.contains(document.activeElement))) show(el, g); });
     el.addEventListener('mouseleave', later);
     el.addEventListener('focus', () => show(el, g));
     el.addEventListener('blur', later);
