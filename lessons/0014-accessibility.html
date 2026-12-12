@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>16 · Accessibility: semantics, ARIA, focus, WCAG 2.2</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 16</span><!--/crumbs--> · supports Q15 (accessible form errors) and Q16 (Storybook a11y testing)</p>
+<h1>Accessibility: semantics first, then ARIA, focus and WCAG 2.2</h1>
+<p><strong>Today's win:</strong> you can audit a component (a modal, a custom dropdown, a form with errors) out loud: what role, name and state it exposes, how it works from the keyboard, where focus goes when it opens and closes, what a screen reader announces, and which WCAG 2.2 AA criteria apply. And you can build those patterns in Angular with the CDK (<code>FocusTrap</code>, <code>LiveAnnouncer</code>, key managers).</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://www.w3.org/WAI/ARIA/apg/">W3C ARIA Authoring Practices Guide (APG)</a>, especially <a href="https://www.w3.org/WAI/ARIA/apg/practices/read-me-first/">Read Me First</a>. Cheat sheet: <a href="../reference/browser-platform.html#a11y">browser and platform reference</a>.</p>
+
+<div class="plain"><p>Some people cannot see the screen, cannot use a mouse, or need it bigger. Their software does not look at your pixels: it asks the browser "what is this thing called, what kind of thing is it, and what state is it in?". <strong>Accessibility</strong> is making sure the answers are right and that everything works from a keyboard.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Accessibility tree</dt><dd>A parallel tree the browser derives from the DOM and exposes to assistive technology (AT) through platform APIs. Each node has a <strong>role</strong>, an <strong>accessible name</strong>, optional description, <strong>states</strong> (checked, expanded, disabled) and value. Inspect it in DevTools (Elements → Accessibility) (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Accessibility_tree">MDN</a>).</dd>
+<dt>Semantic HTML</dt><dd>Native elements (<code>button</code>, <code>a href</code>, <code>label</code>, <code>nav</code>, <code>dialog</code>, <code>details</code>) that come with role, keyboard behaviour and focusability for free.</dd>
+<dt>ARIA</dt><dd>Attributes (<code>role</code>, <code>aria-*</code>) that change only what the accessibility tree <em>says</em>, never behaviour: "ARIA roles do not cause browsers to provide keyboard behaviors or styling" (<a href="https://www.w3.org/WAI/ARIA/apg/practices/read-me-first/">APG</a>). A role is a promise you must keep with JS.</dd>
+<dt>Accessible name</dt><dd>What AT reads for a control. Computed in priority order: <code>aria-labelledby</code> → <code>aria-label</code> → native labelling (<code>&lt;label for&gt;</code>, <code>alt</code>, <code>&lt;legend&gt;</code>, <code>&lt;caption&gt;</code>) → text content (for roles like button, link) → <code>title</code>/<code>placeholder</code> as a last resort (<a href="https://www.w3.org/TR/accname-1.2/">W3C accname</a>).</dd>
+<dt>Focus management</dt><dd>Deliberately moving and restoring keyboard focus when the UI changes: into a dialog, back to its trigger, to the heading after a route change, to an error summary after a failed submit.</dd>
+<dt>Roving tabindex</dt><dd>Composite widgets (toolbar, tabs, grid, listbox) are <strong>one tab stop</strong>: the active item has <code>tabindex="0"</code>, the rest <code>-1</code>, and arrow keys move focus among them (<a href="https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/">APG: keyboard interface</a>).</dd>
+<dt>Live region</dt><dd>An element whose content changes are announced without moving focus: <code>aria-live="polite"</code> (<code>role="status"</code>) waits for a pause; <code>"assertive"</code> (<code>role="alert"</code>) interrupts. It must already be in the DOM before the text changes.</dd>
+<dt>WCAG 2.2 / POUR</dt><dd>Success criteria grouped under Perceivable, Operable, Understandable, Robust, at levels A, AA, AAA. <strong>AA</strong> is the usual legal and contractual target (EU's European Accessibility Act via EN 301 549, ADA case law in the US) (<a href="https://www.w3.org/WAI/standards-guidelines/wcag/">W3C WAI: WCAG</a>).</dd>
+<dt><code>inert</code></dt><dd>HTML attribute that makes a subtree unfocusable, unclickable and hidden from AT. <code>dialog.showModal()</code> makes everything outside the dialog inert for you (<a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/inert">MDN</a>).</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> the <strong>DOM</strong> is the page as a tree of elements (<a href="0047-dom-traversal-mutationobserver.html#node-tree">lesson <span data-ln="0047">14</span></a>); <strong>focus</strong> events and how they travel are in <a href="0009-dom-events.html#table">lesson <span data-ln="0009">13</span></a>.</p>
+
+<h2 id="model"><span class="secno">2. </span>The model: DOM → accessibility tree → assistive tech</h2>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 250" width="100%" role="img" aria-label="The DOM is mapped to an accessibility tree of role, name, state; assistive technology such as a screen reader reads that tree and sends keyboard input back. ARIA edits only the tree, not behaviour.">
+  <defs><marker id="ar14" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="20" y="30" width="220" height="170" rx="10"/>
+    <rect x="290" y="30" width="200" height="170" rx="10"/>
+    <rect x="540" y="30" width="200" height="170" rx="10"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="15" font-weight="700" text-anchor="middle">
+    <text x="130" y="58">DOM + CSS</text><text x="390" y="58">Accessibility tree</text><text x="640" y="58">Assistive tech</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle">
+    <text x="130" y="88">&lt;button aria-expanded="false"&gt;</text>
+    <text x="130" y="108">  Filters</text>
+    <text x="130" y="128">&lt;/button&gt;</text>
+    <text x="130" y="160">display:none / hidden /</text><text x="130" y="176">aria-hidden → removed</text>
+    <text x="390" y="88">role: button</text><text x="390" y="108">name: "Filters"</text>
+    <text x="390" y="128">state: collapsed</text><text x="390" y="148">focusable: yes</text>
+    <text x="390" y="176">ARIA edits only this</text>
+    <text x="640" y="88">screen reader:</text><text x="640" y="108">"Filters, button,</text><text x="640" y="128">collapsed"</text>
+    <text x="640" y="158">voice control, switch,</text><text x="640" y="176">braille, magnifier</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" marker-end="url(#ar14)">
+    <path d="M240,100 H285"/><path d="M490,100 H535"/><path d="M640,200 V230 H130 V205"/>
+  </g>
+  <text x="385" y="245" text-anchor="middle" font-size="12" style="fill:var(--muted)">keyboard / commands come back as ordinary DOM events, so YOUR JS must handle them</text>
+</svg></div>
+<figcaption>AT never sees your pixels or your div soup: it sees role, name and state. ARIA rewrites that layer only; behaviour (focus, keys) is always your job unless you use a native element.</figcaption>
+</figure>
+<p>The <a href="https://www.w3.org/TR/using-aria/">W3C "Using ARIA" rules</a> in one breath: (1) use a native element if one exists; (2) do not change native semantics unless you must; (3) every interactive ARIA control must be keyboard operable; (4) never put <code>role="presentation"</code> or <code>aria-hidden="true"</code> on a focusable element. APG adds the headline <strong>"No ARIA is better than bad ARIA"</strong>: incorrect ARIA misrepresents the UI to screen-reader users, which is worse than saying nothing.</p>
+
+<h3 id="role-name-state">Role, name, state: three questions for any control</h3>
+<table>
+<tr><th>Markup</th><th>Role (what is it)</th><th>Name (what is it called)</th><th>State</th><th>Roughly announced</th></tr>
+<tr><td><code>&lt;button aria-expanded="false"&gt;Filters&lt;/button&gt;</code></td><td>button</td><td>Filters</td><td>collapsed</td><td>"Filters, button, collapsed"</td></tr>
+<tr><td><code>&lt;label for="a"&gt;Amount&lt;/label&gt;&lt;input id="a" required&gt;</code></td><td>textbox</td><td>Amount</td><td>required</td><td>"Amount, edit text, required"</td></tr>
+<tr><td><code>&lt;input type="checkbox" checked&gt;</code> inside <code>&lt;label&gt;</code></td><td>checkbox</td><td>label text</td><td>checked</td><td>"Save card, checkbox, checked"</td></tr>
+<tr><td><code>&lt;div onclick&gt;Pay&lt;/div&gt;</code></td><td>none (generic)</td><td>none</td><td>none</td><td>"Pay", as plain text; not reachable by Tab</td></tr>
+</table>
+<p class="muted">Exact wording differs between screen readers.</p>
+<details class="ask example"><summary>which source names the button</summary><pre><code>&lt;button aria-label="Close dialog" title="Dismiss"&gt;X&lt;/button&gt;    &lt;!-- "Close dialog" --&gt;
+&lt;button title="Search"&gt;&lt;svg aria-hidden="true"&gt;&lt;/svg&gt;&lt;/button&gt;  &lt;!-- "Search": last resort --&gt;
+&lt;button aria-label="Save"&gt;Store&lt;/button&gt;                        &lt;!-- "Save": visible word lost --&gt;</code></pre></details>
+<details class="ask"><summary>What is a screen reader, and who else uses the accessibility tree?</summary><p>A screen reader reads the interface aloud or to a braille display and offers its own navigation (by heading, link, form field). Voice control ("click Pay") relies on accessible names; switch devices rely on focus order. Automated tests use the tree too (<code>getByRole</code>).</p></details>
+<details class="ask"><summary>My icon button has <code>aria-label="Close"</code> but shows "Dismiss". Problem?</summary><p>Yes: a voice-control user says what they see. The accessible name should contain the visible text (WCAG 2.5.3 Label in Name, level A).</p></details>
+
+<h2 id="semantics"><span class="secno">3. </span>Semantic HTML first</h2>
+<details class="ask example"><summary>a named group of radio buttons</summary><pre><code>&lt;fieldset&gt;
+  &lt;legend&gt;Delivery&lt;/legend&gt;
+  &lt;label&gt;&lt;input type="radio" name="d" checked&gt; Standard&lt;/label&gt;
+  &lt;label&gt;&lt;input type="radio" name="d"&gt; Express&lt;/label&gt;
+&lt;/fieldset&gt;
+&lt;!-- announced like: "Delivery, group, Standard, radio button, checked, 1 of 2" --&gt;</code></pre></details>
+<table>
+<tr><th>Instead of</th><th>Use</th><th>What you get free</th></tr>
+<tr><td><code>&lt;div (click)&gt;</code></td><td><code>&lt;button type="button"&gt;</code></td><td>Role, focusable, Enter and Space activate, disabled state, form semantics</td></tr>
+<tr><td><code>&lt;span (click)="go()"&gt;</code> for navigation</td><td><code>&lt;a href&gt;</code> / <code>routerLink</code></td><td>Link role, middle-click, open in new tab, history, status bar URL</td></tr>
+<tr><td>Placeholder as label</td><td><code>&lt;label for&gt;</code></td><td>Accessible name, bigger click target, survives typing</td></tr>
+<tr><td>Custom modal div</td><td><code>&lt;dialog&gt;</code> + <code>showModal()</code></td><td>Top layer, rest of page inert, Esc closes, focus moves in</td></tr>
+<tr><td>Custom accordion</td><td><code>&lt;details&gt;&lt;summary&gt;</code></td><td>Expanded state, keyboard toggle</td></tr>
+<tr><td>Bold text as heading</td><td><code>&lt;h1&gt;</code>…<code>&lt;h6&gt;</code>, landmarks <code>&lt;main&gt; &lt;nav&gt; &lt;header&gt;</code></td><td>Screen-reader users navigate by headings and landmarks first</td></tr>
+<tr><td>Radio group in divs</td><td><code>&lt;fieldset&gt;&lt;legend&gt;</code></td><td>Group name read with each option; arrow-key roving built in</td></tr>
+</table>
+
+<details class="ask"><summary>When is adding ARIA the right call?</summary><p>When HTML has no element for the pattern (tabs, combobox, tree, live announcements) or to add state or relationships (<code>aria-expanded</code>, <code>aria-describedby</code>). Then you must also write the keyboard behaviour.</p></details>
+<details class="ask"><summary>Why do headings and landmarks matter if the page looks fine?</summary><p>Screen-reader users skim by jumping between them, just as you skim visually. A page of styled <code>&lt;div&gt;</code>s has to be listened to from the top.</p></details>
+
+<h2 id="keyboard"><span class="secno">4. </span>Keyboard and focus management</h2>
+<details class="ask example"><summary>roving tabindex in markup</summary><pre><code>&lt;div role="toolbar" aria-label="Format"&gt;
+  &lt;button tabindex="0"&gt;Bold&lt;/button&gt;     &lt;!-- the one Tab stop --&gt;
+  &lt;button tabindex="-1"&gt;Italic&lt;/button&gt;  &lt;!-- reached with the arrow keys --&gt;
+&lt;/div&gt;</code></pre></details>
+<div class="plain"><p><strong>Focus</strong> is "where typing goes right now". A <strong>focus trap</strong> keeps Tab cycling inside a dialog while it is open. A <strong>keyboard trap</strong> is the bug version: you cannot get out at all. A dialog is fine because Esc or a button leaves it.</p></div>
+<ul>
+<li><strong>Everything operable by keyboard</strong> (WCAG 2.1.1, A) and <strong>no keyboard traps</strong> (2.1.2, A). Tab order follows DOM order: never use positive <code>tabindex</code>; reorder the DOM instead of using CSS <code>order</code> that visually diverges (see <a href="0015-css-layout.html#flex">lesson <span data-ln="0015">12</span></a>).</li>
+<li><strong>Visible focus</strong> (2.4.7, AA): style <code>:focus-visible</code>, never <code>outline: none</code> without a replacement. WCAG 2.2 adds <strong>Focus Not Obscured (Minimum)</strong> (2.4.11, AA): sticky headers and cookie banners must not completely hide the focused element (<code>scroll-padding-top</code> helps).</li>
+<li><strong>Modals</strong>: on open, move focus inside (first field or the dialog heading); trap Tab inside; Esc closes; on close, return focus to the trigger; background inert (<a href="https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/">APG: dialog pattern</a>).</li>
+<li><strong>SPA route changes</strong>: the browser no longer announces a page load. Update <code>document.title</code>, then move focus to the new page's <code>&lt;h1&gt;</code> (with <code>tabindex="-1"</code>) or announce the new title via a live region.</li>
+<li><strong>Deleting or hiding the focused element</strong> drops focus to <code>&lt;body&gt;</code>; move it somewhere sensible first (next row, the list heading).</li>
+<li><strong>Composite widgets</strong> (tabs, menus, listbox, grid, toolbar): one tab stop, arrow keys inside, Home/End, typeahead; follow the APG pattern for the exact keys.</li>
+</ul>
+<figure id="roving-tabindex-drawing">
+<svg viewBox="0 0 420 210" width="100%" style="display:block;max-width:480px;margin:0 auto" role="img" aria-label="A toolbar with three buttons. Only one has tabindex 0, the rest have -1. Tab enters on Bold; the right arrow moves focus and tabindex 0 to Italic; Tab then leaves the toolbar and Shift+Tab returns to Italic.">
+  <defs><marker id="rv-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <text x="10" y="18" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">1. Tab enters the toolbar: one stop</text>
+  <rect x="70" y="30" width="96" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/><text x="118" y="51" font-size="13" text-anchor="middle" style="fill:var(--fg)">Bold</text>
+  <text x="118" y="80" font-size="11" text-anchor="middle" style="fill:var(--accent)">tabindex 0</text>
+  <rect x="180" y="30" width="96" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="228" y="51" font-size="13" text-anchor="middle" style="fill:var(--fg)">Italic</text>
+  <text x="228" y="80" font-size="11" text-anchor="middle" style="fill:var(--muted)">tabindex -1</text>
+  <rect x="290" y="30" width="96" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="338" y="51" font-size="13" text-anchor="middle" style="fill:var(--fg)">Underline</text>
+  <text x="338" y="80" font-size="11" text-anchor="middle" style="fill:var(--muted)">tabindex -1</text>
+  <path d="M20,47 L66,47" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#rv-ar)"/>
+  <text x="22" y="40" font-size="11" text-anchor="start" style="fill:var(--muted)">Tab</text>
+  <text x="10" y="112" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">2. Right arrow: focus and the 0 move together</text>
+  <rect x="70" y="124" width="96" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="118" y="145" font-size="13" text-anchor="middle" style="fill:var(--fg)">Bold</text>
+  <text x="118" y="174" font-size="11" text-anchor="middle" style="fill:var(--muted)">tabindex -1</text>
+  <rect x="180" y="124" width="96" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/><text x="228" y="145" font-size="13" text-anchor="middle" style="fill:var(--fg)">Italic</text>
+  <text x="228" y="174" font-size="11" text-anchor="middle" style="fill:var(--accent)">tabindex 0</text>
+  <rect x="290" y="124" width="96" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="338" y="145" font-size="13" text-anchor="middle" style="fill:var(--fg)">Underline</text>
+  <text x="338" y="174" font-size="11" text-anchor="middle" style="fill:var(--muted)">tabindex -1</text>
+  <text x="10" y="200" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">3. Tab leaves; Shift+Tab comes back to Italic</text>
+</svg>
+<figcaption>Roving tabindex: exactly one item is in the Tab order, and it is the one last focused. Arrow keys need your own key handler.</figcaption>
+</figure>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 150" width="100%" role="img" aria-label="Focus flow of a modal: focus is on the Send button, the dialog opens and focus moves inside, Tab cycles within the dialog, Escape or Cancel closes it and focus returns to the Send button.">
+  <defs><marker id="fm-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5"><rect x="20" y="40" width="140" height="44" rx="8"/><rect x="290" y="20" width="200" height="84" rx="8"/><rect x="600" y="40" width="140" height="44" rx="8"/></g>
+  <g style="fill:var(--fg)" font-size="13" text-anchor="middle"><text x="90" y="67">"Send" button</text><text x="390" y="46" font-weight="700">Dialog (focus inside)</text><text x="390" y="70">Cancel ⇄ Confirm</text><text x="390" y="90" style="fill:var(--muted)">Tab stays here</text><text x="670" y="67">"Send" again</text><text x="225" y="52">open: move in</text><text x="545" y="52">Esc: restore</text></g>
+  <path d="M162,62 H286" style="stroke:var(--accent);fill:none" stroke-width="2" marker-end="url(#fm-ar)"/><path d="M492,62 H596" style="stroke:var(--accent);fill:none" stroke-width="2" marker-end="url(#fm-ar)"/>
+  <text x="380" y="135" text-anchor="middle" font-size="12" style="fill:var(--muted)">Lose the last step and the keyboard user starts again from the top of the page.</text>
+</svg></div>
+<figcaption>The dialog focus round trip (<a href="https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/">APG: dialog pattern</a>).</figcaption>
+</figure>
+<table>
+<tr><th><code>tabindex</code></th><th>Effect</th><th>Use</th></tr>
+<tr><td>none on a <code>div</code></td><td>Not focusable</td><td>Default</td></tr>
+<tr><td><code>0</code></td><td>In the Tab order at its DOM position</td><td>Custom controls</td></tr>
+<tr><td><code>-1</code></td><td>Focusable by script or click, skipped by Tab</td><td>Headings you focus after navigation; inactive roving items</td></tr>
+<tr><td><code>1</code> or more</td><td>Jumps ahead of everything else</td><td>Never</td></tr>
+</table>
+<details class="ask"><summary>Does <code>&lt;dialog&gt;</code> give me everything?</summary><p>With <code>showModal()</code>: top layer, inert page behind, Esc to close and focus moved to the first focusable element (use <code>autofocus</code> to choose another) (<a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog">MDN: dialog</a>). You still give it a name, a visible close button, and decide what to focus. <code>show()</code> (non-modal) does none of the inert behaviour.</p></details>
+<details class="ask example"><summary>announcing a route change by moving focus</summary><pre><code>// after the new view has rendered
+document.title = 'Payments - Bank';
+const heading = document.querySelector('main h1');
+heading.tabIndex = -1;   // focusable by script, not a Tab stop
+heading.focus();         // the screen reader reads the heading</code></pre></details>
+<details class="ask"><summary><code>:focus</code> or <code>:focus-visible</code>?</summary><p><code>:focus</code> matches however focus arrived, including a mouse click on a button. <code>:focus-visible</code> matches when the browser judges an indicator is needed (keyboard use, text fields), so you can style it boldly without annoying mouse users.</p></details>
+<details class="ask example"><summary>a visible focus ring for keyboard users</summary><pre><code>button:focus-visible { outline: 3px solid; outline-offset: 2px; }
+/* Tab to the button: ring. Click it with a mouse: no ring in current browsers. */</code></pre></details>
+
+<div class="angular"><p><strong>Angular ↔ a11y: the CDK does the hard parts</strong> (<a href="https://github.com/angular/components/blob/main/src/cdk/a11y/a11y.md">CDK a11y docs</a>).</p>
+<ul>
+<li><code>cdkTrapFocus</code> (import <code>CdkTrapFocus</code>) keeps Tab and Shift+Tab inside an element; mark the first target with <code>cdkFocusInitial</code> and add <code>[cdkTrapFocusAutoCapture]="true"</code> to move focus in on init and restore it on destroy. <code>MatDialog</code>/CDK <code>Dialog</code> already do trap, restore and <code>aria-modal</code>.</li>
+<li><code>LiveAnnouncer.announce(message, politeness?)</code> writes into a shared, pre-existing <code>aria-live</code> region: use it for "3 results", "Saved", "Session expires in 1 minute".</li>
+<li><code>FocusKeyManager</code> (items implement <code>FocusableOption</code>) and <code>ActiveDescendantKeyManager</code> (items implement <code>Highlightable</code>, focus stays on the container with <code>aria-activedescendant</code>) implement arrow keys, <code>.withWrap()</code>, typeahead; <code>TreeKeyManager</code> for trees.</li>
+<li><code>FocusMonitor</code> reports the focus origin (<code>'keyboard' | 'mouse' | 'touch' | 'program'</code>) and adds <code>.cdk-keyboard-focused</code> classes; <code>cdk-visually-hidden</code> hides text visually but keeps it for AT; the <code>high-contrast</code> mixin targets <code>forced-colors</code>.</li>
+<li>Routing: Angular's default <code>TitleStrategy</code> sets <code>document.title</code> from the <code>title</code> of the deepest route in the primary outlet (<a href="https://angular.dev/api/router/TitleStrategy">Angular: TitleStrategy</a>); you still add focus-to-heading on <code>NavigationEnd</code>.</li>
+</ul>
+<p>React has no built-in equivalent; teams use Radix, React Aria or Headless UI for the same primitives (<a href="../React/reference/syllabus.html">React course</a>, Day 26 covers role-based queries in RTL).</p></div>
+
+<h2 id="live"><span class="secno">5. </span>Live regions, forms and errors</h2>
+<p class="note"><strong>Reminder:</strong> <strong>debounce</strong> means waiting until input pauses before acting (<a href="0007-debounce-throttle.html#model">lesson <span data-ln="0007">9</span></a>). Lining up labels, fields and errors visually is <a href="0015-css-layout.html#subgrid">lesson <span data-ln="0015">12</span></a>.</p>
+<details class="ask example"><summary>linking an error to its field</summary><pre><code>&lt;label for="iban"&gt;IBAN&lt;/label&gt;
+&lt;input id="iban" aria-invalid="true" aria-describedby="iban-err"&gt;
+&lt;p id="iban-err"&gt;IBAN is too short&lt;/p&gt;
+&lt;!-- on focus: "IBAN, edit text, invalid, IBAN is too short" (wording varies) --&gt;</code></pre></details>
+<p>Forms are where most audit failures live, and they connect to Q15 (dynamic form alignment, <a href="0015-css-layout.html#subgrid">lesson <span data-ln="0015">12</span></a>). The checklist:</p>
+<ol>
+<li>Every input has a programmatic label (<code>&lt;label for&gt;</code>); groups use <code>fieldset</code>/<code>legend</code>; required fields use <code>required</code> (exposed as required) plus a visible indicator explained once.</li>
+<li>Hints and errors are linked with <code>aria-describedby</code>; invalid fields get <code>aria-invalid="true"</code> only <em>after</em> validation fails, not on pristine fields.</li>
+<li>Errors are text, not just red borders (1.4.1 Use of Colour, A; 3.3.1 Error Identification, A), and suggest a fix (3.3.3, AA).</li>
+<li>On submit with errors: move focus to an <strong>error summary</strong> (a heading plus links to each field) or to the first invalid field. Do not announce every keystroke.</li>
+<li><code>autocomplete</code> tokens (<code>email</code>, <code>one-time-code</code>, <code>cc-number</code>) satisfy 1.3.5 Identify Input Purpose (AA) and help password managers. WCAG 2.2 adds <strong>Redundant Entry</strong> (3.3.7, A: do not make users retype what they gave earlier in the same process) and <strong>Accessible Authentication (Minimum)</strong> (3.3.8, AA: no cognitive test like transcribing a code without allowing paste or password managers).</li>
+</ol>
+
+<details class="ask example"><summary>a status message that gets announced</summary><pre><code>&lt;p id="status" role="status"&gt;&lt;/p&gt;   &lt;!-- in the page from the start, empty --&gt;
+&lt;script&gt;
+  document.getElementById('status').textContent = '3 results';
+  // read out when the screen reader pauses; focus does not move
+&lt;/script&gt;</code></pre></details>
+<details class="ask"><summary>Why must a live region exist before the message?</summary><p>Assistive technology watches existing regions for <em>changes</em>. A new element that arrives with its text already inside is often not a change it was watching. <code>role="alert"</code> is sometimes announced anyway, but support is inconsistent, so render an empty container first and fill it (<a href="https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Guides/Live_regions">MDN: live regions</a>).</p></details>
+<details class="ask"><summary><code>aria-describedby</code> or a live region for field errors?</summary><p><code>aria-describedby</code> is read when the field gets focus: right for errors found on submit, because you move focus to the field or summary. A live region speaks without focus moving: right for results that appear while the user stays put ("Saved", "3 results"). Using both for every field makes errors read twice.</p></details>
+<details class="ask"><summary>Should the submit button be disabled until the form is valid?</summary><p>Usually not: a disabled button is skipped by Tab and explains nothing. Keep it enabled, validate on submit and point to what is wrong.</p></details>
+
+<h2 id="contrast"><span class="secno">6. </span>Colour, contrast, motion, targets</h2>
+<p class="note"><strong>Reminder:</strong> zoom and narrow screens are handled with responsive CSS (<a href="0015-css-layout.html#responsive">lesson <span data-ln="0015">12</span></a>).</p>
+<div class="plain"><p><strong>Contrast ratio</strong> compares how light two colours are, from 1:1 (identical) to 21:1 (black on white). <strong>WCAG</strong> is the international checklist; <strong>A</strong> is the minimum, <strong>AA</strong> the usual target, <strong>AAA</strong> the strictest.</p></div>
+<table>
+<tr><th>Criterion</th><th>Level</th><th>Rule</th></tr>
+<tr><td>1.4.3 Contrast (Minimum)</td><td>AA</td><td>Text 4.5:1; large text (18 pt ≈ 24 px, or 14 pt ≈ 18.66 px bold) 3:1 (<a href="https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html">W3C: Understanding 1.4.3</a>)</td></tr>
+<tr><td>1.4.11 Non-text Contrast</td><td>AA</td><td>UI component boundaries, focus indicators, meaningful icons 3:1</td></tr>
+<tr><td>1.4.4 Resize Text / 1.4.10 Reflow</td><td>AA</td><td>200% zoom without loss; no 2-D scrolling at 320 CSS px wide (use relative units and responsive layout)</td></tr>
+<tr><td>2.5.8 Target Size (Minimum) <em>(new in 2.2)</em></td><td>AA</td><td>At least 24 × 24 CSS px, or spaced so 24 px circles do not overlap; inline links exempt</td></tr>
+<tr><td>2.5.7 Dragging Movements <em>(new in 2.2)</em></td><td>AA</td><td>Anything done by dragging also works with single clicks (sortable lists need up/down buttons)</td></tr>
+<tr><td>2.3.3 Animation from Interactions</td><td>AAA</td><td>Respect <code>prefers-reduced-motion</code> anyway; it is cheap</td></tr>
+</table>
+<details class="ask example"><summary>respecting reduced motion</summary><pre><code>.toast { transition: transform 300ms; }
+@media (prefers-reduced-motion: reduce) {
+  .toast { transition: none; }   /* appears in place, no sliding */
+}</code></pre></details>
+<p>WCAG 2.2 also added 3.2.6 Consistent Help (A) and removed 4.1.1 Parsing as obsolete (<a href="https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/">W3C: What's new in 2.2</a>). Fintech note: charts and price movements coloured only red/green fail 1.4.1; add arrows, signs (+/−) or labels.</p>
+
+<details class="ask"><summary>Is grey placeholder text or a disabled button required to meet contrast?</summary><p>Placeholder text is text, so 4.5:1 applies if it carries information (another reason not to use it as the label). Inactive (disabled) controls are exempt from 1.4.3, though making them legible is still kind.</p></details>
+
+<h2 id="testing"><span class="secno">7. </span>Testing</h2>
+<ul>
+<li><strong>Automated</strong> (axe-core in CI, Lighthouse, Storybook a11y addon, <code>@axe-core/playwright</code>) catches a subset: missing names, contrast, invalid ARIA. It cannot tell if focus order makes sense or if an announcement is useful. Testing strategy: <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>.</li>
+<li><strong>Role-based queries</strong> in unit tests (<code>getByRole('button', { name: 'Save' })</code> in Testing Library, <code>getByRole</code> in Playwright) double as a11y checks: if you cannot find it by role and name, neither can a screen reader. Angular has <code>@testing-library/angular</code> and CDK component harnesses.</li>
+<li><strong>Manual</strong>: unplug the mouse and do the main journey; zoom to 200% and 400%; check the DevTools accessibility tree; run a screen reader (VoiceOver on macOS/iOS, NVDA on Windows, TalkBack on Android).</li>
+</ul>
+
+<h3 id="audit-trace">Worked audit: "our custom dropdown", five minutes</h3>
+<table>
+<tr><th>Step</th><th>Do</th><th>Typical failure</th></tr>
+<tr><td>1</td><td>Tab to it</td><td>Never gets focus (a <code>div</code> with a click handler)</td></tr>
+<tr><td>2</td><td>Open with Enter, Space, arrows</td><td>Only the mouse opens it</td></tr>
+<tr><td>3</td><td>Arrow through, Esc</td><td>Focus falls to <code>&lt;body&gt;</code> on close</td></tr>
+<tr><td>4</td><td>Inspect the accessibility tree</td><td>No name; no <code>aria-expanded</code></td></tr>
+<tr><td>5</td><td>Listen with a screen reader</td><td>Chosen value not announced</td></tr>
+<tr><td>6</td><td>Zoom to 400%</td><td>List clipped or off screen</td></tr>
+</table>
+<p>Report each with the criterion it breaks (2.1.1 Keyboard, 4.1.2 Name, Role, Value) and the fix, then ask whether a native <code>&lt;select&gt;</code> would do.</p>
+<h2 id="tiers"><span class="secno">8. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>The div-button tax</h3>
+<pre><code>&lt;!-- Everything you must add to make a div behave like a button --&gt;
+&lt;div role="button" tabindex="0"
+     (click)="save()"
+     (keydown.enter)="save()"
+     (keydown.space)="$event.preventDefault(); save()"
+     [attr.aria-disabled]="saving"&gt;Save&lt;/div&gt;
+
+&lt;!-- Or just --&gt;
+&lt;button type="button" (click)="save()" [disabled]="saving"&gt;Save&lt;/button&gt;</code></pre>
+
+<h3><span class="tier t1">Trivial</span>Icon buttons need a name</h3>
+<pre><code>&lt;button type="button" aria-label="Close dialog"&gt;&lt;svg aria-hidden="true" …&gt;&lt;/svg&gt;&lt;/button&gt;
+&lt;img src="chart.png" alt="EUR/GBP fell 0.4% today"&gt;   &lt;!-- informative --&gt;
+&lt;img src="divider.png" alt=""&gt;                         &lt;!-- decorative: empty alt, not missing --&gt;</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>An accessible field with an error (Angular reactive forms)</h3>
+<pre><code>&lt;label for="amount"&gt;Amount (GBP)&lt;/label&gt;
+&lt;input id="amount" formControlName="amount" inputmode="decimal" required
+       [attr.aria-invalid]="showError() || null"
+       aria-describedby="amount-hint amount-err"&gt;
+&lt;p id="amount-hint" class="hint"&gt;Up to £5,000 per day&lt;/p&gt;
+@if (showError()) {
+  &lt;p id="amount-err" class="error"&gt;Enter an amount between £1 and £5,000&lt;/p&gt;
+}</code></pre>
+<p><code>aria-describedby</code> pointing at a missing id is simply ignored, so the error is read with the field once it exists. <code>null</code> removes the attribute (Angular attribute binding).</p>
+
+<h3><span class="tier t2">Intermediate</span>Native modal dialog, focus restored</h3>
+<pre><code>const opener = document.activeElement as HTMLElement | null;
+dialog.showModal();                    // top layer; rest of page inert; Esc fires 'cancel'
+dialog.querySelector&lt;HTMLElement&gt;('[autofocus], input, button')?.focus();
+dialog.addEventListener('close', () =&gt; opener?.focus(), { once: true });
+// &lt;dialog aria-labelledby="dlg-title"&gt;&lt;h2 id="dlg-title"&gt;Confirm transfer&lt;/h2&gt;…</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Roving tabindex toolbar (framework-free)</h3>
+<pre><code>function roving(toolbar: HTMLElement): void {
+  const items = [...toolbar.querySelectorAll&lt;HTMLElement&gt;('button')];
+  let active = 0;
+  items.forEach((b, i) =&gt; (b.tabIndex = i === 0 ? 0 : -1));
+
+  toolbar.addEventListener('keydown', (e) =&gt; {
+    const next = { ArrowRight: active + 1, ArrowLeft: active - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    items[active].tabIndex = -1;
+    active = (next + items.length) % items.length;   // wrap
+    items[active].tabIndex = 0;
+    items[active].focus();
+  });
+}
+// &lt;div role="toolbar" aria-label="Text formatting"&gt; … &lt;/div&gt;</code></pre>
+
+<h3><span class="tier t3">Advanced</span>The same with the Angular CDK, plus announcements</h3>
+<pre><code>@Component({
+  selector: 'app-results',
+  template: `
+    &lt;ul role="listbox" aria-label="Payees" tabindex="0" (keydown)="onKey($event)"
+        [attr.aria-activedescendant]="km?.activeItem?.id"&gt;
+      @for (p of payees(); track p.id) { &lt;app-payee-option [payee]="p" /&gt; }
+    &lt;/ul&gt;`,
+})
+export class ResultsComponent {
+  payees = input.required&lt;Payee[]&gt;();
+  options = viewChildren(PayeeOptionComponent);          // each implements Highlightable
+  km?: ActiveDescendantKeyManager&lt;PayeeOptionComponent&gt;;
+  private announcer = inject(LiveAnnouncer);
+
+  constructor() {
+    afterNextRender(() =&gt; {
+      this.km = new ActiveDescendantKeyManager(this.options()).withWrap().withTypeAhead();
+    });
+    effect(() =&gt; this.announcer.announce(`${this.payees().length} payees found`, 'polite'));
+  }
+  onKey(e: KeyboardEvent) { this.km?.onKeydown(e); }
+}</code></pre>
+<p class="note">Debounce such announcements (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>) so typing in a search box does not produce a stream of "12 results, 9 results, 4 results".</p>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A <code>&lt;div role="button"&gt;</code> has a click handler. What is still missing?</p>
+<button>Nothing, since the role adds keyboard support for free</button>
+<button>Only an aria-label, because divs have no accessible name</button>
+<button data-correct>tabindex plus Enter and Space handling written by you</button>
+<button>Only aria-pressed, so that screen readers announce a button</button>
+<div class="why">ARIA changes semantics only. Focusability and keyboard activation are your job; that is why <code>&lt;button&gt;</code> wins.</div></div>
+
+<div class="q"><p>2. Which source wins when computing a button's accessible name?</p>
+<button>The title attribute, since it doubles as tooltip</button>
+<button data-correct>aria-labelledby, as it beats aria-label and the content</button>
+<button>The visible text, which always beats ARIA attributes</button>
+<button>The aria-describedby text, which screen readers read first</button>
+<div class="why">Order: aria-labelledby, aria-label, native label/alt, content, then title. Description is separate and read after the name.</div></div>
+
+<div class="q"><p>3. Search results update as the user types. How do you tell screen-reader users?</p>
+<button>Move focus to the first result after every keystroke</button>
+<button>Add role alert to the list so changes interrupt</button>
+<button>Insert a new aria-live region holding the result count</button>
+<button data-correct>A debounced polite announcement in an existing live region</button>
+<div class="why">Live regions must exist before the change; polite avoids interrupting typing; moving focus would steal the input. CDK <code>LiveAnnouncer</code> does exactly this.</div></div>
+
+<div class="q"><p>4. Which is a new AA criterion in WCAG 2.2?</p>
+<button>Contrast (Minimum) of 4.5:1 for all normal body text</button>
+<button data-correct>Target Size (Minimum), at least 24 by 24 pixels</button>
+<button>Parsing: HTML must be well formed with unique ids</button>
+<button>Keyboard: every single function must work from keys too</button>
+<div class="why">2.5.8 is new at AA. 1.4.3 and 2.1.1 are old; 4.1.1 Parsing was <em>removed</em> in 2.2.</div></div>
+
+<div class="q"><p>5. A modal closes. Where should focus go?</p>
+<button data-correct>Back to the control that opened it, if present</button>
+<button>To the document body so the user starts fresh</button>
+<button>To the first link in the page header navigation</button>
+<button>Nowhere, because the browser always restores it for you</button>
+<div class="why">APG dialog pattern: return focus to the invoking element (or a logical successor if it was removed). Native <code>&lt;dialog&gt;</code> restores focus to the previously focused element on close when it was modal or focus was inside it (<a href="https://html.spec.whatwg.org/multipage/interactive-elements.html#close-the-dialog">HTML spec: close the dialog</a>), but custom modals and CDK overlays must handle it.</div></div>
+
+<div class="q"><p>6. axe reports zero violations. What can you claim?</p>
+<button>The page conforms to every WCAG 2.2 AA criterion</button>
+<button>Screen-reader users will now be able to complete tasks</button>
+<button data-correct>Only automated checks pass; manual tests are still needed</button>
+<button>Keyboard focus order is now correct across the page</button>
+<div class="why">Automated tools find a subset of issues. Focus order, meaningful names, announcements and task flows need manual and AT testing.</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then compare.</p>
+<details><summary>Show the model answer: "How do you make a component library accessible?"</summary>
+<div class="answer" id="a11y">
+<p>"Semantic HTML first: real buttons, links, labels, fieldsets, headings and landmarks, because they bring role, name and keyboard behaviour for free. ARIA only where HTML has no equivalent, following the APG patterns, because ARIA changes what assistive tech is told, not behaviour, and bad ARIA is worse than none. Then focus management: dialogs move focus in, trap it, close on Escape and restore focus to the trigger; route changes update the title and move focus to the heading; composite widgets use roving tabindex or <code>aria-activedescendant</code>. Dynamic updates go through a polite live region. Forms get programmatic labels, errors linked with <code>aria-describedby</code> and <code>aria-invalid</code>, and focus to an error summary on submit. Visually: WCAG 2.2 AA contrast, visible <code>:focus-visible</code>, 24-pixel targets, no colour-only meaning, reflow at 320 px, reduced motion. In Angular I lean on the CDK: <code>cdkTrapFocus</code>, <code>LiveAnnouncer</code>, key managers, <code>FocusMonitor</code>. Testing: axe in CI and in Storybook, role-based queries in unit tests, and manual keyboard and screen-reader passes, since tools catch only part of it."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"<code>aria-hidden</code> vs <code>display:none</code> vs visually-hidden?"</summary>
+<p><code>display:none</code>/<code>hidden</code>: gone for everyone. <code>aria-hidden="true"</code>: visible but removed from AT (decorative icons; never on focusable content). Visually-hidden CSS (clip, 1 px): invisible but read by AT (extra context like "opens in new tab", skip links until focused).</p><details class="ask example"><summary>a visually-hidden class</summary><pre><code>.visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+/* &lt;a href="/t"&gt;Terms &lt;span class="visually-hidden"&gt;(opens in new tab)&lt;/span&gt;&lt;/a&gt; */</code></pre></details>
+</details>
+<details><summary>"<code>aria-activedescendant</code> vs roving tabindex?"</summary>
+<p>Roving moves real DOM focus between items (simple, works with scrolling into view). Active-descendant keeps focus on the container (or an input, as in a combobox) and points at the active option by id: needed when focus must stay in a text field while arrowing through suggestions.</p></details>
+<details><summary>"How do you handle a virtualised list for screen readers?"</summary>
+<p>Only rendered rows exist in the tree, so expose totals with <code>aria-setsize</code>/<code>aria-posinset</code> (or <code>aria-rowcount</code>/<code>aria-rowindex</code> for grids), keep focus on a stable item while scrolling, and announce counts. Virtualisation itself is covered later, in <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>.</p></details>
+<details><summary>"How does accessibility interact with performance or security?"</summary>
+<p>Reflow and zoom need responsive layout (<a href="0015-css-layout.html">lesson <span data-ln="0015">12</span></a>); session-timeout warnings must be announced and extendable (WCAG 2.2.1 Timing Adjustable) which ties to security, covered later in <a href="0013-frontend-security.html#fintech">lesson <span data-ln="0013">18</span></a>; CAPTCHAs and code transcription hit 3.3.8 Accessible Authentication.</p></details>
+<details><summary>"What legal standard applies?"</summary>
+<p>WCAG 2.1/2.2 AA is the de facto target: EN 301 549 in the EU (the European Accessibility Act applies from 28 June 2025 to many consumer products and services, explicitly including consumer banking services: <a href="https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng">Directive (EU) 2019/882</a>, Art. 2(2)(d)), Section 508 for US federal, ADA litigation for US private sites. Say "AA" and "audit plus remediation backlog".</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://www.w3.org/WAI/ARIA/apg/">ARIA Authoring Practices Guide</a> (patterns with keyboard tables), <a href="https://www.w3.org/WAI/WCAG22/quickref/">WCAG 2.2 quick reference</a>, <a href="https://github.com/angular/components/blob/main/src/cdk/a11y/a11y.md">Angular CDK a11y</a>.</li>
+<li>Extra: <a href="https://angular.dev/best-practices/a11y">Angular: Accessibility</a>, <a href="https://web.dev/learn/accessibility">web.dev: Learn Accessibility</a>, <a href="https://www.w3.org/TR/using-aria/">W3C: Using ARIA</a>.</li>
+<li>Previous: <a href="0048-shadow-dom-forms-native-overrides.html">lesson <span data-ln="0048">15</span>, Shadow DOM and forms</a>. Next: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span>, networking and storage</a>. Accessible dynamic forms with subgrid: <a href="0015-css-layout.html#subgrid">lesson <span data-ln="0015">12</span></a>. Events and keyboard handling: <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>. Mock: <a href="0016-mock-2-browser.html">mock 2</a>. Cheat sheet: <a href="../reference/browser-platform.html#a11y">browser and platform</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "audit this component's markup" or "quiz me on the APG combobox keyboard table".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

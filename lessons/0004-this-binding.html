@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3 · this binding</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 3</span><!--/crumbs--> · answers question 7 ("<code>this</code> when functions are passed as callbacks")</p>
+<h1><code>this</code>: four binding rules, arrows, and losing it in callbacks</h1>
+<p><strong>Today's win:</strong> for any call you can name which rule sets <code>this</code> (default, implicit, explicit, <code>new</code>, or lexical for arrows), explain exactly why <code>setTimeout(this.save)</code>, <code>addEventListener('click', this.onClick)</code>, <code>.subscribe(this.handle)</code> and <code>onClick={this.handleClick}</code> break, choose between <code>bind</code>, an arrow wrapper and a class-field arrow with their costs, and implement <code>bind</code> yourself.</p>
+<p class="muted">Time: about 35 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this">MDN: this</a>. Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>. Related: <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>, closures</a> (arrows get <code>this</code> the way closures get variables).</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Runtime binding</dt><dd>"The value of <code>this</code> depends on how a function is invoked (runtime binding), not how it is defined" (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this">MDN</a>). This is the one sentence to lead with. The exception is arrow functions.</dd>
+<dt>Call site / receiver</dt><dd>The expression that calls the function. In <code>a.b.fn()</code> the receiver is <code>a.b</code>: the object the function was <em>accessed on</em>, not the one that "owns" it.</dd>
+<dt>Default binding</dt><dd>A plain call <code>fn()</code>: <code>this</code> is <code>undefined</code> in strict mode, or <code>globalThis</code> in sloppy mode. Class bodies and ES modules are always strict (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this#function_context">MDN: function context</a>).</dd>
+<dt>Implicit binding</dt><dd>A method call <code>obj.fn()</code>: <code>this</code> is <code>obj</code>.</dd>
+<dt>Explicit binding</dt><dd><code>fn.call(obj, a, b)</code>, <code>fn.apply(obj, [a, b])</code>, or <code>fn.bind(obj)</code>, which returns a new <em>bound function</em> whose <code>this</code> cannot be changed again (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind">MDN: bind</a>).</dd>
+<dt><code>new</code> binding</dt><dd><code>new Fn()</code>: <code>this</code> is the freshly created object (whose prototype is <code>Fn.prototype</code>), and it is the result unless the constructor returns another object. Step by step in <a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>.</dd>
+<dt>Lexical <code>this</code></dt><dd>Arrow functions have no own <code>this</code>; they use the <code>this</code> of the scope they were created in, like a closed-over variable. <code>call</code>/<code>apply</code>/<code>bind</code> cannot change it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Functions/Arrow_functions">MDN: arrow functions</a>).</dd>
+<dt><code>globalThis</code></dt><dd>The standard name for the global object in every environment: <code>window</code> in a browser page, <code>self</code> in a worker, <code>global</code> in Node (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/globalThis">MDN: globalThis</a>).</dd>
+</dl>
+
+<div class="plain"><p><span data-tip="this binding">The value of <code>this</code></span> works like an extra, hidden argument. For a normal function you fill it in by <em>how you write the call</em>: what is before the dot, what you pass to <code>call</code>, or <code>new</code>. For an arrow function there is no such argument: it just uses the <code>this</code> of the code around it.</p></div>
+<pre><code>function who() { return this?.name; }
+const ann = { name: 'Ann', who };
+const bob = { name: 'Bob', who };
+ann.who();      // 'Ann'   same function,
+bob.who();      // 'Bob'   different call, different this</code></pre>
+<details class="ask example"><summary><code>new</code> supplies the object</summary><pre><code>function Account(id) { this.id = id; }
+const acc = new Account('A1');
+acc.id;              // 'A1': this was the freshly created object</code></pre></details>
+<details class="ask"><summary>Why does JavaScript decide <code>this</code> at call time at all?</summary><p>So that one function can serve many objects. A method on a prototype exists once; each call says which instance it is working on (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>). The price is that a method taken off its object forgets the object.</p></details>
+
+<h2 id="model"><span class="secno">2. </span>The model: one decision procedure</h2>
+<p class="note">Reminder: <em>strict mode</em> is the stricter variant of JavaScript, on automatically in classes and ES modules (<a href="0004-this-binding.html#strict">the section on it</a>). A <em>method</em> is a function stored on an object; a <em>callback</em> is a function you hand to other code to call later.</p>
+<figure>
+<svg viewBox="0 0 400 470" role="img" aria-label="Decision procedure for this: is it an arrow function? use the enclosing scope's this. Called with new? the new object. A bound function or call/apply? the given object. Called as obj.method()? obj. Otherwise undefined in strict mode, globalThis in sloppy mode." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ar4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="30" y="5" width="340" height="66" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="30" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">1. Arrow function?</text>
+  <text x="200" y="55" font-size="13.5" text-anchor="middle" style="fill:var(--accent)">yes → this of the enclosing scope (lexical)</text>
+  <path d="M200,71 V99" fill="none" stroke-width="1.8" style="stroke:var(--muted)" marker-end="url(#ar4)"/>
+  <text x="212" y="91" font-size="13" text-anchor="start" style="fill:var(--muted)">no</text>
+  <rect x="30" y="101" width="340" height="66" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="126" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">2. Called with new?</text>
+  <text x="200" y="151" font-size="13.5" text-anchor="middle" style="fill:var(--accent)">yes → the new object (beats bind)</text>
+  <path d="M200,167 V195" fill="none" stroke-width="1.8" style="stroke:var(--muted)" marker-end="url(#ar4)"/>
+  <text x="212" y="187" font-size="13" text-anchor="start" style="fill:var(--muted)">no</text>
+  <rect x="30" y="197" width="340" height="66" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="222" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">3. Bound, or via call / apply?</text>
+  <text x="200" y="247" font-size="13.5" text-anchor="middle" style="fill:var(--accent)">yes → the given thisArg (bind wins over call)</text>
+  <path d="M200,263 V291" fill="none" stroke-width="1.8" style="stroke:var(--muted)" marker-end="url(#ar4)"/>
+  <text x="212" y="283" font-size="13" text-anchor="start" style="fill:var(--muted)">no</text>
+  <rect x="30" y="293" width="340" height="66" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="318" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">4. Called as obj.method()?</text>
+  <text x="200" y="343" font-size="13.5" text-anchor="middle" style="fill:var(--accent)">yes → obj (the receiver at call time)</text>
+  <path d="M200,359 V387" fill="none" stroke-width="1.8" style="stroke:var(--muted)" marker-end="url(#ar4)"/>
+  <text x="212" y="379" font-size="13" text-anchor="start" style="fill:var(--muted)">no</text>
+  <rect x="30" y="389" width="340" height="66" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="200" y="414" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">5. Otherwise: plain call fn()</text>
+  <text x="200" y="439" font-size="13.5" text-anchor="middle" style="fill:var(--accent)">→ undefined (strict) / globalThis (sloppy)</text>
+</svg>
+<figcaption>Check top to bottom; the first match wins. "Bind wins over call": calling a bound function with <code>call</code> or rebinding it does not change <code>this</code>, but <code>new</code> on a bound function ignores the bound <code>this</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind#description">MDN: bind</a>).</figcaption>
+</figure>
+
+<details class="ask"><summary>What is <code>this</code> in a plain function nested inside a method?</summary><p>Not the object. The rules apply to each call separately, and <code>inner()</code> is a plain call.</p>
+<pre><code>'use strict';
+const cart = {
+  total() {
+    function inner() { return this; }
+    const arrow = () =&gt; this;
+    return [inner(), arrow()];     // [undefined, cart]
+  },
+};</code></pre></details>
+<details class="ask"><summary>Should an object-literal method be an arrow?</summary><p>Usually not. An arrow takes <code>this</code> from the code <em>around</em> the object literal, because braces of a literal are not a scope. <code>const o = { v: 1, get: () =&gt; this?.v }</code> does not see <code>o</code>.</p></details>
+
+<h3 id="callbacks">Why callbacks lose <code>this</code></h3>
+<p>Writing <code>obj.method</code> without parentheses reads a <strong>plain function value</strong> off the object; the receiver is not attached to it. Whoever later calls that function decides <code>this</code>: "the value of <code>this</code> depends on how the callback is called, which is determined by the implementor of the API" (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this#callbacks">MDN: callbacks</a>).</p>
+<figure>
+<svg viewBox="0 0 400 280" role="img" aria-label="Passing obj.save to another function copies only a reference to the function, not the object. The API later calls the bare function, so this is not obj." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ar4b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="10" y="10" width="170" height="76" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="95" y="38" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">obj</text>
+  <text x="95" y="66" font-size="14" text-anchor="middle" style="fill:var(--fg)">save → function</text>
+  <rect x="220" y="10" width="170" height="76" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="305" y="38" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">setTimeout</text>
+  <text x="305" y="66" font-size="14" text-anchor="middle" style="fill:var(--fg)">later calls: cb()</text>
+  <rect x="115" y="160" width="170" height="50" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="190" font-size="14" text-anchor="middle" style="fill:var(--fg)">function save</text>
+  <path d="M95,86 L165,158" fill="none" stroke-width="1.8" style="stroke:var(--muted)" marker-end="url(#ar4b)"/>
+  <path d="M305,86 L235,158" fill="none" stroke-width="1.8" style="stroke:var(--muted)" marker-end="url(#ar4b)"/>
+  <text x="200" y="244" font-size="14" text-anchor="middle" style="fill:var(--bad)">The function has no pointer back to obj,</text>
+  <text x="200" y="264" font-size="14" text-anchor="middle" style="fill:var(--bad)">so cb() cannot know about it.</text>
+</svg>
+<figcaption><code>setTimeout(obj.save)</code> hands over the function only. <code>setTimeout(() =&gt; obj.save())</code> hands over code that still names <code>obj</code>.</figcaption>
+</figure>
+<details class="ask example"><summary>the method travels without its object</summary><pre><code>'use strict';
+const account = { id: 'A1', show() { return this?.id; } };
+const run = (callback) =&gt; callback();   // stands for any API that takes a callback
+run(account.show);                      // undefined
+run(() =&gt; account.show());              // 'A1'</code></pre></details>
+<table>
+<tr><th>You pass a regular function to…</th><th><code>this</code> inside it is</th><th>Source</th></tr>
+<tr><td><code>setTimeout</code> / <code>setInterval</code> (browser)</td><td><code>globalThis</code> (<code>window</code>), even from strict code; in Node it is the <code>Timeout</code> object. Never your instance.</td><td><a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout#functions_are_called_with_the_global_this">MDN: setTimeout</a></td></tr>
+<tr><td><code>el.addEventListener(type, fn)</code></td><td>the element the listener is on (<code>event.currentTarget</code>)</td><td><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this#this_in_dom_event_handlers">MDN: DOM handlers</a></td></tr>
+<tr><td><code>arr.map/forEach/filter(fn)</code></td><td><code>undefined</code> (strict), unless you pass the <code>thisArg</code> second argument</td><td><a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this#callbacks">MDN</a></td></tr>
+<tr><td><code>promise.then(fn)</code>, RxJS <code>map(fn)</code></td><td><code>undefined</code> (strict); RxJS's <code>thisArg</code> parameters are deprecated ("use a closure instead", removal planned for v8)</td><td><a href="https://rxjs.dev/api/operators/map">RxJS: map</a></td></tr>
+<tr><td>RxJS <code>.subscribe(fn)</code></td><td>RxJS 7 wraps <code>fn</code> in an internal observer and calls it as <code>observer.next(v)</code>, so <code>this</code> is that internal <code>{ next, error, complete }</code> object. Still not your component.</td><td>Verified with rxjs 7.8 in Node 24</td></tr>
+<tr><td>A React <code>onClick={this.handleClick}</code> (class component)</td><td><code>undefined</code>: React calls the handler as a plain function</td><td><a href="../React/reference/syllabus.html">React course</a></td></tr>
+</table>
+
+<div class="angular"><p><strong>Angular template event bindings are safe; passing methods around is not.</strong> In <code>(click)="save($event)"</code> the listener statement is evaluated against the component instance, so <code>save</code> is called as a method and <code>this</code> is the component (<a href="https://angular.dev/guide/templates/event-listeners">Angular: event listeners</a>). The bugs appear when you hand the method itself to someone else: <code>[formatter]="formatAmount"</code> as an input, <code>source$.subscribe(this.onRate)</code>, <code>map(this.toViewModel)</code>, <code>setTimeout(this.refresh)</code>, or <code>this.el.nativeElement.addEventListener('scroll', this.onScroll)</code> (there <code>this</code> becomes the element, and you can never remove the listener if you passed <code>this.onScroll.bind(this)</code> inline, because each <code>bind</code> creates a new function). Fixes in Angular code: arrow wrappers (<code>map((r) =&gt; this.toViewModel(r))</code>), class-field arrows for methods you hand out, or <code>@HostListener</code>/<code>(event)</code> bindings, which call methods with the right receiver and clean up for you. React function components sidestep the whole topic because they do not use <code>this</code>; React class components needed the same <code>bind</code>-in-constructor or field-arrow idioms (<a href="../React/reference/syllabus.html">React course syllabus</a>).</p></div>
+
+<h2 id="tiers"><span class="secno">3. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>The four rules side by side</h3>
+<pre><code>'use strict';
+function who(this: { id: string } | undefined) { return this?.id; }
+
+const a = { id: 'a', who };
+const b = { id: 'b' };
+
+who();                 // undefined   default (strict)
+a.who();               // 'a'         implicit: receiver is a
+who.call(b);           // 'b'         explicit
+who.bind(b)();         // 'b'         explicit, permanent
+new (function (this: { id: string }) { this.id = 'n'; })().id;   // 'n'   new</code></pre>
+
+<h3><span class="tier t1">Trivial</span>call vs apply vs bind</h3>
+<table>
+<tr><th></th><th>Invokes now?</th><th>Arguments</th><th>Returns</th><th>Typical use</th></tr>
+<tr><td><code>fn.call(t, a, b)</code></td><td>yes</td><td>listed</td><td>fn's result</td><td>borrowing a method: <code>Array.prototype.slice.call(arguments)</code></td></tr>
+<tr><td><code>fn.apply(t, [a, b])</code></td><td>yes</td><td>array</td><td>fn's result</td><td>forwarding <code>this</code> and args in wrappers (debounce, once); spread made it rarer</td></tr>
+<tr><td><code>fn.bind(t, a)</code></td><td>no</td><td>partially applied</td><td>new bound function</td><td>callbacks that must keep <code>this</code>; partial application</td></tr>
+</table>
+
+<div class="plain"><p><code>bind</code> makes a new function that has the answer to "what is <code>this</code>?" baked in. <code>call</code> borrows a function for one call and tells it what <code>this</code> is.</p></div>
+<details class="ask example"><summary>the same function, three ways</summary><pre><code>function greet(greeting, mark) { return `${greeting} ${this.name}${mark}`; }
+const ann = { name: 'Ann' };
+greet.call(ann, 'Hi', '!');          // 'Hi Ann!'
+greet.apply(ann, ['Hi', '?']);       // 'Hi Ann?'
+const hiAnn = greet.bind(ann, 'Yo'); // nothing runs yet
+hiAnn('.');                          // 'Yo Ann.'</code></pre></details>
+
+<h3><span class="tier t2">Intermediate</span>Losing <code>this</code> and the three fixes</h3>
+<pre><code>class RatesPoller {
+  private pair = 'EUR/GBP';
+  refresh() { console.log('refresh', this.pair); }   // prototype method: depends on the receiver
+
+  startBroken() {
+    setTimeout(this.refresh, 1_000);                  // passes the bare function: this = window (browser)
+  }
+  startArrowWrapper() {
+    setTimeout(() =&gt; this.refresh(), 1_000);          // fix 1: wrapper calls it AS a method
+  }
+  startBind() {
+    setTimeout(this.refresh.bind(this), 1_000);       // fix 2: bound copy
+  }
+}
+
+class RatesPoller2 {
+  private pair = 'EUR/GBP';
+  refresh = () =&gt; console.log('refresh', this.pair);  // fix 3: class-field arrow, bound per instance
+  start() { setTimeout(this.refresh, 1_000); }        // now safe to pass around
+}</code></pre>
+<p>When to choose which:</p>
+<ul>
+<li><strong>Arrow wrapper at the call site</strong>: the default. Clear, local, lets you pass arguments, and the method stays on the prototype. Cost: a new function per call site evaluation.</li>
+<li><strong><code>bind</code></strong>: fine for one-off use; returns a new function each time, so <code>removeEventListener(type, this.fn.bind(this))</code> silently fails. Store the bound function once if you need to remove it.</li>
+<li><strong>Class-field arrow</strong>: best for methods you hand out repeatedly (handlers, callbacks inputs). Costs: one function <em>per instance</em> instead of one on the prototype (memory, and MDN warns about the same for bind-in-constructor, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this#bound_methods_in_classes">MDN</a>); not on the prototype, so <code>spyOn(MyClass.prototype, 'refresh')</code> cannot see it and subclasses cannot call <code>super.refresh()</code>; and the field is created in field-initialisation order, so the base constructor cannot use a subclass's field arrow.</li>
+</ul>
+
+<details class="ask"><summary>Does an arrow wrapper and <code>bind</code> ever behave differently?</summary><p>Yes, in <em>when</em> the method and the object are read. <code>bind</code> captures the current function and object immediately; the wrapper reads <code>this.refresh</code> when it runs, so it picks up a later replacement (a test spy, a reassigned field).</p>
+<pre><code>const o = { v: 1, get() { return this.v; } };
+const bound = o.get.bind(o);
+const wrapped = () =&gt; o.get();
+o.get = () =&gt; 99;
+bound();     // 1
+wrapped();   // 99</code></pre></details>
+
+<h3><span class="tier t2">Intermediate</span>Array methods and event listeners</h3>
+<p class="note">Reminder: <code>currentTarget</code> is the element the listener is attached to, while <code>target</code> is the element where the event started (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>).</p>
+<pre><code>class Cart {
+  items = [10, 20];
+  vatRate = 0.2;
+  withVatBroken() { return this.items.map(function (x) { return x * (1 + this.vatRate); }); } // TypeError
+  withVatArrow()  { return this.items.map((x) =&gt; x * (1 + this.vatRate)); }                  // lexical this
+  withVatThisArg(){ return this.items.map(function (x) { return x * (1 + this.vatRate); }, this); }
+}
+
+button.addEventListener('click', function () {
+  this === button;             // true: regular function gets the element (currentTarget)
+});
+button.addEventListener('click', () =&gt; {
+  // `this` here is whatever it was outside: use event.currentTarget instead
+});</code></pre>
+
+<details class="ask example"><summary>removing a bound listener</summary><pre><code>const bus = new EventTarget();
+const h = { n: 0, on() { this.n++; } };
+const bound = h.on.bind(h);                       // keep this reference
+bus.addEventListener('ping', bound);
+bus.removeEventListener('ping', h.on.bind(h));    // new function: removes nothing
+bus.dispatchEvent(new Event('ping'));             // h.n is 1
+bus.removeEventListener('ping', bound);
+bus.dispatchEvent(new Event('ping'));             // h.n is still 1</code></pre></details>
+<h3><span class="tier t3">Advanced</span>Precedence edge cases</h3>
+<pre><code>'use strict';
+function show(this: { v: string }) { return this.v; }
+const s1 = show.bind({ v: 'a' });
+s1.call({ v: 'b' });          // 'a'  call cannot override a bound this
+s1.bind({ v: 'c' })();        // 'a'  "bind only works once"
+show.bind({ v: 'a' }).name;   // 'bound show'
+
+function Point(this: { x: number; y: number }, x: number, y: number) { this.x = x; this.y = y; }
+const AtOrigin = Point.bind({ ignored: true }, 0);   // partially applied x = 0
+const p = new (AtOrigin as any)(5);                  // { x: 0, y: 5 }: new ignores the bound this
+p instanceof Point;                                  // true
+
+const obj = { v: 'o', arrow: () =&gt; typeof this, method() { return [1].map(() =&gt; this.v)[0]; } };
+obj.method();                 // 'o': the arrow inside inherits method's this
+// obj.arrow(): `this` from the MODULE scope, not obj (undefined in ES modules)</code></pre>
+<p>Two more that interviewers like: <code>(0, obj.method)()</code> loses <code>this</code> (the comma operator yields a plain value) while <code>(obj.method)()</code> keeps it (parentheses alone keep the reference); and getters/setters get the object they are accessed on, which is how prototype getters work.</p>
+
+<details class="ask"><summary>What is <code>this</code> in a <code>static</code> method, and with <code>?.()</code>?</summary><p>In <code>Money.parse()</code>, <code>this</code> is <code>Money</code>, by the ordinary "object before the dot" rule, so a subclass calling it gets the subclass. An optional call keeps the receiver too: <code>obj.method?.()</code> and <code>obj?.method()</code> still call with <code>this === obj</code>.</p></details>
+<details class="ask example"><summary><code>this</code> in an inherited static method</summary><pre><code>class Money { static create() { return new this(); } }
+class Euro extends Money {}
+Euro.create() instanceof Euro;   // true: this was Euro</code></pre></details>
+<details class="ask"><summary>Which expressions silently lose the receiver?</summary><p>Any expression that produces the function <em>value</em> first and calls it afterwards: <code>const f = o.m; f()</code>, <code>(0, o.m)()</code>, <code>(o.m || fallback)()</code>, <code>(cond ? o.m : o.n)()</code>, destructuring <code>const { m } = o</code>, and passing <code>o.m</code> as an argument.</p></details>
+<details class="ask example"><summary>destructuring loses it</summary><pre><code>'use strict';
+const o = { v: 1, get() { return this?.v; } };
+const { get } = o;
+get();       // undefined
+o.get();     // 1</code></pre></details>
+
+<h3><span class="tier t3">Advanced</span>Implement <code>call</code> and <code>bind</code></h3>
+<p class="note">Reminder: <code>Symbol()</code> makes a key that cannot collide with any other; <code>new.target</code> is defined only when the function was called with <code>new</code> (<a href="0005-prototypes-classes.html#new">lesson <span data-ln="0005">4</span></a>).</p>
+<pre><code>// call: make the function a temporary method of thisArg, then call it as a method (implicit binding)
+function myCall(this: (...a: unknown[]) =&gt; unknown, thisArg: unknown, ...args: unknown[]) {
+  const ctx: any = thisArg == null ? globalThis : Object(thisArg);   // sloppy-mode semantics
+  const key = Symbol('fn');                                          // no collision with real props
+  ctx[key] = this;
+  try { return ctx[key](...args); } finally { delete ctx[key]; }
+}
+
+// bind: closure over fn, thisArg and the pre-filled arguments; honour `new`
+function myBind&lt;T, A extends unknown[], B extends unknown[], R&gt;(
+  fn: (this: T, ...args: [...A, ...B]) =&gt; R, thisArg: T, ...bound: A
+) {
+  return function boundFn(this: unknown, ...rest: B): R {
+    if (new.target) return new (fn as any)(...bound, ...rest);   // new wins over the bound this
+    return fn.apply(thisArg, [...bound, ...rest] as [...A, ...B]);
+  };
+}</code></pre>
+<p>Interviewers check: arguments are concatenated (bound first), <code>new</code> is handled, and you know it is a closure (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>). The real <code>bind</code> also sets <code>name</code> to <code>"bound fn"</code> and <code>length</code> to the remaining parameter count, and has no <code>prototype</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind">MDN</a>). Verified in Node 24. Forwarding <code>this</code> correctly also matters in <code>debounce</code>/<code>throttle</code> wrappers (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>) and <code>once</code> (<a href="0003-scope-closures.html#tiers">lesson <span data-ln="0003">2</span></a>).</p>
+
+
+<h2 id="strict"><span class="secno">4. </span>Strict mode and the global object</h2>
+<ul>
+<li>In sloppy mode a plain call gets <code>this = globalThis</code>, and primitives are boxed (<code>this</code> becomes a <code>Number</code> object); in strict mode <code>this</code> is exactly what was passed, including <code>undefined</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this#function_context">MDN</a>).</li>
+<li>Code in <code>class</code> bodies and ES modules (so all Angular and modern TypeScript output) is strict automatically. Sloppy-mode <code>this === window</code> mainly survives in old scripts and inline handlers, where accidental writes like <code>this.total = 0</code> create globals.</li>
+<li>At the top level: in a classic browser script <code>this</code> is <code>window</code>; in an ES module it is <code>undefined</code>; in a Node CommonJS file it is <code>module.exports</code>. Use <code>globalThis</code> when you mean the global object.</li>
+</ul>
+<details class="ask example"><summary>sloppy against strict</summary><pre><code>// sloppy script
+function kind() { return typeof this; }
+kind.call(5);                       // 'object': 5 was boxed into a Number
+function strictKind() { 'use strict'; return typeof this; }
+strictKind.call(5);                 // 'number': passed through as it is</code></pre></details>
+
+<div class="plain"><p>Strict mode stops JavaScript from guessing. When there is no object to use, <code>this</code> stays <code>undefined</code> and you get a clear error, instead of quietly writing onto the global object.</p></div>
+<details class="ask"><summary>Where is <code>this</code> not what it seems in an inline HTML handler?</summary><p>In <code>&lt;button onclick="show(this)"&gt;</code> the <code>this</code> written in the attribute is the button, but inside <code>show</code> itself a plain call follows the normal rules. Pass the element as an argument, as here, or use <code>addEventListener</code> and <code>event.currentTarget</code> (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>).</p></details>
+
+<h2 id="predict"><span class="secno">5. </span>Predict the output</h2>
+<p>Type the logged values in order, then press <em>Check</em>. Every snippet was run in Node 24. (Timers are left out on purpose: their <code>this</code> differs between browsers and Node.)</p>
+<div class="predict" data-answer="Ann undefined">
+<pre><code>'use strict';
+const user = { name: 'Ann', hi() { return this?.name; } };
+const hi = user.hi;
+console.log(user.hi(), hi());</code></pre>
+<div class="why">Implicit binding for <code>user.hi()</code>. Copying the method into a variable drops the receiver; a plain call in strict mode gives <code>this === undefined</code>, and <code>?.</code> turns that into <code>undefined</code> instead of a TypeError.</div></div>
+
+<div class="predict" data-answer="inner outer">
+<pre><code>'use strict';
+function Outer() {
+  this.name = 'outer';
+  this.obj = {
+    name: 'inner',
+    regular() { return this.name; },
+    arrow: () =&gt; this.name,
+  };
+}
+const { obj } = new Outer();
+console.log(obj.regular(), obj.arrow());</code></pre>
+<div class="why">The method uses its receiver, <code>obj</code>. The arrow was created while <code>Outer</code> ran with <code>this</code> = the new instance, and keeps that forever. An object literal does not create a <code>this</code> scope.</div></div>
+
+<div class="predict" data-answer="1|2 11|12 11|12">
+<pre><code>class Cart {
+  items = [1, 2];
+  tax = 10;
+  a() { return this.items.map(function (x) { return x + (this?.tax ?? 0); }); }
+  b() { return this.items.map((x) =&gt; x + this.tax); }
+  c() { return this.items.map(function (x) { return x + this.tax; }, this); }
+}
+const cart = new Cart();
+console.log(cart.a().join('|'), cart.b().join('|'), cart.c().join('|'));</code></pre>
+<div class="why">Class bodies are strict, and <code>map</code> calls its callback with <code>this</code> = <code>undefined</code>, so <code>a</code> adds 0. The arrow in <code>b</code> inherits the method's <code>this</code>. <code>c</code> passes <code>thisArg</code>.</div></div>
+
+<div class="predict" data-answer="a a a b">
+<pre><code>'use strict';
+function show() { return this.v; }
+const a = { v: 'a' };
+const b = { v: 'b' };
+const s1 = show.bind(a);
+const s2 = s1.bind(b);
+console.log(s1(), s2(), s1.call(b), show.call(b));</code></pre>
+<div class="why">A bound function's <code>this</code> is fixed: rebinding and <code>call</code> are ignored for <code>this</code> (extra bound arguments would still accumulate). Only the unbound original honours <code>call(b)</code>.</div></div>
+
+<div class="predict" data-answer="made true">
+<pre><code>function P(x) { this.x = x; }
+const BP = P.bind({ x: 'ignored' });
+const p = new BP('made');
+console.log(p.x, p instanceof P);</code></pre>
+<div class="why"><code>new</code> outranks <code>bind</code>: the bound <code>this</code> is ignored and a new object is constructed from the target function, so <code>instanceof P</code> holds.</div></div>
+
+<div class="predict" data-answer="lost ok lost ok">
+<pre><code>class Btn {
+  label = 'ok';
+  method() { return this?.label ?? 'lost'; }
+  field = () =&gt; this.label;
+}
+const btn = new Btn();
+const { method, field } = btn;
+console.log(method(), field(), (0, btn.method)(), (btn.method)());</code></pre>
+<div class="why">Destructuring extracts plain functions: the prototype method loses its receiver; the field arrow captured the instance at construction. The comma operator also produces a plain value (lost), but parentheses alone keep the reference, so <code>(btn.method)()</code> is still a method call.</div></div>
+
+<div class="predict" data-answer="2 101">
+<pre><code>'use strict';
+const counter = {
+  n: 0,
+  inc() { this.n++; return this; },
+};
+const other = { n: 100, inc: counter.inc };
+counter.inc().inc();
+other.inc();
+console.log(counter.n, other.n);</code></pre>
+<div class="why">Returning <code>this</code> enables chaining (the builder/fluent pattern). The same function borrowed by <code>other</code> mutates <code>other</code>: <code>this</code> is the receiver at call time, not the object where the function was defined.</div></div>
+
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What decides the value of <code>this</code> inside a regular (non-arrow) function?</p>
+<button>Where the function was written in the source</button>
+<button data-correct>How the function is called at that moment</button>
+<button>The first object that ever stored the function</button>
+<button>The class that the function was compiled from</button>
+<div class="why">Runtime binding: the call site. Only arrow functions take <code>this</code> from where they were written.</div></div>
+
+<div class="q"><p>2. In a browser, <code>setTimeout(this.save, 0)</code> runs <code>save</code> with <code>this</code> set to:</p>
+<button>the component that scheduled the timer call</button>
+<button>undefined, since class bodies are strict mode</button>
+<button data-correct>the global object, window, for regular functions</button>
+<button>the timer object that setTimeout returned earlier</button>
+<div class="why">MDN: functions passed to <code>setTimeout</code> run with <code>this</code> set to <code>globalThis</code> (<code>window</code>). (Node passes its <code>Timeout</code> object instead.) Either way it is not your instance.</div></div>
+
+<div class="q"><p>3. <code>const f = obj.method.bind(a); f.call(b)</code>. What is <code>this</code>?</p>
+<button data-correct>a, because a bound this cannot be overridden</button>
+<button>b, because call always wins over a bind</button>
+<button>obj, because method was defined on that object</button>
+<button>undefined, as binding twice cancels both of them</button>
+<div class="why">Bound functions ignore the <code>thisArg</code> of <code>call</code>, <code>apply</code> and further <code>bind</code>s. Only <code>new</code> overrides a bound <code>this</code>.</div></div>
+
+<div class="q"><p>4. Why can't you fix an arrow function's <code>this</code> with <code>call</code>?</p>
+<button>Arrows are always compiled into strict mode code</button>
+<button>Arrows bind this to the global object forever</button>
+<button>Arrows copy this the first time they run</button>
+<button data-correct>Arrows have no own this; outer this applies</button>
+<div class="why">An arrow resolves <code>this</code> lexically, like a closed-over variable. The <code>thisArg</code> passed to <code>call</code>/<code>apply</code>/<code>bind</code> is ignored.</div></div>
+
+<div class="q"><p>5. A main cost of class-field arrow methods like <code>onClick = () =&gt; {…}</code> is:</p>
+<button>They cannot read private fields of the class</button>
+<button data-correct>Every single instance gets its own function copy</button>
+<button>They lose this whenever passed as a callback</button>
+<button>They run slower than any prototype method call</button>
+<div class="why">Field arrows are created per instance, not shared on the prototype: more memory, invisible to <code>spyOn(Class.prototype, …)</code>, no <code>super.method()</code>. In exchange they never lose <code>this</code>.</div></div>
+
+<div class="q"><p>6. In Angular, <code>(click)="save()"</code> works but <code>source$.subscribe(this.save)</code> fails. Why?</p>
+<button>Templates bind every method in the constructor</button>
+<button>RxJS runs subscribers outside the Angular zone</button>
+<button data-correct>Templates call save as the component's method</button>
+<button>RxJS turns every subscribe callback into arrows</button>
+<div class="why">The template statement is evaluated against the component instance, so it is a method call with the right receiver. <code>subscribe(this.save)</code> passes the bare function, which RxJS later calls without your component as <code>this</code>. Use <code>subscribe((v) =&gt; this.save(v))</code>.</div></div>
+
+<div class="q"><p>7. <code>el.addEventListener('scroll', this.onScroll.bind(this))</code>, then later <code>removeEventListener</code> with the same expression. Result?</p>
+<button>The listener is removed, since both are equal</button>
+<button data-correct>Nothing is removed; each bind creates new functions</button>
+<button>A TypeError is thrown for the unknown listener</button>
+<button>Both listeners are removed after the next event</button>
+<div class="why">Removal matches by function identity, and every <code>bind</code> call returns a fresh function. Store the bound function once, use a field arrow, or pass an <code>AbortSignal</code> to <code>addEventListener</code> (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>).</div></div>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answer (2 minutes)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="q7">
+<p>"For regular functions, <code>this</code> is decided at call time by how the function is called, not where it is defined. Four rules, in precedence order: called with <code>new</code>, it is the new object; called through <code>call</code>, <code>apply</code>, or as a bound function, it is the given object, and a bound <code>this</code> cannot be overridden except by <code>new</code>; called as <code>obj.method()</code>, it is <code>obj</code>; a plain call gives <code>undefined</code> in strict mode, which includes classes and modules, or the global object in sloppy mode. Arrow functions are the exception: they have no own <code>this</code> and use the enclosing scope's, lexically.</p>
+<p>That explains the callback problem. When you pass <code>this.save</code> to <code>setTimeout</code>, <code>addEventListener</code>, <code>array.map</code>, <code>promise.then</code> or <code>subscribe</code>, you pass a bare function; the receiver is not attached. The API calls it however it likes: <code>setTimeout</code> with the global object, a DOM listener with the element, array methods and promises with <code>undefined</code>. So <code>this.something</code> is wrong or throws.</p>
+<p>Fixes: wrap it in an arrow at the call site, <code>() =&gt; this.save()</code>, which is my default; use <code>bind</code>, remembering each call creates a new function so you must keep the reference to remove a listener; or define the method as a class-field arrow, which is bound per instance, at the cost of a function per instance, no prototype method to spy on or call via <code>super</code>. In Angular, template event bindings call methods on the component so they are safe; the bugs come from passing methods into RxJS operators, <code>subscribe</code>, inputs or manual listeners. In React, function components avoid <code>this</code> entirely, which is one reason hooks replaced classes."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"What is <code>this</code> inside an arrow function defined in a class field vs in a method?"</summary>
+<p>Both are the instance. A field initialiser runs with <code>this</code> = the instance being constructed, so a field arrow captures it once per instance (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this#class_context">MDN: class context</a>). An arrow inside a method captures the method's <code>this</code> for that call, which is the instance only if the method itself was called on it.</p></details>
+<details><summary>"Why does <code>const { log } = console; log('x')</code> work but some extracted methods throw?"</summary>
+<p>It depends on whether the method uses <code>this</code>. Modern <code>console</code> methods do not depend on their receiver; many DOM and built-in methods do (<code>const { querySelector } = document; querySelector('a')</code> throws a <code>TypeError</code>, "Illegal invocation" in Chrome; other engines word it differently). That is the same lost-receiver problem with a host-defined error.</p></details>
+<details><summary>"What does <code>new</code> do, step by step?"</summary>
+<p>Create a new object whose prototype is <code>Fn.prototype</code>; call <code>Fn</code> with <code>this</code> bound to it; if <code>Fn</code> returns an object, use that, otherwise use the new object. Derived class constructors have no <code>this</code> until <code>super()</code> runs. Deep dive in <a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>.</p></details>
+<details><summary>"How do you keep <code>this</code> in a debounced method?"</summary>
+<p>Make the wrapper returned by <code>debounce</code> a regular function that captures <code>this</code> and <code>arguments</code> at call time and invokes <code>fn.apply(savedThis, savedArgs)</code> when the timer fires; or debounce an arrow that already closes over the instance. Implementation in <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>.</p></details>
+<details><summary>"<code>call</code> vs <code>apply</code>: does anyone still need <code>apply</code>?"</summary>
+<p>Rarely: spread (<code>fn.call(t, ...args)</code>, <code>Math.max(...nums)</code>) replaced most uses. It still appears in generic wrappers that forward <code>this</code> and an <code>arguments</code>-like list. Mention <code>Reflect.apply</code> as the non-overridable form.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Read the primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this">MDN: this</a> (especially "Callbacks", "Arrow functions", "Class context" and "Bound methods in classes"), then <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/bind">MDN: bind</a>.</li>
+<li>Extra practice: <a href="https://javascript.info/bind">javascript.info: Function binding</a> and <a href="https://javascript.info/object-methods">Object methods, "this"</a>.</li>
+<li>Previous: <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>, closures</a>. Next: <a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span>, prototypes and classes</a> (what <code>new</code> and methods on the prototype really are). Applied: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a> (forwarding <code>this</code> in wrappers), <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a> (listeners and removal). Cheat sheet: <a href="../reference/javascript-core.html">JavaScript core reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five more this puzzles mixing bind, arrows and new" or "review my implementation of bind".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>22 · Big-O, arrays and hash maps</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 22</span><!--/crumbs--> · answers C2 ("first non-repeating character") and C3 ("second-highest salary")</p>
+<h1>Big-O, arrays and hash maps: the coding-round toolkit</h1>
+<p><strong>Today's win:</strong> you can solve C2 and C3 live in TypeScript in under ten minutes each, out loud, following a repeatable interview method (clarify → examples → brute force → optimise → test → state Big-O), and you can quote the cost of every JS built-in you reach for, including the traps (<code>shift</code>, <code>includes</code> in a loop, default <code>sort</code>, string indexing vs code points).</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN: Map</a> (read "Objects vs. Maps"). Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Big-O (time complexity)</dt><dd>An upper bound on how the number of steps grows with input size <em>n</em>, ignoring constants and lower-order terms. "O(n) time" means doubling the input roughly doubles the work. Say which <em>n</em> you mean when there are two inputs (O(n + m), O(n · k)).</dd>
+<dt>Space complexity</dt><dd>Extra memory beyond the input. A frequency map over a string is O(k) where k is the alphabet size (bounded, so often quoted as O(1) for ASCII, O(n) in general). Recursion depth counts as space too (lesson <span data-ln="0018">23</span>).<details class="ask example"><summary>O(1) against O(n) extra memory</summary><pre><code>const nums = [3, 1, 2];
+let total = 0;
+for (const n of nums) total += n;        // O(1) extra: one variable
+const doubled = nums.map((n) =&gt; n * 2);  // O(n) extra: a second array</code></pre></details></dd>
+<dt>Amortised O(1)</dt><dd>Occasionally expensive, cheap on average across many operations. <code>Array.prototype.push</code> sometimes reallocates the backing store, but averaged over n pushes each is constant.</dd>
+<dt>Hash map <span class="d">(Map, plain object as dictionary)</span></dt><dd>Key → value lookups in constant time on average. The spec only requires <code>Map</code> and <code>Set</code> to give "access times that are sublinear on the number of elements" (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN: Map</a>); engines use hash tables, so say "O(1) average".</dd>
+<dt>Frequency map</dt><dd>A <code>Map&lt;item, count&gt;</code> built in one pass. The single most useful pattern for string and array puzzles: duplicates, anagrams, first unique, top-K.</dd>
+<dt>SameValueZero</dt><dd>The equality <code>Map</code>/<code>Set</code> keys use: like <code>===</code> but <code>NaN</code> equals <code>NaN</code>. Object keys compare by reference, so two equal-looking objects are different keys (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map#key_equality">MDN</a>).<details class="ask example"><summary>what counts as the same key</summary><pre><code>const m = new Map&lt;unknown, string&gt;([[NaN, 'nan'], [{ id: 1 }, 'obj']]);
+console.log(m.get(NaN));       // 'nan'      (NaN finds NaN)
+console.log(m.get({ id: 1 })); // undefined  (a new object is a new key)</code></pre></details></dd>
+<dt>Insertion order</dt><dd><code>Map</code> and <code>Set</code> iterate in insertion order (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN</a>). Plain objects put integer-like keys first in ascending order, then string keys in creation order (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/for...in">MDN: for...in</a>), which is why <code>Map</code> is the safer choice when order matters.<details class="ask example"><summary>object keys against Map keys</summary><pre><code>Object.keys({ b: 1, 10: 2, a: 3, 2: 4 });              // ['2', '10', 'b', 'a']
+[...new Map([['b', 1], ['10', 2], ['a', 3]]).keys()];  // ['b', '10', 'a']</code></pre></details></dd>
+<dt>Stable sort</dt><dd>Equal elements keep their relative order. <code>Array.prototype.sort</code> is required to be stable since ES2019 (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN: sort</a>). Its time complexity is <em>not</em> specified; engines use O(n log n) algorithms (V8 uses TimSort).<details class="ask example"><summary>ties keep their order</summary><pre><code>const rows = [{ n: 'B', age: 30 }, { n: 'A', age: 20 }, { n: 'C', age: 30 }];
+rows.toSorted((a, b) =&gt; a.age - b.age).map((r) =&gt; r.n);
+// ['A', 'B', 'C']: B and C tie, so B stays before C</code></pre></details></dd>
+<dt>Code unit vs code point</dt><dd>Strings are UTF-16: <code>str[i]</code> and <code>length</code> count 16-bit code units, while <code>for...of</code> and spread iterate code points; user-visible characters (grapheme clusters such as flags and family emoji) need <code>Intl.Segmenter</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String#utf-16_characters_unicode_code_points_and_grapheme_clusters">MDN: String</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Segmenter">MDN: Intl.Segmenter</a>).<details class="ask example"><summary>three ways to count one "character"</summary><pre><code>const family = '👨‍👦';
+console.log(family.length);      // 5  code units
+console.log([...family].length); // 3  code points (man, joiner, boy)
+console.log([...new Intl.Segmenter().segment(family)].length); // 1  grapheme</code></pre></details></dd>
+</dl>
+
+<h2 id="method"><span class="secno">2. </span>The interview method (use it for every problem in lessons <span data-ln="0017">22</span>–<span data-ln="0022">27</span>)</h2>
+<table>
+<tr><th>Step</th><th>What you do</th><th>What you say</th></tr>
+<tr><td>1. Clarify</td><td>Pin down input types, size, empty/invalid input, duplicates, case, Unicode, return shape, mutation allowed?</td><td>"Before I code: can the array be empty? What should I return then: null, undefined, or throw?"</td></tr>
+<tr><td>2. Examples</td><td>Write 2–4 tiny inputs with expected outputs, including one edge case. These become your tests.</td><td>"So <code>'aabbc'</code> gives <code>'c'</code>, <code>'aabb'</code> gives null."</td></tr>
+<tr><td>3. Brute force</td><td>State the obvious solution and its Big-O, even if you will not code it.</td><td>"Naively, for each char I scan the whole string: O(n²)."</td></tr>
+<tr><td>4. Optimise</td><td>Name the bottleneck (usually a repeated search) and the structure that removes it (map, set, sort, two pointers, window).</td><td>"The repeated scan is a lookup; a frequency map makes it O(1), so O(n) overall."</td></tr>
+<tr><td>5. Code</td><td>Small typed function, clear names, no cleverness. Narrate as you go.</td><td>"First pass counts, second pass finds the first count of one."</td></tr>
+<tr><td>6. Test and state cost</td><td>Walk your examples through the code by hand, then the edge cases. Finish with time and space.</td><td>"O(n) time, O(k) space for k distinct characters."</td></tr>
+</table>
+<p class="note">Interviewers at senior level score the <em>process</em> as much as the answer: clarifying, trading off, testing without being asked. Silent coding followed by "done" loses points even when the code is right.</p>
+
+<h2 id="bigo"><span class="secno">3. </span>Big-O in one picture and one table</h2>
+<div class="plain"><p><strong>Big-O</strong> answers one question: "if the input gets 10 times bigger, what happens to the work?" O(1): nothing changes. O(log n): a few extra steps. O(n): 10 times more. O(n log n): a bit over 10 times. O(n²): 100 times more. <em>n</em> is simply "how many things you were given".</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 660 300" width="100%" role="img" aria-label="Growth of O(1), O(log n), O(n), O(n log n) and O(n squared) as n grows: constant and logarithmic stay flat, linear rises steadily, n log n and n squared shoot off the chart early." style="min-width:500px">
+  <g style="stroke:var(--rule)" stroke-width="1"><path d="M60,20 V260 H630" fill="none"/></g>
+  <g fill="none" stroke-width="2.5">
+    <polyline style="stroke:var(--ok)" points="69,254 95,254 121,254 148,254 174,254 200,254 226,254 252,254 279,254 305,254 331,254 358,254 384,254 410,254 436,254 462,254 489,254 515,254 541,254 568,254 594,254 620,254"/>
+    <polyline style="stroke:var(--accent)" points="69,260 95,254 121,249 148,246 174,244 200,242 226,241 252,239 279,238 305,237 331,236 358,235 384,235 410,234 436,233 462,233 489,232 515,232 541,231 568,231 594,230 620,230"/>
+    <polyline style="stroke:var(--fg)" points="69,257 95,248 121,239 148,230 174,221 200,212 226,203 252,194 279,185 305,176 331,167 358,158 384,149 410,140 436,131 462,122 489,113 515,104 541,95 568,86 594,77 620,68"/>
+    <polyline style="stroke:var(--muted)" stroke-dasharray="6 4" points="69,260 95,248 121,222 148,190 174,155 200,116 226,75 252,32 279,20"/>
+    <polyline style="stroke:var(--bad)" points="69,258 95,236 121,186 148,110 174,20"/>
+  </g>
+  <g font-size="13" font-weight="600">
+    <text x="180" y="18" style="fill:var(--bad)">O(n²)</text>
+    <text x="285" y="18" style="fill:var(--muted)">O(n log n)</text>
+    <text x="560" y="60" style="fill:var(--fg)">O(n)</text>
+    <text x="560" y="222" style="fill:var(--accent)">O(log n)</text>
+    <text x="560" y="250" style="fill:var(--ok)">O(1)</text>
+  </g>
+  <g font-size="12" style="fill:var(--muted)"><text x="600" y="282">n →</text><text x="8" y="30">work</text></g>
+</svg>
+</div>
+<figcaption>Same scale for all five curves. Nested loops (O(n²)) leave the chart after a handful of items; sorting (O(n log n)) is fine for thousands to millions; a map lookup inside one loop keeps you on the O(n) line. Rough rule of thumb for interview sizes: n ≤ 10⁴ survives O(n²), n ≥ 10⁵ needs O(n log n) or better.</figcaption>
+</figure>
+
+<table>
+<tr><th>Code shape</th><th>Reads as</th><th>n = 10</th><th>n = 1,000</th><th>n = 1,000,000</th></tr>
+<tr><td>one lookup: <code>map.get(k)</code></td><td>O(1)</td><td>1</td><td>1</td><td>1</td></tr>
+<tr><td>halve until one is left (binary search)</td><td>O(log n)</td><td>about 3</td><td>about 10</td><td>about 20</td></tr>
+<tr><td>one loop</td><td>O(n)</td><td>10</td><td>1,000</td><td>10⁶</td></tr>
+<tr><td>sort</td><td>O(n log n)</td><td>about 33</td><td>about 10,000</td><td>about 2·10⁷</td></tr>
+<tr><td>loop inside a loop</td><td>O(n²)</td><td>100</td><td>10⁶</td><td>10¹²</td></tr>
+</table>
+<details class="ask example"><summary>the same question at three costs</summary><pre><code>const ids = [7, 3, 9];
+ids[0];                                             // O(1): one step, however long
+ids.includes(9);                                    // O(n): looks at up to every item
+ids.some((a, i) =&gt; ids.some((b, j) =&gt; i &lt; j &amp;&amp; a === b)); // O(n²): every pair -&gt; false</code></pre></details>
+<details class="ask"><summary>Why do we drop constants and smaller terms?</summary>
+<p>Big-O describes the shape of the growth, not the stopwatch time. 3n + 50 and n both grow in a straight line; for large n the n² in <code>n² + 1000n</code> swamps everything else. Constants still matter in real profiling, so at small n a "worse" algorithm can be faster.</p></details>
+<details class="ask"><summary>Worst case, average case, amortised: what is the difference?</summary>
+<p><strong>Worst case</strong>: the most one call can cost. <strong>Average case</strong>: the expected cost over typical or random inputs (hash lookups are O(1) on average, O(n) if every key collides). <strong>Amortised</strong>: the cost per operation averaged over a whole sequence, guaranteed, with no luck involved (<code>push</code>).</p></details>
+<h3 id="amortised">Amortised O(1), worked out</h3>
+<div class="plain"><p><strong>Amortised</strong> means "spread the cost of the rare expensive step over all the cheap ones", like paying a yearly bill as a small amount per month.</p></div>
+<p>A simplified growable array that doubles its capacity when full (real engines use their own growth factor, the argument is the same):</p>
+<table>
+<tr><th>push number</th><th>Capacity after</th><th>Old items copied</th></tr>
+<tr><td>1</td><td>1</td><td>0</td></tr>
+<tr><td>2</td><td>2</td><td>1</td></tr>
+<tr><td>3</td><td>4</td><td>2</td></tr>
+<tr><td>4</td><td>4</td><td>0</td></tr>
+<tr><td>5</td><td>8</td><td>4</td></tr>
+<tr><td>6, 7, 8</td><td>8</td><td>0</td></tr>
+<tr><td><strong>8 pushes</strong></td><td></td><td><strong>7 copies in total</strong></td></tr>
+</table>
+<p>Copies are 1 + 2 + 4 + … which always stays below twice the number of pushes, so each push costs a constant amount on average.</p>
+<h3 id="hashmap">How a hash map works</h3>
+<div class="plain"><p>A <strong>hash map</strong> (JS <code>Map</code>) is a row of numbered boxes. A <strong>hash function</strong> turns a key into a box number, so you go straight to one box instead of searching them all. A <strong>collision</strong> is two keys landing in the same box; the box then holds a short list that is checked one by one.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 640 210" width="100%" role="img" aria-label="Hash map with four buckets. The keys ana and cat both hash to bucket 0 and are chained there; bob hashes to bucket 3; buckets 1 and 2 are empty." style="min-width:440px">
+<g stroke-width="2" style="fill:var(--code-bg);stroke:var(--rule)"><rect x="220" y="20" width="60" height="38"/><rect x="220" y="62" width="60" height="38"/><rect x="220" y="104" width="60" height="38"/><rect x="220" y="146" width="60" height="38"/></g>
+<g style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"><rect x="330" y="20" width="90" height="38" rx="5"/><rect x="460" y="20" width="90" height="38" rx="5"/><rect x="330" y="146" width="90" height="38" rx="5"/></g>
+<g style="stroke:var(--muted);fill:none" stroke-width="1.5"><path d="M280,39 H328 M320,34 L328,39 L320,44"/><path d="M420,39 H458 M450,34 L458,39 L450,44"/><path d="M280,165 H328 M320,160 L328,165 L320,170"/></g>
+<g text-anchor="middle" font-size="14" style="fill:var(--fg)" font-family="ui-monospace,monospace"><text x="250" y="44">0</text><text x="250" y="86">1</text><text x="250" y="128">2</text><text x="250" y="170">3</text><text x="375" y="44">ana: 1</text><text x="505" y="44">cat: 3</text><text x="375" y="170">bob: 2</text></g>
+<g font-size="13" style="fill:var(--muted)"><text x="20" y="40">hash("ana") % 4 = 0</text><text x="20" y="80">hash("bob") % 4 = 3</text><text x="20" y="120">hash("cat") % 4 = 0</text><text x="330" y="90">"cat" collides with "ana"</text></g>
+</svg>
+</div>
+<figcaption>With a good hash function and enough boxes, each box holds about one entry, so lookup takes one hash and one or two comparisons: O(1) on average. When the boxes get crowded the table grows and every key is re-placed (an amortised cost, like the array above).</figcaption>
+</figure>
+<details><summary>A toy hash map in 20 lines (for understanding, never for production)</summary>
+<pre><code>class ToyHashMap&lt;V&gt; {
+  private readonly buckets: Array&lt;Array&lt;[string, V]&gt;&gt;;
+  constructor(size = 4) { this.buckets = Array.from({ length: size }, () =&gt; []); }
+
+  private bucketFor(key: string): Array&lt;[string, V]&gt; {
+    let hash = 0;
+    for (const ch of key) hash += ch.codePointAt(0)!;   // deliberately weak hash
+    return this.buckets[hash % this.buckets.length];
+  }
+
+  set(key: string, value: V): void {
+    const bucket = this.bucketFor(key);
+    const entry = bucket.find(([k]) =&gt; k === key);
+    if (entry) entry[1] = value;                         // overwrite
+    else bucket.push([key, value]);                      // new key, possibly a collision
+  }
+
+  get(key: string): V | undefined {
+    return this.bucketFor(key).find(([k]) =&gt; k === key)?.[1];
+  }
+}</code></pre>
+<p>A real one uses a much better hash, grows when crowded and keeps insertion order for iteration.</p></details>
+<details class="ask"><summary>Why is looking up a key faster than searching an array?</summary>
+<p>An array only knows positions, so finding a value means comparing items one after another. A hash map computes <em>where the key must be</em> from the key itself, so the size of the collection barely matters.</p></details>
+<details class="ask"><summary><code>Map</code>, plain object, <code>Set</code>, <code>WeakMap</code>: which when?</summary>
+<code>Map</code>: keys added and removed at run time, any key type. Object: a fixed record with known property names. <code>Set</code>: only "have I seen it?". <code>WeakMap</code>: data attached to an object that must not keep that object alive (<a href="0049-browser-memory-leaks.html">memory leaks</a>).
+<details class="ask example"><summary>one line each</summary><pre><code>const hits = new Map&lt;string, number&gt;();         // changing keys
+const config = { retries: 3, baseMs: 200 };     // fixed record
+const seen = new Set&lt;string&gt;();                 // yes/no membership
+const meta = new WeakMap&lt;object, string&gt;();     // notes that die with the object</code></pre></details></details>
+
+<h3 id="builtins">JS built-ins: what each call costs</h3>
+<p>The spec rarely mandates complexity, so these are the costs to <em>quote</em> (typical V8/SpiderMonkey behaviour), with the spec-guaranteed ones marked.</p>
+<table>
+<tr><th>Operation</th><th>Cost</th><th>Notes</th></tr>
+<tr><td><code>arr[i]</code>, <code>arr.length</code>, <code>arr.at(i)</code></td><td>O(1)</td><td>Index access.</td></tr>
+<tr><td><code>push</code>, <code>pop</code></td><td>O(1) amortised</td><td>Work at the end: the default stack.</td></tr>
+<tr><td><code>shift</code>, <code>unshift</code>, <code>splice</code> in the middle</td><td>O(n)</td><td>Every later element moves. Using <code>shift()</code> as a queue in a BFS makes it O(n²): use a head index (lesson <span data-ln="0019">24</span>).</td></tr>
+<tr><td><code>indexOf</code>, <code>includes</code>, <code>find</code>, <code>some</code>, <code>every</code></td><td>O(n)</td><td>Linear scan. Inside another loop it becomes O(n²): the number-one hidden cost in interview code.</td></tr>
+<tr><td><code>map</code>, <code>filter</code>, <code>reduce</code>, <code>forEach</code></td><td>O(n)</td><td>Plus O(n) space for the new array (<code>map</code>/<code>filter</code>). Chaining three is still O(n), just three passes.</td></tr>
+<tr><td><code>slice</code>, spread <code>[...a]</code>, <code>concat</code>, <code>Array.from</code></td><td>O(n)</td><td>Copies. <code>acc = [...acc, x]</code> inside <code>reduce</code> is O(n²) overall.</td></tr>
+<tr><td><code>sort</code>, <code>toSorted</code></td><td>O(n log n) in practice</td><td>Stable since ES2019; complexity "cannot be guaranteed" per <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN</a>. Default comparator compares <em>strings</em>: <code>[10, 9, 1].sort()</code> gives <code>[1, 10, 9]</code>.</td></tr>
+<tr><td><code>flat(depth)</code></td><td>O(total elements)</td><td>Recursive flatten (lesson <span data-ln="0018">23</span>).</td></tr>
+<tr><td><code>Map/Set</code>: <code>get</code>, <code>set</code>, <code>has</code>, <code>delete</code>, <code>add</code></td><td>O(1) average</td><td>Spec: sublinear on average (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set">MDN: Set</a> notes <code>has</code> beats <code>includes</code> for equal sizes). Iteration in insertion order.</td></tr>
+<tr><td>Object property read/write, <code>in</code>, <code>Object.hasOwn</code></td><td>O(1) average</td><td>Fine for string keys. <code>Object.keys/values/entries</code> are O(n) and allocate.</td></tr>
+<tr><td><code>delete obj.key</code></td><td>O(1), but can deoptimise</td><td>May push V8 objects into slower "dictionary mode"; prefer <code>Map</code> for frequent add/remove (MDN's Map vs Object table says the same).</td></tr>
+<tr><td><code>str[i]</code>, <code>str.length</code></td><td>O(1)</td><td>UTF-16 code units, not characters.</td></tr>
+<tr><td><code>str.indexOf</code>, <code>includes</code>, <code>split</code>, <code>slice</code>, template literal</td><td>O(n)</td><td>Strings are immutable: every "change" builds a new string. <code>+=</code> in a loop is usually optimised (ropes), but <code>join</code> on an array is the predictable choice.</td></tr>
+<tr><td><code>JSON.stringify</code>, <code>structuredClone</code></td><td>O(size of object graph)</td><td>Not free in hot paths or change detection (lesson <span data-ln="0006">6</span>).</td></tr>
+<tr><td><code>Object.groupBy</code>, <code>Map.groupBy</code></td><td>O(n)</td><td>Baseline since March 2024 (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/groupBy">MDN</a>). Returns a null-prototype object.</td></tr>
+</table>
+<details class="ask example"><summary>a hidden O(n²) and its O(n) fix</summary><pre><code>const a = [1, 2, 3], b = [2, 3, 4];
+a.filter((x) =&gt; b.includes(x));   // [2, 3]  scans b once per item: O(n · m)
+const inB = new Set(b);
+a.filter((x) =&gt; inB.has(x));      // [2, 3]  one lookup per item: O(n + m)</code></pre></details>
+
+<details class="ask"><summary>Why is <code>shift</code> O(n) when <code>pop</code> is O(1)?</summary>
+<code>pop</code> removes the last slot and nothing else changes. <code>shift</code> removes slot 0, so item 1 must become item 0, item 2 become item 1 and so on. The <a href="0019-stacks-queues-graphs.html#def-queue">queue definition in lesson <span data-ln="0019">24</span></a> shows the way round it.
+<details class="ask example"><summary>which items move</summary><pre><code>const q = ['a', 'b', 'c'];
+q.pop();   // q: ['a', 'b']  nothing else moved
+q.shift(); // q: ['b']       'b' had to move from index 1 to 0</code></pre></details></details>
+
+<div class="angular"><p>You already use hash maps for performance in Angular, often without naming them. NgRx Entity (and Redux Toolkit's <code>createEntityAdapter</code>, lesson <span data-ln="0032">49</span>) stores collections as <code>{ ids: [], entities: { [id]: entity } }</code> precisely so that "find by id" is O(1) instead of an O(n) <code>find</code> in every selector. <code>@for (item of items; track item.id)</code> lets Angular build a key → view map and reuse DOM nodes instead of comparing positions (<a href="https://angular.dev/guide/templates/control-flow">Angular: control flow</a>); React's <code>key</code> does the same job (<a href="../React/lessons/0006-reconciliation-keys-state-identity.html">React course: reconciliation and keys</a>). And the classic production O(n²): a template calling <code>list.find(...)</code> per row, re-run on every change detection cycle. Build a <code>Map</code> once in a <code>computed()</code> signal or memoised selector instead.</p></div>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<p class="muted">Reminder: a generic such as <code>countBy&lt;T&gt;</code> just means "works for any item type and remembers which" (<a href="0023-typescript-generics.html#model">generics, lesson <span data-ln="0023">28</span></a>).</p>
+<h3><span class="tier t1">Trivial</span>The frequency map</h3>
+<pre><code>function countBy&lt;T&gt;(items: Iterable&lt;T&gt;): Map&lt;T, number&gt; {
+  const counts = new Map&lt;T, number&gt;();
+  for (const item of items) counts.set(item, (counts.get(item) ?? 0) + 1);
+  return counts;
+}
+// countBy('banana') → Map { 'b' → 1, 'a' → 3, 'n' → 2 }   O(n) time, O(k) space</code></pre>
+<p>Note <code>?? 0</code>, not <code>|| 0</code>: harmless here, but <code>??</code> is the habit that does not break on stored zeros or empty strings.</p>
+<p>Trace for <code>countBy('banana')</code>:</p>
+<table>
+<tr><th>Char</th><th>Map after</th></tr>
+<tr><td>b</td><td>b1</td></tr>
+<tr><td>a</td><td>b1 a1</td></tr>
+<tr><td>n</td><td>b1 a1 n1</td></tr>
+<tr><td>a</td><td>b1 a2 n1</td></tr>
+<tr><td>n</td><td>b1 a2 n2</td></tr>
+<tr><td>a</td><td>b1 a3 n2</td></tr>
+</table>
+
+
+<h3><span class="tier t2">Intermediate</span>Two-sum: trade memory for time</h3>
+<p>Given numbers and a target, return the indices of two numbers adding up to it. Brute force checks every pair: O(n²). Optimal: remember what you have seen in a map from value to index, and ask "have I already seen the complement?"</p>
+<pre><code>function twoSum(nums: readonly number[], target: number): [number, number] | null {
+  const seen = new Map&lt;number, number&gt;(); // value → index
+  for (let i = 0; i &lt; nums.length; i++) {
+    const j = seen.get(target - nums[i]);
+    if (j !== undefined) return [j, i];   // check BEFORE inserting: handles [3, 3], target 6
+    seen.set(nums[i], i);
+  }
+  return null;
+}
+// O(n) time, O(n) space. If the input is sorted, two pointers give O(1) space (lesson <span data-ln="0020">25</span>).</code></pre>
+
+<p>Trace for <code>twoSum([2, 11, 7, 15], 9)</code>:</p>
+<table>
+<tr><th><code>i</code></th><th><code>nums[i]</code></th><th>Looking for</th><th><code>seen</code> before this step</th><th>Result</th></tr>
+<tr><td>0</td><td>2</td><td>7</td><td>empty</td><td>not there; store 2 → 0</td></tr>
+<tr><td>1</td><td>11</td><td>-2</td><td>2 → 0</td><td>not there; store 11 → 1</td></tr>
+<tr><td>2</td><td>7</td><td>2</td><td>2 → 0, 11 → 1</td><td>found: return [0, 2]</td></tr>
+</table>
+<details class="ask"><summary>Why does checking before inserting matter?</summary>
+<p>If you inserted first, a single 3 with target 6 would find itself and return the same index twice. Checking first only ever pairs the current item with an <em>earlier</em> one.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Group-by and anagrams</h3>
+<div class="plain"><p><strong>Anagrams</strong> are words made of the same letters in another order (<code>eat</code>, <code>tea</code>). To group things, invent a <strong>key</strong> that is identical for members of one group and different otherwise; the map does the rest.</p></div>
+<pre><code>function groupBy&lt;T, K extends PropertyKey&gt;(items: readonly T[], keyOf: (item: T) =&gt; K): Record&lt;K, T[]&gt; {
+  const out = {} as Record&lt;K, T[]&gt;;
+  for (const item of items) (out[keyOf(item)] ??= []).push(item);
+  return out;
+}
+// Modern built-in: Object.groupBy(items, keyOf) (string keys) or Map.groupBy (any keys).
+
+function isAnagram(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const counts = countBy(a);
+  for (const ch of b) {
+    const c = counts.get(ch);
+    if (!c) return false;          // missing or already used up
+    counts.set(ch, c - 1);
+  }
+  return true;                      // equal lengths + no deficit ⇒ no surplus either
+}
+// O(n) time. The "sort both and compare" version is O(n log n) and shorter to write.</code></pre>
+
+
+<h3><span class="tier t3">Advanced</span>Group anagrams: choosing the key</h3>
+<pre><code>function groupAnagrams(words: readonly string[]): string[][] {
+  const groups = new Map&lt;string, string[]&gt;();
+  for (const w of words) {
+    const key = [...w].sort().join('');      // canonical form: O(L log L) per word
+    const group = groups.get(key);
+    if (group) group.push(w);
+    else groups.set(key, [w]);
+  }
+  return [...groups.values()];              // Map keeps first-seen group order
+}
+// groupAnagrams(['eat','tea','tan','ate','nat','bat']) → [['eat','tea','ate'], ['tan','nat'], ['bat']]
+// O(n · L log L). For lowercase a–z only, a 26-slot count key ("1#0#0#...") makes it O(n · L).</code></pre>
+<p>The senior-level point: the whole trick of hash-map problems is <strong>designing the key</strong>. Sorted letters for anagrams, <code>`${a},${b}`</code> for pairs, <code>JSON.stringify</code> of a normalised object for deduping records (beware key order), <code>id</code> for entities.</p>
+<table>
+<tr><th>Word</th><th>Key (letters sorted)</th><th>Groups so far</th></tr>
+<tr><td>eat</td><td>aet</td><td>aet: eat</td></tr>
+<tr><td>tea</td><td>aet</td><td>aet: eat, tea</td></tr>
+<tr><td>tan</td><td>ant</td><td>aet: eat, tea · ant: tan</td></tr>
+<tr><td>ate</td><td>aet</td><td>aet: eat, tea, ate · ant: tan</td></tr>
+<tr><td>nat</td><td>ant</td><td>… · ant: tan, nat</td></tr>
+<tr><td>bat</td><td>abt</td><td>… · abt: bat</td></tr>
+</table>
+
+
+<h2 id="c2-problem"><span class="secno">5. </span>C2: first non-repeating character</h2>
+<p class="note"><strong>Prompt:</strong> "Write a function that returns the first non-repeating character in a string." Try it yourself first: set a 10-minute timer, run the method from section <span data-sec="method">2</span> out loud, then open the solution.</p>
+<h3>Clarifying questions worth asking</h3>
+<ul>
+<li>Return the character or its index? If none exists: <code>null</code>, <code>''</code>, <code>-1</code>?</li>
+<li>Case-sensitive? Is <code>'A'</code> a repeat of <code>'a'</code>? Should spaces and punctuation count?</li>
+<li>What alphabet? ASCII only, or any Unicode, including emoji? (This decides between <code>s[i]</code>, <code>for...of</code> and <code>Intl.Segmenter</code>.)</li>
+<li>How long can the string be? Is it a one-off call or a stream of characters arriving over time?</li>
+</ul>
+<h3>Examples and edge cases</h3>
+<table>
+<tr><th>Input</th><th>Output</th><th>Why it is here</th></tr>
+<tr><td><code>'leetcode'</code></td><td><code>'l'</code></td><td>Answer is the first character.</td></tr>
+<tr><td><code>'loveleetcode'</code></td><td><code>'v'</code></td><td>Answer in the middle.</td></tr>
+<tr><td><code>'aabb'</code>, <code>''</code></td><td><code>null</code></td><td>No answer; empty input.</td></tr>
+<tr><td><code>'Aa'</code></td><td><code>'A'</code> (case-sensitive)</td><td>Forces the case question.</td></tr>
+<tr><td><code>'😀😀x'</code></td><td><code>'x'</code></td><td>Surrogate pairs: <code>s[i]</code> would see four code units.</td></tr>
+</table>
+<h3>Brute force, then optimal</h3>
+<p><strong>Brute force:</strong> for each character, scan the whole string to count it (or compare <code>indexOf</code> with <code>lastIndexOf</code>): O(n²) time, O(1) space. <strong>Bottleneck:</strong> the repeated count. <strong>Fix:</strong> count everything once in a map, then make a second pass <em>over the string</em> (not the map) to keep the original order.</p>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 700 190" width="100%" role="img" aria-label="Two passes over the string loveleetcode: pass one builds counts l2 o2 v1 e4 t1 c1 d1, pass two scans left to right and stops at v, the first character whose count is 1." style="min-width:520px">
+  <g font-size="15" font-family="ui-monospace,monospace" text-anchor="middle">
+    <g style="stroke:var(--rule);fill:var(--code-bg)">
+      <rect x="20" y="20" width="40" height="36" rx="4"/><rect x="62" y="20" width="40" height="36" rx="4"/><rect x="104" y="20" width="40" height="36" rx="4" style="stroke:var(--ok);stroke-width:3"/><rect x="146" y="20" width="40" height="36" rx="4"/><rect x="188" y="20" width="40" height="36" rx="4"/><rect x="230" y="20" width="40" height="36" rx="4"/><rect x="272" y="20" width="40" height="36" rx="4"/><rect x="314" y="20" width="40" height="36" rx="4"/><rect x="356" y="20" width="40" height="36" rx="4"/><rect x="398" y="20" width="40" height="36" rx="4"/><rect x="440" y="20" width="40" height="36" rx="4"/><rect x="482" y="20" width="40" height="36" rx="4"/>
+    </g>
+    <g style="fill:var(--fg)"><text x="40" y="44">l</text><text x="82" y="44">o</text><text x="124" y="44">v</text><text x="166" y="44">e</text><text x="208" y="44">l</text><text x="250" y="44">e</text><text x="292" y="44">e</text><text x="334" y="44">t</text><text x="376" y="44">c</text><text x="418" y="44">o</text><text x="460" y="44">d</text><text x="502" y="44">e</text></g>
+    <g style="fill:var(--muted)" font-size="12"><text x="40" y="74">2</text><text x="82" y="74">2</text><text x="124" y="74" style="fill:var(--ok)" font-weight="700">1 ✓</text><text x="166" y="74">4</text></g>
+  </g>
+  <g style="stroke:var(--rule);fill:var(--code-bg)"><rect x="550" y="14" width="135" height="160" rx="8"/></g>
+  <g font-size="13" style="fill:var(--fg)" font-family="ui-monospace,monospace"><text x="562" y="36">counts (Map)</text><text x="562" y="58">l → 2</text><text x="562" y="76">o → 2</text><text x="562" y="94">v → 1</text><text x="562" y="112">e → 4</text><text x="562" y="130">t → 1</text><text x="562" y="148">c → 1</text><text x="562" y="166">d → 1</text></g>
+  <g font-size="13" style="fill:var(--muted)"><text x="20" y="110">Pass 1: count every character into the map, O(n).</text><text x="20" y="132">Pass 2: walk the string again; stop at the first count of 1, O(n).</text><text x="20" y="154">Walking the string (not the map) keeps "first" well defined, even though</text><text x="20" y="172">Map also preserves first-insertion order here.</text></g>
+</svg>
+</div>
+<figcaption>Pass 2 checks <code>l</code> (2), <code>o</code> (2), then <code>v</code> (1): stop. Total O(n) time, O(k) space for k distinct characters.</figcaption>
+</figure>
+<details><summary>Show solution (TypeScript)</summary>
+<pre><code>// Brute force: O(n²) time, O(1) space. Fine to say, not to ship.
+function firstUniqueBrute(s: string): string | null {
+  for (const ch of s) {
+    if (s.indexOf(ch) === s.lastIndexOf(ch)) return ch;
+  }
+  return null;
+}
+
+// Optimal: two passes over a frequency map. O(n) time, O(k) space.
+function firstNonRepeating(s: string): string | null {
+  const counts = new Map&lt;string, number&gt;();
+  for (const ch of s) counts.set(ch, (counts.get(ch) ?? 0) + 1); // for...of = code points
+  for (const ch of s) if (counts.get(ch) === 1) return ch;
+  return null;
+}</code></pre>
+<p><strong>Walk-through to say out loud:</strong> "<code>'aabbcdd'</code>: counts a2 b2 c1 d2; second pass a, a, b, b, c → c. Empty string: both loops skip, return null. All repeated: second loop finds nothing, null." <strong>Complexity:</strong> O(n) time (two linear passes), O(k) extra space, k ≤ n distinct characters (O(1) if the alphabet is fixed, such as ASCII).</p>
+<p><strong>Why not a plain object?</strong> It works for single characters, but a <code>Map</code> has no prototype keys (<code>'constructor'</code>, <code>'__proto__'</code>), keeps insertion order for every key type, and states your intent. Saying that unprompted is a senior signal.</p>
+</details>
+
+<details class="ask"><summary>Why two passes instead of one?</summary>
+<p>While reading the string you cannot know whether a character will appear again later. Only after counting everything is "count is 1" trustworthy. The second pass is over the string, so the first hit is the earliest position.</p></details>
+
+<h3>Variants interviewers ask next</h3>
+<details><summary>"Return the index instead" (the LeetCode 387 form)</summary>
+<pre><code>function firstUniqIndex(s: string): number {
+  const counts = new Map&lt;string, number&gt;();
+  for (let i = 0; i &lt; s.length; i++) counts.set(s[i], (counts.get(s[i]) ?? 0) + 1);
+  for (let i = 0; i &lt; s.length; i++) if (counts.get(s[i]) === 1) return i;
+  return -1;
+}
+// Index in UTF-16 code units. Fine for ASCII; for emoji, clarify which index the caller wants.</code></pre></details>
+<details><summary>"Make it case-insensitive and ignore punctuation, but return the original character"</summary>
+<pre><code>function firstNonRepeatingLetter(s: string): string | null {
+  const isLetter = (c: string) =&gt; /\p{L}/u.test(c);
+  const counts = new Map&lt;string, number&gt;();
+  for (const ch of s) if (isLetter(ch)) {
+    const k = ch.toLowerCase();
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  for (const ch of s) if (isLetter(ch) &amp;&amp; counts.get(ch.toLowerCase()) === 1) return ch;
+  return null;
+}
+// firstNonRepeatingLetter('sTreSS') → 'T'   (count on the normalised key, return the original)</code></pre></details>
+<details><summary>"What about emoji and accented letters?"</summary>
+<p><code>for...of</code> already fixes surrogate pairs (<code>'😀'</code> is one code point, two code units). It does not fix grapheme clusters: <code>'👨‍👦'</code> (man, zero-width joiner, boy) is three code points but one visible character. Segment into graphemes first:</p>
+<pre><code>function firstNonRepeatingGrapheme(s: string): string | null {
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const parts = Array.from(segmenter.segment(s), (x) =&gt; x.segment);
+  const counts = new Map&lt;string, number&gt;();
+  for (const g of parts) counts.set(g, (counts.get(g) ?? 0) + 1);
+  return parts.find((g) =&gt; counts.get(g) === 1) ?? null;
+}
+// '👨‍👦👨‍👧': code-point version answers '👦' (half an emoji!); grapheme version answers '👨‍👦'.</code></pre>
+<p><code>Intl.Segmenter</code> is Baseline since April 2024 (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/Segmenter">MDN</a>). Mentioning this is the "staff-level" flourish; do not lead with it.</p></details>
+<details><summary>"Characters arrive as a stream: return the first unique character so far, at any time"</summary>
+<p>You cannot re-scan the stream. Keep a <code>Set</code> of everything seen and a <code>Map</code> of current candidates; because <code>Map</code> iterates in insertion order and <code>delete</code> is O(1), the first key of the map is always the answer.</p>
+<pre><code>class FirstUniqueStream {
+  private readonly candidates = new Map&lt;string, true&gt;(); // insertion-ordered
+  private readonly seen = new Set&lt;string&gt;();
+
+  add(ch: string): void {
+    if (this.seen.has(ch)) { this.candidates.delete(ch); return; }
+    this.seen.add(ch);
+    this.candidates.set(ch, true);
+  }
+
+  first(): string | null {
+    for (const ch of this.candidates.keys()) return ch; // O(1): first key
+    return null;
+  }
+}
+// add O(1), first O(1). The classic answer uses a doubly linked list + map; Map gives you both.</code></pre>
+<p>The same "Map as an ordered hash set" trick is the heart of the LRU cache in <a href="0019-stacks-queues-graphs.html#lru">lesson <span data-ln="0019">24</span></a>.</p></details>
+
+<h2 id="c3-problem"><span class="secno">6. </span>C3: second-highest salary</h2>
+<p class="muted">Reminders: <code>??</code> falls back only on <code>null</code> or <code>undefined</code>, <code>||</code> on any falsy value. <code>sort</code> reorders the original array, <code>toSorted</code> returns a copy (<a href="0020-algorithm-patterns.html#sorting">sorting, lesson <span data-ln="0020">25</span></a>; <a href="0006-copying-equality-immutability.html#immutability">mutation, lesson <span data-ln="0006">6</span></a>).</p>
+<p class="note"><strong>Prompt:</strong> "Given an array of employee objects, find the second-highest salary." Try it first (10 minutes). The question is easy on purpose: they are grading the edge cases.</p>
+<h3>Clarifying questions worth asking</h3>
+<ul>
+<li><strong>Ties:</strong> salaries <code>[150, 150, 120]</code>. Is the second-highest 150 or 120? (Almost always: second-highest <em>distinct</em> value, 120.)</li>
+<li><strong>Return shape:</strong> the number, or the employee(s) earning it? If several employees share it, all of them?</li>
+<li><strong>Missing answer:</strong> empty array, one employee, or everyone earns the same: <code>null</code>, <code>undefined</code>, or throw?</li>
+<li><strong>Data quality:</strong> can salary be missing, negative, a string, in different currencies? (In fintech: money as integer minor units, never floats; see <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>.)</li>
+<li><strong>Generalise?</strong> Will they ask for the Nth highest next? (Yes. Say you will design for it.)</li>
+</ul>
+<details><summary>Show solution (TypeScript)</summary>
+<pre><code>type Employee = { name: string; salary: number };
+
+// One pass, O(n) time, O(1) space. Handles ties, negatives, zero, empty input.
+function secondHighestSalary(employees: readonly Employee[]): number | null {
+  let first = -Infinity;
+  let second = -Infinity;
+  for (const { salary } of employees) {
+    if (salary &gt; first) {
+      second = first;        // old max is demoted
+      first = salary;
+    } else if (salary &lt; first &amp;&amp; salary &gt; second) {
+      second = salary;       // strictly between: skips duplicates of the max
+    }
+  }
+  return second === -Infinity ? null : second;
+}
+
+// Generalised: distinct values, sorted descending. O(n log n) time, O(n) space.
+function nthHighestSalary(employees: readonly Employee[], n: number): number | null {
+  if (!Number.isInteger(n) || n &lt; 1) throw new RangeError('n must be a positive integer');
+  const distinct = [...new Set(employees.map((e) =&gt; e.salary))].sort((a, b) =&gt; b - a);
+  return distinct[n - 1] ?? null;
+}
+
+// "Who earns it?" Return every employee on that salary.
+function employeesWithNthHighest(employees: readonly Employee[], n: number): Employee[] {
+  const target = nthHighestSalary(employees, n);
+  return target === null ? [] : employees.filter((e) =&gt; e.salary === target);
+}</code></pre>
+<p><strong>Tests to say out loud:</strong> <code>[150, 150, 120, 90]</code> → 120 (the tie at the top must not be counted twice: that is what <code>salary &lt; first</code> guards); <code>[]</code> → null; <code>[5]</code> → null; <code>[5, 5]</code> → null; <code>[-5, -7]</code> → -7 (why we start at <code>-Infinity</code>, not 0); <code>[0, 10]</code> → 0 (why we compare to <code>-Infinity</code>, not use a falsy check).</p>
+<p><strong>Common bugs this catches:</strong> <code>sort((a, b) =&gt; b - a)[1]</code> returns 150 on ties; plain <code>.sort()</code> sorts as strings (<code>[90, 120, 150]</code> becomes <code>[120, 150, 90]</code>); <code>sort</code> mutates the caller's array (use <code>toSorted</code> or copy); initialising with 0 breaks negative values.</p>
+</details>
+<details><summary>Trace the one-pass version on [120, 150, 150, 90] (spoils the solution)</summary>
+<table>
+<tr><th>Salary</th><th>Rule that applies</th><th><code>first</code></th><th><code>second</code></th></tr>
+<tr><td>start</td><td></td><td>-∞</td><td>-∞</td></tr>
+<tr><td>120</td><td>new maximum</td><td>120</td><td>-∞</td></tr>
+<tr><td>150</td><td>new maximum, 120 demoted</td><td>150</td><td>120</td></tr>
+<tr><td>150</td><td>equal to max: ignored</td><td>150</td><td>120</td></tr>
+<tr><td>90</td><td>below second: ignored</td><td>150</td><td>120</td></tr>
+</table>
+</details>
+
+<h3>Variants interviewers ask next</h3>
+<details><summary>"Nth highest, but n is small and the array is huge" (top-K)</summary>
+<p>Sorting all n values is O(n log n). Keep only the k best distinct values seen so far: a min-heap of size k gives O(n log k) (heap in <a href="0019-stacks-queues-graphs.html#heap">lesson <span data-ln="0019">24</span></a>); for k = 2 that is exactly the two-variable loop above. Quickselect gives O(n) average but is rarely expected in a front-end loop.</p></details>
+<details><summary>"Now do it in SQL" (the original form of this question)</summary>
+<pre><code>-- Second-highest distinct salary, NULL when there is none
+SELECT MAX(salary) FROM employees
+WHERE salary &lt; (SELECT MAX(salary) FROM employees);
+
+-- Nth highest with a window function (ties share a rank)
+SELECT DISTINCT salary FROM (
+  SELECT salary, DENSE_RANK() OVER (ORDER BY salary DESC) AS rnk FROM employees
+) ranked WHERE rnk = 2;</code></pre>
+<p><code>DENSE_RANK</code> gives tied rows the same rank without gaps (<a href="https://www.postgresql.org/docs/current/functions-window.html">PostgreSQL: window functions</a>), which is the SQL version of "distinct values".</p></details>
+<details><summary>"Second-highest per department"</summary>
+<pre><code>function secondHighestByDept(rows: readonly (Employee &amp; { dept: string })[]): Map&lt;string, number | null&gt; {
+  const byDept = Map.groupBy(rows, (r) =&gt; r.dept);
+  return new Map([...byDept].map(([dept, list]) =&gt; [dept, secondHighestSalary(list)]));
+}
+// O(n) overall: group once, then one linear pass per group.</code></pre></details>
+
+<h2 id="optimise"><span class="secno">7. </span>Common optimisation techniques</h2>
+<div class="plain"><p>Work from the top: <strong>measure</strong>, then <strong>do less work</strong> (a better algorithm or data structure), then <strong>do it less often</strong> (cache, batch, debounce), and only then polish loops. The first two buy factors of 10 to 1000; loop style rarely matters outside hot code.</p></div>
+<table>
+<tr><th>Technique</th><th>Instead of</th><th>Do</th><th>Measured here</th></tr>
+<tr><td>Index with a <code>Set</code> or <code>Map</code></td><td><code>includes</code> / <code>find</code> inside a loop, O(n·m)</td><td>build the set once, O(n+m)</td><td>10,000 lookups: 6.6 ms → 0.17 ms</td></tr>
+<tr><td>Mutate a local accumulator</td><td><code>[...acc, x]</code> in <code>reduce</code>, O(n²)</td><td><code>push</code></td><td>5,000 items: 8 ms → 0.04 ms</td></tr>
+<tr><td>Queue with a head index</td><td><code>shift()</code> on a long array</td><td><code>queue[head++]</code></td><td>100,000 items: 560 ms → 2 ms</td></tr>
+<tr><td>One pass over big data</td><td><code>filter().map().reduce()</code></td><td>one loop</td><td>1,000,000 items: 10 ms → 4 ms</td></tr>
+<tr><td>Stop early</td><td><code>filter(p)[0]</code></td><td><code>find(p)</code>, <code>some(p)</code>, <code>break</code></td><td>depends on where the match is</td></tr>
+<tr><td>Cache results (memoise)</td><td>recomputing for the same input</td><td>a <code>Map</code> keyed by input, with a size limit</td><td>costs memory (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>)</td></tr>
+<tr><td>Do it less often</td><td>work on every keystroke or scroll event</td><td>debounce, throttle, rAF (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>)</td><td></td></tr>
+<tr><td>Batch DOM work</td><td>read, write, read, write</td><td>all reads, then all writes (<a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>)</td><td></td></tr>
+<tr><td>Render and compute only what is needed</td><td>10,000 rows, work on the main thread</td><td>virtual scroll, code splitting, Web Worker (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>)</td><td></td></tr>
+</table>
+
+<h3 id="loops">Which loop is fastest?</h3>
+<p>Summing 1,000,000 small integers, median of 15 runs in Node 24 on one laptop. The ratios change with engine, data and loop body.</p>
+<table>
+<tr><th>Loop</th><th>Time</th><th>Why</th></tr>
+<tr><td><code>for (let i…)</code></td><td>0.35 ms</td><td>Indexed reads the engine optimises best. No function calls, no iterator.</td></tr>
+<tr><td><code>reduce</code></td><td>3.3 ms</td><td rowspan="3">A callback or iterator step per element. The engine can often inline it, but not always, and these also handle holes or the iteration protocol.</td></tr>
+<tr><td><code>for…of</code></td><td>3.7 ms</td></tr>
+<tr><td><code>forEach</code></td><td>3.8 ms</td></tr>
+<tr><td><code>for…in</code></td><td>30 ms</td><td><strong>Slowest.</strong> It lists property <em>names</em> as strings, including enumerable ones from the prototype chain, then looks each one up.</td></tr>
+</table>
+<p>So <code>for…in</code> is <strong>not</strong> faster than <code>forEach</code>. It is for plain-object keys, not arrays. The fast one people usually mean is the indexed <code>for</code>, sometimes <code>for…of</code>.</p>
+<pre><code>Array.prototype.extra = 1;                 // some library adds this
+for (const k in [10, 20]) console.log(k);  // "0", "1", "extra"  (strings!)
+for (const v of [10, 20]) console.log(v);  // 10, 20</code></pre>
+<details class="ask"><summary>Should you replace every <code>forEach</code> with <code>for</code>?</summary>No. The difference here is about 3 nanoseconds per element: invisible for a few thousand items. Write the clearest version; change it when a profiler shows that loop is hot.</details>
+<details class="ask"><summary>Why might <code>for</code> be preferred even when speed does not matter?</summary>It can <code>break</code>, <code>continue</code>, <code>return</code> and <code>await</code> in sequence. <code>forEach</code> can do none of these: it ignores what the callback returns, including promises. <code>for…of</code> gives the same control with less noise.</details>
+<details class="ask"><summary>What makes the same code slow for the engine?</summary>V8 optimises for consistent shapes. Arrays with holes or mixed types, objects whose properties are added in different orders, and <code>delete</code> can push it onto slower paths (<a href="https://v8.dev/blog/elements-kinds">V8: elements kinds</a>, <a href="https://v8.dev/blog/fast-properties">V8: fast properties</a>).</details>
+<details class="ask"><summary>How do you measure without fooling yourself?</summary>Profile the real app first. In a small benchmark, use realistic data, run many times, take the median, and use the result so the engine cannot remove the work (<a href="0011-web-performance.html#tools">lab and field tools</a>).</details>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<p class="muted">Reminders: an array is itself an object, so <code>Object.keys</code> order rules apply to both; a prototype is the parent object a lookup falls back to (<a href="0005-prototypes-classes.html#model">prototypes, lesson <span data-ln="0005">4</span></a>).</p>
+<p>Type the logged values, then press <em>Check</em>. These are the built-in behaviours that break otherwise-correct solutions.</p>
+<div class="predict" data-answer="1,10,9 1,9,10">
+<pre><code>console.log(String([10, 9, 1].sort()));
+console.log(String([10, 9, 1].sort((a, b) =&gt; a - b)));</code></pre>
+<div class="why">Without a comparator, elements are converted to strings and compared by UTF-16 code units, so "10" &lt; "9" (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN</a>).</div></div>
+
+<div class="predict" data-answer="1,2,b,a">
+<pre><code>const obj = { b: 1, 2: 'x', a: 2, 1: 'y' };
+console.log(Object.keys(obj).join());</code></pre>
+<div class="why">Integer-like keys come first in ascending order, then string keys in creation order. A <code>Map</code> would give pure insertion order: b, 2, a, 1.</div></div>
+
+<div class="predict" data-answer="2 1 1">
+<pre><code>const s = '😀';
+console.log(s.length);
+console.log([...s].length);
+console.log(new Set([NaN, NaN]).size);</code></pre>
+<div class="why">One emoji outside the Basic Multilingual Plane is two UTF-16 code units, one code point. <code>Set</code> uses SameValueZero, so <code>NaN</code> is deduplicated even though <code>NaN !== NaN</code>.</div></div>
+
+<div class="predict" data-answer="2 undefined">
+<pre><code>const m = new Map();
+m.set({ id: 1 }, 'a');
+m.set({ id: 1 }, 'b');
+console.log(m.size);
+console.log(m.get({ id: 1 }));</code></pre>
+<div class="why">Object keys compare by reference: three distinct object literals, so two entries and a miss. To key by value, derive a primitive key (<code>String(id)</code>, a joined string).</div></div>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Inside a loop over n items you call <code>arr.includes(x)</code> on an n-item array. Total time?</p>
+<button>O(n): includes is a fast native method</button>
+<button>O(n log n): the engine sorts first</button>
+<button data-correct>O(n²): each includes call scans the array</button>
+<button>O(1): V8 caches the whole array contents</button>
+<div class="why"><code>includes</code> is a linear scan. Build a <code>Set</code> once (O(n)) and call <code>has</code> (O(1) average) to bring the total back to O(n).</div></div>
+
+<div class="q"><p>2. A BFS uses <code>queue.shift()</code> on a plain array. What is the cost of n dequeues?</p>
+<button data-correct>O(n²) since every shift moves the remaining items</button>
+<button>O(n) since shift is constant in all engines</button>
+<button>O(n log n) since arrays are balanced trees</button>
+<button>O(1) since engines keep arrays as ring buffers</button>
+<div class="why">Treat <code>shift</code> as O(n). Use a read index over the array or a proper queue (lesson <span data-ln="0019">24</span>). Engines have some fast paths, but you cannot rely on them, and interviewers expect you to know the default.</div></div>
+
+<div class="q"><p>3. Why prefer <code>Map</code> over a plain object for a frequency count of arbitrary strings?</p>
+<button>Map lookups are worst-case O(1) by the spec</button>
+<button>Objects cannot store more than a thousand keys</button>
+<button>Map serialises to JSON with no extra conversion</button>
+<button data-correct>Map has no prototype keys and keeps order</button>
+<div class="why">The spec only requires sublinear <em>average</em> access. The real wins: no inherited keys like <code>constructor</code>, any key type, insertion-ordered iteration, an O(1) <code>size</code>, and better behaviour under frequent add/delete. <code>JSON.stringify(map)</code> gives <code>{}</code>.</div></div>
+
+<div class="q"><p>4. Salaries <code>[150, 150, 120]</code>: what does <code>salaries.sort((a, b) =&gt; b - a)[1]</code> return?</p>
+<button>120, the second-highest distinct salary in the list</button>
+<button data-correct>150, because the duplicate maximum takes index one</button>
+<button>undefined, because sort returns a brand new array</button>
+<button>NaN, because the comparator receives the string values</button>
+<div class="why">Sorting keeps duplicates. Deduplicate with a <code>Set</code> first, or use the single-pass loop with a strict <code>salary &lt; first</code> guard.</div></div>
+
+<div class="q"><p>5. First non-repeating character with a frequency map. Which complexity is correct?</p>
+<button>O(n²) time and O(1) space for nested passes</button>
+<button>O(n log n): Map always keeps keys sorted</button>
+<button>O(1) time because Map lookups are constant time</button>
+<button data-correct>O(n) time and O(k) space, k distinct characters</button>
+<div class="why">Two sequential (not nested) linear passes are O(2n) = O(n). Space grows with the number of distinct characters, bounded by the alphabet.</div></div>
+
+<div class="q"><p>6. Since which edition does the spec require <code>Array.prototype.sort</code> to be stable?</p>
+<button>ES5, together with strict mode and JSON.parse</button>
+<button>ES2015, together with classes and arrow functions</button>
+<button data-correct>ES2019, together with Array flat and flatMap</button>
+<button>ES2023, together with the toSorted array method</button>
+<div class="why">ES2019 made stability mandatory (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN</a>). So sorting by a secondary key and then a primary key gives a correct multi-key sort, though a combined comparator is clearer (lesson <span data-ln="0020">25</span>).</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answers</h2>
+<p>Say your own version out loud first, timed (two minutes each), as if sharing your screen. Then compare.</p>
+<details><summary>Show the model answer (C2)</summary>
+<div class="answer" id="c2">
+<p>"Let me clarify first: do you want the character or its index, and what if there is none? I will return the character, or <code>null</code>. Case-sensitive? I will assume yes, and I will treat the string as code points so emoji do not split.</p>
+<p>Examples: 'leetcode' gives 'l', 'loveleetcode' gives 'v', 'aabb' and the empty string give null.</p>
+<p>The brute force is, for every character, count its occurrences across the string: O(n²). The repeated counting is the bottleneck, so I will count once into a <code>Map</code> from character to count, O(n), and then walk the string a second time and return the first character whose count is 1. I walk the string rather than the map so 'first' clearly means position in the input.</p>
+<p>[codes the two-loop function] Testing: 'aabbcdd' counts a2 b2 c1 d2; second pass reaches c. Empty string skips both loops and returns null. Complexity: O(n) time, O(k) space for k distinct characters, constant if the alphabet is fixed.</p>
+<p>If you want follow-ups: for an index I would loop by index; for case-insensitive I count on <code>toLowerCase()</code> but return the original; for full Unicode I would segment graphemes with <code>Intl.Segmenter</code>; and for a stream I keep an insertion-ordered <code>Map</code> of candidates and delete on the second sighting, so the answer is always the first key, O(1) per operation."</p>
+</div></details>
+<details><summary>Show the model answer (C3)</summary>
+<div class="answer" id="c3">
+<p>"A few questions: with ties, say 150, 150, 120, is the answer 150 or 120? I will assume second-highest <em>distinct</em> salary, so 120. What if there is no second value, an empty list, one employee, or all equal? I will return <code>null</code>. And do you want the number or the employees? I will return the number and show how to get the employees.</p>
+<p>The quick version is sort descending and take index 1, but that is O(n log n), it mutates the input, and it returns 150 on ties. Better: one pass keeping the top two distinct values. Start both at minus infinity so negative salaries work. If a salary beats the max, the old max becomes second; else if it is strictly below the max and above second, it becomes second. Strictly below is what skips duplicates of the max.</p>
+<p>[codes it] Tests: 150, 150, 120, 90 gives 120; empty gives null; 5, 5 gives null; -5, -7 gives -7. O(n) time, O(1) space.</p>
+<p>For the Nth highest I would deduplicate with a <code>Set</code> and sort descending, O(n log n), or keep a size-k min-heap for O(n log k) when n is huge and k small. To return the people, filter by that salary. And in a real fintech system, salaries would be integer minor units with a currency, so I would not compare across currencies without converting."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Is a JS object a hash map? When would you not use one?"</summary>
+<p>Effectively yes for string keys, with caveats: inherited prototype keys (use <code>Object.create(null)</code> or <code>Object.hasOwn</code>), only string/symbol keys (numbers become strings), complex ordering rules, and frequent add/delete can deoptimise. Use <code>Map</code> for dynamic dictionaries, objects for fixed-shape records.</p></details>
+<details><summary>"What is the worst case of a hash map lookup?"</summary>
+<p>O(n) if every key collides into one bucket. Real engines use good hash functions and resize, so you quote O(1) <em>average</em>. The spec deliberately only requires sublinear average access (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN</a>), so an engine could use a tree.</p></details>
+<details><summary>"Your solution is O(n) with O(n) space. Can you do O(1) space?"</summary>
+<p>Usually by sorting in place (O(n log n), mutates) or by exploiting a bounded alphabet: a fixed 26-slot array is O(1) space. State the trade-off: memory for time is almost always the right call in front-end code where n is thousands, not billions.</p></details>
+<details><summary>"How does Big-O relate to real front-end performance?"</summary>
+<p>Constant factors and memory allocation dominate at small n (a 50-item array <code>find</code> is fine). Big-O matters when n is a list of 10,000 rows, or when an O(n) operation runs per keystroke, per frame, or per change-detection cycle: then O(n) × frequency is the real cost. Measure with the Performance panel (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>), and fix with indexing (maps), memoisation (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>), debouncing (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>) or virtualisation.</p></details>
+<details><summary>"Two-sum where the same element cannot be used twice, and there may be many answers?"</summary>
+<p>Checking the map <em>before</em> inserting the current number already prevents reusing one element. For all pairs, collect instead of returning; to avoid duplicate pairs over duplicate values, sort and use two pointers skipping equal neighbours (<a href="0020-algorithm-patterns.html#two-pointers">lesson <span data-ln="0020">25</span></a>).</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN: Map</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN: Array.prototype.sort</a>.</li>
+<li>Practise the same patterns: LeetCode 1 (two sum), 49 (group anagrams), 242 (valid anagram), 387 (first unique character), 176/177 (second/Nth highest salary, SQL).</li>
+<li>Next: <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">23</span>, recursion, trees and deep diff (C1)</a>. Related: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span> (equality, Map/Set)</a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>. Mock: <a href="0022-mock-3-live-coding.html">mock 3, live coding</a>.</li>
+</ul>
+<p class="note">Stuck on anything, or want a fresh problem in the same pattern? Ask your teacher (the agent) follow-up questions in the chat: for example "give me three more frequency-map problems and time me" or "review my C3 solution".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

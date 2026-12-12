@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>31 · SOLID and friends</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 31</span><!--/crumbs--> · answers "How have you applied SOLID?" and "Which design principles do you follow?"</p>
+<h1>SOLID and friends, for people who keep forgetting what SOLID stands for</h1>
+<p><strong>Today's win:</strong> you can expand S-O-L-I-D without hesitating, give each principle in one sentence plus a front-end smell that violates it, show a bad → good refactor in Angular <em>and</em> React, and tell a 90-second "how I applied SOLID" story. Then the supporting cast: DRY, KISS, YAGNI, composition over inheritance, separation of concerns, Law of Demeter, coupling and cohesion.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: Robert C. Martin, <a href="https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html">The Single Responsibility Principle</a> and <a href="https://blog.cleancoder.com/uncle-bob/2014/05/12/TheOpenClosedPrinciple.html">The Open Closed Principle</a> (Clean Coder blog); overview with history: <a href="https://en.wikipedia.org/wiki/SOLID">Wikipedia: SOLID</a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles and patterns reference</a>.</p>
+
+<h2 id="mnemonic"><span class="secno">1. </span>The one table to remember</h2>
+<div class="plain"><p>A <strong>principle</strong> is not a law or a tool. It is a question you ask while designing: "when this changes, how much else breaks?". All five SOLID letters are different angles on that one question.</p></div>
+<p>Martin introduced the principles in his 2000 paper "Design Principles and Design Patterns"; Michael Feathers coined the acronym around 2004 (<a href="https://en.wikipedia.org/wiki/SOLID">Wikipedia: SOLID</a>). They were written for classes, but in front-end code read "module" as <em>component, service, hook or function</em>.</p>
+<table>
+<tr><th></th><th>Principle</th><th>Say it in one line</th><th>Memory hook</th><th>Front-end smell</th></tr>
+<tr><td><strong>S</strong></td><td>Single Responsibility</td><td>A module has one reason to change: one actor who would ask for the change.</td><td><em>"One boss per file."</em></td><td>A component that fetches, formats money, sorts, exports CSV and renders.</td></tr>
+<tr><td><strong>O</strong></td><td>Open/Closed</td><td>Extend behaviour by adding code, not by editing working code.</td><td><em>"New feature = new file."</em></td><td>A growing <code>switch</code>/<code>if</code> chain on a type, edited for every new case.</td></tr>
+<tr><td><strong>L</strong></td><td>Liskov Substitution</td><td>Anything that claims to be a T must work wherever a T is expected, without surprises.</td><td><em>"Swap it in, nothing breaks."</em></td><td>A subclass that throws "not supported"; a custom input that ignores <code>disabled</code>.</td></tr>
+<tr><td><strong>I</strong></td><td>Interface Segregation</td><td>Clients should not depend on methods (or props) they do not use.</td><td><em>"Ask only for what you use."</em></td><td>Passing the whole <code>user</code> object to a badge that shows a name; a 20-method service injected for one call.</td></tr>
+<tr><td><strong>D</strong></td><td>Dependency Inversion</td><td>High-level policy depends on abstractions; details plug into them.</td><td><em>"Point at the socket, not the plug."</em></td><td><code>new HttpClient()</code>, <code>fetch</code> or <code>localStorage</code> called directly inside business logic.</td></tr>
+</table>
+<p class="note">Fast recall trick: picture one screen, a <strong>transactions statement</strong>, and ask five questions. Who would ask me to change this? (S) How do I add a new payment type? (O) Can I swap the real list for a cached one? (L) What does this row actually need? (I) Can I test it without a server? (D). Every example below uses that screen.</p>
+
+<table>
+<tr><th>Letter</th><th>Plain words</th><th>The test you can run on your own code</th></tr>
+<tr><td>S</td><td>Do not mix jobs that different people will ask you to change.</td><td>Name who would request each change. More than one name means split.</td></tr>
+<tr><td>O</td><td>Add a new case without surgery on the old ones.</td><td>Count the files you must edit for the next variant.</td></tr>
+<tr><td>L</td><td>A stand-in must behave like the original.</td><td>Run the base type's tests against the subtype.</td></tr>
+<tr><td>I</td><td>Do not make people take more than they need.</td><td>Can you construct the input in a test without inventing unused fields?</td></tr>
+<tr><td>D</td><td>The important code states what it needs; details adapt to it.</td><td>Can you run the logic without network, clock or DOM?</td></tr>
+</table>
+
+<h2 id="vocab"><span class="secno">2. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Reason to change / actor</dt><dd>Martin's own clarification: SRP "is about people". "Gather together the things that change for the same reasons. Separate those things that change for different reasons." (<a href="https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html">Clean Coder, 2014</a>). It is <em>not</em> "a function does one thing".</dd>
+<dt>Open/closed</dt><dd>Defined by Bertrand Meyer (1988); Martin's phrasing: "You should be able to extend the behavior of a system without having to modify that system." (<a href="https://blog.cleancoder.com/uncle-bob/2014/05/12/TheOpenClosedPrinciple.html">Clean Coder, 2014</a>). Achieved with polymorphism, plug-in registries, composition.</dd>
+<dt>Behavioural subtyping (LSP)</dt><dd>Barbara Liskov, 1987 keynote "Data abstraction and hierarchy", formalised with Jeannette Wing in 1994. A subtype may not strengthen preconditions, weaken postconditions or break invariants (<a href="https://en.wikipedia.org/wiki/Liskov_substitution_principle">Wikipedia: LSP</a>). TypeScript checks the <em>shape</em>; LSP is about the <em>behaviour</em>, which no compiler checks.</dd>
+<dt>Interface segregation</dt><dd>"Clients should not be forced to depend upon interface methods that they do not use" (<a href="https://en.wikipedia.org/wiki/SOLID">Martin, via Wikipedia</a>). Role interfaces over header interfaces.</dd>
+<dt>Dependency inversion vs dependency injection</dt><dd>DIP is the <em>design rule</em> (depend on abstractions; the abstraction is owned by the high-level side). DI is a <em>technique</em> for supplying implementations, named by Martin Fowler and IoC advocates in 2004, with constructor, setter and interface injection variants (<a href="https://martinfowler.com/articles/injection.html">Fowler: Inversion of Control Containers and the Dependency Injection pattern</a>). Angular's injector is a DI container; you still have to design the abstractions.</dd>
+<dt>Cohesion / coupling</dt><dd>Cohesion: how strongly the parts of a module belong together (want high). Coupling: how much a module knows about others (want low). SRP and ISP raise cohesion; DIP and the Law of Demeter lower coupling.</dd>
+</dl>
+
+<details class="ask"><summary>What is coupling and what is cohesion, concretely?</summary><p>Cohesion is inside one box: do its parts change together? Coupling is between boxes: does a change in one force a change in another? A <code>utils.ts</code> with dates, money and DOM helpers has low cohesion; a component reading <code>store.state.user.prefs.theme</code> is tightly coupled to the store shape.</p></details>
+<details class="ask"><summary>Which principle would you drop first under deadline pressure?</summary><p>None is all or nothing. The cheap habits to keep are SRP at the data/UI split and DIP at network and clock boundaries, because they pay back in tests at once. OCP extension points can wait for the second variant.</p></details>
+
+<h2 id="srp"><span class="secno">3. </span>S: Single Responsibility</h2>
+<p class="muted"><strong>Quick reminder:</strong> a "custom hook" is a function whose name starts with <code>use</code> that holds reusable state logic in React (React is covered later, in the React track); the closest Angular thing is an injectable service. A "discriminated union" is a union of object types told apart by one literal field, taught in <a href="0024-discriminated-unions-typed-apis.html#model">discriminated unions (lesson <span data-ln="0024">29</span>)</a>.</p>
+<p><strong>Actors on a statement screen:</strong> the product owner (layout), finance (money formatting rules), compliance (what may be exported), the platform team (API). Four actors in one file means four reasons for merge conflicts and regressions.</p>
+<h3><span class="tier t1">Bad</span>Angular: the do-everything component</h3>
+<pre><code>@Component({ selector: 'app-statement', template: `…` })
+export class StatementComponent implements OnInit {
+  private http = inject(HttpClient);
+  txns: Txn[] = [];
+  ngOnInit() {
+    this.http.get&lt;Txn[]&gt;('/api/txns').subscribe((t) =&gt;
+      (this.txns = t.sort((a, b) =&gt; b.bookedAt.localeCompare(a.bookedAt))));      // API + sorting
+  }
+  format(t: Txn) { return (t.amountMinor / 100).toFixed(2) + ' ' + t.currency; } // finance rules (wrong for JPY!)
+  exportCsv() { /* build CSV, create Blob, click an anchor */ }                   // compliance rules
+}</code></pre>
+<h3><span class="tier t2">Good</span>Angular: one reason to change each</h3>
+<pre><code>@Injectable({ providedIn: 'root' })
+export class TxnApi {                                   // platform team: endpoints, DTO mapping
+  private http = inject(HttpClient);
+  list(): Observable&lt;Txn[]&gt; { return this.http.get&lt;Txn[]&gt;('/api/txns'); }
+}
+
+export function formatMoney(amountMinor: number, currency: string, locale = 'en-GB'): string {
+  // finance: a pure function, trivially unit-tested (real code reads minor-unit digits per currency)
+  return new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amountMinor / 100);
+}
+
+@Injectable({ providedIn: 'root' })
+export class CsvExporter { download(rows: string[][], filename: string): void { /* … */ } }   // compliance
+
+@Component({                                             // product: layout only
+  selector: 'app-statement',
+  template: `@for (t of txns(); track t.id) { &lt;app-txn-row [txn]="t" /&gt; }`,
+})
+export class StatementComponent { protected txns = toSignal(inject(TxnApi).list(), { initialValue: [] }); }</code></pre>
+<h3><span class="tier t2">Good</span>React: custom hook for data, presentational component for UI</h3>
+<pre><code>function useTransactions(api: TxnApi) {                  // data + lifecycle (lesson <span data-ln="0030">46</span>, React Day 6)
+  const [state, setState] = useState&lt;RemoteData&lt;Txn[]&gt;&gt;({ status: 'loading' });
+  useEffect(() =&gt; {
+    const ctrl = new AbortController();
+    api.list(ctrl.signal).then(
+      (txns) =&gt; setState({ status: 'success', data: txns }),
+      (error: Error) =&gt; { if (!ctrl.signal.aborted) setState({ status: 'error', error }); });
+    return () =&gt; ctrl.abort();
+  }, [api]);
+  return state;
+}
+
+function Statement() {                                    // rendering only
+  const s = useTransactions(useTxnApi());
+  if (s.status === 'loading') return &lt;p&gt;Loading…&lt;/p&gt;;
+  if (s.status === 'error') return &lt;p role="alert"&gt;{s.error.message}&lt;/p&gt;;
+  return &lt;ul&gt;{s.data.map((t) =&gt; &lt;TxnRow key={t.id} txn={t} /&gt;)}&lt;/ul&gt;;
+}</code></pre>
+<p>Container/presentational and "logic in hooks/services, markup in components" are SRP in front-end clothing (<a href="0027-design-patterns.html#container">lesson <span data-ln="0027">32</span></a>). The state union is from <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>. Over-applied SRP is a smell too: ten one-line files that always change together have <em>low</em> cohesion across files.</p>
+
+<div class="plain"><p><strong>S</strong>: one file, one boss. If finance asks for a rounding change and design asks for a layout change, they should not be editing the same file.</p></div>
+<details class="ask"><summary>How do you tell "one reason to change" from "does one thing"?</summary><p>"Does one thing" is about the size of a function and can be argued forever. "One reason to change" asks who requests the change. A function may do several steps and still answer to one person.</p></details>
+<details class="ask"><summary>Can you split too much?</summary><p>Yes. If one change always means editing five tiny files, those files belong together. That is low cohesion spread across files.</p></details>
+
+<h2 id="ocp"><span class="secno">4. </span>O: Open/Closed</h2>
+<h3><span class="tier t1">Bad</span>Edit the switch for every new case</h3>
+<pre><code>function PaymentIcon({ kind }: { kind: 'card' | 'transfer' | 'fx' }) {
+  if (kind === 'card') return &lt;CardIcon /&gt;;
+  if (kind === 'transfer') return &lt;TransferIcon /&gt;;
+  return &lt;FxIcon /&gt;;            // adding 'crypto' = edit this, the label switch, the colour switch…
+}</code></pre>
+<h3><span class="tier t2">Good</span>React: a registry checked by the compiler, and slots</h3>
+<pre><code>const ICONS = {
+  card: CardIcon, transfer: TransferIcon, fx: FxIcon,
+} satisfies Record&lt;Kind, ComponentType&gt;;          // a missing kind is a compile error (lesson <span data-ln="0023">28</span>)
+
+function PaymentIcon({ kind }: { kind: Kind }) { const Icon = ICONS[kind]; return &lt;Icon /&gt;; }
+
+// Composition: Card is closed for modification, open for any header/footer content
+function Card({ header, footer, children }: { header?: ReactNode; footer?: ReactNode; children: ReactNode }) {
+  return &lt;section&gt;{header}{children}{footer}&lt;/section&gt;;
+}</code></pre>
+<h3><span class="tier t2">Good</span>Angular: multi-providers as a plug-in point</h3>
+<pre><code>export interface PaymentMethod {
+  readonly id: string; readonly label: string;
+  canPay(amountMinor: number): boolean;
+  pay(amountMinor: number): Promise&lt;void&gt;;
+}
+export const PAYMENT_METHODS = new InjectionToken&lt;readonly PaymentMethod[]&gt;('PAYMENT_METHODS');
+
+export const paymentProviders = [
+  { provide: PAYMENT_METHODS, useClass: CardPayment, multi: true },
+  { provide: PAYMENT_METHODS, useClass: ApplePayPayment, multi: true },   // new method = new line, new class
+];
+
+@Component({ selector: 'app-checkout', template: `…` })
+export class CheckoutComponent {
+  private methods = inject(PAYMENT_METHODS);
+  amount = input.required&lt;number&gt;();
+  available = computed(() =&gt; this.methods.filter((m) =&gt; m.canPay(this.amount())));
+}</code></pre>
+<p>Angular itself is built this way: <code>HTTP_INTERCEPTORS</code>/<code>withInterceptors</code>, <code>APP_INITIALIZER</code>/<code>provideAppInitializer</code>, <code>NG_VALIDATORS</code>, router guards. Honest caveat: OCP is a direction, not a rule. Add the extension point when the second or third variant appears (YAGNI, below), not on day one.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 220" width="100%" role="img" aria-label="Open closed: the checkout component depends only on the PaymentMethod interface; card and Apple Pay implement it, and a new crypto class is added without editing the checkout." style="min-width:590px">
+<defs><marker id="g26o-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g26o-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g26o-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="75" width="190" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="115" y="95" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">CheckoutComponent</text>
+<path d="M20,104 H210" style="stroke:var(--rule)"/>
+<text x="115" y="121" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">loops over methods</text>
+<text x="115" y="138" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">(never edited)</text>
+<rect x="300" y="75" width="180" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="390" y="95" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">«PaymentMethod»</text>
+<path d="M300,104 H480" style="stroke:var(--rule)"/>
+<text x="390" y="121" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">canPay()</text>
+<text x="390" y="138" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">pay()</text>
+<rect x="560" y="10" width="180" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="650" y="30" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">CardPayment</text>
+<path d="M560,32 L483,100" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g26o-tri)"/>
+<rect x="560" y="82" width="180" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="650" y="102" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">ApplePayPayment</text>
+<path d="M560,104 L483,108" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g26o-tri)"/>
+<rect x="560" y="154" width="180" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="650" y="174" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">CryptoPayment (new)</text>
+<path d="M560,176 L483,116" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g26o-tri)"/>
+<path d="M210,108 H297" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g26o-arr)"/>
+</svg>
+</div>
+<figcaption>Solid arrow: "uses". Dashed hollow arrow: "implements". The new class plugs in on the right; nothing on the left changes.</figcaption>
+</figure>
+<details class="ask"><summary>Is a <code>switch</code> always an OCP violation?</summary><p>No. One exhaustive switch over a union you own, checked with <code>never</code>, is safe and very readable (<a href="0024-discriminated-unions-typed-apis.html#tiers">lesson <span data-ln="0024">29</span></a>). The smell is the same switch copied in many places, or a list that outsiders must extend without your code changing.</p></details>
+<details class="ask"><summary>Which design pattern usually delivers OCP?</summary><p>Strategy (swap the algorithm), plus Decorator (wrap to add behaviour) and plug-in registries: see <a href="0027-design-patterns.html#strategy">lesson <span data-ln="0027">32</span></a>.</p></details>
+
+<h2 id="lsp"><span class="secno">5. </span>L: Liskov Substitution</h2>
+<h3><span class="tier t1">Bad</span>Angular: a subtype that breaks the contract</h3>
+<pre><code>export class AccountsStore {
+  save(a: Account): Observable&lt;void&gt; { /* PUT */ }
+  load(): Observable&lt;Account[]&gt; { /* GET */ }
+}
+export class ReadonlyAccountsStore extends AccountsStore {
+  override save(): Observable&lt;void&gt; { throw new Error('Not supported'); }   // compiles; callers explode
+}
+export class CachedQuoteSource extends QuoteSource {
+  override getQuote(pair: string) { return of(this.cache.get(pair)!); }    // may return an EXPIRED quote:
+}                                                                           // weakened postcondition</code></pre>
+<p>TypeScript accepts both: the shapes match. The <em>behavioural</em> contract ("save persists", "a quote is valid until <code>expiresAt</code>") is broken. Fix by not pretending: split reader and writer roles (which is ISP), and make the cache honour expiry or not be a <code>QuoteSource</code>. In fintech, LSP violations are bugs about money (<a href="0040-multi-currency-fx.html">quotes with TTLs, lesson <span data-ln="0040">40</span></a>).</p>
+<div class="angular"><p><strong>Angular ↔ LSP in daily life.</strong> A custom form control implementing <code>ControlValueAccessor</code> claims to be substitutable for a native input inside <code>formControlName</code>. It must call <code>onChange</code> with the declared value type, call <code>onTouched</code> on blur, and implement <code>setDisabledState</code>; skip one and forms behave differently for that control only. Same for a custom <code>ErrorHandler</code>, <code>RouteReuseStrategy</code> or <code>TitleStrategy</code>: you are a subtype of a framework contract.</p></div>
+<h3><span class="tier t2">Good</span>React: wrappers that keep the native contract</h3>
+<pre><code>// Bad: looks like a button, but drops onClick, disabled, aria-*, type…
+function FancyButton({ label }: { label: string }) { return &lt;button className="fancy"&gt;{label}&lt;/button&gt;; }
+
+// Good: is-a button. Accepts and forwards everything a &lt;button&gt; accepts.
+type ButtonProps = ButtonHTMLAttributes&lt;HTMLButtonElement&gt; &amp; { variant?: 'primary' | 'ghost' };
+function Button({ variant = 'primary', className, ...rest }: ButtonProps) {
+  return &lt;button className={`btn btn-${variant} ${className ?? ''}`} {...rest} /&gt;;
+}
+function ConfirmButton(props: ButtonProps) { return &lt;Button variant="primary" {...props} /&gt;; }  // substitutable</code></pre>
+<p>Design-system rule that follows: if a component looks like a native element, it forwards native props and refs, so it can be dropped into forms, tests (<code>getByRole('button')</code>) and accessibility tooling without surprises (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>, <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>).</p>
+
+<div class="plain"><p><strong>L</strong>: if I hand you something labelled "AccountsStore", you should not need to ask which kind it really is before calling <code>save()</code>.</p></div>
+<table>
+<tr><th>Rule of the contract</th><th>Meaning</th><th>Broken when the subtype…</th></tr>
+<tr><td>Do not demand more (preconditions)</td><td>accept at least what the base accepts</td><td>rejects an amount of 0 that the base allowed</td></tr>
+<tr><td>Do not deliver less (postconditions)</td><td>promise at least what the base promised</td><td>returns an expired quote</td></tr>
+<tr><td>Keep the invariants</td><td>facts that are always true stay true</td><td>lets a balance go below its limit</td></tr>
+</table>
+<details class="ask"><summary>Why does the compiler not catch LSP violations?</summary><p>Types describe shapes, not behaviour. "<code>save()</code> returns an Observable" is checkable; "after it completes the account is stored" is not. You catch it with shared contract tests run against every implementation (<a href="0029-testing-strategy-storybook.html#strategy">lesson <span data-ln="0029">34</span></a>).</p></details>
+<details class="ask"><summary>How do you fix a subclass that must refuse an operation?</summary><p>Do not inherit the operation. Split the type into a reader and a writer and implement only the reader, so calling <code>save</code> on it is a compile error instead of a runtime surprise.</p></details>
+
+<h2 id="isp"><span class="secno">6. </span>I: Interface Segregation</h2>
+<h3><span class="tier t1">Bad</span>Fat props and fat services</h3>
+<pre><code>// The badge depends on all of Account: any field change re-renders it and couples tests to the model
+function AccountBadge({ account }: { account: Account }) { return &lt;b&gt;{account.name}&lt;/b&gt;; }
+
+// The component needs one method but depends on twenty
+class AccountService { list() {} get() {} create() {} close() {} freeze() {} exportPdf() {} /* … */ }</code></pre>
+<h3><span class="tier t2">Good</span>Client-shaped interfaces</h3>
+<pre><code>// React: ask for what you render
+function AccountSummary({ name, balanceMinor, currency }: { name: string; balanceMinor: number; currency: string }) {
+  return &lt;p&gt;{name}: {formatMoney(balanceMinor, currency)}&lt;/p&gt;;
+}
+
+// Angular / TS: role interfaces; one class may implement several
+export interface Readable&lt;T&gt; { getAll(): Observable&lt;T[]&gt; }
+export interface Writable&lt;T&gt; { save(item: T): Observable&lt;T&gt; }
+export abstract class AccountsReader implements Readable&lt;Account&gt; { abstract getAll(): Observable&lt;Account[]&gt; }
+// The statement screen injects AccountsReader only: it cannot freeze an account by accident</code></pre>
+<p>Front-end bonuses: narrow props work better with <code>React.memo</code> and Angular <code>OnPush</code>/signal inputs (fewer reasons to re-render: <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a>); split contexts by update frequency for the same reason (Q11); narrow interfaces are easier to fake in Storybook stories and tests. Caveat: passing ten primitives instead of one object is also a smell; pass a small <em>view model</em> (<code>Pick&lt;Account, 'name' | 'balanceMinor' | 'currency'&gt;</code>).</p>
+
+<div class="plain"><p><strong>I</strong>: a badge needs a name, so ask for a name. Asking for the whole account ties the badge to every field of the account.</p></div>
+<details class="ask"><summary>ISP and SRP sound alike. What is the difference?</summary><p>SRP looks at the provider: how many reasons does this module have to change? ISP looks at the consumer: how much of the provider must I know about? A service can be cohesive and still hand each client a narrower role interface.</p></details>
+
+<h2 id="dip"><span class="secno">7. </span>D: Dependency Inversion</h2>
+<h3><span class="tier t1">Bad</span>Policy welded to details</h3>
+<pre><code>export class QuoteService {
+  async secondsLeft(pair: string) {
+    const q = await fetch(`/api/fx/${pair}`).then((r) =&gt; r.json());   // detail: transport
+    return (Date.parse(q.expiresAt) - Date.now()) / 1000;            // detail: real clock, untestable
+  }
+}</code></pre>
+<h3><span class="tier t2">Good</span>Angular: abstract classes as tokens, providers choose details</h3>
+<pre><code>export abstract class Clock { abstract now(): Date }
+export abstract class QuoteRepository {
+  abstract getQuote(pair: string): Observable&lt;{ rate: number; expiresAt: string }&gt;;
+}
+
+@Injectable({ providedIn: 'root' })
+export class QuoteService {                       // high-level policy: owns the abstractions it needs
+  private repo = inject(QuoteRepository);
+  private clock = inject(Clock);
+  secondsLeft$(pair: string) {
+    return this.repo.getQuote(pair).pipe(
+      map((q) =&gt; Math.max(0, (Date.parse(q.expiresAt) - this.clock.now().getTime()) / 1000)));
+  }
+}
+
+export const appProviders = [
+  { provide: QuoteRepository, useClass: HttpQuoteRepository },   // or WebSocketQuoteRepository, or a fake in tests
+  { provide: Clock, useClass: SystemClock },                      // tests: { provide: Clock, useValue: fixedClock }
+];</code></pre>
+<p>An abstract class works as both the TypeScript type and the runtime DI token; for interfaces or config objects use <code>InjectionToken&lt;T&gt;</code> (<a href="https://angular.dev/api/core/InjectionToken">Angular docs</a>, <a href="0023-typescript-generics.html">lesson <span data-ln="0023">28</span></a>).</p>
+<h3><span class="tier t2">Good</span>React: context as the injector</h3>
+<pre><code>interface TxnApi { list(signal?: AbortSignal): Promise&lt;Txn[]&gt; }
+const TxnApiContext = createContext&lt;TxnApi | null&gt;(null);
+function useTxnApi(): TxnApi {
+  const api = useContext(TxnApiContext);
+  if (!api) throw new Error('TxnApiContext missing');
+  return api;
+}
+// App: &lt;TxnApiContext.Provider value={httpTxnApi}&gt;   Story/test: value={fakeTxnApi}</code></pre>
+<p>React has no DI container; props and context <em>are</em> the injection mechanism (and module mocking in tests is the service-locator shortcut). TanStack Query's <code>QueryClientProvider</code> and Redux's <code>&lt;Provider store&gt;</code> are DI via context (<a href="../React/reference/syllabus.html">React course, Day 11</a>).</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 250" width="100%" role="img" aria-label="Dependency inversion. Before: QuoteService points down at fetch and the system clock. After: QuoteService points at abstractions it owns, and the HTTP repository and system clock point up at those abstractions." style="min-width:590px">
+<defs><marker id="g26d-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g26d-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g26d-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<text x="180" y="20" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--bad)">Before</text>
+<text x="560" y="20" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--ok)">After</text>
+<rect x="90" y="35" width="180" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="180" y="55" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">QuoteService</text>
+<rect x="30" y="185" width="140" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="100" y="205" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">fetch()</text>
+<rect x="200" y="185" width="140" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="270" y="205" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Date.now()</text>
+<path d="M150,69 L105,182" fill="none" style="stroke:var(--bad)" stroke-width="1.6" marker-end="url(#g26d-bad)"/>
+<path d="M210,69 L265,182" fill="none" style="stroke:var(--bad)" stroke-width="1.6" marker-end="url(#g26d-bad)"/>
+<path d="M380,30 V240" fill="none" style="stroke:var(--rule)" stroke-width="1.6"/>
+<rect x="470" y="35" width="180" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="560" y="55" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">QuoteService</text>
+<rect x="400" y="110" width="160" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="480" y="130" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">«QuoteRepository»</text>
+<rect x="590" y="110" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="665" y="130" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">«Clock»</text>
+<rect x="400" y="185" width="160" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="480" y="205" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">HttpQuoteRepository</text>
+<rect x="590" y="185" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="665" y="205" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">SystemClock</text>
+<path d="M530,69 L490,107" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g26d-arr)"/>
+<path d="M600,69 L655,107" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g26d-arr)"/>
+<path d="M480,185 V147" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g26d-tri)"/>
+<path d="M665,185 V147" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g26d-tri)"/>
+<text x="560" y="238" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">details now point at the policy's interfaces</text>
+</svg>
+</div>
+<figcaption>The "inversion": the lower arrows now point upwards, towards an interface owned by the business code.</figcaption>
+</figure>
+<div class="plain"><p><strong>D</strong>: the important code says "I need something that can give me a quote and something that can tell the time". It does not care whether that is HTTP, a WebSocket or a fake in a test.</p></div>
+<details class="ask"><summary>Why an abstract class and not an <code>interface</code> for the Angular token?</summary><p>Interfaces are erased at compile time, so there is nothing to use as a lookup key at runtime. An abstract class survives compilation and serves as both type and token.</p></details>
+<details class="ask"><summary>When is direct <code>fetch</code> fine?</summary><p>In a leaf adapter whose whole job is transport, or a throwaway script. Invert where there is logic worth testing or an implementation that really varies; otherwise the interface is ceremony.</p></details>
+<details class="ask"><summary>Is mocking a module (<code>vi.mock</code>) as good as injecting?</summary><p>It works, but the dependency stays hidden in imports and the test is tied to file paths. An injected dependency is visible in the signature.</p></details>
+
+<h2 id="more"><span class="secno">8. </span>The supporting cast</h2>
+<table>
+<tr><th>Principle</th><th>One line (with source)</th><th>Front-end example</th><th>Misuse</th></tr>
+<tr><td><strong>DRY</strong></td><td>"Every piece of knowledge must have a single, unambiguous, authoritative representation within a system" (Hunt and Thomas, <em>The Pragmatic Programmer</em>, 1999; <a href="https://en.wikipedia.org/wiki/Don%27t_repeat_yourself">Wikipedia</a>). About <em>knowledge</em>, not identical-looking code.</td><td>One Zod schema → type + validation; one <code>CURRENCIES</code> array → union type; design tokens.</td><td>Merging two similar components that change for different actors (violates SRP). Prefer duplication over the wrong abstraction; the "rule of three".</td></tr>
+<tr><td><strong>KISS</strong></td><td>Keep it simple: the simplest design that meets today's requirements.</td><td>A signal or <code>useState</code> before a global store; CSS before JS animation.</td><td>"Simple" as an excuse for no structure in a large app.</td></tr>
+<tr><td><strong>YAGNI</strong></td><td>Do not build capabilities for presumed future features; it does not forbid effort that makes code easier to change (<a href="https://martinfowler.com/bliki/Yagni.html">Fowler: Yagni</a>).</td><td>No plugin system for a single payment method; no generic table engine for two tables.</td><td>Skipping tests or refactoring "because YAGNI": Fowler says YAGNI depends on malleable code.</td></tr>
+<tr><td><strong>Composition over inheritance</strong></td><td>"Favour object composition over class inheritance" (Gamma et al., <em>Design Patterns</em>, 1994, p. 20; <a href="https://en.wikipedia.org/wiki/Composition_over_inheritance">Wikipedia</a>).</td><td>React is composition-only (children, hooks); Angular: inject services, host directives, functional guards/interceptors instead of base classes.</td><td>Deep <code>BaseComponent</code> hierarchies with lifecycle hooks; mixins nobody can trace.</td></tr>
+<tr><td><strong>Separation of concerns</strong></td><td>Address one concern at a time (Dijkstra, 1974: <a href="https://www.cs.utexas.edu/~EWD/transcriptions/EWD04xx/EWD447.html">EWD447, On the role of scientific thought</a>).</td><td>Layers: UI / state / data access / domain; smart vs presentational components.</td><td>Separating by technology (HTML, CSS, JS files) and calling it SoC.</td></tr>
+<tr><td><strong>Law of Demeter</strong></td><td>"Only talk to your immediate friends" (Holland, Northeastern University, 1987; <a href="https://en.wikipedia.org/wiki/Law_of_Demeter">Wikipedia</a>).</td><td><code>account.canWithdraw(x)</code> instead of <code>account.limits.daily.remaining &gt; x</code>; selectors instead of reaching into store shape.</td><td>Counting dots mechanically: fluent APIs and RxJS pipes are fine.</td></tr>
+<tr><td><strong>High cohesion, low coupling</strong></td><td>Things that change together live together; modules know little about each other.</td><td>Feature folders/libs; Nx module-boundary rules (<a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>).</td><td>A <code>shared/</code> folder that everything imports.</td></tr>
+</table>
+<details class="ask example"><summary>Law of Demeter</summary><pre><code>// Reaches through three objects: breaks if any of them changes shape
+const city = order.customer.address.city;
+
+// Ask the nearest collaborator instead
+const city2 = order.shippingCity();</code></pre></details>
+<details class="ask example"><summary>composition over inheritance</summary><pre><code>const withLog = (save: (n: number) =&gt; number) =&gt; (n: number) =&gt; {
+  console.log('saving', n);
+  return save(n);
+};
+const save = withLog((n) =&gt; n * 2);
+console.log(save(2)); // saving 2, then 4</code></pre></details>
+<details class="ask example"><summary>DRY is about one rule, not about similar-looking lines</summary><pre><code>const MAX_TRANSFER_MINOR = 1_000_000;      // one rule, one home
+const canSend = (minor: number) =&gt; minor &lt;= MAX_TRANSFER_MINOR;
+
+// Two constants that happen to be 10 today but change for different
+// reasons (page size, retry limit) should stay separate.</code></pre></details>
+
+<table>
+<tr><th>Symptom you notice</th><th>Likely principle</th><th>First move</th></tr>
+<tr><td>Merge conflicts between unrelated features in one file</td><td>S, cohesion</td><td>split by who asks for changes</td></tr>
+<tr><td>Every new type means editing many files</td><td>O</td><td>registry, strategy or provider</td></tr>
+<tr><td><code>if (x instanceof SpecialCase)</code> in callers</td><td>L</td><td>split the type, or fix the subtype</td></tr>
+<tr><td>Test needs a huge fixture for a small component</td><td>I</td><td>narrow the props</td></tr>
+<tr><td>Test cannot run without network or real time</td><td>D</td><td>inject the dependency</td></tr>
+<tr><td>Same business rule written in three places</td><td>DRY</td><td>one source of truth</td></tr>
+<tr><td>Layers of abstraction with one implementation</td><td>KISS, YAGNI</td><td>inline it</td></tr>
+</table>
+<details class="ask"><summary>DRY: two functions look identical. Merge them?</summary><p>Only if they encode the same rule. A card fee and a transfer fee that are both 0.5% today will change separately; merging creates a flag parameter the day they differ.</p></details>
+<details class="ask"><summary>What does the Law of Demeter protect you from?</summary><p>Knowledge of other objects' insides. If you write <code>a.b.c.d</code> to make a decision, three shapes can break you. Ask <code>a</code> the question instead.</p></details>
+<details class="ask"><summary>Why composition over inheritance?</summary><p>A subclass gets everything the parent does, now and in future, and can only have one parent. Composition picks just the parts it needs and lets you swap them, including in tests.</p></details>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Martin's own clarification of the Single Responsibility Principle is:</p>
+<button>Every function should do exactly one small thing</button>
+<button data-correct>A module should answer to only one actor</button>
+<button>Every class should expose exactly one public method</button>
+<button>Each file should contain exactly one exported symbol</button>
+<div class="why">"This principle is about people": gather things that change for the same reasons. "Does one thing" is a different (function-level) guideline.</div></div>
+
+<div class="q"><p>2. Adding a new payment method requires editing five switch statements. Which principle is violated?</p>
+<button>Interface Segregation, because the switch is large</button>
+<button>Liskov Substitution, because the methods are different</button>
+<button data-correct>Open/Closed, because each extension needs a modification</button>
+<button>Dependency Inversion, because switches are always concrete</button>
+<div class="why">New behaviour should arrive as new code (a class, a registry entry, a provider), not as edits scattered through working code.</div></div>
+
+<div class="q"><p>3. A subclass overrides <code>save()</code> to throw "not supported". TypeScript compiles it. Which principle breaks?</p>
+<button data-correct>Liskov Substitution: callers of the base type fail</button>
+<button>Single Responsibility: the class now has two jobs</button>
+<button>Open/Closed: the base class had to be modified</button>
+<button>Dependency Inversion: it depends on a concrete class</button>
+<div class="why">The shape matches, the behaviour does not. LSP is about behavioural contracts, which the type checker cannot see.</div></div>
+
+<div class="q"><p>4. Which is dependency <em>inversion</em> rather than just dependency injection?</p>
+<button>Using inject() instead of constructor parameters</button>
+<button>Registering every service with providedIn root</button>
+<button data-correct>The feature owns the abstract QuoteRepository</button>
+<button>Creating services inside the component constructor</button>
+<div class="why">Inversion is about who owns the abstraction: the high-level policy defines the interface, the low-level detail implements it. Injection is merely how the implementation arrives.</div></div>
+
+<div class="q"><p>5. A badge component takes <code>account: Account</code> but only renders the name. Best fix?</p>
+<button>Wrap the badge in memo and keep the prop</button>
+<button data-correct>Accept only the name, or a picked view model</button>
+<button>Move the account object into a global store instead</button>
+<button>Extend the Account interface with a badge field too</button>
+<div class="why">Interface segregation for props: depend only on what you use. It also reduces re-renders and makes stories and tests trivial.</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (90 seconds)</h2>
+<p>Use a real story from your own work if you have one (Angular migrations are perfect). Say it out loud first, then compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="solid">
+<p>"SOLID is five object-oriented design principles from Robert Martin: Single responsibility, Open/closed, Liskov substitution, Interface segregation and Dependency inversion. In front-end code I apply them to components, services and hooks rather than only to classes.</p>
+<p>A concrete example: on a transactions screen we had one large component that fetched data, sorted it, formatted money and exported CSV. Finance, compliance and product all requested changes to that file, which is exactly what SRP warns about: one module, several reasons to change. I split it into a data-access service, a pure money-formatting function, an exporter service and a presentational component. The formatting function became trivially unit-tested, and changes stopped colliding.</p>
+<p>For open/closed, payment methods were a growing switch. I turned them into a <code>PaymentMethod</code> interface registered through an Angular multi-provider, so a new method is a new class and one provider line; in React I'd use a typed registry or composition with slots. Dependency inversion is what Angular DI makes natural: the feature depends on an abstract <code>QuoteRepository</code> and a <code>Clock</code>, and providers choose HTTP, WebSocket or a fake in tests and Storybook; in React, context plays the injector role. Interface segregation shows up as narrow props and role interfaces, which also helps <code>OnPush</code> and memoisation. Liskov is the subtle one: types can match while behaviour breaks, like a custom form control that ignores disabled state, so I treat framework contracts like <code>ControlValueAccessor</code> as behavioural contracts and test them.</p>
+<p>And I apply them pragmatically: I add extension points when the second or third variant shows up, not speculatively, because YAGNI and KISS matter as much as SOLID."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Isn't SOLID only for OOP? React is functional."</summary>
+<p>The principles are about managing change and dependencies, not classes. Hooks and components have responsibilities (S); composition via children and render props is open/closed (O); a component that claims to be an input must behave like one (L); props are interfaces (I); context and props are dependency injection (D). Martin himself frames SRP around modules and people.</p></details>
+<details><summary>"Give an example where applying SOLID made things worse."</summary>
+<p>Premature abstraction: an "extensible" chart framework built for one chart type, with factories and interfaces nobody else implemented. Every change touched four files. Collapsing it to one component made it simpler; we re-extracted an interface when a second chart type actually arrived. Rule of three plus YAGNI.</p></details>
+<details><summary>"How do you enforce these principles across a team?"</summary>
+<p>Architecture rules in tooling (Nx module boundaries / ESLint import rules, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>), code-review checklists, ADRs for decisions, and tests that make bad coupling painful: if a component needs five providers to render in Storybook, it has too many dependencies.</p></details>
+<details><summary>"DI vs a service locator?"</summary>
+<p>With a locator, the class asks a registry for its dependency; with injection, it is handed one. Fowler notes every user of a locator depends on the locator, while injected classes do not (<a href="https://martinfowler.com/articles/injection.html">Fowler, 2004</a>). Angular's <code>inject()</code> looks like a locator call but is still resolved by the injector hierarchy at construction time, which is why it only works in an injection context.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: Martin on <a href="https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html">SRP</a> and <a href="https://blog.cleancoder.com/uncle-bob/2014/05/12/TheOpenClosedPrinciple.html">OCP</a>; <a href="https://martinfowler.com/articles/injection.html">Fowler on DI</a>; <a href="https://martinfowler.com/bliki/Yagni.html">Fowler on YAGNI</a>.</li>
+<li>Next: <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span>, design patterns</a>: most patterns are SOLID applied (Strategy is OCP, Adapter and Facade are DIP/ISP at a boundary). Then <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span>, architecture at scale</a>. Previous: <a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">30</span></a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles and patterns reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review this component of mine against SOLID" or "grill me on Liskov with three more examples".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>30 · Utility, mapped and conditional types</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#typescript">Part 4: TypeScript</a> · Lesson 30</span><!--/crumbs--> · answers question 24 ("Which utility types do you use, and how?")</p>
+<h1>Utility, mapped and conditional types</h1>
+<p><strong>Today's win:</strong> you can name the built-in utility types with a real use for each, rebuild the important ones from mapped and conditional types in an interview, and explain <code>infer</code>, key remapping with <code>as</code>, distributive conditionals and template literal types. You also get a short, honest answer to "when is type-level code too clever?".</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://www.typescriptlang.org/docs/handbook/utility-types.html">TypeScript Handbook: Utility Types</a>, then <a href="https://www.typescriptlang.org/docs/handbook/2/mapped-types.html">Mapped Types</a>, <a href="https://www.typescriptlang.org/docs/handbook/2/conditional-types.html">Conditional Types</a> and <a href="https://www.typescriptlang.org/docs/handbook/2/template-literal-types.html">Template Literal Types</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Utility type</dt><dd>A generic type shipped in the standard lib (<code>lib.es5.d.ts</code> and friends) that transforms another type: <code>Partial</code>, <code>Pick</code>, <code>ReturnType</code>… (<a href="https://www.typescriptlang.org/docs/handbook/utility-types.html">Handbook: Utility Types</a>). Most are a one-line mapped or conditional type.<details class="ask example"><summary>one type in, another out</summary><pre><code>type User = { id: string; name: string };
+type Draft = Partial&lt;User&gt;;      // { id?: string; name?: string }
+type Ref = Pick&lt;User, 'id'&gt;;     // { id: string }</code></pre></details></dd>
+<dt>Mapped type</dt><dd><code>{ [K in Keys]: … }</code>: builds an object type by iterating over a union of keys, usually <code>keyof T</code>. Can add or remove <code>readonly</code> and <code>?</code> with <code>+</code>/<code>-</code> (<a href="https://www.typescriptlang.org/docs/handbook/2/mapped-types.html#mapping-modifiers">Handbook: mapping modifiers</a>).<details class="ask example"><summary>a loop over keys</summary><pre><code>type Flags = { [K in 'a' | 'b']: boolean }; // { a: boolean; b: boolean }</code></pre></details></dd>
+<dt>Key remapping (<code>as</code>) <span class="d">(TS 4.1)</span></dt><dd><code>[K in keyof T as NewKey]</code>: renames keys (often with template literals) or filters them by mapping to <code>never</code> (<a href="https://www.typescriptlang.org/docs/handbook/2/mapped-types.html#key-remapping-via-as">Handbook: key remapping</a>).<details class="ask example"><summary>rename or drop</summary><pre><code>type P = { id: 1; secret: 2 };
+type Public = { [K in keyof P as Exclude&lt;K, 'secret'&gt;]: P[K] }; // { id: 1 }</code></pre></details></dd>
+<dt>Conditional type</dt><dd><code>T extends U ? X : Y</code>: a type-level ternary on assignability (<a href="https://www.typescriptlang.org/docs/handbook/2/conditional-types.html">Handbook: Conditional Types</a>).<details class="ask example"><summary>a type-level ternary</summary><pre><code>type IsText&lt;T&gt; = T extends string ? 'yes' : 'no';
+type A = IsText&lt;'hi'&gt;; // "yes"
+type B = IsText&lt;7&gt;;    // "no"</code></pre></details></dd>
+<dt><code>infer</code></dt><dd>Declares a type variable inside the <code>extends</code> clause to capture part of a type: <code>T extends Promise&lt;infer V&gt; ? V : T</code>. With overloaded functions it infers from the last signature.<details class="ask example"><summary>capturing the slot</summary><pre><code>type Item&lt;T&gt; = T extends (infer E)[] ? E : never;
+type A = Item&lt;string[]&gt;; // string
+type B = Item&lt;number&gt;;   // never (not an array)</code></pre></details></dd>
+<dt>Distributive conditional type</dt><dd>When the checked type is a naked type parameter and receives a union, the conditional is applied to each member and the results are unioned. Wrap both sides in brackets (<code>[T] extends [U]</code>) to stop it (<a href="https://www.typescriptlang.org/docs/handbook/2/conditional-types.html#distributive-conditional-types">Handbook: distributive</a>).</dd>
+<dt>Template literal type</dt><dd><code>`on${Capitalize&lt;E&gt;}`</code>: string types built like template strings; unions in slots produce the cross product. Intrinsics: <code>Uppercase</code>, <code>Lowercase</code>, <code>Capitalize</code>, <code>Uncapitalize</code> (<a href="https://www.typescriptlang.org/docs/handbook/2/template-literal-types.html">Handbook</a>).<details class="ask example"><summary>strings built in types</summary><pre><code>type Route = `/${'users' | 'cards'}`; // "/users" | "/cards"</code></pre></details></dd>
+<dt>Homomorphic mapped type</dt><dd>A mapped type over <code>keyof T</code> (like <code>Partial</code>): it preserves the original <code>readonly</code>/optional modifiers unless told otherwise. <code>Pick</code> and <code>Record</code> over arbitrary keys do not have a source object to copy from.<details class="ask example"><summary>modifiers carried over</summary><pre><code>type Src = { readonly id: string; note?: string };
+type Flags&lt;T&gt; = { [K in keyof T]: boolean };
+type F = Flags&lt;Src&gt;; // { readonly id: boolean; note?: boolean }</code></pre></details></dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>Mental model: types are values, utility types are functions</h2>
+<div class="plain"><p>These are small programs that run inside the compiler. They take a type and hand back a new type, so you describe a shape once and derive the variations from it.</p><p><strong>Mapped</strong> = "for each key, do this". <strong>Conditional</strong> = "if the type looks like this, give that". <strong><code>infer</code></strong> = "and tell me what was in that slot".</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 200" width="100%" role="img" aria-label="Three building blocks: keyof and indexed access read a type, mapped types iterate over keys to build objects, conditional types branch and use infer to extract parts. Utility types are compositions of these." style="min-width:550px">
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="30" width="230" height="120" rx="10"/>
+    <rect x="265" y="30" width="230" height="120" rx="10"/>
+    <rect x="520" y="30" width="230" height="120" rx="10"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="125" y="56">Read: keyof, T[K]</text><text x="380" y="56">Loop: mapped types</text><text x="635" y="56">Branch: conditional</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle">
+    <text x="125" y="82">keyof User → "id" | "name"</text><text x="125" y="104">User["roles"] → string[]</text><text x="125" y="126">Arr[number] → element</text>
+    <text x="380" y="82">{ [K in keyof T]?: T[K] }</text><text x="380" y="104">+/- readonly, +/- ?</text><text x="380" y="126">as `get${K}` / as never</text>
+    <text x="635" y="82">T extends U ? X : Y</text><text x="635" y="104">infer R (extract)</text><text x="635" y="126">distributes over unions</text>
+  </g>
+  <text x="380" y="182" text-anchor="middle" font-size="12.5" style="fill:var(--muted)">Partial = loop + ?   ·   Exclude = branch over a union   ·   Omit = Pick + Exclude   ·   ReturnType = branch + infer</text>
+</svg>
+</div>
+<figcaption>Every utility type is a composition of three primitives. If you can write each primitive from memory, you can rebuild any utility on a whiteboard.</figcaption>
+</figure>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 210" width="100%" role="img" aria-label="Type flow of Partial: the keys of User, id and name, are visited one at a time and each becomes an optional property with the same value type." style="min-width:590px">
+<defs><marker id="g25m-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g25m-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g25m-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="45" width="170" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="105" y="65" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">User</text>
+<path d="M20,74 H190" style="stroke:var(--rule)"/>
+<text x="105" y="91" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">id: string</text>
+<text x="105" y="108" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">name: string</text>
+<rect x="290" y="45" width="180" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="380" y="65" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">loop over keyof User</text>
+<path d="M290,74 H470" style="stroke:var(--rule)"/>
+<text x="380" y="91" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">K = "id"</text>
+<text x="380" y="108" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">K = "name"</text>
+<rect x="570" y="45" width="170" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="655" y="65" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Partial&lt;User&gt;</text>
+<path d="M570,74 H740" style="stroke:var(--rule)"/>
+<text x="655" y="91" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">id?: string</text>
+<text x="655" y="108" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">name?: string</text>
+<path d="M190,85 H287" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25m-arr)"/>
+<path d="M470,85 H567" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25m-arr)"/>
+<text x="380" y="150" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--fg)">{ [K in keyof T]?: T[K] }</text>
+<text x="380" y="175" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">K takes each key in turn; ? is added; T[K] copies the value type.</text>
+</svg>
+</div>
+<figcaption>A mapped type is a <code>for</code> loop over keys, written as a type.</figcaption>
+</figure>
+
+<h2 id="table"><span class="secno">3. </span>The built-ins, with a real use for each</h2>
+<p class="muted">Reminders: <code>keyof T</code> is the union of T's key names and <code>T[K]</code> the type of that property (<a href="0023-typescript-generics.html#tiers">keyof, lesson <span data-ln="0023">28</span></a>); a union <code>A | B</code> means "one of these" (<a href="0024-discriminated-unions-typed-apis.html#narrowing">narrowing, lesson <span data-ln="0024">29</span></a>).</p>
+<table>
+<tr><th>Utility</th><th>Does</th><th>Built from</th><th>Front-end use</th></tr>
+<tr><td><code>Partial&lt;T&gt;</code></td><td>All props optional</td><td>mapped <code>?</code></td><td>PATCH payloads, <code>patchValue</code>, test-fixture overrides</td></tr>
+<tr><td><code>Required&lt;T&gt;</code></td><td>All props required</td><td>mapped <code>-?</code></td><td>Config after defaults are merged</td></tr>
+<tr><td><code>Readonly&lt;T&gt;</code></td><td>All props readonly (shallow)</td><td>mapped <code>readonly</code></td><td>Store state, inputs, signals' values</td></tr>
+<tr><td><code>Record&lt;K, V&gt;</code></td><td>Object with keys K, values V</td><td>mapped over K</td><td>Lookup tables keyed by a union (<code>Record&lt;Currency, Rate&gt;</code>): forgetting a key is an error</td></tr>
+<tr><td><code>Pick&lt;T, K&gt;</code> / <code>Omit&lt;T, K&gt;</code></td><td>Keep / drop keys</td><td>mapped; Omit = Pick + Exclude</td><td>Create DTOs (<code>Omit&lt;User, 'id'&gt;</code>), narrow component props</td></tr>
+<tr><td><code>Exclude&lt;U, X&gt;</code> / <code>Extract&lt;U, X&gt;</code></td><td>Filter union members</td><td>distributive conditional</td><td>Remove a state from a status union; pick event names</td></tr>
+<tr><td><code>NonNullable&lt;T&gt;</code></td><td>Remove <code>null | undefined</code></td><td><code>T &amp; {}</code></td><td>After a guard; assertion helpers</td></tr>
+<tr><td><code>ReturnType&lt;F&gt;</code> / <code>Parameters&lt;F&gt;</code></td><td>Function's return / params tuple</td><td>conditional + <code>infer</code></td><td>Type of a factory's output, wrapping a third-party function, <code>ReturnType&lt;typeof setTimeout&gt;</code></td></tr>
+<tr><td><code>Awaited&lt;T&gt;</code> <span class="muted">(4.5)</span></td><td>Recursively unwrap promises</td><td>recursive conditional</td><td><code>Awaited&lt;ReturnType&lt;typeof fetchUser&gt;&gt;</code></td></tr>
+<tr><td><code>InstanceType&lt;C&gt;</code> / <code>ConstructorParameters&lt;C&gt;</code></td><td>Instance / ctor params of a class type</td><td>conditional + <code>infer</code></td><td>Generic factories, DI helpers, test harnesses</td></tr>
+<tr><td><code>NoInfer&lt;T&gt;</code> <span class="muted">(5.4)</span></td><td>Block inference from a position</td><td>intrinsic</td><td>Defaults that must match other args (<a href="0023-typescript-generics.html#tiers">lesson <span data-ln="0023">28</span></a>)</td></tr>
+<tr><td><code>Uppercase</code> … <code>Uncapitalize</code></td><td>String-literal casing</td><td>intrinsic</td><td>Event and getter names in template literal types</td></tr>
+<tr><td><code>ThisParameterType</code>, <code>OmitThisParameter</code>, <code>ThisType</code></td><td><code>this</code> typing helpers</td><td>conditional / marker</td><td>Rare: library code, mixins (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>)</td></tr>
+</table>
+<p class="note">Two traps worth saying out loud: <code>Readonly</code> is <em>shallow</em> (nested objects stay mutable), and <code>Omit&lt;T, K&gt;</code> accepts any key, even ones not in <code>T</code>, so a typo silently omits nothing. A stricter <code>StrictOmit&lt;T, K extends keyof T&gt;</code> is a common team helper.</p>
+<details class="ask example"><summary>both traps in code</summary><pre><code>type S = Readonly&lt;{ theme: { mode: string } }&gt;;
+declare const s: S;
+s.theme.mode = 'x';          // allowed: only s.theme itself is readonly
+type StrictOmit&lt;T, K extends keyof T&gt; = Omit&lt;T, K&gt;;
+type Bad = StrictOmit&lt;{ id: 1 }, 'di'&gt;; // error: 'di' is not a key</code></pre></details>
+
+<details class="ask"><summary><code>Pick</code> or <code>Omit</code>: does it matter?</summary><p>Yes, for what happens when the source type grows. <code>Pick</code> is an allow list: a new sensitive field stays out. <code>Omit</code> is a deny list: the new field flows through. Prefer <code>Pick</code> for anything leaving your app or shown to users.</p></details>
+<details class="ask"><summary>What does <code>Omit</code> do to a discriminated union?</summary><p>It flattens it. <code>Omit</code> is not distributive, so <code>keyof</code> sees only the common keys and the per-member fields are lost. Wrap it in a conditional type to apply it member by member.</p><pre><code>type Shape = { kind: 'a'; id: string; x: number } | { kind: 'b'; id: string; y: string };
+type Collapsed = Omit&lt;Shape, 'id'&gt;;          // only { kind: 'a' | 'b' }
+type DistributiveOmit&lt;T, K extends PropertyKey&gt; = T extends unknown ? Omit&lt;T, K&gt; : never;
+type Kept = DistributiveOmit&lt;Shape, 'id'&gt;;   // { kind: 'a'; x } | { kind: 'b'; y }</code></pre></details>
+<details class="ask"><summary>Does <code>Partial&lt;T&gt;</code> make a safe PATCH type?</summary><p>Only partly. It accepts <code>{}</code> and, without <code>exactOptionalPropertyTypes</code>, explicit <code>undefined</code>. Pick the fields that are really editable first (<code>Partial&lt;Pick&lt;…&gt;&gt;</code>) and validate on the server.</p></details>
+<details class="ask"><summary>Is <code>Record&lt;string, number&gt;</code> telling the truth?</summary><p>Not for missing keys: <code>rec["nope"]</code> is typed <code>number</code> but is <code>undefined</code> at runtime. Turn on <code>noUncheckedIndexedAccess</code>, or key the record by a finite union so every key must exist.</p></details>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Using them on a domain model</h3>
+<pre><code>interface User { id: string; name: string; email?: string; readonly createdAt: Date; roles: string[] }
+
+type NewUser   = Omit&lt;User, 'id' | 'createdAt'&gt;;           // POST body
+type UserPatch = Partial&lt;Pick&lt;User, 'name' | 'email'&gt;&gt;;    // PATCH body
+type UserRow   = Pick&lt;User, 'id' | 'name'&gt;;                // table row props
+type Role      = User['roles'][number];                     // string (indexed access on an array)
+
+declare function fetchUser(id: string, opts?: { cache: boolean }): Promise&lt;User&gt;;
+type FetchArgs = Parameters&lt;typeof fetchUser&gt;;              // [id: string, opts?: { cache: boolean }]
+type Fetched   = Awaited&lt;ReturnType&lt;typeof fetchUser&gt;&gt;;     // User
+
+const CURRENCIES = ['EUR', 'GBP', 'USD'] as const;
+type Currency  = (typeof CURRENCIES)[number];               // "EUR" | "GBP" | "USD": one source of truth
+const rates: Record&lt;Currency, number&gt; = { EUR: 1, GBP: 0.85, USD: 1.08 };   // missing key = error</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Rebuild them yourself (the whiteboard favourite)</h3>
+<pre><code>type MyPartial&lt;T&gt;  = { [K in keyof T]?: T[K] };
+type MyRequired&lt;T&gt; = { [K in keyof T]-?: T[K] };
+type MyReadonly&lt;T&gt; = { readonly [K in keyof T]: T[K] };
+type Mutable&lt;T&gt;    = { -readonly [K in keyof T]: T[K] };            // not built in
+type MyPick&lt;T, K extends keyof T&gt;  = { [P in K]: T[P] };
+type MyRecord&lt;K extends PropertyKey, V&gt; = { [P in K]: V };
+
+type MyExclude&lt;T, U&gt; = T extends U ? never : T;                     // distributes over T
+type MyExtract&lt;T, U&gt; = T extends U ? T : never;
+type MyOmit&lt;T, K extends PropertyKey&gt; = MyPick&lt;T, MyExclude&lt;keyof T, K&gt;&gt;;
+type MyNonNullable&lt;T&gt; = T &amp; {};                                     // how lib.d.ts does it since TS 4.8
+
+type MyReturnType&lt;F extends (...args: any) =&gt; any&gt; = F extends (...args: any) =&gt; infer R ? R : never;
+type MyParameters&lt;F extends (...args: any) =&gt; any&gt; = F extends (...args: infer P) =&gt; any ? P : never;</code></pre>
+<p>Talk through <code>Exclude&lt;'a' | 'b' | 'c', 'a'&gt;</code>: it distributes into <code>('a' extends 'a' ? never : 'a') | ('b' extends 'a' ? never : 'b') | …</code> = <code>never | 'b' | 'c'</code> = <code>'b' | 'c'</code>, because <code>never</code> vanishes from unions.</p>
+
+<p><strong>Worked trace</strong> of <code>Omit&lt;{ id; name; email }, "id"&gt;</code>:</p>
+<table>
+<tr><th>Step</th><th>Type</th></tr>
+<tr><td><code>keyof T</code></td><td><code>"id" | "name" | "email"</code></td></tr>
+<tr><td><code>Exclude&lt;…, "id"&gt;</code>, member by member</td><td><code>never | "name" | "email"</code></td></tr>
+<tr><td><code>never</code> drops out</td><td><code>"name" | "email"</code></td></tr>
+<tr><td><code>Pick&lt;T, …&gt;</code></td><td><code>{ name; email }</code></td></tr>
+</table>
+<details class="ask"><summary>What does <code>-?</code> mean?</summary><p>"Remove the optional marker". <code>+?</code> (or just <code>?</code>) adds it, and <code>readonly</code> / <code>-readonly</code> work the same way. That is all <code>Required</code> and the hand-written <code>Mutable</code> do.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Mapped types with <code>as</code>: rename and filter keys</h3>
+<div class="plain"><p>Key remapping is "while copying the object, you may rename each key, or throw it away". Renaming a key to <code>never</code> throws it away.</p></div>
+<pre><code>// Rename: generate getters
+type Getters&lt;T&gt; = { [K in keyof T as `get${Capitalize&lt;string &amp; K&gt;}`]: () =&gt; T[K] };
+type G = Getters&lt;{ name: string; age: number }&gt;;
+// { getName: () =&gt; string; getAge: () =&gt; number }
+
+// Filter: keep only keys whose value matches V
+type PickByValue&lt;T, V&gt; = { [K in keyof T as T[K] extends V ? K : never]: T[K] };
+type StringFields = PickByValue&lt;User, string&gt;;    // { id: string; name: string }  (email is string | undefined!)
+
+// Keys whose values are functions (the "indexed mapped type" trick)
+type FunctionKeys&lt;T&gt; = { [K in keyof T]-?: T[K] extends (...a: any[]) =&gt; any ? K : never }[keyof T];
+type FK = FunctionKeys&lt;{ save(): void; id: string }&gt;;   // "save"
+
+// Optional keys: {} is assignable to Pick&lt;T, K&gt; only if K is optional
+type OptionalKeys&lt;T&gt; = { [K in keyof T]-?: {} extends Pick&lt;T, K&gt; ? K : never }[keyof T];
+type OK = OptionalKeys&lt;User&gt;;                            // "email"</code></pre>
+
+<details class="ask"><summary>Why <code>string &amp; K</code> inside <code>Capitalize</code>?</summary><code>keyof T</code> may contain <code>number</code> or <code>symbol</code> keys, and <code>Capitalize</code> only accepts strings. Intersecting with <code>string</code> keeps the string keys and turns symbol keys into <code>never</code>, which drops them.</details>
+
+<h3 id="conditional"><span class="tier t2">Intermediate</span>Conditional types, <code>infer</code> and distribution</h3>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 230" width="100%" role="img" aria-label="Distribution: Exclude of the union a, b, c with a is evaluated once per member; a becomes never, b and c stay; the results are unioned into b or c." style="min-width:590px">
+<defs><marker id="g25d-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g25d-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g25d-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="85" width="170" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="105" y="105" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">"a" | "b" | "c"</text>
+<path d="M20,114 H190" style="stroke:var(--rule)"/>
+<text x="105" y="131" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">minus "a"</text>
+<rect x="280" y="15" width="210" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="385" y="35" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">"a" extends "a" ?</text>
+<path d="M280,44 H490" style="stroke:var(--rule)"/>
+<text x="385" y="61" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">gives never</text>
+<path d="M190,110 L277,42" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25d-arr)"/>
+<path d="M490,42 L577,110" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25d-arr)"/>
+<rect x="280" y="87" width="210" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="385" y="107" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">"b" extends "a" ?</text>
+<path d="M280,116 H490" style="stroke:var(--rule)"/>
+<text x="385" y="133" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">gives "b"</text>
+<path d="M190,110 L277,114" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25d-arr)"/>
+<path d="M490,114 L577,110" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25d-arr)"/>
+<rect x="280" y="159" width="210" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="385" y="179" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">"c" extends "a" ?</text>
+<path d="M280,188 H490" style="stroke:var(--rule)"/>
+<text x="385" y="205" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">gives "c"</text>
+<path d="M190,110 L277,186" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25d-arr)"/>
+<path d="M490,186 L577,110" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g25d-arr)"/>
+<rect x="580" y="85" width="160" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="660" y="105" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">"b" | "c"</text>
+<path d="M580,114 H740" style="stroke:var(--rule)"/>
+<text x="660" y="131" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">never vanishes</text>
+</svg>
+</div>
+<figcaption>A conditional type on a bare type parameter runs once per union member, like <code>flatMap</code> on an array.</figcaption>
+</figure>
+<pre><code>type ToArray&lt;T&gt; = T extends any ? T[] : never;
+type A = ToArray&lt;string | number&gt;;          // string[] | number[]   (distributed)
+
+type ToArrayND&lt;T&gt; = [T] extends [any] ? T[] : never;
+type B = ToArrayND&lt;string | number&gt;;        // (string | number)[]   (not distributed)
+
+type IsString&lt;T&gt; = T extends string ? true : false;
+type C = IsString&lt;'a' | 1&gt;;                 // boolean  (= true | false: a classic surprise)
+
+type IsNever&lt;T&gt; = [T] extends [never] ? true : false;   // T extends never would give never for never
+type D = IsNever&lt;never&gt;;                    // true
+
+type ElementType&lt;T&gt; = T extends readonly (infer E)[] ? E : T;
+type E1 = ElementType&lt;string[]&gt;;            // string
+type E2 = ElementType&lt;number&gt;;              // number
+
+// Unwrap the value type of anything with subscribe (an RxJS Observable, a store)
+type ValueOf$&lt;T&gt; = T extends { subscribe(observer: (v: infer V) =&gt; void): unknown } ? V : never;</code></pre>
+<p>Rule: distribution happens only when the checked type is a <em>naked</em> type parameter. <code>never</code> is the empty union, so a distributive conditional over <code>never</code> returns <code>never</code> without evaluating either branch; that is why <code>IsNever</code> needs the brackets.</p>
+
+<details class="ask"><summary>What exactly is a "naked" type parameter?</summary><p>The checked type is <code>T</code> itself: <code>T extends …</code>. As soon as it is wrapped (<code>[T]</code>, <code>T[]</code>, <code>Promise&lt;T&gt;</code>) there is no distribution and the union is checked as one type.</p></details>
+<details class="ask"><summary>What does <code>ReturnType</code> give for an overloaded function?</summary><p>The return type of the <em>last</em> overload signature only, because <code>infer</code> reads that one. With <code>(a: string): string</code> then <code>(a: number): number</code> declared, you get <code>number</code>.</p></details>
+
+<h3><span class="tier t3">Advanced</span>Template literal types: typed routes and events</h3>
+<pre><code>type Ccy = 'EUR' | 'GBP';
+type Pair = `${Ccy}/${Ccy}`;                 // "EUR/EUR" | "EUR/GBP" | "GBP/EUR" | "GBP/GBP"
+
+type EventName&lt;T extends string&gt; = `on${Capitalize&lt;T&gt;}`;
+type EN = EventName&lt;'click' | 'focus'&gt;;      // "onClick" | "onFocus"
+
+// Extract :params from a route string (recursive conditional + infer in template literals)
+type ParamNames&lt;P extends string&gt; =
+  P extends `${string}:${infer Name}/${infer Rest}` ? Name | ParamNames&lt;`/${Rest}`&gt;
+  : P extends `${string}:${infer Name}` ? Name
+  : never;
+type RouteParams&lt;P extends string&gt; = { [K in ParamNames&lt;P&gt;]: string };
+
+type RP = RouteParams&lt;'/accounts/:accountId/txns/:txnId'&gt;;   // { accountId: string; txnId: string }
+
+declare function link&lt;P extends string&gt;(pattern: P, params: RouteParams&lt;P&gt;): string;
+link('/accounts/:accountId', { accountId: 'a1' });          // OK
+link('/accounts/:accountId', { id: 'a1' });                 // error: accountId missing</code></pre>
+<p>Cross products grow fast: three unions of 10 in one template is 1,000 members, and TypeScript caps unions (around 100,000 members) and recursion depth. Keep such types at API edges, not in hot generic code.</p>
+
+<p><strong>Worked trace</strong> of <code>ParamNames&lt;'/accounts/:accountId/txns/:txnId'&gt;</code>:</p>
+<table>
+<tr><th>Call</th><th>Matches</th><th>Result so far</th></tr>
+<tr><td>1: whole path</td><td><code>:${Name}/${Rest}</code> with <code>Name = "accountId"</code>, <code>Rest = "txns/:txnId"</code></td><td><code>"accountId" | ParamNames&lt;"/txns/:txnId"&gt;</code></td></tr>
+<tr><td>2: <code>/txns/:txnId</code></td><td>no slash after the param, so the second branch: <code>Name = "txnId"</code></td><td><code>"accountId" | "txnId"</code></td></tr>
+</table>
+
+<h3><span class="tier t3">Advanced</span>DeepPartial and DeepReadonly</h3>
+<p class="muted">Reminder: a recursive type refers to itself and needs a base case, like a recursive function (<a href="0018-recursion-trees-deep-diff.html#basics">recursion, lesson <span data-ln="0018">23</span></a>).</p>
+<div class="plain"><p>The built-ins only touch the top layer of an object. <strong>Deep</strong> versions call themselves on every nested value, like a recursive function, with the same need for base cases.</p></div>
+<pre><code>type DeepPartial&lt;T&gt; =
+  T extends (...args: any[]) =&gt; any ? T                       // leave functions alone
+  : T extends readonly (infer E)[] ? readonly DeepPartial&lt;E&gt;[]
+  : T extends object ? { [K in keyof T]?: DeepPartial&lt;T[K]&gt; }
+  : T;                                                        // primitives
+
+type DeepReadonly&lt;T&gt; =
+  T extends (...args: any[]) =&gt; any ? T
+  : T extends Map&lt;infer K, infer V&gt; ? ReadonlyMap&lt;DeepReadonly&lt;K&gt;, DeepReadonly&lt;V&gt;&gt;
+  : T extends readonly (infer E)[] ? readonly DeepReadonly&lt;E&gt;[]
+  : T extends object ? { readonly [K in keyof T]: DeepReadonly&lt;T[K]&gt; }
+  : T;
+
+interface Settings {
+  theme: { mode: 'light' | 'dark'; accent: string };
+  limits: { daily: number }[];
+  notify: (m: string) =&gt; void;
+}
+const patch: DeepPartial&lt;Settings&gt; = { theme: { mode: 'dark' } };   // OK: deep optional
+declare const frozen: DeepReadonly&lt;Settings&gt;;
+frozen.theme.mode = 'light';           // error: readonly
+frozen.limits.push({ daily: 1 });      // error: push does not exist on readonly array</code></pre>
+<p>What the interviewer listens for: the base cases (functions, arrays, <code>Map</code>/<code>Set</code>, <code>Date</code> if you care), that it is compile-time only (pair with <code>Object.freeze</code> recursively or Immer for runtime), and that recursive types have a depth limit. <code>DeepReadonly</code> is what NgRx and Redux state "should" be; Redux Toolkit relies on Immer and the convention instead (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>).</p>
+
+<details class="ask"><summary>Does <code>Readonly</code> or <code>DeepReadonly</code> freeze anything?</summary><p>No. Types are erased; code that reaches the object through an <code>any</code>, a cast or plain JavaScript can still mutate it. Runtime protection needs <code>Object.freeze</code> (shallow too) or an immutability library. See <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>.</p></details>
+
+<div class="angular" id="forms"><p><strong>Angular ↔ mapped types.</strong> Typed reactive forms are a mapped-type showcase. Derive the form from the model so they cannot drift:</p>
+<pre><code>type ControlsOf&lt;T&gt; = { [K in keyof T]: FormControl&lt;T[K]&gt; };
+
+interface TransferForm { amount: number; currency: 'EUR' | 'GBP'; reference: string }
+
+form = new FormGroup&lt;ControlsOf&lt;TransferForm&gt;&gt;({
+  amount:    new FormControl(0, { nonNullable: true }),
+  currency:  new FormControl&lt;'EUR' | 'GBP'&gt;('EUR', { nonNullable: true }),
+  reference: new FormControl('', { nonNullable: true }),
+});
+form.getRawValue();   // { amount: number; currency: "EUR" | "GBP"; reference: string }
+form.value;           // Partial&lt;{ … }&gt;: disabled controls are excluded from value
+form.patchValue({ amount: 10 });   // Partial-typed; { amount: '10' } is an error</code></pre>
+<p>(<a href="https://angular.dev/guide/forms/typed-forms">Angular: typed forms</a>, Angular 14+.) Other everyday uses: <code>Partial&lt;T&gt;</code> for <code>patchState</code> in NgRx SignalStore and component-store updates, <code>Pick</code> for presentational inputs, <code>Record&lt;Currency, …&gt;</code> for lookup tables, <code>ReturnType&lt;typeof setInterval&gt;</code> for timer handles that differ between DOM and Node typings. React equivalents: <code>React.ComponentProps&lt;typeof Button&gt;</code> to reuse a component's props, <code>Omit&lt;React.ComponentPropsWithoutRef&lt;'button'&gt;, 'type'&gt;</code> for wrappers, <code>Parameters&lt;typeof useQuery&gt;</code> when wrapping hooks (<a href="../React/reference/syllabus.html">React course, Day 27</a>).</p></div>
+
+<h3><span class="tier t3">Advanced</span>When type-level code is too clever</h3>
+<ul>
+<li>If an error message is 30 lines of nested conditional types, colleagues will cast around it. Name intermediate types, add a <code>Prettify&lt;T&gt; = { [K in keyof T]: T[K] } &amp; {}</code> helper so hovers show flat objects, and add type tests (<code>expectTypeOf</code> in Vitest, or <code>// @ts-expect-error</code> lines) for anything recursive.</li>
+<li>Prefer codegen (OpenAPI, GraphQL) or a schema (<code>z.infer</code>) over hand-rolled deep types for API shapes (<a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>).</li>
+<li>Deep recursive types slow down the editor; measure with <code>tsc --extendedDiagnostics</code> if builds get slow.</li>
+</ul>
+
+<details class="ask"><summary>How do you debug a type that shows the wrong result?</summary><p>Break it into named aliases and hover each one, feed it a tiny concrete input, then write the expected result as a type test. <code>Prettify&lt;T&gt;</code> flattens intersections so the hover is readable.</p></details>
+<details class="ask"><summary>Derive types from code, or generate them?</summary><p>Derive (<code>Pick</code>, <code>ReturnType</code>, <code>z.infer</code>) when the source of truth is in your TypeScript. Generate (OpenAPI, GraphQL) when the source of truth is a contract owned elsewhere (<a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>).</p></details>
+
+<h2 id="predict"><span class="secno">5. </span>Predict the type</h2>
+<p>Unions without spaces, members in the order shown in comments elsewhere on this page, literals without quotes.</p>
+<div class="predict" data-answer="b|c boolean string[]|number[] (string|number)[]" data-label="Predict the type" data-placeholder="Type the resulting type(s), in order">
+<pre><code>type P1 = Exclude&lt;'a' | 'b' | 'c', 'a'&gt;;     // ?
+type P2 = IsString&lt;'a' | 1&gt;;                   // ?
+type P3 = ToArray&lt;string | number&gt;;            // ?
+type P4 = ToArrayND&lt;string | number&gt;;          // ?</code></pre>
+<div class="why">Exclude distributes and drops <code>'a'</code>. <code>IsString</code> distributes too: <code>true | false</code> collapses to <code>boolean</code>. The bracketed version treats the union as one type.</div></div>
+
+<div class="predict" data-answer="id|name email User accountId|txnId" data-label="Predict the type" data-placeholder="Type the resulting type(s), in order">
+<pre><code>type P5 = keyof PickByValue&lt;User, string&gt;;     // ?
+type P6 = OptionalKeys&lt;User&gt;;                  // ?
+type P7 = Awaited&lt;ReturnType&lt;typeof fetchUser&gt;&gt;; // ?
+type P8 = ParamNames&lt;'/accounts/:accountId/txns/:txnId'&gt;; // ?</code></pre>
+<div class="why"><code>email?: string</code> has type <code>string | undefined</code>, which does not extend <code>string</code>, so it is filtered out of P5 and is the only optional key in P6. <code>Awaited</code> unwraps the promise. The template literal recursion collects both params.</div></div>
+
+<div class="predict" data-answer="never true onClick|onFocus" data-label="Predict the type" data-placeholder="Type the resulting type(s), in order">
+<pre><code>type P9  = ToArray&lt;never&gt;;                     // ?
+type P10 = IsNever&lt;never&gt;;                     // ?
+type P11 = EventName&lt;'click' | 'focus'&gt;;       // ?</code></pre>
+<div class="why">A distributive conditional over the empty union is <code>never</code>. The bracketed check compares <code>[never]</code> with <code>[never]</code>: <code>true</code>. Template literal slots map over unions.</div></div>
+
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which pair are both implemented as distributive conditional types?</p>
+<button>Partial and Required</button>
+<button data-correct>Exclude and Extract</button>
+<button>Pick and Record</button>
+<button>Readonly and Omit</button>
+<div class="why"><code>Exclude&lt;T, U&gt; = T extends U ? never : T</code>, <code>Extract</code> is the mirror. Partial/Required/Readonly/Pick/Record are mapped types; Omit is Pick plus Exclude.</div></div>
+
+<div class="q"><p>2. <code>Readonly&lt;Settings&gt;</code> protects which assignment?</p>
+<button>settings.theme.mode = 'dark'</button>
+<button>settings.limits.length = 0</button>
+<button data-correct>settings.theme = otherTheme</button>
+<button>settings.limits[0].daily = 5</button>
+<div class="why"><code>Readonly</code> is shallow: only top-level properties become readonly. Nested writes need a <code>DeepReadonly</code>.</div></div>
+
+<div class="q"><p>3. How do you stop a conditional type from distributing over a union?</p>
+<button>Add a default type argument to the parameter</button>
+<button data-correct>Wrap both sides of extends in square brackets</button>
+<button>Constrain the type parameter with extends unknown first</button>
+<button>Declare the conditional type alias inside a namespace</button>
+<div class="why"><code>[T] extends [U]</code>: the checked type is no longer a naked type parameter, so the union is treated as a whole.</div></div>
+
+<div class="q"><p>4. What does <code>as</code> inside a mapped type let you do?</p>
+<button>Cast every property value to a new type</button>
+<button>Assert that the source object is not null</button>
+<button>Convert the mapped type into a tuple type</button>
+<button data-correct>Rename keys, or drop them by returning never</button>
+<div class="why">Key remapping (TS 4.1): <code>[K in keyof T as NewKey]</code>. A key mapped to <code>never</code> disappears.</div></div>
+
+<div class="q"><p>5. <code>Omit&lt;User, 'emial'&gt;</code> (typo) does what?</p>
+<button>Fails to compile with a key error</button>
+<button data-correct>Compiles fine and omits nothing at all</button>
+<button>Omits the closest matching key name instead</button>
+<button>Produces never for the whole object type</button>
+<div class="why"><code>Omit</code>'s key parameter is <code>K extends keyof any</code>, not <code>keyof T</code>. Use a <code>StrictOmit</code> if you want typos caught.</div></div>
+
+<h2 id="task"><span class="secno">7. </span>Your turn: coding tasks</h2>
+<p><strong>Task A (10 min).</strong> Write <code>Paths&lt;T&gt;</code>: the union of dot-separated paths into a nested object, e.g. <code>'a' | 'a.b' | 'a.b.c' | 'd'</code>. Then type a <code>get(obj, path)</code> signature (pairs with the deep get/set utility in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>).</p>
+<details><summary>Show solution</summary>
+<pre><code>type Paths&lt;T&gt; = T extends object
+  ? { [K in keyof T &amp; string]: T[K] extends object ? K | `${K}.${Paths&lt;T[K]&gt;}` : K }[keyof T &amp; string]
+  : never;
+
+type PathValue&lt;T, P extends string&gt; =
+  P extends `${infer H}.${infer R}` ? (H extends keyof T ? PathValue&lt;T[H], R&gt; : never)
+  : P extends keyof T ? T[P] : never;
+
+declare function get&lt;T, P extends Paths&lt;T&gt;&gt;(obj: T, path: P): PathValue&lt;T, P&gt;;
+declare const s: { a: { b: { c: number } }; d: string };
+const v = get(s, 'a.b.c');   // number
+get(s, 'a.x');               // error</code></pre>
+<p>Mention limits: arrays (add a branch for <code>number</code> indices), <code>Date</code> treated as object, recursion depth. Libraries such as React Hook Form ship hardened versions (<code>Path&lt;T&gt;</code>, <code>PathValue</code>).</p></details>
+
+<p><strong>Task B (5 min).</strong> Make every method of a service return a Promise of its original return type: <code>Promisify&lt;T&gt;</code>.</p>
+<details><summary>Show solution</summary>
+<pre><code>type Promisify&lt;T&gt; = {
+  [K in keyof T]: T[K] extends (...args: infer A) =&gt; infer R ? (...args: A) =&gt; Promise&lt;Awaited&lt;R&gt;&gt; : T[K];
+};
+// Use: typing a Web Worker or iframe RPC proxy (Comlink-style) around a sync service</code></pre></details>
+
+<h2 id="answer"><span class="secno">8. </span>Your spoken answer (90 seconds)</h2>
+<p>Say your own version out loud first, timed. Then compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="q24">
+<p>"Utility types are generic types from the standard library that transform other types, so I derive types from one source of truth instead of duplicating them. The ones I use daily: <code>Partial</code> for PATCH payloads, form <code>patchValue</code> and test-fixture overrides; <code>Pick</code> and <code>Omit</code> to shape DTOs and component props, like <code>Omit&lt;User, 'id'&gt;</code> for a create request; <code>Readonly</code> for state; <code>Record&lt;Currency, Rate&gt;</code> for lookup tables where a missing key should be a compile error; <code>Exclude</code>/<code>Extract</code> and <code>NonNullable</code> on unions; and <code>ReturnType</code>, <code>Parameters</code> and <code>Awaited</code> to type things from existing functions, for example <code>Awaited&lt;ReturnType&lt;typeof fetchUser&gt;&gt;</code>.</p>
+<p>Under the hood they are mapped types and conditional types. <code>Partial</code> is <code>{ [K in keyof T]?: T[K] }</code>; <code>Exclude</code> is a distributive conditional, <code>T extends U ? never : T</code>; <code>ReturnType</code> uses <code>infer</code>. Knowing that, I write my own when needed: <code>DeepPartial</code> or <code>DeepReadonly</code> because the built-ins are shallow, key remapping with <code>as</code> to filter or rename keys, or template literal types for typed route params and event names. In Angular, typed reactive forms are a good example: I map a model interface to <code>FormGroup&lt;{ [K in keyof T]: FormControl&lt;T[K]&gt; }&gt;</code> so the form can't drift from the model.</p>
+<p>The caveats I'd mention: <code>Readonly</code> is shallow, <code>Omit</code> doesn't check its keys, and clever recursive types hurt readability and compile time, so I keep them at the edges, name the intermediate steps and add type tests."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"<code>interface</code> vs <code>type</code>?"</summary>
+<p>Interfaces can be extended and declaration-merged (useful for augmenting library types), and show up by name in errors. Type aliases can express unions, mapped and conditional types, tuples and primitives. Common rule: interfaces for object shapes that others may extend, types for everything else. Both are erased.</p></details>
+<details><summary>"What is <code>keyof any</code>, and why <code>PropertyKey</code>?"</summary>
+<p><code>string | number | symbol</code>, the valid object key types. <code>PropertyKey</code> is the lib alias. With <code>keyofStringsOnly</code> gone, <code>keyof T</code> can include numbers and symbols, which is why many examples write <code>string &amp; K</code> or <code>keyof T &amp; string</code> before using a key in a template literal.</p></details>
+<details><summary>"How would you type a reducer map or action creators from a config object?"</summary>
+<p>Mapped type over the config's keys with <code>Parameters</code> of each handler as payload: <code>{ [K in keyof H]: (...a: Parameters&lt;H[K]&gt;) =&gt; { type: K; payload: … } }</code>. This is what Redux Toolkit's <code>createSlice</code> does for you (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>).</p></details>
+<details><summary>"How do you test types?"</summary>
+<p><code>// @ts-expect-error</code> on lines that must fail (the build breaks if they start compiling), <code>expectTypeOf</code> in Vitest, <code>tsd</code> for libraries. Run <code>tsc --noEmit</code> in CI (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>).</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source: <a href="https://www.typescriptlang.org/docs/handbook/utility-types.html">Utility Types</a>, <a href="https://www.typescriptlang.org/docs/handbook/2/mapped-types.html">Mapped Types</a>, <a href="https://www.typescriptlang.org/docs/handbook/2/conditional-types.html">Conditional Types</a>, <a href="https://www.typescriptlang.org/docs/handbook/2/template-literal-types.html">Template Literal Types</a>. Extra practice: the <a href="https://github.com/type-challenges/type-challenges">type-challenges</a> repository (easy and medium are interview level).</li>
+<li>Previous: <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>. Next part: <a href="0026-solid-and-principles.html">lesson <span data-ln="0026">31</span>, SOLID and friends</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>. TypeScript is tested again in <a href="0035-mock-4-frameworks.html">mock 4</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me three type-challenges at medium level" or "explain why my mapped type loses optional modifiers".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

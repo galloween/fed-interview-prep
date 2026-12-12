@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>5 · Singleton, and Java vs JavaScript</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 5</span><!--/crumbs--> · answers questions j7 ("Implement a Singleton"), j8 ("Singleton use cases and disadvantages") and j9 ("Java vs JavaScript")</p>
+<h1>Singleton, and Java vs JavaScript</h1>
+<p><strong>Today's win:</strong> you can write a singleton in the form the interviewer asks for, including a lazy, async-safe one, say exactly what "single" is scoped to, argue for dependency injection instead, and compare Java with JavaScript without clichés.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules">MDN: JavaScript modules</a>. Cheat sheets: <a href="../reference/javascript-core.html">JavaScript core</a>, <a href="../reference/principles-patterns.html">principles and patterns</a>.</p>
+<p class="note">The wider pattern catalogue is in <a href="0027-design-patterns.html#singleton">lesson <span data-ln="0027">32</span></a>; prototypes and classes are in <a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>; realms are in <a href="0054-execution-context-and-scope.html#realms">lesson <span data-ln="0054">1</span></a>.</p>
+
+<div class="plain"><p>A <strong>singleton</strong> is "there is only one of these, and everybody can get to it". The first half is usually harmless. The second half (everybody can reach it from anywhere) is where the trouble comes from.</p><p>Always finish the sentence "there is only one per …". In a browser the honest answer is "per copy of the module, per realm".</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Singleton</dt><dd>A creational pattern: one instance, plus a global point of access to it (<a href="https://refactoring.guru/design-patterns/singleton">Refactoring.Guru</a>). Interviewers probe the second half.</dd>
+<dt>Lazy initialisation</dt><dd>Create on first use, not at load time.</dd>
+<dt>Module record</dt><dd>One evaluated instance of an ES module. The loader keys modules by resolved URL (and module type), so importers of the same one share state (<a href="https://html.spec.whatwg.org/multipage/webappapis.html#module-map">HTML: module map</a>).</dd>
+<dt>Dependency injection (DI)</dt><dd>A consumer declares what it needs and something else supplies it, so the lifetime is configuration, not code inside the class (<a href="https://angular.dev/guide/di">angular.dev: DI</a>).</dd>
+<dt>JIT compilation</dt><dd>Compiling to machine code while the program runs, guided by observed behaviour.</dd>
+<dt>Structural vs nominal typing</dt><dd>Compatibility by shape (TypeScript, <a href="https://www.typescriptlang.org/docs/handbook/type-compatibility.html">handbook</a>) versus by declared name (Java).</dd>
+<dt>Happens-before</dt><dd>Java memory-model ordering that makes one thread's writes visible to another (<a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5">JLS 17.4.5</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model: "single" per what?</h2>
+<figure>
+<svg viewBox="0 0 400 400" role="img" aria-label="Nested boxes. One browser tab contains the page realm and an iframe realm, each with its own instance. A web worker and an extension service worker each have their own instance too. Inside the page realm, two bundle copies each create another instance." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <text x="200" y="18" font-size="15" text-anchor="middle" font-weight="700" style="fill:var(--fg)">One tab</text>
+  <rect x="5" y="28" width="390" height="226" rx="8" stroke-width="1.5" style="fill:none;stroke:var(--rule)"/>
+  <rect x="18" y="44" width="248" height="194" rx="8" stroke-width="1.5" style="fill:none;stroke:var(--rule)"/>
+  <text x="142" y="68" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Page realm</text>
+  <rect x="276" y="44" width="108" height="194" rx="8" stroke-width="1.5" style="fill:none;stroke:var(--rule)"/>
+  <text x="330" y="68" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">iframe realm</text>
+  <rect x="26" y="100" width="112" height="70" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="82.0" y="128" font-size="13" text-anchor="middle" style="fill:var(--muted)">bundle A</text>
+  <text x="82.0" y="154" font-size="13.5" text-anchor="middle" style="fill:var(--fg)">instance #1</text>
+  <rect x="146" y="100" width="112" height="70" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="202.0" y="128" font-size="13" text-anchor="middle" style="fill:var(--muted)">bundle B copy</text>
+  <text x="202.0" y="154" font-size="13.5" text-anchor="middle" style="fill:var(--fg)">instance #2</text>
+  <rect x="284" y="100" width="92" height="70" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="330" y="140" font-size="13.5" text-anchor="middle" style="fill:var(--fg)">instance #3</text>
+  <rect x="5" y="270" width="188" height="120" rx="8" stroke-width="1.5" style="fill:none;stroke:var(--rule)"/>
+  <text x="99" y="294" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Web Worker</text>
+  <rect x="25" y="315" width="148" height="56" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="99" y="348" font-size="13.5" text-anchor="middle" style="fill:var(--fg)">instance #4</text>
+  <rect x="207" y="270" width="188" height="120" rx="8" stroke-width="1.5" style="fill:none;stroke:var(--rule)"/>
+  <text x="301" y="290" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Extension</text>
+  <text x="301" y="307" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">service worker</text>
+  <rect x="227" y="318" width="148" height="60" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="301" y="343" font-size="13.5" text-anchor="middle" style="fill:var(--fg)">instance #5</text>
+  <text x="301" y="364" font-size="13" text-anchor="middle" style="fill:var(--muted)">can restart</text>
+</svg>
+<figcaption>A JavaScript singleton is one per module instance, at best one per realm. It is never "one per application" across frames, workers, extension contexts, server processes or duplicated bundles.</figcaption>
+</figure>
+
+<details class="ask"><summary>Two micro-frontends import the same "singleton" and see different data. Why?</summary><p>Each bundle probably contains its own copy of the module, so the module body ran twice and made two instances. Fix by sharing one copy (Module Federation shared singletons, an import map, a peer dependency) or by having a host create the instance and pass it in.</p></details>
+<details class="ask"><summary>What does "realm" mean here, in one sentence?</summary><p>A separate JavaScript world with its own globals and its own loaded modules: the page, each iframe, each worker (<a href="0054-execution-context-and-scope.html#realms">lesson <span data-ln="0054">1</span></a>).</p></details>
+
+<h2 id="tiers"><span class="secno">3. </span>Implementing it, from trivial to advanced</h2>
+<p class="note">Reminder: <code>#name</code> is a truly private member (<a href="0005-prototypes-classes.html#privacy">lesson <span data-ln="0005">4</span></a>); a <code>static</code> member belongs to the class itself, not to instances; a <em>closure</em> is a function that keeps access to the variables around it (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>).</p>
+<h3 id="esm"><span class="tier t1">Trivial</span>1. The ES module instance (the default answer)</h3>
+<pre><code>// logger.ts
+class Logger {
+  readonly lines: string[] = [];
+  log(msg: string) { this.lines.push(msg); }
+}
+export const logger = new Logger();   // the class itself is not exported
+
+// a.ts and b.ts import { logger }: same object, module body evaluated once</code></pre>
+<p>Simple, and free of synchronisation concerns. Weak points: created eagerly on first import, and hard to replace in tests. <code>logger.constructor</code> still lets a determined caller construct another.</p>
+<details class="ask example"><summary>the back door through <code>constructor</code></summary><pre><code>logger.log('a');
+const other = new (logger.constructor as new () =&gt; typeof logger)();
+other === logger;      // false
+other.lines.length;    // 0: a second instance with its own state</code></pre></details>
+
+<h3 id="class"><span class="tier t2">Intermediate</span>2. <code>static getInstance()</code> with a guarded constructor</h3>
+<pre><code>class Settings {
+  static #instance: Settings | undefined;
+  static #allowed = false;
+
+  constructor() {
+    if (!Settings.#allowed) throw new TypeError('Use Settings.getInstance()');
+    Settings.#allowed = false;
+  }
+
+  static getInstance(): Settings {
+    if (!Settings.#instance) {
+      Settings.#allowed = true;
+      Settings.#instance = new Settings();
+    }
+    return Settings.#instance;
+  }
+}
+
+Settings.getInstance() === Settings.getInstance();   // true
+new Settings();                                       // TypeError</code></pre>
+<p>JavaScript has no <code>#constructor</code>: the guard is a private static flag. TypeScript's <code>private constructor()</code> is shorter but checked only at compile time, while <code>#</code> fields are enforced by the engine (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_elements">MDN: private elements</a>, <a href="https://www.typescriptlang.org/docs/handbook/2/classes.html#private">TS: private</a>).</p>
+
+<h3 id="closure"><span class="tier t2">Intermediate</span>3. A closure</h3>
+<pre><code>function singleton&lt;T&gt;(create: () =&gt; T): () =&gt; T {
+  let created = false;
+  let value: T;
+  return () =&gt; {
+    if (!created) {
+      value = create();       // if it throws, the next call retries
+      created = true;         // a flag, so undefined or 0 are cached too
+    }
+    return value;
+  };
+}
+
+export const getAnalytics = singleton(() =&gt; new Analytics());</code></pre>
+<p>Lazy, reusable and testable (the factory is a parameter). This is <code>once</code> from <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>.</p>
+<details class="ask example"><summary>nothing is created until first use</summary><pre><code>const getClock = singleton(() =&gt; { console.log('create'); return {}; });
+console.log('loaded');          // loaded
+getClock() === getClock();      // logs 'create' once, then true</code></pre></details>
+
+<table>
+<caption>The three synchronous forms compared</caption>
+<tr><th>Form</th><th>Created</th><th>Second <code>new</code> possible?</th><th>Replace in tests</th></tr>
+<tr><td>Module instance</td><td>on first import</td><td>via <code>logger.constructor</code></td><td>module mocking</td></tr>
+<tr><td><code>getInstance()</code></td><td>on first call</td><td>no, guarded</td><td>needs a reset or set hook</td></tr>
+<tr><td>Closure factory</td><td>on first call</td><td>depends on the factory</td><td>pass a different factory</td></tr>
+</table>
+<details class="ask"><summary>Why a private static flag? Why not just make the constructor private?</summary><p>JavaScript has no private constructors. <code>#constructor</code> is a syntax error, and TypeScript's <code>private constructor</code> disappears after compilation. The flag is checked at run time: only <code>getInstance</code>, inside the class, can raise it.</p></details>
+<details class="ask"><summary>Can two callers race <code>getInstance()</code>?</summary><p>Not within one agent: there is no <code>await</code> between the check and the assignment, and nothing can interrupt synchronous code. Add an <code>await</code> in that gap and the race appears, which is implementation 4.</p></details>
+
+<h3 id="async"><span class="tier t3">Advanced</span>4. Lazy and async-safe: cache the promise</h3>
+<p class="note">Promises and <code>await</code> are covered later, in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>. Enough for here: a <em>promise</em> is an object standing for a result that is not ready yet, and <code>await</code> pauses the current function until it is, letting other code run in the meantime.</p>
+<pre><code>// Broken: both callers pass the check before either await finishes
+let db: IDBDatabase | undefined;
+async function getDbBroken() {
+  if (!db) db = await openDb();    // opens twice under concurrency
+  return db;
+}
+
+// Correct: the promise is stored synchronously, before anyone can interleave
+let dbPromise: Promise&lt;IDBDatabase&gt; | undefined;
+export function getDb(): Promise&lt;IDBDatabase&gt; {
+  return (dbPromise ??= openDb().catch((err) =&gt; {
+    dbPromise = undefined;         // do not cache a failure forever
+    throw err;
+  }));
+}</code></pre>
+<figure id="promise-cache-picture">
+<svg viewBox="0 0 400 330" role="img" aria-label="Timeline of getDb called twice before the database opens. Caller A calls getDb, which starts openDb and stores the promise. Caller B calls getDb and receives the same stored promise. When the database opens, both callers resume with it." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="p55-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker><marker id="p55-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--ok)"/></marker></defs>
+  <text x="65" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">caller A</text>
+  <text x="200" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">dbPromise</text>
+  <text x="335" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">caller B</text>
+  <path d="M65,28 V310" fill="none" stroke-width="1.8" style="stroke:var(--rule)"/>
+  <path d="M200,28 V310" fill="none" stroke-width="1.8" style="stroke:var(--rule)"/>
+  <path d="M335,28 V310" fill="none" stroke-width="1.8" style="stroke:var(--rule)"/>
+  <path d="M65,60 H198" fill="none" stroke-width="2" style="stroke:var(--accent)" marker-end="url(#p55-accent)"/>
+  <text x="130" y="50" font-size="13" text-anchor="middle" style="fill:var(--fg)">getDb()</text>
+  <rect x="140" y="70" width="120" height="48" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="200" y="90" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">openDb() starts</text>
+  <text x="200" y="108" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">promise stored</text>
+  <path d="M335,150 H202" fill="none" stroke-width="2" style="stroke:var(--accent)" marker-end="url(#p55-accent)"/>
+  <text x="268" y="140" font-size="13" text-anchor="middle" style="fill:var(--fg)">getDb()</text>
+  <rect x="140" y="162" width="120" height="48" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="200" y="182" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">already set:</text>
+  <text x="200" y="200" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">same promise</text>
+  <rect x="140" y="232" width="120" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/>
+  <text x="200" y="254" font-size="13" text-anchor="middle" style="fill:var(--ok)">database opens</text>
+  <path d="M140,262 L68,290" fill="none" stroke-width="2" style="stroke:var(--ok)" marker-end="url(#p55-ok)"/>
+  <path d="M260,262 L332,290" fill="none" stroke-width="2" style="stroke:var(--ok)" marker-end="url(#p55-ok)"/>
+  <text x="65" y="326" font-size="13" text-anchor="middle" style="fill:var(--fg)">A resumes</text>
+  <text x="335" y="326" font-size="13" text-anchor="middle" style="fill:var(--fg)">B resumes</text>
+</svg>
+<figcaption>Time runs downwards. <code>openDb()</code> runs once because the promise is stored synchronously, before caller B can get in.</figcaption>
+</figure>
+<p>JavaScript needs no lock here because nothing interrupts synchronous code (run to completion, <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>). Every <code>await</code> is a point where other callers can run. Returning the same promise object requires a non-<code>async</code> function: an <code>async</code> one wraps each return in a new promise (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function">MDN: async function</a>).</p>
+<details class="ask example"><summary>why the returned promise must be the same object</summary><pre><code>const same = Promise.resolve(1);
+const plain = () =&gt; same;
+const wrapped = async () =&gt; same;
+plain() === plain();       // true
+wrapped() === wrapped();   // false: a new promise on every call</code></pre></details>
+
+<details class="ask"><summary>Creation failed once. What does your cached promise do?</summary><p>Without care, the rejected promise stays cached and every later caller receives the same failure for the life of the page. The <code>catch</code> that resets <code>dbPromise</code> lets the next call try again. For a flaky dependency add a back-off so callers do not hammer it (<a href="0021-build-it-yourself-utilities.html#retry">retry utility</a>).</p></details>
+<details class="ask example"><summary>a cached failure</summary><pre><code>let cached;
+const load = () =&gt; (cached ??= Promise.reject(new Error('offline')));
+load() === load();          // true: the same rejected promise, forever
+load().catch((e) =&gt; e.message);   // 'offline'</code></pre></details>
+
+<h3 id="angular"><span class="tier t3">Advanced</span>5. Angular: let the injector own the lifetime</h3>
+<pre><code>@Injectable({ providedIn: 'root' })     // one per root injector, tree-shakable
+export class SessionStore { readonly user = signal&lt;User | null&gt;(null); }
+
+@Component({ providers: [SessionStore] })   // a new one per component instance
+export class ImpersonationPanel {}
+
+export const routes: Routes = [
+  { path: 'admin', providers: [SessionStore], component: AdminPage },  // one per route injector
+];
+
+// test: swap it without touching the consumers
+TestBed.configureTestingModule({
+  providers: [{ provide: SessionStore, useValue: fakeSessionStore }],
+  schemas: [NO_ERRORS_SCHEMA],
+});</code></pre>
+<div class="angular"><p><code>providedIn: 'root'</code> means "singleton per application injector", not a language-level singleton (<a href="https://angular.dev/guide/di/hierarchical-dependency-injection">angular.dev: hierarchical injectors</a>). Component or route <code>providers</code> deliberately create more. Two micro-frontends that bootstrap separate applications each get their own root instance; <code>providedIn: 'platform'</code> shares one between applications on the same platform (<a href="https://angular.dev/guide/di/hierarchical-dependency-injection">platform injector</a>).</p></div>
+
+<h2 id="use"><span class="secno">4. </span>Use cases, costs and alternatives</h2>
+<p class="note">Reminder: an <em>injector</em> is the object that creates services and hands them to whoever asks; <em>SSR</em> (server-side rendering) means building the HTML on the server; a <em>bundle</em> is the JavaScript file a build tool produces.</p>
+<table>
+<tr><th>Good fit</th><th>Why one</th></tr>
+<tr><td>Configuration, feature-flag client</td><td>Read mostly; everyone must agree</td></tr>
+<tr><td>Logger, analytics</td><td>One buffer, one flush policy</td></tr>
+<tr><td>WebSocket or database connection</td><td>Expensive, limited resource</td></tr>
+<tr><td>Query or HTTP cache</td><td>Sharing is the point: deduplication</td></tr>
+<tr><td>App store (client side)</td><td>One source of truth (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>)</td></tr>
+</table>
+<table>
+<tr><th>Disadvantage</th><th>What goes wrong</th></tr>
+<tr><td>Global mutable state</td><td>Any code can change it; order-dependent bugs</td></tr>
+<tr><td>Hidden coupling</td><td>The signature does not show the dependency; violates dependency inversion (<a href="0026-solid-and-principles.html">lesson <span data-ln="0026">31</span></a>)</td></tr>
+<tr><td>Testing</td><td>State leaks between tests; needs reset hooks or module mocking</td></tr>
+<tr><td>SSR</td><td>One server process serves many users, so module-level state is shared between requests</td></tr>
+<tr><td>Lifetime</td><td>Never disposed: listeners and caches grow (<a href="0049-browser-memory-leaks.html">memory leaks</a>)</td></tr>
+<tr><td>"Single" is fragile</td><td>Duplicated packages, two URLs for one module (<code>?v=2</code>), iframes, workers, extension contexts</td></tr>
+</table>
+
+<details class="ask"><summary>Singleton, static class or plain exported functions: what is the difference?</summary><p>Exported functions over module variables are already a singleton without the ceremony. A class of static members is the same with a class-shaped name. An instance is better when you want it to satisfy an interface, so that you can inject a substitute.</p></details>
+
+<details class="ask example"><summary>order-dependent state between tests</summary><pre><code>const flags = new Set&lt;string&gt;();              // module singleton
+const price = () =&gt; (flags.has('vip') ? 90 : 100);
+
+flags.add('vip');  price();   // test 1: 90
+price();                      // test 2 expects 100, gets 90</code></pre></details>
+<h3 id="ssr">SSR request leakage</h3>
+<pre><code>// server module: shared by every request in the process
+let currentUser: string | undefined;
+
+async function render(user: string) {
+  currentUser = user;
+  await loadData();                    // another request runs here
+  return `Hello ${currentUser}`;       // may be someone else's name
+}</code></pre>
+<p>Keep per-user state in the request scope: pass it as an argument, use per-request DI, or <code>AsyncLocalStorage</code> in Node (<a href="https://nodejs.org/api/async_context.html#class-asynclocalstorage">Node docs</a>). Angular creates an application per server request, so root services are per request, but your own module-level variables are not (<a href="https://angular.dev/guide/ssr">angular.dev: SSR</a>). Keep Angular patched: a 2025 flaw let the framework's own module-scoped platform injector leak across concurrent SSR requests, and the fix added <code>BootstrapContext</code> (<a href="https://nvd.nist.gov/vuln/detail/cve-2025-59052">CVE-2025-59052</a>).</p>
+
+<h3 id="extensions">Extensions and bundles</h3>
+<p>A popup, content script and background service worker are separate JavaScript contexts: each importing your "singleton" gets its own. Chrome also stops an idle extension service worker (after about 30 seconds), discarding globals (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">Chrome: lifecycle</a>). Keep one owner and persist state in <code>chrome.storage</code>; others talk to it by message (<a href="0050-extensions-architecture-mv3.html">architecture</a>, <a href="0052-extensions-messaging-permissions-security.html">messaging</a>).</p>
+<pre><code>// Survives duplicated bundles inside ONE realm; does nothing across realms
+const KEY = Symbol.for('acme.eventBus');
+const host = globalThis as { [KEY]?: EventBus };
+export const bus = (host[KEY] ??= new EventBus());</code></pre>
+<p>In a build, prefer deduplicating: bundler aliases, peer dependencies, or shared singletons in Module Federation (<a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>).</p>
+
+<h3 id="di">The alternative: depend on an interface, inject the instance</h3>
+<pre><code>interface Clock { now(): number }
+const CLOCK = new InjectionToken&lt;Clock&gt;('clock', {
+  providedIn: 'root',
+  factory: () =&gt; ({ now: () =&gt; Date.now() }),
+});
+
+class QuoteService {
+  private readonly clock = inject(CLOCK);             // visible dependency
+  isExpired(expiresAt: number) { return this.clock.now() &gt; expiresAt; }
+}
+
+// Without a framework: pass it in, create it once at the composition root
+const createQuoteService = (clock: Clock) =&gt; ({
+  isExpired: (expiresAt: number) =&gt; clock.now() &gt; expiresAt,
+});</code></pre>
+<p>You still have one instance, but consumers no longer know or care.</p>
+<details class="ask example"><summary>a test passes a fake clock</summary><pre><code>const service = createQuoteService({ now: () =&gt; 1_000 });
+service.isExpired(999);     // true
+service.isExpired(2_000);   // false</code></pre></details>
+
+<h2 id="java"><span class="secno">5. </span>Java vs JavaScript</h2>
+<p class="note">Reminder: <em>nominal</em> typing matches by declared name, <em>structural</em> typing by shape. <code>===</code>, <code>==</code> and number precision are covered in <a href="0006-copying-equality-immutability.html#equality">lesson <span data-ln="0006">6</span></a>; prototypes in <a href="0005-prototypes-classes.html#model">lesson <span data-ln="0005">4</span></a>.</p>
+<p>Related by name and C-style syntax, not by design.</p>
+<table>
+<tr><th>Topic</th><th>Java</th><th>JavaScript (TypeScript)</th></tr>
+<tr><td>Typing</td><td>Static, nominal, checked by compiler and JVM (<a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-4.html">JLS 4</a>)</td><td>Dynamic; TS adds structural static types that are erased</td></tr>
+<tr><td>Generics</td><td>Erased at compile time, with inserted casts (<a href="https://docs.oracle.com/javase/tutorial/java/generics/erasure.html">erasure</a>)</td><td>TS types erased entirely; no casts inserted</td></tr>
+<tr><td>Compilation</td><td><code>javac</code> to bytecode; JVM interprets and JIT-compiles</td><td>Source shipped; engine compiles to bytecode, then tiers of JIT in V8 (<a href="https://v8.dev/blog/maglev">V8</a>)</td></tr>
+<tr><td>Object model</td><td>Classes fix the layout; single class inheritance</td><td>Prototype chain; <code>class</code> is mostly sugar; objects mutable at run time (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>)</td></tr>
+<tr><td>Concurrency</td><td>Shared-memory threads, locks, <code>volatile</code> (<a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html">JLS 17</a>); virtual threads since 21 (<a href="https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html">Oracle</a>)</td><td>One thread per agent with an event loop; workers pass messages, share memory only via <code>SharedArrayBuffer</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers">MDN</a>)</td></tr>
+<tr><td>Memory</td><td colspan="2">Both garbage collected, by reachability. JVM offers selectable collectors and heap flags (<a href="https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html#jvms-2.5.3">JVMS 2.5.3</a>); JS code gets little control (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Memory_management">MDN</a>)</td></tr>
+<tr><td>Scope</td><td>Block scope; a nested block cannot redeclare a local (<a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-6.html#jls-6.4">JLS 6.4</a>)</td><td>Lexical; shadowing allowed; <code>var</code> is function-scoped (<a href="0054-execution-context-and-scope.html">lesson <span data-ln="0054">1</span></a>)</td></tr>
+<tr><td><code>this</code></td><td>Always the current instance; lambdas keep the enclosing one (<a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.8.3">JLS 15.8.3</a>)</td><td>Set by the call; arrows inherit (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>)</td></tr>
+<tr><td>Equality</td><td><code>==</code> compares primitives by value, references by identity; <code>equals</code> for content</td><td><code>===</code> similar, but strings compare by value; <code>==</code> coerces; no overridable <code>equals</code> (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>)</td></tr>
+<tr><td>Numbers</td><td><code>int</code>, <code>long</code>, <code>double</code>, ...; integer overflow wraps silently; <code>BigDecimal</code> for money</td><td><code>number</code> is a 64-bit float; <code>BigInt</code> for big integers; money in minor units (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Data_structures#number_type">MDN</a>, <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>)</td></tr>
+<tr><td>Modules</td><td>Packages and, since 9, the module system; class loaders</td><td>ES modules with live bindings; CommonJS in older Node</td></tr>
+<tr><td>Errors</td><td>Checked and unchecked exceptions (<a href="https://docs.oracle.com/javase/tutorial/essential/exceptions/catchOrDeclare.html">catch or specify</a>)</td><td>Anything can be thrown, nothing is checked; rejected promises for async</td></tr>
+<tr><td>Interfaces</td><td>Declared with <code>implements</code>; exist at run time; default methods (<a href="https://docs.oracle.com/javase/tutorial/java/IandI/defaultmethods.html">Oracle</a>)</td><td>TS only, matched by shape, gone at run time</td></tr>
+<tr><td>Overloading</td><td>Yes, chosen at compile time from static types (<a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.12.2">JLS 15.12.2</a>)</td><td>No: a later method of the same name replaces the earlier. TS overloads are signatures over one body</td></tr>
+</table>
+
+<h3 id="java-code"><span class="tier t1">Trivial</span>Equality and numbers</h3>
+<pre><code>// Java
+String a = new String("hi"), b = new String("hi");
+a == b;                      // false (two objects)
+a.equals(b);                 // true
+Integer x = 128, y = 128;
+x == y;                      // false by default: only -128..127 is guaranteed cached
+int max = Integer.MAX_VALUE;
+max + 1;                     // -2147483648
+7 / 2;                       // 3</code></pre>
+<pre><code>// JavaScript
+'hi' === 'hi';               // true
+({}) === ({});               // false
+Number.MAX_SAFE_INTEGER + 2; // 9007199254740992 (precision lost, no wrap)
+7 / 2;                       // 3.5
+0.1 + 0.2;                   // 0.30000000000000004 (same with Java double)</code></pre>
+<p>Cache range: <a href="https://docs.oracle.com/javase/8/docs/api/java/lang/Integer.html#valueOf-int-">Integer.valueOf</a>.</p>
+
+<h3 id="java-overload"><span class="tier t2">Intermediate</span>Overloading and interfaces</h3>
+<pre><code>// Java: two methods; the static type picks one
+void show(Object o) { System.out.println("object"); }
+void show(String s) { System.out.println("string"); }
+Object v = "text";
+show(v);                     // "object"</code></pre>
+<pre><code>// TypeScript: one body, narrowed by hand at run time
+function show(s: string): string;
+function show(o: object): string;
+function show(v: unknown): string {
+  return typeof v === 'string' ? 'string' : 'object';
+}
+
+interface Payable { amount: number }
+const invoice = { id: 'a1', amount: 5 };
+const p: Payable = invoice;  // fine: same shape, no "implements" needed</code></pre>
+
+<h3 id="java-threads"><span class="tier t3">Advanced</span>The same singleton, two concurrency models</h3>
+<details class="ask example"><summary>interleaving without threads</summary><pre><code>let balance = 100;
+async function spend(n) {
+  if (balance &gt;= n) { await null; balance -= n; }   // other code runs at the await
+}
+await Promise.all([spend(80), spend(80)]);
+balance;   // -60: both passed the check</code></pre></details>
+<pre><code>// Java: threads can race, so the language has to help.
+public enum Registry { INSTANCE; }          // one per class loader, serialisation-safe
+
+public final class Lazy {                   // lazy holder idiom
+  private Lazy() {}
+  private static class Holder { static final Lazy VALUE = new Lazy(); }
+  public static Lazy get() { return Holder.VALUE; }
+}</code></pre>
+<p>The JVM initialises a class once, under a lock, on first use, which is why the holder idiom is safe without <code>synchronized</code> (<a href="https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html#jls-12.4">JLS 12.4</a>). The JavaScript counterpart is the promise-caching version above: no parallel access to worry about, only interleaving across <code>await</code>.</p>
+
+<div class="plain"><p>Java lets several threads run your code at the same moment on the same objects, so it needs locks and rules about when one thread sees another's writes (<strong>happens-before</strong>: "if A happens-before B, B is guaranteed to see what A wrote"). JavaScript runs one piece of code at a time per realm, so the danger is only that other code runs while you are waiting at an <code>await</code>.</p></div>
+<details class="ask"><summary>What does "types are erased" mean, and why should I care?</summary><p>The type information is removed before the program runs. In TypeScript that means no run-time check exists for an API response typed as <code>User</code>: validate at the boundary (<a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>). In Java generics are erased too, so <code>List&lt;String&gt;</code> and <code>List&lt;Integer&gt;</code> are the same class at run time, but classes and interfaces themselves remain.</p></details>
+<details class="ask"><summary>What is JIT compilation and "deoptimisation"?</summary><p>The engine first interprets code, notices which parts run often, and compiles those to machine code, betting that types and object shapes stay as observed. If a bet fails (a number becomes a string), it throws that machine code away and falls back: deoptimisation. Consistent shapes keep code fast.</p></details>
+<details class="ask"><summary>Both are garbage collected. Can they still leak memory?</summary><p>Yes. A collector frees only what is unreachable, so anything still referenced stays: an ever-growing cache in a singleton, or a listener that was never removed (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</p></details>
+
+<h2 id="predict"><span class="secno">6. </span>Predict the output</h2>
+<p>Some snippets use promises (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>, later). Read <code>await x</code> as "pause here until <code>x</code> is ready; the caller carries on".</p>
+<div class="predict" data-answer="true 1 2">
+<pre><code>const counter = (() =&gt; {
+  let n = 0;
+  const api = { next: () =&gt; ++n };
+  return () =&gt; api;
+})();
+console.log(counter() === counter());
+console.log(counter().next());
+console.log(counter().next());</code></pre>
+<div class="why">One closed-over <code>api</code> and one <code>n</code>, shared by every caller.</div></div>
+
+<div class="predict" data-answer="open open false">
+<pre><code>let db;
+async function getDb() {
+  if (!db) db = await open();
+  return db;
+}
+async function open() { console.log('open'); return {}; }
+
+Promise.all([getDb(), getDb()]).then(([a, b]) =&gt; console.log(a === b));</code></pre>
+<div class="why">Both calls see <code>db</code> empty before either resumes, so two objects are created and each caller receives the one it awaited.</div></div>
+
+<div class="predict" data-answer="open true">
+<pre><code>let p;
+function getDb() {
+  return (p ??= open());
+}
+async function open() { console.log('open'); return {}; }
+
+Promise.all([getDb(), getDb()]).then(([a, b]) =&gt; console.log(a === b));</code></pre>
+<div class="why">The promise is assigned synchronously, so the second call reuses it.</div></div>
+
+<div class="predict" data-answer="bob bob">
+<pre><code>let user;
+async function render(name) {
+  user = name;
+  await null;
+  console.log(user);
+}
+render('ann');
+render('bob');</code></pre>
+<div class="why">The SSR leak in miniature: the second "request" overwrites shared state before the first resumes.</div></div>
+
+<div class="predict" data-answer="false true">
+<pre><code>const make = () =&gt; class Store {
+  static instance;
+  static get() { return (this.instance ??= new this()); }
+};
+const A = make();   // stands for bundle copy A
+const B = make();   // bundle copy B
+console.log(A.get() === B.get());
+console.log(A.get() === A.get());</code></pre>
+<div class="why">Evaluating the same source twice gives two classes, each with its own static slot.</div></div>
+
+<div class="predict" data-answer="2">
+<pre><code>class Calc {
+  add(a) { return 1; }
+  add(a, b) { return 2; }
+}
+console.log(new Calc().add(5));</code></pre>
+<div class="why">No overloading: the second definition replaces the first on the prototype.</div></div>
+
+<h2 id="quiz"><span class="secno">7. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. An exported module instance is single per:</p>
+<button data-correct>Module instance within one JavaScript realm</button>
+<button>Browser profile across all open tabs</button>
+<button>Origin, shared with every dedicated worker</button>
+<button>Npm package name, despite duplicate installs</button>
+<div class="why">Every realm evaluates its own modules, and two copies or URLs of a module are two modules.</div></div>
+
+<div class="q"><p>2. Why cache the promise, not the value?</p>
+<button>Promises use less memory than resolved objects</button>
+<button data-correct>Concurrent callers then share one pending creation</button>
+<button>Await cannot be used inside a getter</button>
+<button>Values become garbage collected after each await</button>
+<div class="why">The value does not exist until the work finishes; the promise exists immediately, closing the window for a second creation.</div></div>
+
+<div class="q"><p>3. TypeScript's <code>private constructor</code> gives which guarantee?</p>
+<button>Engine throws when anyone calls new</button>
+<button>Only one instance can ever exist</button>
+<button data-correct>Compiler rejects typed calls from outside</button>
+<button>Emitted output drops the whole constructor</button>
+<div class="why">TS <code>private</code> is erased. For a run-time guard, use a <code>#</code> flag as in implementation 2.</div></div>
+
+<div class="q"><p>4. Where is a module-level singleton dangerous?</p>
+<button>In a static site without any backend</button>
+<button>In a build with tree shaking enabled</button>
+<button>In a browser tab after lazy loading</button>
+<button data-correct>In a server process rendering many users</button>
+<div class="why">Requests share module state, so one user's data can appear in another's response.</div></div>
+
+<div class="q"><p>5. In Java, which overload runs is decided:</p>
+<button>At run time from the object's class</button>
+<button data-correct>At compile time from the declared types</button>
+<button>At load time from the class loader</button>
+<button>At random when two signatures are similar</button>
+<div class="why">Overload resolution is static. <em>Overriding</em> is what dispatches on the run-time class.</div></div>
+
+<div class="q"><p>6. Which statement about concurrency is accurate?</p>
+<button>JavaScript code can never run in parallel anywhere</button>
+<button>Java threads copy all objects when they communicate</button>
+<button data-correct>Java shares heap memory; JS workers pass messages</button>
+<button>Both languages require locks around every shared counter</button>
+<div class="why">Workers do run JavaScript in parallel, normally with copied or transferred data; <code>SharedArrayBuffer</code> with <code>Atomics</code> is the explicit exception.</div></div>
+
+<h2 id="answer"><span class="secno">8. </span>Model answers</h2>
+<p>Say each out loud first, timed. Then compare.</p>
+
+<h3>"Implement a singleton."</h3>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="j7">
+<p>"In JavaScript the idiomatic singleton is a module that exports an instance: the module is evaluated once, so every importer shares it. If it should be lazy, I export a getter that creates on first call. If you want the class form, a <code>static getInstance</code> with a private <code>#instance</code> field, plus a private flag so direct <code>new</code> throws; TypeScript's <code>private constructor</code> alone is compile-time only. If creation is asynchronous, such as opening a database, I cache the <em>promise</em>, not the value, so concurrent callers do not create two, and I clear it on rejection so a retry is possible. In Angular I would not hand-write any of this: <code>providedIn: 'root'</code> gives one instance per application injector and stays replaceable in tests."</p>
+</div></details>
+
+<h3>"When would you use a singleton, and what is wrong with it?"</h3>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="j8">
+<p>"I use one for something that is genuinely shared and expensive or must be consistent: configuration, logger, a WebSocket connection, a query cache. The problem is rarely the single instance; it is the global access. Dependencies become invisible, state is mutable from anywhere, tests leak into each other, and on a server rendering for many users, module state can leak data between requests. 'Single' is also only per realm and per module copy: iframes, workers, extension contexts and duplicated bundles each get their own. So I usually keep the single <em>lifetime</em> but get it through dependency injection: consumers declare an interface, the container or composition root decides how many exist."</p>
+</div></details>
+
+<h3>"Java vs JavaScript?"</h3>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="j9">
+<p>"They share syntax style and little else. Java is statically and nominally typed, compiled to bytecode that the JVM interprets and JIT-compiles; JavaScript is dynamically typed, shipped as source and JIT-compiled by the engine, with TypeScript adding structural types that disappear at build time. Java is class-based; JavaScript is prototype-based, with <code>class</code> as a layer over prototypes. The biggest practical difference is concurrency: Java has shared-memory threads, so you design for races with locks and the memory model; JavaScript runs each agent single-threaded on an event loop and uses message-passing workers, so races happen only across asynchronous gaps. Then the details that bite: <code>this</code> depends on the call in JS; there is only one floating-point <code>number</code> plus <code>BigInt</code>; no checked exceptions; and no method overloading."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"How do you test code that uses a singleton?"</summary>
+<p>Inject it and pass a fake. If it is imported directly, wrap it behind a token or a parameter. A <code>resetForTests()</code> export works but is a smell that leaks test concerns into production code.</p></details>
+<details><summary>"Would you use <code>Object.freeze</code>?"</summary>
+<p>It stops reassignment of the instance's own properties, shallowly. It does not stop mutation of nested objects or of <code>#</code> fields, and it does not prevent a second instance (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>).</p></details>
+<details><summary>"How would you share one WebSocket across tabs?"</summary>
+<p>A module singleton cannot. Put the socket in a <a href="https://developer.mozilla.org/en-US/docs/Web/API/SharedWorker">SharedWorker</a> (check support for your targets), or elect a leader tab with the <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API">Web Locks API</a> and relay over <code>BroadcastChannel</code>.</p></details>
+<details><summary>"Does Java need double-checked locking?"</summary>
+<p>Only if you write lazy initialisation by hand in a field; then the field must be <code>volatile</code>. The enum or holder idioms avoid the whole problem.</p></details>
+<details><summary>"Is JavaScript interpreted?"</summary>
+<p>Not purely. V8 parses to bytecode, interprets it, and compiles hot code to machine code in successive tiers, deoptimising when assumptions fail (<a href="https://v8.dev/blog/maglev">V8 tiers</a>).</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules">MDN: modules</a>.</li>
+<li>Previous: <a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span>, prototypes and classes</a>. Next: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span>, copying and equality</a>. Related: <a href="0027-design-patterns.html">design patterns</a>, <a href="0021-build-it-yourself-utilities.html">build-it-yourself utilities</a>, <a href="../reference/principles-patterns.html">cheat sheet</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review my singleton" or "grill me on Java vs JavaScript".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

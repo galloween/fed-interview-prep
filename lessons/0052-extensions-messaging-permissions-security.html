@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>54 · Message passing, permissions and security</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 54</span><!--/crumbs--> · answers questions E6 ("Message passing") and E7 ("Permissions and security")</p>
+<h1>Message passing, permissions and security</h1>
+<p><strong>Today's win:</strong> you can draw every channel in an extension, say which side of each one is untrusted, write a typed request/response protocol that survives service-worker restarts, and defend a permission list line by line.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">Chrome: message passing</a>. Cheat sheet: <a href="../reference/browser-extensions.html#messaging">browser extensions reference</a>. Read first: <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">52</span> architecture and MV3</a> and <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span> content scripts, worlds and iframes</a>. Version notes reflect the documentation as read in December 2026.</p>
+
+<div class="plain"><p>The parts of an extension are separate programs, so they cannot call each other's functions or share variables. They send <strong>messages</strong>: plain data that is copied across. <strong>Permissions</strong> are what the browser lets your extension do; <strong>security</strong> here mostly means "do not let a web page borrow those permissions".</p></div>
+<details class="ask example"><summary>one request, one reply</summary><pre><code>// content script
+const reply = await chrome.runtime.sendMessage({ type: 'ping' });   // { ok: true }
+// worker
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) =&gt; sendResponse({ ok: true }));</code></pre></details>
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>One-time message</dt><dd>A single JSON request with at most one reply: <code>runtime.sendMessage</code> or <code>tabs.sendMessage</code> (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">Chrome docs</a>).</dd>
+<dt>Port</dt><dd>A long-lived, two-way channel opened with <code>runtime.connect</code>, <code>tabs.connect</code> or <code>runtime.connectNative</code>; you learn of its end through <code>onDisconnect</code> (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">port lifetime</a>).</dd>
+<dt>Sender</dt><dd>The <code>MessageSender</code> the browser attaches: <code>id</code>, <code>origin</code>, <code>url</code>, <code>tab</code>, <code>frameId</code>, <code>documentId</code> (<a href="https://developer.chrome.com/docs/extensions/reference/api/runtime">runtime API</a>). The payload cannot forge it, unlike any field inside the message.<details class="ask example"><summary>claimed versus real tab</summary><pre><code>// the content script sends { type: 'save', tabId: 999 }
+message.tabId;    // 999: whatever the caller typed
+sender.tab.id;    // the real tab, filled in by the browser</code></pre></details></dd>
+<dt>Host permission</dt><dd>A match pattern granting access to sites: injection, cross-origin <code>fetch</code> from extension contexts, sensitive tab properties (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions">declare permissions</a>).<p class="muted">Reminder: <strong>cross-origin</strong> means a different scheme, host or port from the caller (<a href="0012-networking-storage.html#origin-site">lesson <span data-ln="0012">17</span></a>).</p></dd>
+<dt>activeTab</dt><dd>Temporary access to the current tab, granted by a user gesture, with no install warning (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/activeTab">activeTab</a>).</dd>
+<dt>Remotely hosted code</dt><dd>Any code the browser executes that is loaded from outside the package; forbidden in MV3 (<a href="https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code">remote hosted code</a>).</dd>
+<dt>Web-accessible resource</dt><dd>A packaged file that listed web origins or extensions may load (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/web-accessible-resources">manifest reference</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>Mental model: channels and trust boundaries</h2>
+<div class="plain"><p>It works like a front end calling a back end, inside the browser. The web page is the public internet, the content script is the client sitting closest to it, and the service worker is your server: it must check every request.</p></div>
+<figure>
+<svg viewBox="0 0 760 390" width="100%" role="img" aria-label="Message flow: the web page talks to the content script with window.postMessage; the content script talks to the service worker with runtime.sendMessage or a port; the worker talks back with tabs.sendMessage; popup, options and side panel pages use runtime messaging; an allow-listed web page can message the worker directly through externally_connectable; the worker talks to a native host over stdio.">
+<defs><marker id="m52" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="30" width="344" height="170" rx="12" style="fill:none;stroke:var(--bad)" stroke-dasharray="6 5"/>
+<text x="18" y="50" font-size="13" style="fill:var(--bad)">Tab renderer: treat as hostile</text>
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+<rect x="18" y="80" width="120" height="90" rx="10"/><rect x="215" y="80" width="120" height="90" rx="10"/>
+<rect x="470" y="80" width="140" height="90" rx="10"/><rect x="470" y="290" width="140" height="70" rx="10"/>
+<rect x="215" y="290" width="120" height="70" rx="10"/><rect x="655" y="90" width="95" height="70" rx="10"/>
+</g>
+<g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+<text x="78" y="118">Web page</text><text x="275" y="118">Content script</text><text x="540" y="118">Service worker</text>
+<text x="540" y="320">Popup, options,</text><text x="540" y="338">side panel</text><text x="275" y="320">Allow-listed</text><text x="275" y="338">web page</text><text x="702" y="130">Native host</text>
+</g>
+<g style="fill:var(--muted)" font-size="12" text-anchor="middle">
+<text x="78" y="140">main world</text><text x="275" y="140">isolated world</text><text x="540" y="140">privileged</text>
+</g>
+<g style="stroke:var(--muted);fill:none" stroke-width="1.5">
+<path d="M138,125H215" marker-start="url(#m52)" marker-end="url(#m52)"/>
+<path d="M335,108H470" marker-end="url(#m52)"/><path d="M470,145H335" marker-end="url(#m52)"/>
+<path d="M540,290V170" marker-start="url(#m52)" marker-end="url(#m52)"/>
+<path d="M335,300L480,170" marker-end="url(#m52)"/>
+<path d="M610,125H655" marker-start="url(#m52)" marker-end="url(#m52)"/>
+</g>
+<g style="fill:var(--fg)" font-size="11" text-anchor="middle">
+<text x="176" y="115">postMessage</text><text x="414" y="62">runtime.sendMessage</text><text x="414" y="76">or connect</text>
+<text x="414" y="163">tabs.sendMessage</text><text x="414" y="179">or tabs.connect</text>
+<text x="594" y="235">runtime.*</text><text x="388" y="232" text-anchor="end">externally_connectable</text><text x="702" y="180">stdio JSON</text>
+</g>
+</svg>
+<figcaption>Privilege grows to the right. Every arrow pointing right carries untrusted input and needs validation at the receiving end.</figcaption>
+</figure>
+<table>
+<tr><th>From → to</th><th>One-off</th><th>Long-lived</th><th>Receiver event</th></tr>
+<tr><td>Content script → worker or extension page</td><td><code>runtime.sendMessage</code></td><td><code>runtime.connect</code></td><td><code>runtime.onMessage</code> / <code>onConnect</code></td></tr>
+<tr><td>Worker or extension page → content script</td><td><code>tabs.sendMessage(tabId, …)</code></td><td><code>tabs.connect(tabId, …)</code></td><td><code>runtime.onMessage</code> / <code>onConnect</code></td></tr>
+<tr><td>Extension page ↔ worker</td><td><code>runtime.sendMessage</code></td><td><code>runtime.connect</code></td><td><code>runtime.onMessage</code> / <code>onConnect</code></td></tr>
+<tr><td>Web page or other extension → yours</td><td><code>runtime.sendMessage(extensionId, …)</code></td><td><code>runtime.connect(extensionId)</code></td><td><code>onMessageExternal</code> / <code>onConnectExternal</code></td></tr>
+<tr><td>Worker ↔ native application</td><td><code>runtime.sendNativeMessage</code></td><td><code>runtime.connectNative</code></td><td>the host's stdin and stdout</td></tr>
+</table>
+<p><code>runtime.sendMessage</code> never reaches content scripts: they live in tabs, so you need <code>tabs.sendMessage</code> with a tab id. Without <code>frameId</code> or <code>documentId</code> (Chrome 106+), it reaches the content script in <em>every</em> frame of the tab (<a href="https://developer.chrome.com/docs/extensions/reference/api/tabs#method-sendMessage">tabs.sendMessage</a>); see <a href="0051-extensions-content-scripts-worlds-iframes.html#e8">iframes</a>.</p>
+
+<details class="ask"><summary>Why are there two send methods, runtime and tabs?</summary><p><code>runtime.sendMessage</code> means "to the extension's own contexts". There is only one extension, so no address is needed. Content scripts exist many times over, in many tabs, so you must say which: <code>tabs.sendMessage(tabId, …)</code>.</p></details>
+<details class="ask"><summary>How does the worker know which tab to write to?</summary><p>From <code>sender.tab.id</code> on an earlier message, or from <code>tabs.query({ active: true, currentWindow: true })</code>, or from the <code>tab</code> argument of a toolbar or context-menu event.</p></details>
+<details class="ask"><summary>If several frames answer, which reply do I get?</summary><p>Without <code>frameId</code> the message goes to every frame of the tab, but the promise resolves with a single response, so do not rely on which. To collect from all frames, use <code>executeScript</code> with <code>allFrames</code>, which returns one result per frame, or have each frame report to the worker.</p></details>
+<h2 id="tiers"><span class="secno">3. </span>Code, in tiers</h2>
+<h3><span class="tier t1">Trivial</span>One request, one reply</h3>
+<pre><code data-tc="basic">// content script
+export async function reportTitle(): Promise&lt;void&gt; {
+  const _reply: unknown = await chrome.runtime.sendMessage({ type: 'title', title: document.title });
+  console.log(_reply);
+}
+
+// service worker: register at the top level, so a waking worker receives the event
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =&gt; {
+  sendResponse({ received: true, fromTab: sender.tab?.id });
+});
+
+// service worker to one tab's top frame
+export function highlight(tabId: number): Promise&lt;unknown&gt; {
+  return chrome.tabs.sendMessage(tabId, { type: 'highlight' }, { frameId: 0 });
+}</code></pre>
+<p>If nothing is listening in the target (no content script on that page, or a tab opened before the extension was installed or reloaded), the promise rejects; in Chrome the message is the familiar "Receiving end does not exist". Catch it and decide: inject, ignore or tell the user.</p>
+
+<h3 id="async-response"><span class="tier t2">Intermediate</span>Asynchronous replies</h3>
+<div class="plain"><p>When your listener function returns, the browser assumes you are done and hangs up. <code>return true</code> means "hold the line".</p></div>
+<figure>
+<svg viewBox="0 0 760 306" width="100%" role="img" aria-label="Sequence: the listener starts slow work, returns true to keep the reply channel open, and calls sendResponse when the data arrives.">
+<defs><marker id="s52a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="8" width="241" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="127" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Sender</text>
+<path d="M127,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="259" y="8" width="241" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="380" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Listener</text>
+<path d="M380,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="513" y="8" width="241" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="633" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Slow work</text>
+<path d="M633,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<path d="M127,76H378" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s52a)"/>
+<text x="253" y="70" font-size="12" text-anchor="middle" style="fill:var(--fg)">sendMessage</text>
+<path d="M380,114H631" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s52a)"/>
+<text x="507" y="108" font-size="12" text-anchor="middle" style="fill:var(--fg)">start fetch</text>
+<path d="M380,152H129" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s52a)"/>
+<text x="253" y="146" font-size="12" text-anchor="middle" style="fill:var(--fg)">return true: keep the channel open</text>
+<path d="M633,190H382" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s52a)"/>
+<text x="507" y="184" font-size="12" text-anchor="middle" style="fill:var(--fg)">data arrives</text>
+<path d="M380,228H129" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s52a)"/>
+<text x="253" y="222" font-size="12" text-anchor="middle" style="fill:var(--fg)">sendResponse(data)</text>
+<text x="8" y="262" font-size="12" text-anchor="start" style="fill:var(--accent)">the promise resolves here</text>
+</svg>
+<figcaption>Without <code>return true</code> (or a supported promise return) the channel is closed as soon as the listener returns, and the later reply is lost.</figcaption>
+</figure>
+<p>This is the classic trap. By default <code>sendResponse</code> must be called synchronously. To answer later (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">Chrome docs</a>):</p>
+<p class="muted">Reminder: a listener "returns" when its synchronous part ends; work after an <code>await</code> runs later (<a href="0002-promises-async-await.html#async">lesson <span data-ln="0002">8</span></a>).</p>
+<ul>
+<li><strong>All versions:</strong> return the literal <code>true</code> and call <code>sendResponse</code> later.</li>
+<li><strong>Chrome 148+ (rolled out gradually):</strong> return a promise. Chrome 152 for extensions that have a DevTools page (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/onMessage">MDN compatibility note</a>). Firefox has supported promise returns for a long time and MDN recommends them there.</li>
+<li><strong>Errors:</strong> from Chrome 146, also gradual, a listener that throws or rejects makes the sender's promise reject; use a real <code>Error</code> to carry the message across.</li>
+<li><strong>Several listeners:</strong> only the first to respond (or throw) affects the sender.</li>
+</ul>
+<pre><code data-tc="async">declare function lookup(url: string): Promise&lt;boolean&gt;;
+
+// WRONG: an async listener returns a promise for EVERY message. Where promises are
+// understood it answers messages it should have ignored; in older Chrome the promise
+// is not `true`, so the channel closes before the reply.
+// chrome.runtime.onMessage.addListener(async (message, sender, sendResponse) =&gt; { ... });
+
+// RIGHT everywhere: synchronous listener, async work, literal true
+chrome.runtime.onMessage.addListener((message: { type: string; url: string }, _sender, sendResponse) =&gt; {
+  if (message.type !== 'isBlocked') return false;   // leave it to other listeners
+
+  lookup(message.url).then(
+    (blocked) =&gt; sendResponse({ ok: true, blocked }),
+    () =&gt; sendResponse({ ok: false }),
+  );
+
+  return true;
+});</code></pre>
+<p><strong>Serialisation:</strong> Chrome's messaging uses JSON serialisation, so <code>Date</code> becomes a string, <code>Map</code> and <code>Set</code> lose their contents and a property set to <code>undefined</code> is dropped (inside an array it becomes <code>null</code>); other browsers use structured clone, so never rely on either behaviour beyond plain JSON data. Chrome caps a message at 64 MiB (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">docs</a>). Compare with <a href="0006-copying-equality-immutability.html">structured clone and its limits</a>.</p>
+<details class="ask example"><summary>what survives a JSON trip</summary><pre><code>const sent = { at: new Date(0), ids: new Set([1]), note: undefined, list: [undefined] };
+console.log(JSON.parse(JSON.stringify(sent)));
+// { at: '1970-01-01T00:00:00.000Z', ids: {}, list: [ null ] }   (note is gone)</code></pre></details>
+
+<details class="ask"><summary>Why does an async listener break things, if it can return true?</summary><p>It cannot: an <code>async</code> function always returns a <em>promise</em>, even when you write <code>return true</code> inside it. Older Chrome sees "not <code>true</code>" and closes the channel (<a href="0002-promises-async-await.html">async functions</a>).</p></details>
+<details class="ask example"><summary>async never returns plain true</summary><pre><code>const listener = async () =&gt; true;
+console.log(listener() === true);            // false
+console.log(listener() instanceof Promise);  // true</code></pre></details>
+<details class="ask"><summary>Can I send a function, a class instance or a DOM node?</summary><p>No. Data is serialised and rebuilt on the other side: methods and prototypes are gone, and a node has no meaning in another document. Send ids and plain fields; look things up where they live.</p></details>
+<h3 id="typed"><span class="tier t2">Intermediate</span>A typed protocol with discriminated unions</h3>
+<p>One union for requests, one map from request type to response type, one dispatcher. The compiler then rejects a missing handler. Types vanish at runtime, so the guard is still required (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>).</p>
+<pre><code data-tc="protocol">export type Request =
+  | { type: 'settings/get' }
+  | { type: 'scan/report'; category: 'card' | 'iban' | 'apiKey'; count: number };
+
+export interface ResponseMap {
+  'settings/get': { enabled: boolean };
+  'scan/report': { stored: true };
+}
+
+export type Reply&lt;T&gt; = { ok: true; data: T } | { ok: false; error: string };
+
+export function send&lt;R extends Request&gt;(request: R): Promise&lt;Reply&lt;ResponseMap[R['type']]&gt;&gt; {
+  return chrome.runtime.sendMessage(request);
+}
+
+type Handlers = {
+  [K in Request['type']]: (
+    request: Extract&lt;Request, { type: K }&gt;,
+    sender: chrome.runtime.MessageSender,
+  ) =&gt; Promise&lt;ResponseMap[K]&gt;;
+};
+
+const handlers: Handlers = {
+  'settings/get': async () =&gt; ({ enabled: true }),
+  'scan/report': async () =&gt; ({ stored: true }),
+};
+
+function isRequest(value: unknown): value is Request {
+  if (typeof value !== 'object' || value === null || !('type' in value)) return false;
+  if (value.type === 'settings/get') return true;
+
+  return (
+    value.type === 'scan/report' &amp;&amp;
+    'category' in value &amp;&amp; ['card', 'iban', 'apiKey'].includes(value.category as string) &amp;&amp;
+    'count' in value &amp;&amp; Number.isInteger(value.count)
+  );
+}
+
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =&gt; {
+  if (sender.id !== chrome.runtime.id || !isRequest(message)) return false;
+
+  // TypeScript cannot correlate the key with the argument type, hence one narrow cast
+  const _handler = handlers[message.type] as (
+    request: Request,
+    sender: chrome.runtime.MessageSender,
+  ) =&gt; Promise&lt;ResponseMap[Request['type']]&gt;;
+
+  _handler(message, sender).then(
+    (data) =&gt; sendResponse({ ok: true, data }),
+    (error: unknown) =&gt; sendResponse({ ok: false, error: error instanceof Error ? error.message : 'unknown' }),
+  );
+
+  return true;
+});</code></pre>
+
+<details class="ask"><summary>What does the type system protect, and what does it not?</summary><p>It protects <em>your own</em> callers at compile time: a wrong type name or a missing handler fails the build. It protects nothing at run time, because a message is just data from another context. That is why <code>isRequest</code> exists (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>).</p></details>
+<details class="ask example"><summary>what the compiler rejects</summary><pre><code>const reply = await send({ type: 'settings/get' });
+if (reply.ok) reply.data.enabled;   // boolean; reply.data.stored does not compile
+send({ type: 'settings/set' });     // compile error: not part of Request</code></pre></details>
+<h3 id="ports"><span class="tier t3">Advanced</span>Long-lived ports that survive restarts</h3>
+<div class="plain"><p>A one-off message is a letter and its reply. A <strong>port</strong> is a phone call: both sides can speak repeatedly, and either can notice the line dropping.</p></div>
+<p>Use a port for streams (progress, live updates) or many messages in a conversation. A port is not permanent:</p>
+<ul>
+<li><code>onDisconnect</code> fires when the other end has no valid ports: no listener, tab or frame unloaded, or <code>disconnect()</code>. With one port per frame, several receivers can exist (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">port lifetime</a>).</li>
+<li>Opening a port does <em>not</em> keep the worker alive; since Chrome 114, <em>sending</em> messages over it resets the 30-second idle timer (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">worker lifecycle</a>). Design for reconnection, not for immortality (<a href="0050-extensions-architecture-mv3.html#e3"><span data-ln="0050">52</span></a>).</li>
+<li>Since Chrome 123, a page entering the back/forward cache closes its extension ports; reconnect on <code>pageshow</code> with <code>persisted</code> (<a href="https://developer.chrome.com/blog/bfcache-extension-messaging-changes">Chrome blog</a>).</li>
+</ul>
+<pre><code data-tc="port">type FromWorker = { type: 'rules'; version: number };
+
+let port: chrome.runtime.Port | null = null;
+
+function connect(): chrome.runtime.Port {
+  const _port = chrome.runtime.connect({ name: 'scan' });
+  _port.onMessage.addListener((message: FromWorker) =&gt; console.log(message.version));
+  _port.onDisconnect.addListener(() =&gt; {
+    void chrome.runtime.lastError;   // read it, so Chrome does not log it as unchecked
+    port = null;                     // reconnect lazily: no tight retry loop
+  });
+
+  return _port;
+}
+
+export function post(message: { type: 'ping' }): void {
+  port ??= connect();
+  port.postMessage(message);
+}
+
+window.addEventListener('pageshow', (event) =&gt; {
+  if (event.persisted) port = null;
+});</code></pre>
+<p>After the extension updates or reloads, content scripts already in open tabs are orphaned: their extension calls fail ("Extension context invalidated"). Wrap sends in <code>try</code>, tear your UI and observers down, and let a freshly injected script take over.</p>
+
+<figure>
+<svg viewBox="0 0 620 306" width="100%" role="img" aria-label="Sequence of a port: connect, messages both ways, disconnect when the worker stops, then lazy reconnection.">
+<defs><marker id="s52b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="8" width="298" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="155" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Content script</text>
+<path d="M155,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="316" y="8" width="298" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="465" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Service worker</text>
+<path d="M465,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<path d="M155,76H463" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s52b)"/>
+<text x="310" y="70" font-size="12" text-anchor="middle" style="fill:var(--fg)">runtime.connect({name})</text>
+<path d="M155,114H463" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s52b)"/>
+<text x="310" y="108" font-size="12" text-anchor="middle" style="fill:var(--fg)">port.postMessage (resets idle timer)</text>
+<path d="M465,152H157" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s52b)"/>
+<text x="310" y="146" font-size="12" text-anchor="middle" style="fill:var(--fg)">port.postMessage</text>
+<text x="612" y="186" font-size="12" text-anchor="end" style="fill:var(--accent)">the worker is stopped</text>
+<path d="M465,228H157" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s52b)"/>
+<text x="310" y="222" font-size="12" text-anchor="middle" style="fill:var(--fg)">onDisconnect fires</text>
+<path d="M155,266H463" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s52b)"/>
+<text x="310" y="260" font-size="12" text-anchor="middle" style="fill:var(--fg)">next send: connect again</text>
+</svg>
+<figcaption>Treat disconnection as normal, not as an error.</figcaption>
+</figure>
+<h3 id="bridge"><span class="tier t3">Advanced</span>Page to content script bridge: <code>window.postMessage</code></h3>
+<p>The two worlds share the DOM but not JavaScript objects, so <code>postMessage</code> is the usual bridge (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">content scripts</a>). Check <code>source</code> and <code>origin</code>, validate the shape, and name an exact target origin (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage">MDN: postMessage security</a>).</p>
+<p class="muted">Reminder: a "world" is a separate JavaScript environment over the same DOM (<a href="0051-extensions-content-scripts-worlds-iframes.html#worlds">lesson <span data-ln="0051">53</span></a>).</p>
+<pre><code data-tc="bridge">type PageMessage = { channel: 'acme-ext'; type: 'request-mask'; fieldId: string };
+
+function isPageMessage(value: unknown): value is PageMessage {
+  const _data = value as Partial&lt;PageMessage&gt; | null;
+
+  return _data?.channel === 'acme-ext' &amp;&amp; _data.type === 'request-mask' &amp;&amp; typeof _data.fieldId === 'string';
+}
+
+window.addEventListener('message', (event: MessageEvent&lt;unknown&gt;) =&gt; {
+  if (event.source !== window) return;            // not from a frame or an opener
+  if (event.origin !== location.origin) return;
+  if (!isPageMessage(event.data)) return;
+
+  // Map to an explicit, narrow command. Never forward the object as it is.
+  chrome.runtime.sendMessage({ type: 'mask', fieldId: event.data.fieldId.slice(0, 100) });
+});</code></pre>
+<p class="note">These checks prove only that <em>some script in this window</em> sent the message. Any script on the page, including an XSS payload, can send the same thing, and can read every reply you post back. A nonce does not fix that if the main world ever sees it. So the bridge may request only actions that are safe for the page to request, and must never return secrets. Never offer a generic "fetch this URL" or "call this API" proxy.</p>
+
+<h3 id="external"><span class="tier t3">Advanced</span><code>externally_connectable</code>: your web app talks to the worker</h3>
+<p>If you own the site, let the browser enforce the origin instead of relaying through a content script. Declare it, then verify <code>sender</code>:</p>
+<pre><code>// manifest.json
+"externally_connectable": { "matches": ["https://app.example.com/*"] }</code></pre>
+<pre><code data-tc="external">// service worker
+chrome.runtime.onMessageExternal.addListener((message: unknown, sender, sendResponse) =&gt; {
+  if (sender.origin !== 'https://app.example.com') return;
+  if ((message as { type?: string } | null)?.type === 'version') {
+    sendResponse({ version: chrome.runtime.getManifest().version });
+  }
+});
+
+// in the web page (main world):
+//   chrome.runtime.sendMessage(EXTENSION_ID, { type: 'version' })</code></pre>
+<ul>
+<li>Key omitted: other extensions may connect, web pages may not. Once you add the key, extensions are refused unless you list <code>ids</code> (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/externally-connectable">reference</a>).</li>
+<li>The extension cannot initiate a message to a page this way; the page opens the conversation (a port it opens can then carry pushes back).</li>
+<li><strong>Firefox does not support messaging from web pages</strong>; Chrome and Safari do (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/externally_connectable">MDN</a>). Cross-browser code needs the <code>postMessage</code> bridge.</li>
+</ul>
+
+<details class="ask"><summary>postMessage bridge or externally_connectable?</summary><table><tr><th></th><th>Bridge</th><th>externally_connectable</th></tr><tr><td>Who can send</td><td>Any script on the page</td><td>Any script on a listed origin</td></tr><tr><td>Origin proven by</td><td>Your check in the page's window</td><td>The browser (<code>sender</code>)</td></tr><tr><td>Firefox web pages</td><td>Works</td><td>Not supported</td></tr></table><p>An XSS on your own site can use either, so keep the commands harmless.</p></details>
+<h3 id="native"><span class="tier t3">Advanced</span>Native messaging</h3>
+<p>For things the browser cannot do (hardware, OS keychain, a local scanner). Needs the <code>nativeMessaging</code> permission and a host manifest installed by a native installer; content scripts cannot call it (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging">Chrome docs</a>).</p>
+<ul>
+<li>Framing: 32-bit length in native byte order, then UTF-8 JSON on stdin/stdout. Chrome limits host → browser messages to 1 MB and browser → host to 64 MiB.</li>
+<li><code>allowed_origins</code> lists extension origins, no wildcards. Firefox uses <code>allowed_extensions</code> with add-on ids (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_messaging">MDN</a>).</li>
+<li><code>sendNativeMessage</code> starts a new host process per message; <code>connectNative</code> keeps one running, and also keeps the worker alive (Chrome 105+).</li>
+</ul>
+
+<h2 id="permissions"><span class="secno">4. </span>Permissions and least privilege</h2>
+<div class="plain"><p>Each permission is a promise you ask the user to accept. Ask for less, and ask later: a feature that needs one more site can ask for it when the user first clicks it.</p></div>
+<details class="ask example"><summary>asking later</summary><pre><code>button.addEventListener('click', async () =&gt; {
+  const ok = await chrome.permissions.request({ origins: ['https://shop.example/*'] });
+});</code></pre></details>
+<table>
+<tr><th>Manifest key</th><th>Grants</th><th>When granted</th></tr>
+<tr><td><code>permissions</code></td><td>Named APIs: <code>storage</code>, <code>scripting</code>, <code>alarms</code>…</td><td>Install; some add a warning</td></tr>
+<tr><td><code>host_permissions</code></td><td>Sites (match patterns)</td><td>Install; the user can restrict site access later</td></tr>
+<tr><td><code>optional_permissions</code></td><td>Named APIs</td><td>At runtime, on request</td></tr>
+<tr><td><code>optional_host_permissions</code></td><td>Sites</td><td>At runtime, on request</td></tr>
+<tr><td><code>activeTab</code> (in <code>permissions</code>)</td><td>Current tab only</td><td>On a user gesture; no warning</td></tr>
+<tr><td><code>content_scripts.matches</code></td><td>Where declared scripts run</td><td>Install; warns like a host permission</td></tr>
+</table>
+<ul>
+<li><strong>Warnings</strong> are per permission, and some are absorbed by broader ones. <strong>An update that adds a warning disables the extension until the user accepts it</strong> (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/permission-warnings">permission warnings</a>). Adding a host later is therefore a product event, not a refactor.</li>
+<li><strong>activeTab</strong> is granted by clicking the action, a context-menu item, a <code>commands</code> shortcut or an omnibox suggestion. It lasts while the tab stays on that origin, and does not apply to restricted pages such as <code>chrome://</code> (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/activeTab">docs</a>).</li>
+<li><strong>permissions.request</strong> must run inside a user gesture. A few permissions cannot be optional, among them <code>debugger</code>, <code>declarativeNetRequest</code>, <code>devtools</code>, <code>geolocation</code> and <code>proxy</code> (<a href="https://developer.chrome.com/docs/extensions/reference/api/permissions">permissions API</a>).</li>
+<li><strong>Browser differences:</strong> most browsers let the user grant and revoke MV3 host permissions at any time. Firefox shows them in the install prompt only from 127 and does not prompt for hosts added by an update; Safari does not list them at install (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/host_permissions">MDN</a>). Always check with <code>permissions.contains</code>.</li>
+</ul>
+<pre><code data-tc="optional">// manifest: "optional_host_permissions": ["https://*/*"]
+// popup: the click is the user gesture, so request before any other await
+export function wireEnableButton(button: HTMLButtonElement, origin: string): void {
+  button.addEventListener('click', async () =&gt; {
+    const _granted = await chrome.permissions.request({ origins: [`${origin}/*`] });
+    if (!_granted) return;
+
+    await chrome.scripting.registerContentScripts([
+      { id: `guard-${new URL(origin).host}`, matches: [`${origin}/*`], js: ['content.js'], runAt: 'document_start' },
+    ]);
+  });
+}</code></pre>
+
+<table>
+<tr><th>Feature</th><th>Too much</th><th>Enough</th></tr>
+<tr><td>Save the current page's URL on click</td><td><code>tabs</code> + <code>&lt;all_urls&gt;</code></td><td><code>activeTab</code>, <code>storage</code></td></tr>
+<tr><td>Restyle one site</td><td><code>&lt;all_urls&gt;</code></td><td>One content-script match</td></tr>
+<tr><td>Sync with our API</td><td>All hosts</td><td>One host permission for the API origin</td></tr>
+<tr><td>Features on sites the user chooses</td><td>All hosts at install</td><td><code>optional_host_permissions</code></td></tr>
+</table>
+<details class="ask"><summary>What exactly does activeTab give, and when does it end?</summary><p>On a qualifying gesture, temporary host access to that one tab: inject scripts and read its URL and title. It lasts while the user stays on the page and is revoked when they navigate away or close the tab; moving within the same origin keeps it (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/activeTab">activeTab</a>).</p></details>
+<details class="ask"><summary>Why can a content script not call my API even with host permission?</summary><p>Its requests are made as the web page's origin, so CORS applies; host permissions free the worker and extension pages, not content scripts (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/network-requests">network requests</a>). Send a narrow message and let the worker build the URL. CORS background: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</p></details>
+<details class="ask"><summary>The user removed site access. What does your code do?</summary><p>Check <code>permissions.contains</code> before injecting, listen to <code>permissions.onRemoved</code>, and show a button that calls <code>permissions.request</code> again. Never assume a manifest entry means access is still there.</p></details>
+<h2 id="security"><span class="secno">5. </span>Security</h2>
+<div class="plain"><p>Three rules cover most of it: only run code you shipped; never turn page text into HTML; and treat every message as if an attacker typed it.</p></div>
+<p><strong>Threat model, in one breath:</strong> the web page is hostile; a content script shares a renderer with it and may be compromised; the service worker and extension pages hold the privileges; the update channel is a supply-chain target.</p>
+
+<h3 id="csp">CSP and remote code in MV3</h3>
+<details class="ask"><summary>What is a CSP and why can I not relax it?</summary><p>A Content Security Policy is the browser's list of where code may come from. For extension pages MV3 sets a floor, so even a bug that injects markup cannot easily run a script with extension privileges (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p></details>
+<ul>
+<li>Default for extension pages: <code>script-src 'self'; object-src 'self';</code>. The floor you may declare is <code>script-src 'self' 'wasm-unsafe-eval'; object-src 'self';</code>; adding <code>'unsafe-eval'</code> or a remote source fails at install (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy">CSP reference</a>).</li>
+<li>So: no <code>eval</code>, <code>new Function</code>, string timers, inline handlers or CDN scripts. Bundle everything, including dependencies; even dead code that loads remote code gets rejected. Data such as JSON rules may be fetched (<a href="https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code">remote hosted code</a>).</li>
+<li>Exceptions: a sandboxed page (no extension API access of its own) may evaluate strings; the User Scripts API serves user-script managers.</li>
+<li>Content scripts in the isolated world also run under a restrictive CSP; code injected into the main world falls under the <em>page's</em> CSP (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">docs</a>).</li>
+</ul>
+<div class="angular"><p>An AOT build needs no <code>eval</code>, so Angular suits popups and options pages. Check the built <code>index.html</code> for an inline <code>onload</code> added by critical-CSS inlining: a <code>script-src 'self'</code> policy refuses it; turn off <code>optimization.styles.inlineCritical</code> in <a href="https://angular.dev/reference/configs/workspace-config">angular.json</a>. Route state from <code>chrome.*</code> callbacks into signals rather than assuming zone.js will notice them.</p></div>
+
+<h3 id="ext-xss">XSS in extension pages and content scripts</h3>
+<p>An injection into an extension page runs with extension privileges; MV3's CSP blocks much script execution but not HTML injection (fake login forms, data exfiltration through markup). In a content script, page text written back as HTML hands an attacker a route through your code. Build nodes and set <code>textContent</code> (<a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>; general defences in <a href="0013-frontend-security.html#xss">lesson <span data-ln="0013">18</span></a>).</p>
+<details class="ask example"><summary>text versus markup</summary><pre><code>const title = '&lt;img src=x onerror=alert(1)&gt;';   // a page title chosen by the page
+el.textContent = title;   // shows those characters
+el.innerHTML = title;     // creates an &lt;img&gt; element from them</code></pre></details>
+<pre><code data-tc="xss">export function showFinding(panel: HTMLElement, pageTitle: string): void {
+  // BAD: panel.innerHTML = `&lt;p&gt;Found on ${pageTitle}&lt;/p&gt;`;
+  const _line = document.createElement('p');
+  _line.textContent = `Found on ${pageTitle}`;
+  panel.replaceChildren(_line);
+}</code></pre>
+
+<h3 id="confused-deputy">Never trust a message</h3>
+<p>Chrome's guidance: assume a content-script message may be attacker-crafted, and that anything you send to a content script may leak to the page (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">security considerations</a>). Check <code>sender</code>, validate the shape, and design commands so the worst forged one is harmless. A worker that fetches whatever URL a content script names is a confused deputy with your host permissions.</p>
+
+<details class="ask"><summary>Walk me through an attack on a badly written worker.</summary><ol><li>The worker handles <code>{ type: "fetch", url }</code> and returns the body.</li><li>An attacker compromises the renderer of a page the extension runs on and speaks as your content script.</li><li>It asks for <code>https://mail.example/inbox</code>.</li><li>The worker has host permission, so the request succeeds with no CORS barrier and the body goes back to the attacker.</li></ol><p>Fix: accept <code>{ type: "getRate", currency: "EUR" }</code> and build the URL yourself.</p></details>
+<h3 id="war">web_accessible_resources and fingerprinting</h3>
+<div class="plain"><p>Your files are private to the extension. Listing one here opens a window in the wall: the named sites can load it, and therefore also tell that you are installed.</p></div>
+<pre><code>"web_accessible_resources": [{
+  "resources": ["panel.html", "icons/badge.svg"],
+  "matches": ["https://app.example.com/*"],
+  "use_dynamic_url": true
+}]</code></pre>
+<p>Nothing is exposed by default. A listed file lets matching sites detect the extension (a stable id plus a known path), and an exposed HTML page can be framed or navigated to, so it becomes attack surface. Keep the list and <code>matches</code> narrow. <code>use_dynamic_url</code> swaps the stable id for a per-session one in Chrome (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/web-accessible-resources">reference</a>); Firefox already uses a random per-instance UUID (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/web_accessible_resources">MDN</a>). DOM you inject into the page still fingerprints you.</p>
+
+<h3 id="secrets">Secrets and storage</h3>
+<ul>
+<li>Anything in the package is public: no API secrets. Call your back end, which holds the key.</li>
+<li><code>storage.local</code> and <code>sync</code> are <em>readable by content scripts by default</em>; <code>storage.session</code> is in memory and not exposed by default. Restrict with <code>setAccessLevel('TRUSTED_CONTEXTS')</code> (<a href="https://developer.chrome.com/docs/extensions/reference/api/storage">storage API</a>).</li>
+<li>Keep short-lived tokens in <code>storage.session</code>, make authenticated calls only from the worker, and do not treat extension storage as an encrypted vault.</li>
+</ul>
+<pre><code data-tc="storage">export async function lockStorage(): Promise&lt;void&gt; {
+  await chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
+}
+
+export async function rememberToken(token: string): Promise&lt;void&gt; {
+  await chrome.storage.session.set({ token });
+}</code></pre>
+
+<h3 id="supply-chain">Supply chain and store review</h3>
+<ul>
+<li>A stolen publisher account or a poisoned dependency reaches every user through auto-update. Use 2FA with a security key and separate roles (<a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>); opt in to <strong>verified CRX uploads</strong>, so updates must be signed with your own key (<a href="https://developer.chrome.com/docs/webstore/update">update docs</a>).</li>
+<li>Lock and audit dependencies; review what each release actually bundles.</li>
+<li>Every update is reviewed. Broad host permissions, sensitive permissions and large code bases slow it down; obfuscation is banned, minification allowed (<a href="https://developer.chrome.com/docs/webstore/review-process">review process</a>).</li>
+<li>Handling user data needs a privacy policy, prominent in-product disclosure and consent, secure transmission and "limited use" (<a href="https://developer.chrome.com/docs/webstore/program-policies/user-data-faq">user data FAQ</a>).</li>
+</ul>
+
+<details class="ask"><summary>Why is storage.local not safe for a token?</summary><p>It is on disk, not an encrypted vault, and by default content scripts can read it, so a compromised page process could too. Use <code>storage.session</code> and make the authenticated call in the worker.</p></details>
+<details class="ask"><summary>What would you do if the publisher account were stolen?</summary><p>Prevention matters most: security-key 2FA and verified uploads. In response: revoke access, roll back or publish a fixed version, unpublish if needed, rotate any server-side secrets the malicious build could reach, and tell users what it could access, which your permission list bounds.</p></details>
+<h2 id="quiz"><span class="secno">6. </span>Your turn: drills</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A worker listener calls <code>sendResponse</code> after an awaited <code>fetch</code>. What makes this work in every Chrome version?</p>
+<button>Declare the listener function as async</button>
+<button data-correct>Return literal true from the listener</button>
+<button>Call sendResponse twice, before and after</button>
+<button>Open a port inside the listener</button>
+<div class="why">Promise returns only work from Chrome 148 (gradual rollout). Returning literal <code>true</code> works everywhere.</div></div>
+<div class="q"><p>2. The worker must tell one tab's content script to redraw. Which call?</p>
+<button>runtime.sendMessage with the tab id</button>
+<button>window.postMessage from the service worker</button>
+<button>runtime.sendMessage with a frame id</button>
+<button data-correct>tabs.sendMessage with the tab id</button>
+<div class="why">Content scripts are reached through <code>tabs</code>. The worker has no <code>window</code>.</div></div>
+<div class="q"><p>3. Which check is strongest for a command that only your web app may issue?</p>
+<button data-correct>externally_connectable plus checking the sender.origin field</button>
+<button>postMessage plus checking the channel field</button>
+<button>postMessage plus checking the event source</button>
+<button>externally_connectable plus checking a payload field</button>
+<div class="why">The browser fills in <code>sender</code>. Payload fields are whatever the caller typed. In Firefox this route is unavailable, so the bridge can only expose page-safe commands.</div></div>
+<div class="q"><p>4. A screenshot-on-click extension needs access to the current page only. Which permission?</p>
+<button>A host permission for all URLs</button>
+<button>An optional permission for all tabs</button>
+<button data-correct>The activeTab permission, granted by clicking</button>
+<button>The tabs permission, granted at install</button>
+<div class="why"><code>activeTab</code> gives temporary, gesture-bound access with no warning.</div></div>
+<div class="q"><p>5. Version 2 adds a host permission that triggers a warning. What happens in Chrome?</p>
+<button>It installs silently and then keeps running</button>
+<button data-correct>It is disabled until the user accepts</button>
+<button>It runs with the old permissions forever</button>
+<button>It is removed and must be reinstalled</button>
+<div class="why">Prefer <code>optional_host_permissions</code> and request at the moment of use.</div></div>
+<div class="q"><p>6. Where should a short-lived access token live?</p>
+<button>In storage.sync, shared across all devices</button>
+<button>In storage.local, readable by content scripts</button>
+<button>In a constant inside the package</button>
+<button data-correct>In storage.session, hidden from content scripts</button>
+<div class="why">In memory, cleared on restart or reload, not exposed to content scripts by default.</div></div>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answers</h2>
+<p>Say yours out loud first: about 90 seconds each.</p>
+<p><strong>E6: "How do the parts of an extension communicate?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="e6">
+<p>"Extension contexts are isolated, so everything is asynchronous message passing of serialisable data. For a single request I use <code>runtime.sendMessage</code> towards the worker or extension pages, and <code>tabs.sendMessage</code> towards a content script, optionally targeting a frame or document. To reply asynchronously I keep the listener synchronous and return <code>true</code>; newer Chrome, from 148, and Firefox also accept a returned promise. For streams I open a port and handle <code>onDisconnect</code>, because tabs navigate, pages enter the back/forward cache and the worker can stop.</p>
+<p>At the edges: the page talks to a content script through <code>window.postMessage</code>, where I check source and origin and accept only a small validated command set, since any page script can speak that protocol. My own web app can use <code>externally_connectable</code> so the browser vouches for the origin, though not in Firefox. Native programs use native messaging over stdio.</p>
+<p>I type the protocol as a discriminated union with a response map, validate at runtime at every trust boundary, and keep state in storage rather than in the worker's memory."</p>
+</div></details>
+<p><strong>E7: "How do you think about permissions and security in an extension?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="e7">
+<p>"Least privilege first, because permissions are both the install warning users see and the blast radius if we are compromised. I separate API permissions from host permissions, prefer <code>activeTab</code> for gesture-driven features, make broad or new access optional and request it in context, and remember that adding a warning in an update disables the extension until accepted.</p>
+<p>Then trust boundaries. The page is hostile and the content script shares its renderer, so the worker validates every message and sender and never acts as a generic proxy. MV3 forbids remote code and <code>eval</code> in extension pages; I still avoid <code>innerHTML</code> to stop HTML injection. Web-accessible resources stay minimal because they allow detection and framing. No secrets in the package; tokens in session storage, not exposed to content scripts. Finally the update channel is a target: 2FA, verified uploads, dependency review, and honest data disclosure for store review."</p>
+</div></details>
+
+<h2 id="followups"><span class="secno">8. </span>Follow-ups to rehearse</h2>
+<details><summary>"Why did my popup get no reply, only a closed-channel error?"</summary><p>The listener responded asynchronously without returning <code>true</code> (often because it was declared <code>async</code> on a Chrome without promise support), or it returned <code>true</code> and never called <code>sendResponse</code> on some path. Answer on success and on failure.</p></details>
+<details><summary>"Port or one-off message?"</summary><p>One-off for request/response: it wakes the worker, has no state and needs no teardown. A port for progress streams or a session with many messages, plus reconnection logic. A port is not a way to keep the worker alive for ever.</p></details>
+<details><summary>"Can a malicious page call your extension?"</summary><p>Only through what you expose: the <code>postMessage</code> bridge (anyone on that page), <code>externally_connectable</code> matches, web-accessible resources, and DOM you read. It cannot call <code>chrome.runtime.onMessage</code> directly, but a compromised renderer can forge content-script messages, so validate anyway.</p></details>
+<details><summary>"Why not just ask for &lt;all_urls&gt;?"</summary><p>Alarming warning, slower review, larger blast radius, and users or admins may restrict it anyway. Justify it only when the feature must run everywhere without a gesture, such as a password manager or a data-loss guard (<a href="0053-extensions-design-exercise.html#worked">design exercise</a>).</p></details>
+<details><summary>"Does a content script bypass CORS?"</summary><p>Do not rely on it: in MV3 cross-origin requests that depend on host permissions belong in the worker or an extension page. Have the content script send a narrow request by message, and let the worker choose the URL.</p></details>
+
+<h2 id="next">What next</h2>
+<p>Primary source again: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">message passing</a>, then <a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>. Previous: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span> content scripts, worlds and iframes</a>. Next: <a href="0053-extensions-design-exercise.html"><span data-ln="0053">55</span> design exercise and mock</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>. Demo extension to load unpacked: <a href="../examples/mv3-demo/manifest.json">examples/mv3-demo</a>. Related: <a href="0013-frontend-security.html">front-end security</a>, <a href="0009-dom-events.html">DOM events</a>.</p>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: a permission list to critique, or a message flow to draw.</p>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

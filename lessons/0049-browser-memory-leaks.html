@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>19 · Browser memory leaks</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 19</span><!--/crumbs--> · topic d10 (browser memory leaks)</p>
+<h1>Browser memory leaks</h1>
+<p><strong>Today's win:</strong> you can explain any leak as a path from a GC root to something that should be dead, name the usual culprits, and prove and fix one with DevTools.</p>
+<p class="muted">Time: about 35 minutes. Primary source: <a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome DevTools: fix memory problems</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals reference</a>.</p>
+<p class="note">Content-script angle: your script lives as long as the tab. On a single-page app that may be days, and the page removes and recreates DOM constantly. Every reference you keep to a page node is a candidate leak in <em>their</em> tab.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Reachability / GC roots</dt><dd>An object is kept if it can be reached by references from roots (globals, the current stack, host-held callbacks) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Memory_management">MDN: memory management</a>).</dd>
+<dt>Mark-and-sweep</dt><dd>Mark everything reachable from the roots, then reclaim the rest. Cycles are therefore no problem on their own (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Memory_management">MDN</a>).</dd>
+<dt>Generational GC</dt><dd>Most objects die young, so engines collect a young generation often and cheaply, survivors are promoted (<a href="https://v8.dev/blog/trash-talk">V8: Trash talk</a>).</dd>
+<dt>Retainer / retaining path</dt><dd>What references an object, and the chain back to a root (<a href="https://developer.chrome.com/docs/devtools/memory-problems/get-started">Chrome: memory terminology</a>).</dd>
+<dt>Shallow vs retained size</dt><dd>The object itself, vs everything that would be freed if it went away (<a href="https://developer.chrome.com/docs/devtools/memory-problems/get-started">same</a>).</dd>
+<dt>Detached DOM node</dt><dd>Removed from the document but still referenced from JavaScript (<a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome</a>).</dd>
+<dt>Weak reference</dt><dd>A reference that does not keep its target alive: <code>WeakMap</code> keys, <code>WeakSet</code> members, <code>WeakRef</code>.</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> a <strong>closure</strong> is a function that keeps its surrounding variables (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>); <code>WeakMap</code>, <code>WeakSet</code> and <code>WeakRef</code> are introduced in <a href="0006-copying-equality-immutability.html#collections">lesson <span data-ln="0006">6</span></a>; the <strong>DOM</strong> is the page as a tree of nodes (<a href="0047-dom-traversal-mutationobserver.html#node-tree">lesson <span data-ln="0047">14</span></a>).</p>
+
+<div class="plain"><p>JavaScript frees memory for you. It starts from things that are certainly alive (the <strong>roots</strong>: global variables, the code running now, things the browser holds such as timers and listeners) and follows every reference. Whatever it can reach is kept; the rest is freed. A <strong>leak</strong> is something you are done with that is still reachable.</p></div>
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 300" width="100%" role="img" aria-label="Reachability graph. The window root holds a listener, whose closure holds a component, which holds a detached DOM tree: all retained. Two objects that only reference each other are unreachable and collected.">
+  <defs><marker id="gc-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"><rect x="10" y="40" width="130" height="50" rx="8"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5">
+    <rect x="180" y="40" width="150" height="50" rx="8"/><rect x="370" y="40" width="150" height="50" rx="8"/><rect x="560" y="40" width="190" height="50" rx="8"/>
+    <rect x="560" y="130" width="190" height="50" rx="8"/>
+  </g>
+  <g style="fill:none;stroke:var(--ok)" stroke-width="1.5" stroke-dasharray="6 4">
+    <rect x="180" y="210" width="150" height="50" rx="8"/><rect x="420" y="210" width="150" height="50" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="13" text-anchor="middle">
+    <text x="75" y="70">window (root)</text><text x="255" y="70">resize listener</text><text x="445" y="70">closure: this</text><text x="655" y="70">component instance</text>
+    <text x="655" y="160">detached &lt;div&gt; subtree</text><text x="255" y="240">object A</text><text x="495" y="240">object B</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" marker-end="url(#gc-ar)">
+    <path d="M140,65H176"/><path d="M330,65H366"/><path d="M520,65H556"/><path d="M655,90V126"/>
+    <path d="M330,226H416"/><path d="M420,246H334"/>
+  </g>
+  <g style="fill:var(--muted)" font-size="12" text-anchor="middle">
+    <text x="375" y="125">all reachable → retained (a leak if the view is gone)</text>
+    <text x="375" y="285">A and B reference each other, no root reaches them → collected</text>
+  </g>
+</svg></div>
+<figcaption>The question is never "does something reference it?" but "can a root reach it?".</figcaption>
+</figure>
+
+<details class="ask example"><summary>a cycle is freed once no root reaches it</summary><pre><code>let a = {};
+let b = { other: a };
+a.other = b;              // a and b reference each other
+globalThis.keep = a;      // root -&gt; a -&gt; b: both kept
+delete globalThis.keep;
+a = b = null;             // no path from a root: both can be freed</code></pre></details>
+<h3 id="retention">A retention chain, and why <code>remove()</code> is not enough</h3>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 200" width="100%" role="img" aria-label="After view.remove the link from the document is gone, but window still holds a resize listener whose closure holds the view, so the section and its hundred paragraphs stay in memory.">
+<defs><marker id="rt-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="20" y="20" width="120" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="80" y="45" font-size="13" text-anchor="middle" style="fill:var(--fg)">document</text>
+<rect x="20" y="120" width="120" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="80" y="145" font-size="13" text-anchor="middle" style="fill:var(--fg)">window (root)</text>
+<rect x="190" y="120" width="130" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="255" y="145" font-size="13" text-anchor="middle" style="fill:var(--fg)">listener list</text>
+<rect x="370" y="120" width="130" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="435" y="145" font-size="13" text-anchor="middle" style="fill:var(--fg)">closure: view</text>
+<rect x="550" y="120" width="190" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="645" y="145" font-size="13" text-anchor="middle" style="fill:var(--fg)">section (detached)</text>
+<rect x="550" y="20" width="190" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="645" y="45" font-size="13" text-anchor="middle" style="fill:var(--fg)">100 p children</text>
+<path d="M140,140 H186" style="fill:none;stroke:var(--bad)" stroke-width="2" marker-end="url(#rt-ar)"/>
+<path d="M320,140 H366" style="fill:none;stroke:var(--bad)" stroke-width="2" marker-end="url(#rt-ar)"/>
+<path d="M500,140 H546" style="fill:none;stroke:var(--bad)" stroke-width="2" marker-end="url(#rt-ar)"/>
+<path d="M645,120 V64" style="fill:none;stroke:var(--bad)" stroke-width="2" marker-end="url(#rt-ar)"/>
+<path d="M140,40 C300,40 480,60 590,116" style="fill:none;stroke:var(--muted)" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="330" y="32" font-size="12" text-anchor="middle" style="fill:var(--muted)">view.remove() cuts only this link</text>
+<text x="380" y="188" font-size="12" text-anchor="middle" style="fill:var(--bad)">retained size of the section = section + 100 paragraphs + their text</text>
+</svg></div>
+<figcaption>Read it from the object back to a root: that is the <strong>Retainers</strong> pane. Cut any one link on the path and everything to the right is freed.</figcaption>
+</figure>
+<p><strong>Worked trace.</strong> Each call creates a view (a <code>section</code> with 100 <code>p</code>), adds a <code>window</code> resize listener that reads it, and removes the view. The fixed version also calls <code>abort()</code>. Measured in headless Chrome 158 after forced garbage collection; absolute values depend on the page, the slope is the point.</p>
+<table>
+<tr><th>Views opened and closed</th><th>Leaky: DOM nodes / listeners</th><th>Fixed: DOM nodes / listeners</th></tr>
+<tr><td>0</td><td>11 / 0</td><td>13 / 0</td></tr>
+<tr><td>10</td><td>2021 / 10</td><td>11 / 0</td></tr>
+<tr><td>20</td><td>4031 / 20</td><td>11 / 0</td></tr>
+<tr><td>30</td><td>6041 / 30</td><td>11 / 0</td></tr>
+</table>
+<p>201 nodes per view: the section, 100 paragraphs and 100 text nodes. A staircase like this is what you look for in the Performance monitor.</p>
+<details class="ask"><summary>Mark-and-sweep or reference counting: why should I care?</summary><p>Reference counting frees an object when nothing points to it, so two objects pointing at each other are never freed. Mark-and-sweep asks "can a root reach it?", so cycles are harmless. In modern browsers you do not need to break cycles by hand; you need to break the <em>path from a root</em>.</p></details>
+<details class="ask"><summary>Is high memory the same as a leak?</summary><p>No. A large cache that stops growing is bloat: a design decision to question. A leak keeps growing with repeated use. They are fixed differently: bloat by holding less, a leak by releasing.</p></details>
+<h2 id="sources"><span class="secno">3. </span>The usual sources</h2>
+<p class="note"><strong>Reminder:</strong> <code>AbortController</code> removes many listeners at once (<a href="0009-dom-events.html#tiers">lesson <span data-ln="0009">13</span></a>); a <code>MutationObserver</code> reports DOM changes (<a href="0047-dom-traversal-mutationobserver.html#mo">lesson <span data-ln="0047">14</span></a>); a pending <strong>promise</strong> is one that has not resolved yet (<a href="0002-promises-async-await.html#model">lesson <span data-ln="0002">8</span></a>).</p>
+<details class="ask example"><summary>an anonymous listener that cannot be removed</summary><pre><code>function open() {
+  const rows = new Array(10000).fill('row');
+  window.addEventListener('resize', () =&gt; console.log(rows.length));
+}
+open(); open();   // two listeners and two arrays stay for the life of the page</code></pre></details>
+<table>
+<tr><th>Source</th><th>Who holds on</th><th>Fix</th></tr>
+<tr><td>Listeners on <code>window</code>, <code>document</code>, global bus</td><td>The long-lived target</td><td><code>AbortController</code> signal (<a href="0009-dom-events.html#tiers">lesson <span data-ln="0009">13</span></a>)</td></tr>
+<tr><td><code>setInterval</code>, self-rescheduling <code>setTimeout</code>/rAF</td><td>The host's timer list</td><td>Clear or cancel in teardown</td></tr>
+<tr><td>Closures</td><td>Any survivor of the same scope</td><td>Narrow the scope, null large values</td></tr>
+<tr><td>Detached DOM</td><td>A variable, array, Map or closure</td><td>Drop the reference; key by <code>WeakMap</code></td></tr>
+<tr><td>Unbounded caches, <code>Map</code>s, arrays, logs</td><td>A module-level collection</td><td>Cap (LRU, TTL) or use weak keys</td></tr>
+<tr><td>Observers on long-lived nodes</td><td>The observed node, via the registration</td><td><code>disconnect()</code></td></tr>
+<tr><td>Subscriptions (RxJS, stores)</td><td>The producer</td><td><code>unsubscribe</code> / <code>takeUntil…</code></td></tr>
+<tr><td>WebSocket, EventSource, BroadcastChannel, workers</td><td>The browser, while open or running</td><td><code>close()</code> / <code>terminate()</code></td></tr>
+<tr><td>Console logging of objects</td><td>DevTools, while it is open</td><td>Strip debug logs; clear the console before snapshots</td></tr>
+<tr><td>References into <code>iframe</code>s</td><td>One object can keep the frame's whole realm</td><td>Null references when removing the frame</td></tr>
+<tr><td>Pending promises with registered reactions</td><td>Whoever can still resolve them</td><td>Settle or abort (<a href="0047-dom-traversal-mutationobserver.html#wait"><code>waitForElement</code></a>)</td></tr>
+</table>
+
+<details class="ask example"><summary>capping a cache that would only grow</summary><pre><code>const cache = new Map();
+function put(key, value) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size &gt; 2) cache.delete(cache.keys().next().value);   // drop the oldest
+}
+put('a', 1); put('b', 2); put('c', 3);
+console.log([...cache.keys()]);   // ['b', 'c']</code></pre></details>
+<details class="ask"><summary>Which of these would you check first in a single-page app?</summary><p>The ones tied to navigation: global listeners, timers, subscriptions and observers created by a page component and not torn down. They multiply with every route change, so they show up quickly in the three-snapshot test below.</p></details>
+<details class="ask"><summary>Does a promise that never settles leak?</summary><p>Not by itself: if nothing can reach the promise or its resolver, it is collected along with its callbacks (checked in Chrome 158). It leaks when something long-lived, such as a listener, a queue or a map of pending requests, still holds the resolver.</p></details>
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>The interval that never stops</h3>
+<pre><code>function mount(el: HTMLElement) {
+  const _id = setInterval(() =&gt; (el.textContent = new Date().toISOString()), 1000);
+  return () =&gt; clearInterval(_id);      // without this, el survives its removal for ever
+}</code></pre>
+
+<div class="plain"><p>A timer is held by the browser until you clear it, and the timer holds your function, and your function holds whatever it uses. Removing the element from the page changes none of that.</p></div>
+<h3><span class="tier t2">Intermediate</span>Detached DOM and the right map</h3>
+<pre><code>// Leak: every row the page ever rendered stays here
+const _scores = new Map&lt;Element, RiskScore&gt;();
+
+// Fix: the entry goes when the element does
+const _scoresWeak = new WeakMap&lt;Element, RiskScore&gt;();</code></pre>
+<p>A <code>WeakMap</code> holds its value only while the key is alive, even if the value references the key. It is not iterable and has no <code>size</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap">MDN: WeakMap</a>). Retaining one node of a detached tree retains the whole tree: parent and child pointers connect it.</p>
+<details class="ask example"><summary>a removed panel is still held</summary><pre><code>let panel = document.querySelector('#panel');
+panel.remove();   // gone from the page, not from memory: "detached"
+panel = null;     // last reference dropped: it can now be collected</code></pre></details>
+
+<div class="plain"><p>A normal <code>Map</code> says "I need this key, keep it". A <code>WeakMap</code> says "remember this about the key, but only for as long as somebody else needs the key".</p></div>
+<details class="ask"><summary>Why can you not loop over a <code>WeakMap</code>?</summary><p>Its contents depend on when the collector last ran, so listing them would give unpredictable results. If you must iterate, use a strong <code>Set</code> or <code>Map</code> and remove entries yourself (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>).</p></details>
+<details class="ask"><summary>You have a <code>WeakMap</code>. Is the node now leak-free?</summary><p>No. The map stops being a reason to keep it, but a variable, array, closure or listener elsewhere can still hold it.</p></details>
+<h3><span class="tier t2">Intermediate</span>Closures share a scope</h3>
+<pre><code>function attach(report: Report) {
+  const _rows = parse(report);                  // large
+  const _summary = summarise(_rows);
+  const debugDump = () =&gt; _rows;                // never called, but it references _rows
+  return () =&gt; _summary.total;                  // the survivor
+}</code></pre>
+<p>In V8, closures created in the same scope share one context object. Because <code>debugDump</code> captures <code>_rows</code>, the returned function keeps <code>_rows</code> alive too (engine behaviour, not a language rule; see <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>). Split the functions into separate scopes.</p>
+
+<div class="plain"><p>Think of functions created together as sharing one backpack of outer variables. If any of them needs <code>_rows</code>, it is in the backpack, and the backpack lives as long as any of them does.</p></div>
+<details class="ask"><summary>Do all closures leak?</summary><p>No. A closure keeps what it captures only while the closure itself is reachable. It becomes a problem when a long-lived holder keeps the function: a global listener, an interval, a module-level array (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p></details>
+<h3><span class="tier t3">Advanced</span>One teardown for a content-script feature</h3>
+<pre><code>function startFeature(signal: AbortSignal): void {
+  if (signal.aborted) return;
+  const _tracked = new Set&lt;Element&gt;();            // strong on purpose: we iterate it
+
+  const _observer = new MutationObserver((records) =&gt; {
+    for (const { addedNodes } of records)
+      for (const node of addedNodes) if (node instanceof Element) track(node, _tracked);
+    for (const el of _tracked) if (!el.isConnected) _tracked.delete(el);  // prune detached
+  });
+  _observer.observe(document.documentElement, { childList: true, subtree: true });
+
+  const _socket = new WebSocket('wss://example.test/rates');
+  const _timer = setInterval(() =&gt; refresh(_tracked), 30_000);
+  window.addEventListener('resize', () =&gt; refresh(_tracked), { signal });
+
+  signal.addEventListener('abort', () =&gt; {
+    _observer.disconnect();
+    _socket.close();
+    clearInterval(_timer);
+    _tracked.clear();
+  }, { once: true });
+}</code></pre>
+<p>Also abort on extension reload or update: old content scripts stay in the page although their extension context is gone (<a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">53</span></a>).</p>
+
+<h3 id="weak"><span class="tier t3">Advanced</span><code>WeakRef</code> and <code>FinalizationRegistry</code></h3>
+<details class="ask example"><summary>deref() may come back empty</summary><pre><code>let report = { total: 5 };
+const ref = new WeakRef(report);
+ref.deref()?.total;   // 5 while something else still holds it
+report = null;        // later, after a collection, deref() may return undefined</code></pre></details>
+<pre><code>const _cache = new Map&lt;string, WeakRef&lt;ImageBitmap&gt;&gt;();
+const _registry = new FinalizationRegistry&lt;string&gt;((key) =&gt; {
+  if (!_cache.get(key)?.deref()) _cache.delete(key);   // the key may have been refilled
+});
+
+function remember(key: string, bitmap: ImageBitmap): void {
+  _cache.set(key, new WeakRef(bitmap));
+  _registry.register(bitmap, key);
+}
+const recall = (key: string) =&gt; _cache.get(key)?.deref();</code></pre>
+<table>
+<tr><th></th><th>Holds weakly</th><th>Iterable</th><th>Use for</th></tr>
+<tr><td><code>WeakMap</code> / <code>WeakSet</code></td><td>Keys / members</td><td>No</td><td>Metadata about objects you do not own</td></tr>
+<tr><td><code>WeakRef</code></td><td>Its target</td><td>n/a</td><td>Optional caches</td></tr>
+<tr><td><code>FinalizationRegistry</code></td><td>Registered target</td><td>No</td><td>Best-effort cleanup of auxiliary data</td></tr>
+</table>
+<p>MDN advises avoiding the last two where possible: collection timing is unspecified, cleanup callbacks may never run, and no essential logic may depend on them (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakRef">WeakRef</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/FinalizationRegistry">FinalizationRegistry</a>). They are not a substitute for teardown.</p>
+
+<details class="ask"><summary>What would you use <code>WeakRef</code> for, then?</summary><p>A cache where losing an entry only costs time, such as decoded images that can be decoded again. Always handle <code>deref()</code> returning <code>undefined</code>. For most caches a size limit is more predictable.</p></details>
+<h2 id="devtools"><span class="secno">5. </span>DevTools workflow</h2>
+<p class="note"><strong>Reminder:</strong> the Performance panel also shows long tasks and frames (covered later in <a href="0011-web-performance.html#tools">lesson <span data-ln="0011">20</span></a>).</p>
+<ol>
+<li><strong>Is it a leak?</strong> A sawtooth that returns to the same floor is normal. A floor that keeps rising across identical actions is not. Watch JS heap size, DOM nodes, JS event listeners and documents in the <a href="https://developer.chrome.com/docs/devtools/performance-monitor">Performance monitor</a>.</li>
+<li><strong>Isolate.</strong> Use a clean profile or incognito so other extensions do not pollute the numbers.</li>
+<li><strong>Three snapshots.</strong> Warm up once, snapshot; repeat the action N times and return to the start; collect garbage; snapshot; repeat; snapshot. Use the Comparison view and look for counts that grow by a multiple of N (<a href="https://developer.chrome.com/docs/devtools/memory-problems/heap-snapshots">heap snapshots</a>).</li>
+<li><strong>Find detached nodes.</strong> Type <code>Detached</code> in the class filter, or record the <em>Detached elements</em> profile to see the actual nodes (<a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome</a>).</li>
+<li><strong>Read the retainers</strong> from the object upwards until you meet code you recognise. That line is the bug.</li>
+<li><strong>Locate the allocation.</strong> <em>Allocations on timeline</em>: bars that stay after GC are survivors, with their allocation stacks (<a href="https://developer.chrome.com/docs/devtools/memory-problems/allocation-profiler">allocation profiler</a>).</li>
+<li><strong>Re-measure after the fix.</strong></li>
+</ol>
+<p>For a content script, pick its JavaScript context in the Console and memory tools, or you will be inspecting the page's heap objects only.</p>
+
+<h3 id="sizes">Shallow and retained size, drawn</h3>
+<div class="plain"><p><strong>Shallow size</strong> is the weight of the box itself. <strong>Retained size</strong> is the weight of everything that would be thrown out with it, because only that box holds it.</p></div>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 160" width="100%" role="img" aria-label="Object A references B and C; C is also referenced by D. A retains itself and B, but not C.">
+<defs><marker id="sz-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="60" y="20" width="120" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="120" y="45" font-size="13" text-anchor="middle" style="fill:var(--fg)">A (32 B)</text>
+<rect x="20" y="100" width="120" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="80" y="125" font-size="13" text-anchor="middle" style="fill:var(--fg)">B (1 MB)</text>
+<rect x="240" y="100" width="120" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="300" y="125" font-size="13" text-anchor="middle" style="fill:var(--fg)">C (2 MB)</text>
+<rect x="420" y="20" width="120" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="480" y="45" font-size="13" text-anchor="middle" style="fill:var(--fg)">D</text>
+<path d="M100,60 L80,96" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#sz-ar)"/>
+<path d="M140,60 L280,96" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#sz-ar)"/>
+<path d="M440,60 L340,96" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#sz-ar)"/>
+<text x="580" y="70" font-size="13" text-anchor="start" style="fill:var(--fg)">A shallow: 32 B</text>
+<text x="580" y="95" font-size="13" text-anchor="start" style="fill:var(--ok)">A retained: 32 B + 1 MB</text>
+<text x="580" y="120" font-size="12" text-anchor="start" style="fill:var(--muted)">not C: D still holds it</text>
+</svg></div>
+<figcaption>Illustrative sizes. Sort a snapshot by retained size to find the few objects that keep the most alive (<a href="https://developer.chrome.com/docs/devtools/memory-problems/get-started">Chrome: memory terminology</a>).</figcaption>
+</figure>
+<details class="ask"><summary>Why take three snapshots instead of two?</summary><p>The first repetition also fills caches and compiles code, which looks like growth. Comparing the second and third snapshots shows what keeps being added once everything is warm.</p></details>
+<details class="ask"><summary>The heap snapshot shows a detached node. Is that always a bug?</summary><p>No. Code may keep a removed node on purpose to re-insert it, such as a cached tab panel. It is a bug when the count grows with each repetition or nothing will ever use it again.</p></details>
+<h3 id="measure"><span class="tier t3">Advanced</span>Measuring in the field</h3>
+<pre><code>if (crossOriginIsolated &amp;&amp; 'measureUserAgentSpecificMemory' in performance) {
+  const _sample = await (performance as any).measureUserAgentSpecificMemory();
+  send('memory', _sample.bytes);     // includes a breakdown per frame and type
+}</code></pre>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/API/Performance/measureUserAgentSpecificMemory"><code>measureUserAgentSpecificMemory()</code></a> is experimental, not available in all major browsers, and needs a secure, cross-origin-isolated page (COOP and COEP headers), so a content script cannot rely on it. Sample at random intervals and compare trends by session age, not absolute numbers across browsers.</p>
+
+<div class="angular"><p><strong>Angular.</strong> Destroyed views remove template and <code>host</code> listeners for you. What leaks is what you wired by hand: <code>subscribe()</code> on a root service or router events, timers, <code>Renderer2.listen</code> without calling the returned function, third-party charts not destroyed. Use <code>takeUntilDestroyed()</code> (no argument only in an injection context, otherwise pass a <code>DestroyRef</code>, <a href="https://angular.dev/api/core/rxjs-interop/takeUntilDestroyed">docs</a>), <code>toSignal</code>, the <code>async</code> pipe, or <code>DestroyRef.onDestroy</code>.</p>
+<pre><code>export class RatesComponent {
+  private readonly destroyRef = inject(DestroyRef);
+
+  constructor() {
+    const _ac = new AbortController();
+    window.addEventListener('online', () =&gt; this.reload(), { signal: _ac.signal });
+    this.destroyRef.onDestroy(() =&gt; _ac.abort());
+    inject(RatesService).rates$.pipe(takeUntilDestroyed()).subscribe((r) =&gt; this.render(r));
+  }
+}</code></pre></div>
+
+<h2 id="code"><span class="secno">6. </span>Your turn: coding task</h2>
+<p>A tooltip module keeps <code>const registry = new Map&lt;Element, { text: string; dispose(): void }&gt;()</code>. The page removes elements without telling you. Make it leak-free.</p>
+<details><summary>Show solution</summary>
+<pre><code>const _data = new WeakMap&lt;Element, string&gt;();
+const _ac = new AbortController();          // one delegated listener, nothing per element
+
+export const register = (el: Element, text: string) =&gt; void _data.set(el, text);
+export const destroy = () =&gt; _ac.abort();
+
+document.addEventListener('pointerover', (e) =&gt; {
+  for (const node of e.composedPath()) {
+    if (node instanceof Element &amp;&amp; _data.has(node)) return show(node, _data.get(node)!);
+  }
+  hide();
+}, { capture: true, signal: _ac.signal });</code></pre>
+<p>Delegation removes the per-element <code>dispose</code>, and weak keys remove the bookkeeping. O(depth) per pointer move across elements, O(1) memory per live element. <code>show</code> must not keep the node after <code>hide</code>.</p></details>
+
+<h2 id="quiz"><span class="secno">7. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Two objects reference each other; nothing else references them. What happens?</p>
+<button data-correct>Both are collected, since no root reaches them</button>
+<button>Both leak, since each one keeps the other</button>
+<button>One is collected first, and the second follows</button>
+<button>Both stay until one reference is set null</button>
+<div class="why">Mark-and-sweep works from roots; reference counting is what struggled with cycles.</div></div>
+
+<div class="q"><p>2. A button with a click listener is removed and nothing references it. Leak?</p>
+<button>Yes, until removeEventListener has been called for it</button>
+<button>Yes, until the whole document is finally unloaded</button>
+<button data-correct>No, the node and listener are both collected</button>
+<button>No, but only if that listener was passive</button>
+<div class="why">The leak needs a long-lived holder. Here there is none.</div></div>
+
+<div class="q"><p>3. Which structure fits per-element metadata on a page you do not own?</p>
+<button>A strong Map keyed by the element itself</button>
+<button data-correct>A WeakMap keyed by the element object itself</button>
+<button>An object keyed by a generated string identifier</button>
+<button>A data attribute which holds the serialised metadata</button>
+<div class="why">Weak keys follow the element's lifetime; a data attribute is visible to the page and only stores strings.</div></div>
+
+<div class="q"><p>4. In a heap snapshot, what tells you why an object survives?</p>
+<button>Its shallow size in the Summary view table</button>
+<button>Its constructor name in the class filter list</button>
+<button>Its distance value compared with all nearby objects</button>
+<button data-correct>Its retainers chain leading back to a root</button>
+<div class="why">The retaining path names the closure, collection or listener to fix.</div></div>
+
+<div class="q"><p>5. What may you rely on a FinalizationRegistry callback for?</p>
+<button data-correct>Optional tidying that may simply never happen</button>
+<button>Closing sockets promptly once their owner dies</button>
+<button>Flushing unsaved data before the tab closes</button>
+<button>Releasing locks in strict object creation order</button>
+<div class="why">Engines are not required to call it at all.</div></div>
+
+<div class="q"><p>6. Heap climbs after each route change, then drops after a forced GC. Verdict?</p>
+<button>A leak, because usage rose between those routes</button>
+<button data-correct>Normal churn, since the baseline is fully restored</button>
+<button>A leak, because garbage collection needed some forcing</button>
+<button>Unknown, since snapshots cannot measure any single route</button>
+<div class="why">What matters is the floor after collection, over many repetitions.</div></div>
+
+<h2 id="answer"><span class="secno">8. </span>Your spoken answer (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<p><strong>"What causes memory leaks in the browser and how do you find them?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="d10">
+<p>"The collector frees whatever is unreachable from the roots, so a leak is something I no longer need that is still reachable, usually because something long-lived references something short-lived. The regulars are listeners on <code>window</code> or <code>document</code>, intervals, subscriptions, observers and sockets that are never closed, closures capturing large data, detached DOM held by a variable or cache, and collections that only grow.</p>
+<p>Prevention: give every resource an owner and one teardown, often a single <code>AbortController</code>; use <code>WeakMap</code> for per-object metadata; bound caches. I don't rely on <code>WeakRef</code> or finalisers for correctness.</p>
+<p>To find one, I confirm a rising floor in the Performance monitor over a repeated action, take before and after heap snapshots, compare them, filter for detached nodes, and follow the retainers to my code. Then I re-measure. In Angular, <code>takeUntilDestroyed</code> and <code>DestroyRef</code> cover most cases."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Can memory be fine and the page still slow because of allocation?"</summary>
+<p>Yes: churn. Allocating heavily in scroll or animation paths triggers frequent collections and jank even though nothing is retained. The Performance panel's memory track and GC events show it (covered next, in <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</p></details>
+<details><summary>"Why would removing an iframe not free its memory?"</summary>
+<p>The parent still holds a reference to something from the frame (a function, a node, an error object). That keeps its prototype chain and global alive, so the whole realm stays. Snapshots show several window objects.</p></details>
+<details><summary>"How would you catch leaks in CI?"</summary>
+<p>A browser test that repeats a flow, forces GC through the DevTools Protocol and asserts that node, listener or heap counts stay within a tolerance. Keep the tolerance generous to avoid flakiness, and test the teardown directly in unit tests (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>).</p></details>
+<details><summary>"Does setting a variable to null free memory?"</summary>
+<p>It removes one reference. The object is freed at some later collection only if no other path reaches it. It helps for large values held by a long-lived scope; in short functions it is noise.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Previous: <a href="0013-frontend-security.html"><span data-ln="0013">18</span> · front-end security</a>. Next: <a href="0011-web-performance.html"><span data-ln="0011">20</span> · web performance</a>.</li>
+<li>Related: <a href="0009-dom-events.html"><span data-ln="0009">13</span> · listener leaks</a>, <a href="0003-scope-closures.html"><span data-ln="0003">2</span> · closures</a>, <a href="0006-copying-equality-immutability.html"><span data-ln="0006">6</span> · WeakMap and WeakRef</a>, <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> · observers</a>.</li>
+<li>Source again: <a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome: fix memory problems</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a leaky snippet and let me find the retainer".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

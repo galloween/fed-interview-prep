@@ -1,0 +1,1152 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>48 · React trade-offs: 14 senior questions</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 48</span><!--/crumbs--> · trade-off questions R1–R14</p>
+<h1>React trade-offs: 14 senior questions</h1>
+<p><strong>Today's win:</strong> for each of fourteen "it depends" React questions you can name the options, the cost of each, the signal that decides between them, and the number you would measure to prove the choice was right. That is what separates a senior answer from a definition.</p>
+<p class="muted">Time: about 60 minutes (two sittings are fine: R1–R7, then R8–R14). Primary sources: <a href="https://react.dev/reference/react">react.dev API reference</a>, <a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/overview">TanStack Query docs</a>, <a href="https://web.dev/articles/inp">web.dev: INP</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux and GraphQL reference</a>. This page assumes <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a> and <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">47</span></a>; where they already teach a topic, it links there instead of repeating it.</p>
+
+<h2 id="method"><span class="secno">1. </span>How to answer a trade-off question</h2>
+<div class="plain"><p>A "trade-off" question has no single right answer. You are being asked: what are my choices, what does each cost, and what fact would make me pick one?</p></div>
+<p>Every question below is phrased as a choice. Interviewers score whether you <em>see</em> the choice, not whether you know one API. Use the same four beats every time, out loud, in about 60 seconds:</p>
+<table>
+<tr><th>Beat</th><th>What you say</th><th>Example (R8, debounce vs useDeferredValue)</th></tr>
+<tr><td>1. Options</td><td>Name two or three real alternatives, including "do nothing".</td><td>Debounce the input, defer the render, or both.</td></tr>
+<tr><td>2. Cost of each</td><td>What each one makes worse: latency, extra renders, memory, complexity, staleness, a second source of truth.</td><td>Debounce adds a fixed delay to every result; deferring keeps rendering but does not reduce requests.</td></tr>
+<tr><td>3. Deciding signal</td><td>The fact about <em>this</em> situation that tips it.</td><td>Is the slow part the network or the render?</td></tr>
+<tr><td>4. Measurement</td><td>How you would prove it worked, with a number.</td><td>Requests per search session; INP on the input at p75.</td></tr>
+</table>
+<p class="note">A useful closing line for any of these: "I'd start with the simplest option, measure, and only add the heavier one if the number says so." It signals judgement without dodging the question.</p>
+
+<h2 id="vocab"><span class="secno">2. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Render vs commit</dt><dd>Render calls your component functions to compute the next UI; commit applies the differences to the DOM. A render that produces the same output changes nothing in the DOM but still costs CPU (<a href="https://react.dev/learn/render-and-commit">react.dev: Render and Commit</a>).</dd>
+<dt>Referential stability</dt><dd>Passing the same object or function reference between renders, so <code>memo</code>, hook dependencies and context comparisons (all <code>Object.is</code>) see "unchanged" (<a href="https://react.dev/reference/react/useMemo">react.dev: useMemo</a>).<details class="ask example"><summary>same contents, different reference</summary><pre><code>console.log(Object.is({ id: 1 }, { id: 1 }));   // false: two objects
+const a = { id: 1 };
+console.log(Object.is(a, a));                   // true: one object</code></pre></details></dd>
+<dt>Context propagation</dt><dd>When a provider's <code>value</code> changes by <code>Object.is</code>, React re-renders every component that reads that context, and <code>memo</code> does not stop it (<a href="https://react.dev/reference/react/useContext">react.dev: useContext caveats</a>).</dd>
+<dt>Server state vs client state</dt><dd>Server state is a cached copy of data someone else owns (it can go stale); client state is owned by the browser session (open panels, a draft, a selected row). TanStack Query calls itself a server-state library and "not a replacement for local/client state management" (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/does-this-replace-client-state">TanStack: does this replace client state?</a>).</dd>
+<dt>Optimistic update</dt><dd>Showing the expected result before the server confirms it, with a plan for rollback (<a href="https://react.dev/reference/react/useOptimistic">react.dev: useOptimistic</a>).</dd>
+<dt>Idempotency key</dt><dd>A client-generated id sent with a mutation so a retried request is applied at most once (<a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>; see <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>).</dd>
+<dt>Transition / deferred value</dt><dd>A lower-priority, interruptible render. <code>startTransition</code> marks a state update as non-blocking; <code>useDeferredValue</code> lets part of the UI lag behind a fast-changing value (<a href="https://react.dev/reference/react/useDeferredValue">react.dev: useDeferredValue</a>).</dd>
+<dt>Virtualisation (windowing)</dt><dd>Rendering only the rows currently in view plus a small buffer, so DOM size stays constant regardless of list length (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</dd>
+<dt>INP and p75</dt><dd>Interaction to Next Paint: the latency of (roughly) the worst click, tap or key press in a visit; good is 200 ms or less, judged at the 75th percentile of real page loads (<a href="https://web.dev/articles/inp">web.dev: INP</a>).</dd>
+<dt>Long task</dt><dd>A main-thread task over 50 ms; while it runs, input waits (<a href="https://web.dev/articles/optimize-long-tasks">web.dev: optimise long tasks</a>).</dd>
+<dt>Error boundary</dt><dd>A component that catches errors thrown while rendering its children and shows a fallback. It does not catch event-handler errors or ordinary async code (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev: error boundaries</a>).</dd>
+<dt>Correlation id</dt><dd>One id attached to a request and logged by browser, gateway and services, so one user's failure can be followed end to end.</dd>
+<dt>Request waterfall</dt><dd>A request that "does not start until <em>after</em> another request for a resource has finished" (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/request-waterfalls">TanStack: request waterfalls</a>).</dd>
+<dt><code>aria-activedescendant</code></dt><dd>Lets a composite widget keep DOM focus on one element (the combobox input) while announcing a different "active" option (<a href="https://www.w3.org/WAI/ARIA/apg/patterns/combobox/">W3C APG: combobox</a>).</dd>
+<dt>Trust boundary (types)</dt><dd>The point where untyped data (JSON, storage, <code>postMessage</code>) enters your program. Type it as <code>unknown</code> and validate there (<a href="https://zod.dev/basics">Zod basics</a>; <a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>).</dd>
+</dl>
+
+<h2 id="hooks"><span class="secno">3. </span>Hooks and rendering (R1–R3)</h2>
+
+<h3 id="r1-q">R1 · How do you track the previous value of a prop, and why can storing it in state cause extra renders?</h3>
+<div class="plain"><p>"Previous value" means: what this input was before it last changed. React does not keep it for you, so you must remember it yourself, either in a box that does not redraw (a <strong>ref</strong>) or in memory that does (<strong>state</strong>).</p></div>
+<details class="ask"><summary>What is a ref, and why does changing it not redraw?</summary><p>A ref is an object <code>{ current }</code> that React keeps between renders. React does not watch it, so writing to it schedules nothing; that is also why reading it during render can show something out of step with the screen.</p></details>
+<p><strong>The trade-off:</strong> a ref is free but is read during render (against the rules) and gives "previous render", not "previous different value"; state is correct and pure but, set from an Effect, it costs a second render and commits one stale frame.</p>
+<table>
+<tr><th>Approach</th><th>Extra renders per change</th><th>Stale frame painted?</th><th>Rule-safe?</th><th>Semantics</th></tr>
+<tr><td>Don't store it: derive, or reset with a <code>key</code></td><td>0</td><td>No</td><td>Yes</td><td>Best when you only need "something changed"</td></tr>
+<tr><td><code>useRef</code> + write in Effect (<code>usePrevious</code>)</td><td>0</td><td>No</td><td>No: reads <code>ref.current</code> during render</td><td>Value from the previous <em>render</em>; equals current after any unrelated re-render</td></tr>
+<tr><td><code>useState</code> + set in <code>useEffect</code></td><td>1 full render of the subtree</td><td><strong>Yes</strong></td><td>Yes, but wasteful</td><td>Correct after the second render</td></tr>
+<tr><td><code>useState</code> + set <em>during render</em>, guarded</td><td>Re-runs this component only; children render once</td><td>No</td><td>Yes (react.dev pattern)</td><td>Previous <em>distinct</em> value</td></tr>
+</table>
+<h4><span class="tier t1">Trivial</span>The ref recipe everyone knows</h4>
+<pre><code>import { useEffect, useRef } from 'react';
+
+// The popular recipe: returns the value from the previous *render*
+export function usePrevious&lt;T&gt;(value: T): T | undefined {
+  const ref = useRef&lt;T | undefined&gt;(undefined);
+  useEffect(() =&gt; {
+    ref.current = value; // written after the commit
+  });
+  return ref.current; // read during render: react.dev's rules say not to
+}</code></pre>
+<p>It works in practice, but <a href="https://react.dev/reference/react/useRef">react.dev: useRef</a> says "Do not write <em>or read</em> <code>ref.current</code> during rendering" (initialisation excepted), and the <code>react-hooks/refs</code> lint rule flags reading <code>ref.current</code> during render (<a href="https://react.dev/reference/eslint-plugin-react-hooks/lints/refs">react.dev: refs lint</a>). The semantic trap matters more in interviews: if the parent re-renders for an unrelated reason, the "previous" value becomes the current one (drill 2 below).</p>
+<h4><span class="tier t2">Intermediate</span>Why state + Effect costs a render</h4>
+<pre><code>import { useEffect, useState } from 'react';
+
+// Anti-pattern: previous value mirrored into state by an Effect
+export function Trend({ count }: { count: number }) {
+  const [prev, setPrev] = useState(count);
+  const [trend, setTrend] = useState&lt;'up' | 'down' | null&gt;(null);
+  useEffect(() =&gt; {
+    if (prev !== count) {
+      setTrend(count &gt; prev ? 'up' : 'down'); // a second render, after a stale frame was committed
+      setPrev(count);
+    }
+  }, [count, prev]);
+  return &lt;TrendBadge trend={trend} /&gt;;
+}</code></pre>
+<p>Order of events when <code>count</code> goes 0 → 1: render with the old <code>trend</code> → commit → <strong>paint a stale frame</strong> → Effect runs → <code>setTrend</code> → render the whole subtree again → commit. react.dev describes the same sequence for "adjusting some state when a prop changes": children "render with a stale … value at first", then the Effect's update "will cause another re-render" (<a href="https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes">You Might Not Need an Effect</a>). Verified with React 19 in jsdom: the child rendered twice, first with <code>null</code>, then with <code>up</code>.</p>
+<h4><span class="tier t2">Intermediate</span>The official pattern: set state during render</h4>
+<pre><code>import { useState } from 'react';
+
+// react.dev: "Storing information from previous renders"
+export function Trend({ count }: { count: number }) {
+  const [prev, setPrev] = useState(count);
+  const [trend, setTrend] = useState&lt;'up' | 'down' | null&gt;(null);
+  if (prev !== count) {
+    // guarded, and it updates `prev`, so it runs once per change
+    setPrev(count);
+    setTrend(count &gt; prev ? 'up' : 'down');
+  } // React re-runs Trend right after this return, before rendering children
+  return &lt;TrendBadge trend={trend} /&gt;;
+}</code></pre>
+<p>From <a href="https://react.dev/reference/react/useState#storing-information-from-previous-renders">react.dev: storing information from previous renders</a>: when you call <code>set</code> during render, "React will re-render that component immediately after your component exits with a <code>return</code> statement, and before rendering the children". The rules: guard it with a condition, update the "prev" state inside the guard (or you loop forever), and only update the component that is rendering. The docs still call it "hard to understand and … usually best avoided", only "better than updating state in an effect". Verified: the component body ran twice, the child rendered once, with <code>up</code>.</p>
+<h4><span class="tier t3">Advanced</span>A rule-safe <code>usePreviousDistinct</code></h4>
+<pre><code>import { useState } from 'react';
+
+// Previous *distinct* value, with no ref reads during render and no Effect
+export function usePreviousDistinct&lt;T&gt;(value: T): T | undefined {
+  const [s, setS] = useState&lt;{ current: T; previous: T | undefined }&gt;({
+    current: value,
+    previous: undefined,
+  });
+  const changed = !Object.is(s.current, value);
+  if (changed) setS({ current: value, previous: s.current });
+  // in the pass that is about to be thrown away, already answer correctly
+  return changed ? s.current : s.previous;
+}</code></pre>
+<p>Verified sequence for count 0 → 1 → (unrelated re-render with count still 1): <code>undefined</code>, <code>0</code>, <code>0</code>. Compare the ref version, which gives <code>undefined</code>, <code>0</code>, <code>1</code>.</p>
+<div class="angular"><p>Angular hands you the previous value for free: <code>ngOnChanges(changes)</code> gives <code>changes.count.previousValue</code>, and with signals <code>linkedSignal({ source, computation: (next, previous) =&gt; … })</code> exposes <code>previous.source</code> and <code>previous.value</code> (<a href="https://angular.dev/guide/signals/linked-signal">angular.dev: linkedSignal</a>). React has no lifecycle hook for "inputs changed", which is why this question exists.</p></div>
+<p>Depth: <a href="../React/lessons/0007-effects-as-synchronisation.html#no-effect">React course, Day 6: you might not need an Effect</a>; <a href="../React/lessons/0005-render-commit-and-rerenders.html">Day 4: render and commit</a>.</p>
+<figure>
+<svg viewBox="0 0 760 380" width="100%" role="img" aria-label="State set in an Effect versus state set during render">
+<defs><marker id="cl1-3850" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">React</text><path d="M95.0,38 V374" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="200.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Trend</text><path d="M285.0,38 V374" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="390.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="475.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Child</text><path d="M475.0,38 V374" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="580.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="665.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Screen</text><path d="M665.0,38 V374" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M95.0,71 H282.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-3850)" style="stroke:var(--muted)"/><text x="190.0" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">count = 1</text><path d="M285.0,105 H472.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-3850)" style="stroke:var(--muted)"/><text x="380.0" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">Effect way: render with old trend</text><path d="M475.0,139 H662.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-3850)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="570.0" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">commit and paint stale frame</text><rect x="208" y="154" width="155" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="169" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">Effect: setTrend("up")</text><path d="M285.0,207 H472.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-3850)" style="stroke:var(--muted)"/><text x="380.0" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">render again</text><path d="M475.0,241 H662.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-3850)" style="stroke:var(--muted)"/><text x="570.0" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">correct frame</text><rect x="173" y="256" width="224" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="271" font-size="11.5" text-anchor="middle" style="fill:var(--accent)">render way: setTrend inside guard</text><rect x="192" y="290" width="186" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="305" font-size="11.5" text-anchor="middle" style="fill:var(--accent)">React re-runs Trend at once</text><path d="M475.0,343 H662.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-3850)" style="stroke:var(--ok)"/><text x="570.0" y="338" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">one correct frame</text>
+</svg>
+<figcaption>Two ways to notice that count went from 0 to 1.</figcaption>
+</figure>
+<details class="ask"><summary>Is the stale frame always painted?</summary><p>Usually, not always. React generally lets the browser paint before running an Effect; if the update came from an interaction such as a click, it may run the Effect before painting (<a href="https://react.dev/reference/react/useEffect#caveats">react.dev: useEffect</a>). The extra render happens either way.</p></details>
+<details class="ask"><summary>How does a <code>key</code> "reset" state?</summary><p>React ties state to a component's type and position in the tree. A new <code>key</code> makes it a different component: the old one is removed with its state and a fresh one mounted (<a href="../React/lessons/0006-reconciliation-keys-state-identity.html#keys">React course: keys</a>).</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r1">
+<p>First I ask whether I need to store it at all: if I can compute the value from current props, or reset the subtree with a <code>key</code>, there's nothing to track. If I really need the previous value, there are two families. A ref written in an Effect is the popular <code>usePrevious</code>; it costs no renders, but it reads <code>ref.current</code> during render, which react.dev says not to do, and it returns the previous <em>render's</em> value, so an unrelated re-render makes "previous" equal "current".</p>
+<p>State is the pure option, and the cost depends on where you set it. If you copy the prop into state from a <code>useEffect</code>, React renders and commits with the stale value first, paints it, then the Effect sets state and the whole subtree renders again: one extra render and a visible stale frame. The pattern react.dev documents is to set the "prev" state during render behind a guard like <code>if (prev !== count)</code>; React re-runs that component immediately, before its children render, so children render once and nothing stale is painted. I'd wrap that in a small <code>usePreviousDistinct</code> hook so the guard logic lives in one place, and I'd confirm with the Profiler that the child renders once per change.</p>
+</div></details>
+
+<h3 id="r2-q">R2 · When does useMemo help, and when is it just overhead?</h3>
+<div class="plain"><p><code>useMemo</code> means "keep the last answer and reuse it while the inputs are the same". Keeping and comparing is itself a little work, so it only pays when the answer is expensive, or when someone checks whether it is the same object.</p></div>
+<p><strong>The trade-off:</strong> <code>useMemo</code> trades memory, a dependency comparison on every render and readability for skipping a computation or keeping a reference stable. It pays only when the skipped work is real or the stable reference is actually compared by someone.</p>
+<table>
+<tr><th>Helps (react.dev's three cases)</th><th>Just overhead</th></tr>
+<tr><td>The calculation is "noticeably slow, and its dependencies rarely change" (measure: around 1 ms or more per interaction)</td><td>String concatenation, small <code>map</code>/<code>filter</code>, anything cheaper than the dependency check</td></tr>
+<tr><td>The result is a prop of a component wrapped in <code>memo</code></td><td>The consumer is not memoised, so it re-renders anyway</td></tr>
+<tr><td>The result is a dependency of another hook (Effect, <code>useMemo</code>, context value)</td><td>A dependency is "always new" (an inline object), so the cache never hits</td></tr>
+</table>
+<p>Source: <a href="https://react.dev/reference/react/useMemo#should-you-add-usememo-everywhere">react.dev: should you add useMemo everywhere?</a> The same page adds that <code>useMemo</code> "won't make the <em>first</em> render faster", that a single value that's "always new" breaks memoisation for a whole component, and that you should measure in a production build with CPU throttling, because dev builds and Strict Mode double-calls skew timings.</p>
+<details class="ask example"><summary>one inline object defeats memo</summary><pre><code>const Row = memo(RowView);
+&lt;Row style={{ width: 10 }} /&gt;   // a new object every render: memo never skips
+
+const STYLE = { width: 10 };    // created once, outside the component
+&lt;Row style={STYLE} /&gt;           // same reference: memo can skip</code></pre></details>
+<h4><span class="tier t1">Trivial</span>vs <span class="tier t2">Intermediate</span>Overhead vs earning its place</h4>
+<pre><code>import { memo, useMemo, useState } from 'react';
+
+// Overhead: cheap work, and nothing downstream compares the reference
+export function Greeting({ first, last }: { first: string; last: string }) {
+  const full = useMemo(() =&gt; `${first} ${last}`, [first, last]); // costs more than it saves
+  return &lt;h1&gt;{full}&lt;/h1&gt;;
+}
+
+// Earns its place: expensive derivation AND a memo'd consumer that needs a stable reference
+const Chart = memo(function Chart({ points }: { points: Point[] }) {
+  return &lt;svg aria-label={`${points.length} points`} /&gt;;
+});
+
+export function Portfolio({ trades, range }: { trades: Trade[]; range: Range }) {
+  const [hovered, setHovered] = useState&lt;string | null&gt;(null);
+  const points = useMemo(() =&gt; buildSeries(trades, range), [trades, range]);
+  // hovering re-renders Portfolio, but buildSeries does not re-run and Chart skips
+  return (
+    &lt;&gt;
+      &lt;Legend hovered={hovered} onHover={setHovered} /&gt;
+      &lt;Chart points={points} /&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<h4><span class="tier t3">Advanced</span>The cost model, and the React Compiler</h4>
+<ul>
+<li><strong>Every render</strong> pays: one hook slot, a dependency array allocation, an <code>Object.is</code> per dependency. <strong>Cache hit</strong> saves: the computation, plus any child render that a stable reference lets <code>memo</code> skip. The second saving is usually the bigger one.</li>
+<li><strong>Semantics:</strong> React may discard the cache, so <code>useMemo</code> is a performance hint, never a correctness guarantee (an Effect must not rely on it to run once).</li>
+<li><strong>Cheaper than memoising:</strong> move state down, pass JSX as <code>children</code>, keep rendering pure (<a href="../React/lessons/0005-render-commit-and-rerenders.html#fixes">React course, Day 4: fixes in order of preference</a>).</li>
+<li><strong>React Compiler</strong> memoises components and hooks automatically at build time. react.dev's guidance: for new code, rely on the compiler and use <code>useMemo</code>/<code>useCallback</code> "where needed to achieve precise control" (e.g. a value used as an Effect dependency); for existing code, leave existing memoisation in place or test carefully before removing it, since removing it "can change compilation output" (<a href="https://react.dev/learn/react-compiler/introduction">react.dev: React Compiler</a>).</li>
+</ul>
+<div class="angular"><p>The Angular analogue is <code>computed()</code>: memoised, dependency-tracked automatically, and only recomputed when a read signal changes, so the "wrong dependency array" class of bug doesn't exist. A pure pipe is the template-level equivalent. React Compiler is React's route to the same ergonomics.</p></div>
+<details class="ask"><summary>Does <code>useMemo</code> ever change what the program does?</summary><p>It must not. Treat it as a cache React is allowed to throw away; if removing it breaks behaviour, the code relied on something that belongs in state or a ref.</p></details>
+<details class="ask"><summary><code>memo</code> is on the child, but it still re-renders. Name the usual causes.</summary><p>A prop is a new object or function each time (inline <code>{}</code>, arrow, or <code>children</code> JSX); the child reads a context that changed; or its own state changed. <code>memo</code> only compares props.</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r2">
+<p><code>useMemo</code> isn't free: every render pays for the hook slot and a dependency comparison, and it makes code harder to read. It earns that back in three cases: the calculation is measurably slow, I'd say around a millisecond or more per interaction measured in a production build with CPU throttling; the result is passed to a <code>memo</code> component that needs a stable reference to skip rendering; or the result is a dependency of another hook, where a new reference would re-run an Effect. Outside those, it's overhead, and it's useless if a sibling dependency is a fresh object every render.</p>
+<p>Before memoising I'd try structural fixes: move state down, or pass JSX as children, so fewer components render at all. I'd prove the benefit in the React Profiler by comparing actual and base duration before and after. And on a codebase with the React Compiler, I'd let it handle memoisation and keep manual <code>useMemo</code> only where I need precise control, for example to keep an Effect dependency stable.</p>
+</div></details>
+
+<h3 id="r3-q">R3 · Why does a Context update re-render every consumer?</h3>
+<div class="plain"><p><strong>Context</strong> is a value made available to every component below a <strong>provider</strong>, without passing it as a prop. Anyone who reads it is re-run when the value becomes a different object, even if the part they use is unchanged.</p></div>
+<p><strong>The trade-off:</strong> context is a <em>broadcast</em>, not a subscription to a slice. It's the cheapest way to make a value reachable at any depth; the price is that every reader re-renders whenever the value's identity changes, whatever part it actually reads.</p>
+<p><strong>Mechanics.</strong> React compares the provider's old and new <code>value</code> with <code>Object.is</code>. If it differs, React "automatically re-renders all the children that use a particular context starting from the provider", and "skipping re-renders with <code>memo</code> does not prevent the children receiving fresh context values" (<a href="https://react.dev/reference/react/useContext#caveats">react.dev: useContext caveats</a>). There is no built-in selector: <code>useContext</code> returns the whole value. Verified in jsdom: a <code>memo</code> consumer that only used <code>currency</code> re-rendered when <code>theme</code> changed.</p>
+<p class="muted">Reminder: <code>Object.is</code> compares objects by identity, not by contents (<a href="0006-copying-equality-immutability.html#equality">lesson <span data-ln="0006">6</span></a>).</p>
+<table>
+<tr><th>Fix</th><th>What it buys</th><th>Cost</th></tr>
+<tr><td>Memoise the provider value (<code>useMemo</code>/<code>useCallback</code>)</td><td>Consumers stop re-rendering when the <em>provider's parent</em> re-renders for unrelated reasons</td><td>Nothing, if the deps are right. react.dev's recommended first step</td></tr>
+<tr><td>Split contexts (state vs actions, slow vs fast values)</td><td>Components that only dispatch never re-render; theme changes don't touch locale readers</td><td>More providers, more hooks</td></tr>
+<tr><td>Put a <em>store</em> in context, read it with selectors (<code>useSyncExternalStore</code>, Redux <code>useSelector</code>, Zustand)</td><td>Each component re-renders only when <em>its</em> slice changes</td><td>An external store, selector discipline (selectors must return stable references)</td></tr>
+<tr><td>Composition / move state down</td><td>Fewer components need the value at all</td><td>Restructuring</td></tr>
+</table>
+<p>Lesson <span data-ln="0030">46</span> has the split-and-memoise provider code: <a href="0030-react-answers-1.html#q11-model">lesson <span data-ln="0030">46</span>, Q11</a>. Here is the selector idea, the thing context lacks:</p>
+<h4><span class="tier t3">Advanced</span>A slice subscription with <code>useSyncExternalStore</code></h4>
+<pre><code>import { useSyncExternalStore } from 'react';
+
+type Listener = () =&gt; void;
+
+export function createStore&lt;S&gt;(initial: S) {
+  let state = initial;
+  const listeners = new Set&lt;Listener&gt;();
+  return {
+    get: () =&gt; state,
+    set(update: (s: S) =&gt; S) {
+      state = update(state); // must be immutable: a new object on change
+      listeners.forEach((l) =&gt; l());
+    },
+    subscribe(l: Listener) {
+      listeners.add(l);
+      return () =&gt; void listeners.delete(l);
+    },
+  };
+}
+
+type Prefs = { theme: 'light' | 'dark'; currency: string; density: 'compact' | 'comfortable' };
+export const prefs = createStore&lt;Prefs&gt;({ theme: 'light', currency: 'GBP', density: 'comfortable' });
+
+// Re-renders only when the selected slice changes (Object.is).
+// The selector must return a primitive or an existing reference, never a fresh object.
+export function usePrefs&lt;T&gt;(selector: (s: Prefs) =&gt; T): T {
+  return useSyncExternalStore(prefs.subscribe, () =&gt; selector(prefs.get()));
+}
+
+export function CurrencyBadge() {
+  const currency = usePrefs((s) =&gt; s.currency); // a theme change does not re-render this
+  return &lt;span&gt;{currency}&lt;/span&gt;;
+}</code></pre>
+<p><code>useSyncExternalStore</code> re-renders only "if the returned value is different (as compared by <code>Object.is</code>)", and <code>getSnapshot</code> must return the same value while the store is unchanged or React loops (<a href="https://react.dev/reference/react/useSyncExternalStore">react.dev: useSyncExternalStore</a>). This is roughly what <code>react-redux</code>'s <code>useSelector</code> does internally. Depth: React course Days 11 (context) and 13 (<code>useSyncExternalStore</code>) in the <a href="../React/reference/syllabus.html">syllabus</a>.</p>
+<div class="angular"><p>An Angular service injected via DI is a <em>reference</em> that never changes, so injecting it re-renders nothing; components re-render only for the signals or observables they read. React context is closer to an <code>@Input()</code> that every descendant receives. That's why "context as DI for a store, selectors for reads" is the React idiom that feels most like Angular services with signals.</p></div>
+<figure>
+<svg viewBox="0 0 760 278" width="100%" role="img" aria-label="Context propagation versus store selector">
+<defs><marker id="cl2-8514" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="41.66666666666667" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="126.66666666666667" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Provider / store</text><path d="M126.66666666666667,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="295.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">CurrencyBadge</text><path d="M380.0,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="548.3333333333334" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633.3333333333334" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">ThemeToggle</text><path d="M633.3333333333334,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="4" y="52" width="287" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="147.45" y="67" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">context: value = new object (theme changed)</text><path d="M126.66666666666667,105 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl2-8514)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="253.33333333333334" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">re-render, though currency is same</text><path d="M126.66666666666667,139 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl2-8514)" style="stroke:var(--muted)"/><text x="380.0" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">re-render</text><rect x="56" y="154" width="142" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="126.66666666666667" y="169" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">store: theme changed</text><path d="M126.66666666666667,207 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl2-8514)" style="stroke:var(--ok)"/><text x="253.33333333333334" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">selector gives "GBP": skip</text><path d="M126.66666666666667,241 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl2-8514)" style="stroke:var(--accent)"/><text x="380.0" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--accent)">selector gives "dark": re-render</text>
+</svg>
+<figcaption>Theme changes. The component that only shows the currency reacts differently.</figcaption>
+</figure>
+<details class="ask"><summary>Why does <code>memo</code> not stop it?</summary><code>memo</code> guards against a parent passing the same props. Context arrives by a different route: the component subscribed to it, so React updates it directly.</details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r3">
+<p>Context is a broadcast. When a provider's value changes by <code>Object.is</code>, React re-renders every component that calls <code>useContext</code> for it, from the provider down, and <code>memo</code> doesn't block that. There's no selector, so a component reading only the currency re-renders when the theme in the same object changes. The most common accidental cause is a provider value written as an inline object, which is new on every render of the provider's parent.</p>
+<p>So I fix it in steps: memoise the value with <code>useMemo</code> and the functions with <code>useCallback</code>; split the context by rate of change, typically state versus actions; and when many components read different slices of frequently changing state, stop broadcasting values and instead put a store in context and read it with selectors, via <code>useSyncExternalStore</code>, Redux or Zustand, so each component re-renders only when its slice changes. Context stays ideal for low-frequency values like theme, locale and the current user. I'd confirm the change with the React DevTools Profiler, with "record why each component rendered" switched on.</p>
+</div></details>
+
+<h2 id="state"><span class="secno">4. </span>State (R4–R6)</h2>
+
+<h3 id="r4-q">R4 · Where should server data live, and why not copy it into Redux?</h3>
+<div class="plain"><p>Data from the server is a photocopy of a document someone else keeps. You should know how old your copy is and fetch a new one; a second hand-made copy in Redux only adds one more thing that can be out of date.</p></div>
+<p><strong>The trade-off:</strong> server data is a <em>cache</em> of something you don't own. A server-state cache (TanStack Query, RTK Query, Apollo) gives you staleness tracking, deduplication, refetch on focus, retries and garbage collection for free. Copying it into a client store gives you one place to look, but creates a second source of truth that you must keep in sync by hand, forever.</p>
+<table>
+<tr><th>Kind of state</th><th>Home</th><th>Examples</th></tr>
+<tr><td>Server state</td><td>Query cache (TanStack Query, or RTK Query if you already use Redux)</td><td>Accounts, transactions, rates, user profile</td></tr>
+<tr><td>Shareable UI state</td><td>URL (<a href="0031-react-answers-2-state-across-navigation.html#url-state">lesson <span data-ln="0031">47</span></a>)</td><td>Filters, sort, selected tab, page</td></tr>
+<tr><td>Global client state</td><td>Redux / Zustand / context</td><td>Selected account id, wizard progress, feature-flag overrides, theme</td></tr>
+<tr><td>Local state</td><td><code>useState</code> / <code>useReducer</code></td><td>Open dropdown, input text</td></tr>
+</table>
+<p><strong>What copying costs:</strong> (1) <em>duplication</em>: two caches for the same entity drift apart after a mutation, a background refetch or a second tab; (2) <em>staleness</em>: Redux has no notion of "fetched 10 minutes ago", so you rebuild <code>isStale</code>, refetch-on-focus and cache expiry; (3) <em>lifecycle</em>: logout, account switch and route change must all purge it; (4) <em>races</em>: an old response can overwrite a newer one unless you track request ids. The Redux docs agree: <a href="https://redux.js.org/toolkit/rtk-query/overview">RTK Query</a> exists precisely so you don't hand-write this in slices.</p>
+<h4><span class="tier t2">Intermediate</span>One owner per kind of state</h4>
+<pre><code>import { queryOptions, useQuery } from '@tanstack/react-query';
+import { useEffect } from 'react';
+
+// Anti-pattern: a second copy of server data, synced by an Effect
+export function useAccountsCopiedIntoRedux() {
+  const dispatch = useAppDispatch();
+  const { data } = useQuery({ queryKey: ['accounts'], queryFn: () =&gt; fetchAccounts() });
+  useEffect(() =&gt; {
+    if (data) dispatch(accountsLoaded(data)); // who wins after a refetch, a mutation, a logout?
+  }, [data, dispatch]);
+}
+
+// Better: one owner per kind of state
+export const accountsQuery = queryOptions({
+  queryKey: ['accounts'],
+  queryFn: ({ signal }) =&gt; fetchAccounts(signal),
+  staleTime: 30_000, // how long "fresh" lasts: a product decision, not a default
+});
+
+export function useSelectedAccount() {
+  const selectedId = useAppSelector((s) =&gt; s.ui.selectedAccountId); // client state: Redux (or URL)
+  return useQuery({
+    ...accountsQuery, // server state: the query cache
+    select: (list) =&gt; list.find((a) =&gt; a.id === selectedId),
+  });
+}</code></pre>
+<p>Store <em>ids</em> in client state, not copies of entities; derive the entity from the cache with <code>select</code>. If the team already uses Redux, RTK Query keeps server data in the same store but in a cache slice it manages for you (covered later, in <a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">49</span>, Q19</a>).</p>
+<div class="angular"><p>The Angular version of this mistake is loading data in an NgRx effect and storing the entity in the store "because that's where state goes", then hand-writing <code>loaded</code>, <code>loading</code> and invalidation flags. The fix is the same idea: a server cache (TanStack Query has an Angular adapter; Angular's newer <code>resource</code>/<code>httpResource</code> APIs cover simple cases) and a small store for genuinely client-owned state.</p></div>
+<figure>
+<svg viewBox="0 0 760 278" width="100%" role="img" aria-label="Two owners drift, one owner does not">
+<defs><marker id="cl3-3945" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Component</text><path d="M95.0,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="200.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Redux copy</text><path d="M285.0,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="390.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="475.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Query cache</text><path d="M475.0,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="580.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="665.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Server</text><path d="M665.0,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M665.0,71 H478.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-3945)" style="stroke:var(--muted)"/><text x="570.0" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">accounts: balance 100</text><path d="M475.0,105 H288.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-3945)" style="stroke:var(--muted)"/><text x="380.0" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">Effect copies 100</text><path d="M95.0,139 H662.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-3945)" style="stroke:var(--muted)"/><text x="380.0" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">mutation: spend 30</text><path d="M665.0,173 H478.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-3945)" style="stroke:var(--muted)"/><text x="570.0" y="168" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">refetch: 70</text><path d="M285.0,207 H98.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-3945)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="190.0" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">reader of Redux still sees 100 (until synced)</text><path d="M475.0,241 H98.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-3945)" style="stroke:var(--ok)"/><text x="285.0" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">reader of the cache sees 70</text>
+</svg>
+<figcaption>Why the copy in Redux goes stale.</figcaption>
+</figure>
+<details class="ask"><summary>What do <code>staleTime</code> and "garbage collection" mean here?</summary><code>staleTime</code>: how long fetched data counts as fresh, so no refetch is triggered. Garbage collection: how long unused data is kept after the last component stops reading it (<code>gcTime</code> in TanStack Query, <code>keepUnusedDataFor</code> in RTK Query).</details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r4">
+<p>I split state by owner. Server data is a cache of something the backend owns, so it lives in a server-state cache, TanStack Query or RTK Query if the app already uses Redux. That gives me staleness and <code>staleTime</code>, request de-duplication, refetch on focus and reconnect, retries, cancellation and garbage collection. Shareable view state like filters goes in the URL, and only genuinely client-owned state, like the selected account id or a wizard step, goes into Redux.</p>
+<p>Copying server data into Redux means two sources of truth. After a mutation or a background refetch they drift, I have to rebuild staleness and expiry by hand, purge it on logout and guard against an old response overwriting a new one. If a component needs a server entity plus a client choice, I keep the id in the store and derive the entity from the cache with a selector. I'd measure success in fewer lines of hand-written loading and invalidation code and fewer "stale data" bugs, and on the network tab fewer duplicate requests.</p>
+</div></details>
+
+<h3 id="r5-q">R5 · Context vs Redux: what changes once many components share the state?</h3>
+<div class="plain"><p>Context is a loudspeaker: it delivers a value to everyone listening. A store is a noticeboard: each reader watches the one line they care about.</p></div>
+<details class="ask example"><summary>the two reads side by side</summary><pre><code>const { theme } = useContext(PrefsContext);       // re-runs when ANY pref changes
+const theme2 = useSelector((s) =&gt; s.prefs.theme); // re-runs only when theme changes</code></pre></details>
+<p><strong>The trade-off:</strong> context is dependency injection with a broadcast; Redux is a store with subscriptions, a single update path and tooling. With three readers of a slow-changing value, context is simpler. With fifty readers of different slices of frequently changing state, context's broadcast and lack of selectors become the bottleneck, and Redux's ceremony starts paying for itself.</p>
+<table>
+<tr><th>Signal</th><th>Context is fine</th><th>Reach for Redux (or Zustand)</th></tr>
+<tr><td>Update frequency</td><td>Rare (theme, locale, user)</td><td>Frequent (live prices, editor state, multi-step workflows)</td></tr>
+<tr><td>Readers</td><td>Few, or all need the whole value</td><td>Many, each needs a different slice → selectors</td></tr>
+<tr><td>Update logic</td><td>A few setters</td><td>Many events affecting many slices; needs one auditable path (actions → reducers)</td></tr>
+<tr><td>Debugging</td><td>React DevTools is enough</td><td>Need time-travel, action logs, state snapshots in bug reports</td></tr>
+<tr><td>Cross-cutting behaviour</td><td>None</td><td>Middleware/listeners: analytics, persistence, undo</td></tr>
+<tr><td>Team size</td><td>Small, one feature</td><td>Many teams editing shared state: conventions matter</td></tr>
+</table>
+<p>Two corrections interviewers like to hear: context is not a state manager (the state still lives in <code>useState</code>/<code>useReducer</code>; context only transports it), and Redux does not use context to broadcast state values. React-Redux passes the store <em>reference</em> through context and components subscribe with selectors (<a href="https://redux.js.org/react-redux/api/hooks">React-Redux: hooks</a>), which is exactly the R3 fix. Redux selector discipline (<code>createSelector</code>, stable results) is covered later, in <a href="0032-redux-toolkit.html#selectors">lesson <span data-ln="0032">49</span>, Q17</a>.</p>
+<div class="angular"><p>The same scale curve exists in Angular: a service with a <code>BehaviorSubject</code> or signals works until many features mutate shared state, then teams adopt NgRx (or the NgRx Signal Store) for one update path, DevTools and effects. Context + <code>useReducer</code> ≈ a service with a signal; Redux Toolkit ≈ NgRx store with <code>createFeature</code>.</p></div>
+<details class="ask"><summary>Could I just build a store out of context and <code>useReducer</code>?</summary><p>You get the single update path, not the fine-grained subscription: every consumer still re-renders on every change. Splitting contexts helps up to a point; beyond it you are writing a selector library by hand.</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r5">
+<p>Context is a transport, not a store. It's great for values that change rarely and that most readers need whole: theme, locale, the current user. Once many components share state, three things change. Performance: context broadcasts, so every reader re-renders on any change, while Redux components subscribe through selectors and re-render only when their slice changes. Update logic: with many features changing shared state, I want one auditable path, actions into reducers, plus middleware or listeners for cross-cutting work. And debugging: DevTools action logs and state snapshots matter when ten people work on the same state.</p>
+<p>So my rule is: server data in a query cache regardless; context for low-frequency, widely-read values; and Redux Toolkit or Zustand when shared client state is updated often, read in slices or touched by many teams. The signal to switch is Profiler evidence that context consumers re-render without using the change, or reducers spreading across providers. Worth adding that React-Redux itself only passes the store reference through context; that's how it avoids the broadcast.</p>
+</div></details>
+
+<h3 id="r6-q">R6 · How do you roll back an optimistic update that fails?</h3>
+<div class="plain"><p>"Optimistic" = show success before the server has said yes. "Rollback" = put the old picture back if it says no. The work is all in the second part.</p></div>
+<details class="ask example"><summary>the two moves</summary><pre><code>const before = name;
+setName('Savings');                               // show it at once
+save('Savings').catch(() =&gt; setName(before));     // put the old value back on failure</code></pre></details>
+<p><strong>The trade-off:</strong> optimism buys perceived speed and costs a rollback path, a possible flicker, and a risk of lying about money. Use it for actions that are cheap, very likely to succeed and easy to undo (like, star, rename, reorder). Don't use it where a false "done" is harmful (payments, transfers, trades): show a pending state instead (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">39</span></a>).</p>
+<table>
+<tr><th>Tool</th><th>How rollback works</th><th>Watch out for</th></tr>
+<tr><td><code>useOptimistic</code> (React 19)</td><td>Automatic: the optimistic value only exists while the Action is pending; when it ends, React renders the real <code>value</code>, which never changed on failure</td><td>Call the setter inside an Action/<code>startTransition</code>; catch errors yourself or they reach an error boundary</td></tr>
+<tr><td>TanStack Query, cache approach</td><td><code>onMutate</code> snapshots and writes the cache, returns the snapshot; <code>onError</code> restores it; <code>onSettled</code> invalidates</td><td>Cancel in-flight queries first; a snapshot rollback can clobber a concurrent mutation</td></tr>
+<tr><td>TanStack Query, UI approach</td><td>Render <code>variables</code> while <code>isPending</code>; nothing to roll back</td><td>Only works when one place shows the pending item</td></tr>
+<tr><td>RTK Query</td><td><code>updateQueryData</code> returns a patch; <code>patchResult.undo()</code> on failure</td><td>With overlapping mutations, prefer <code>undo({ ifUnchanged: true })</code> plus <code>invalidateTags</code></td></tr>
+</table>
+<h4><span class="tier t1">Trivial</span><code>useOptimistic</code>: rollback by construction</h4>
+<pre><code>import { startTransition, useOptimistic, useState } from 'react';
+
+export function LikeButton({ postId, initialLiked }: { postId: string; initialLiked: boolean }) {
+  const [liked, setLiked] = useState(initialLiked); // confirmed truth
+  const [optimisticLiked, setOptimisticLiked] = useOptimistic(liked);
+  const [error, setError] = useState&lt;string | null&gt;(null);
+
+  function toggle() {
+    const next = !optimisticLiked;
+    const key = crypto.randomUUID(); // one key per user intent, reused by retries
+    setError(null);
+    startTransition(async () =&gt; {
+      setOptimisticLiked(next); // painted immediately
+      try {
+        const saved = await api.setLike(postId, next, key);
+        startTransition(() =&gt; setLiked(saved)); // truth catches up; optimistic value converges
+      } catch {
+        // `liked` never changed, so when the Action ends React shows it again: the rollback is free.
+        // Catch here: an error thrown out of the Action would reach the nearest error boundary.
+        setError('Could not save your like. Try again.');
+      }
+    });
+  }
+
+  return (
+    &lt;&gt;
+      &lt;button aria-pressed={optimisticLiked} onClick={toggle}&gt;Like&lt;/button&gt;
+      {error &amp;&amp; &lt;p role="alert"&gt;{error}&lt;/p&gt;}
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>react.dev: <code>optimisticState</code> "is equal to <code>value</code> unless an Action is pending", and on failure "a failure means <code>value</code> hasn't changed, so the UI shows what it showed before the optimistic update" (<a href="https://react.dev/reference/react/useOptimistic">react.dev: useOptimistic</a>). Updates after an <code>await</code> need their own <code>startTransition</code> (<a href="https://react.dev/reference/react/startTransition">react.dev: startTransition</a>). Verified in jsdom: the button went pressed, the error appeared, then it reverted to unpressed.</p>
+<h4><span class="tier t2">Intermediate</span>TanStack Query: snapshot and restore</h4>
+<pre><code>import { useMutation, useQueryClient } from '@tanstack/react-query';
+
+type ToggleVars = { id: string; done: boolean; idempotencyKey: string };
+
+export function useToggleTodo() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (v: ToggleVars) =&gt; api.patchTodo(v.id, { done: v.done }, v.idempotencyKey),
+    onMutate: async (v) =&gt; {
+      await queryClient.cancelQueries({ queryKey: ['todos'] }); // an in-flight refetch must not overwrite us
+      const previous = queryClient.getQueryData&lt;Todo[]&gt;(['todos']); // snapshot
+      queryClient.setQueryData&lt;Todo[]&gt;(['todos'], (old = []) =&gt;
+        old.map((t) =&gt; (t.id === v.id ? { ...t, done: v.done } : t)),
+      );
+      return { previous }; // handed to onError / onSettled
+    },
+    onError: (_err, _v, snapshot) =&gt; {
+      if (snapshot?.previous) queryClient.setQueryData(['todos'], snapshot.previous); // roll back
+    },
+    onSettled: () =&gt; queryClient.invalidateQueries({ queryKey: ['todos'] }), // reconcile with the server either way
+  });
+}
+// caller: toggle.mutate({ id, done: !done, idempotencyKey: crypto.randomUUID() })</code></pre>
+<p>Pattern from <a href="https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates">TanStack: optimistic updates</a>. In recent v5 releases the handlers also receive a trailing <code>context</code> (with <code>context.client</code>) and the third <code>onError</code> argument is named <code>onMutateResult</code>; the positional shape above works either way.</p>
+<h4><span class="tier t2">Intermediate</span>RTK Query: patch and undo</h4>
+<pre><code>import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+
+export const api = createApi({
+  baseQuery: fetchBaseQuery({ baseUrl: '/api' }),
+  tagTypes: ['Post'],
+  endpoints: (build) =&gt; ({
+    getPost: build.query&lt;Post, number&gt;({ query: (id) =&gt; `post/${id}`, providesTags: ['Post'] }),
+    updatePost: build.mutation&lt;void, Pick&lt;Post, 'id'&gt; &amp; Partial&lt;Post&gt;&gt;({
+      query: ({ id, ...patch }) =&gt; ({ url: `post/${id}`, method: 'PATCH', body: patch }),
+      async onQueryStarted({ id, ...patch }, { dispatch, queryFulfilled }) {
+        const patchResult = dispatch(
+          api.util.updateQueryData('getPost', id, (draft) =&gt; {
+            Object.assign(draft, patch); // Immer draft
+          }),
+        );
+        try {
+          await queryFulfilled;
+        } catch {
+          patchResult.undo({ ifUnchanged: true }); // skip if newer data already replaced it
+          dispatch(api.util.invalidateTags(['Post'])); // then refetch the truth
+        }
+      },
+    }),
+  }),
+});</code></pre>
+<p>From <a href="https://redux.js.org/toolkit/rtk-query/usage/manual-cache-updates">RTK Query: manual cache updates</a>: when many mutations may run in quick succession, "it is often simplest and safest to invalidate the tags on error instead". More RTK Query in <a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">49</span></a>.</p>
+<h4><span class="tier t3">Advanced</span>What makes rollback safe</h4>
+<ul>
+<li><strong>Idempotency:</strong> generate the key once per user intent and reuse it on retries; generating it inside <code>mutationFn</code> would give every retry a new key and defeat the point (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>).</li>
+<li><strong>Ordering:</strong> a slow failure of click 1 must not roll back the successful click 2. Either serialise mutations per entity, roll back only if unchanged, or always reconcile with a refetch.</li>
+<li><strong>Conflict UX:</strong> on failure, say what happened and what is true now ("Couldn't save. The item is back as it was."), keep the user's input (a draft) so they can retry, and on a 409 conflict show the server's version rather than silently overwriting.</li>
+<li><strong>Accessibility:</strong> announce the failure (<code>role="alert"</code>) because the visual revert alone is easy to miss.</li>
+</ul>
+<details class="ask example"><summary>a snapshot rollback erasing a later success</summary><pre><code>let liked = [];
+const like = (id) =&gt; { const snapshot = liked; liked = [...liked, id]; return () =&gt; (liked = snapshot); };
+const undoA = like('a');
+like('b');             // b succeeds on the server
+undoA();               // a fails: restoring the snapshot removes b too
+console.log(liked);    // []</code></pre></details>
+<figure>
+<svg viewBox="0 0 760 346" width="100%" role="img" aria-label="Optimistic update failure with TanStack Query">
+<defs><marker id="cl4-1491" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="41.66666666666667" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="126.66666666666667" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Component</text><path d="M126.66666666666667,38 V340" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="295.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Query cache</text><path d="M380.0,38 V340" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="548.3333333333334" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633.3333333333334" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Server</text><path d="M633.3333333333334,38 V340" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M126.66666666666667,71 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">onMutate: cancel in-flight refetch</text><path d="M380.0,105 H129.66666666666669" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">snapshot [done: false]</text><path d="M126.66666666666667,139 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--accent)"/><text x="253.33333333333334" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--accent)">write [done: true]</text><path d="M126.66666666666667,173 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--muted)"/><text x="380.0" y="168" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">PATCH with idempotency key</text><path d="M633.3333333333334,207 H129.66666666666669" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="380.0" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">500</text><path d="M126.66666666666667,241 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="253.33333333333334" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">onError: restore snapshot</text><path d="M126.66666666666667,275 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--muted)"/><text x="380.0" y="270" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">onSettled: invalidate, refetch</text><path d="M633.3333333333334,309 H383.0" fill="none" stroke-width="1.6" marker-end="url(#cl4-1491)" style="stroke:var(--ok)"/><text x="506.6666666666667" y="304" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">server truth</text>
+</svg>
+<figcaption>The order matters: cancel, snapshot, write, then restore and re-check.</figcaption>
+</figure>
+<details class="ask"><summary>What is an "Action" in React 19, as opposed to a Redux action?</summary><p>Unrelated ideas. A React <strong>Action</strong> is a function run inside <code>startTransition</code> (it may be async); React tracks whether it is pending. A Redux <strong>action</strong> is an object describing an event.</p></details>
+<details class="ask"><summary>The request times out. Roll back?</summary><p>You do not know whether it happened. For a harmless toggle, revert and refetch. For anything with consequences, show "checking" and ask the server for the status; never tell the user it failed when it may have succeeded.</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r6">
+<p>First, whether to be optimistic at all: only for cheap, high-success, reversible actions. For money movement I'd show a pending state instead. Then rollback depends on the tool. With React 19's <code>useOptimistic</code>, the optimistic value only lives while the Action is pending, so on failure React simply renders the confirmed value again; I catch the error inside the Action and show a message. With TanStack Query I use the cache approach: in <code>onMutate</code> cancel in-flight queries, snapshot the cache, write the optimistic value and return the snapshot; in <code>onError</code> restore it; in <code>onSettled</code> invalidate to reconcile with the server. RTK Query is the same idea with <code>updateQueryData</code> and <code>patchResult.undo()</code>.</p>
+<p>The senior part is what goes wrong around it. Concurrent mutations: a snapshot rollback can erase a later success, so I undo only if unchanged and always refetch on settle. Retries: the mutation carries an idempotency key created once per user intent. And UX: announce the failure, keep the user's input, and on a conflict show the server's version. I'd test it with MSW returning a 500 and a delayed 409.</p>
+</div></details>
+
+<h2 id="perf"><span class="secno">5. </span>Performance (R7–R9)</h2>
+
+<h3 id="r7-q">R7 · A list of 10,000 rows lags while typing. What do you check first?</h3>
+<div class="plain"><p>Typing feels slow when each key press makes the browser do a lot before it can show the letter. Find which work that is before changing anything.</p></div>
+<p><strong>The trade-off:</strong> every fix has a cost (memo adds comparisons and stable-prop discipline; virtualisation breaks find-in-page and complicates accessibility and variable row heights; deferring shows stale results briefly), so measure first and fix the biggest bar, not the first idea.</p>
+<p><strong>Profiler-first checklist</strong>, in the order I'd look:</p>
+<ol>
+<li><strong>Record it.</strong> React DevTools Profiler while typing, plus a Performance panel trace with 4× CPU throttling. Is the time in React render, in the filter, or in layout/paint of 10,000 DOM nodes? (<a href="0011-web-performance.html#tools">lesson <span data-ln="0011">20</span>: tools</a>)</li>
+<li><strong>Who owns the input state?</strong> If the <code>value</code> lives in the list's parent, every keystroke re-renders the parent and therefore all rows. Move the input state down or isolate the list behind <code>memo</code>.</li>
+<li><strong>Keys.</strong> Stable ids, never the index, otherwise filtering remounts or mismatches rows (<a href="../React/lessons/0006-reconciliation-keys-state-identity.html#keys">React course, Day 5: keys</a>).</li>
+<li><strong>Row memoisation.</strong> <code>memo</code> on the row, and props that stay stable (no inline objects/handlers per row, or let React Compiler do it).</li>
+<li><strong>Filtering cost.</strong> <code>console.time</code> the filter; memoise it, precompute lower-cased fields, or move it to a Worker if truly heavy.</li>
+<li><strong>Virtualise.</strong> Rendering 10,000 rows is the real cost in most traces; windowing (TanStack Virtual, react-window) renders about 30.</li>
+<li><strong>Defer.</strong> <code>useDeferredValue</code> (or <code>startTransition</code> on the filter state) keeps the input urgent and makes the list render interruptible.</li>
+</ol>
+<p class="muted">Reminder: the main thread does one thing at a time: a task over 50 ms delays input (<a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>).</p>
+<h4><span class="tier t2">Intermediate</span>Urgent input, deferred list, memoised rows</h4>
+<pre><code>import { memo, useDeferredValue, useMemo, useState } from 'react';
+
+// Row is memoised and receives only primitives/stable props
+const RowView = memo(function RowView({ row }: { row: Row }) {
+  return &lt;li&gt;{row.name}&lt;/li&gt;;
+});
+
+const Results = memo(function Results({ rows, query }: { rows: Row[]; query: string }) {
+  const visible = useMemo(() =&gt; {
+    const q = query.toLowerCase();
+    return rows.filter((r) =&gt; r.name.toLowerCase().includes(q)); // O(n) per keystroke: measure it
+  }, [rows, query]);
+  // at 10,000 rows, mounting every &lt;li&gt; is the real cost: virtualise (render only the ~30 visible)
+  return &lt;ul&gt;{visible.map((r) =&gt; &lt;RowView key={r.id} row={r} /&gt;)}&lt;/ul&gt;; // stable ids, never index
+});
+
+export function SearchableList({ rows }: { rows: Row[] }) {
+  const [query, setQuery] = useState(''); // urgent: the input stays responsive
+  const deferredQuery = useDeferredValue(query); // the list renders in the background, interruptibly
+  const stale = query !== deferredQuery;
+  return (
+    &lt;&gt;
+      &lt;input value={query} onChange={(e) =&gt; setQuery(e.target.value)} aria-label="Filter rows" /&gt;
+      &lt;div style={{ opacity: stale ? 0.6 : 1 }}&gt;
+        &lt;Results rows={rows} query={deferredQuery} /&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>Why <code>memo</code> on <code>Results</code> is required: during the urgent render, <code>deferredQuery</code> still has the old value, so a memoised list can skip; without <code>memo</code> "it would have to re-render anyway, defeating the point of the optimization" (<a href="https://react.dev/reference/react/useDeferredValue">react.dev: useDeferredValue</a>). <code>startTransition</code> "can't be used to control text inputs", which is why the input keeps a normal state and only the list is deferred.</p>
+<div class="angular"><p>Same checklist, different names: <code>OnPush</code> ≈ <code>memo</code>; <code>@for (…; track row.id)</code> ≈ <code>key</code>; CDK <code>cdk-virtual-scroll-viewport</code> ≈ TanStack Virtual; a <code>computed()</code> filter ≈ <code>useMemo</code>. Angular has no built-in "deferred render" priority; the closest is <code>debounceTime</code> on the input stream, which is the R8 trade-off.</p></div>
+<figure>
+<svg viewBox="0 0 760 170" width="100%" role="img" aria-label="Work per keystroke: without fixes the input waits for rendering 10000 rows; with deferred value and virtualisation the input paints first and only 30 rows render">
+<defs><marker id="cl5-3893" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="20" y="24" font-size="12" text-anchor="start" font-weight="700" style="fill:var(--fg)">Before: one blocking task per key</text><rect x="20" y="35" width="120" height="36" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="80.0" y="57.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">input update</text><rect x="140" y="35" width="460" height="36" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--bad)"/><text x="370.0" y="57.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">render 10,000 rows + layout</text><rect x="600" y="35" width="100" height="36" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="650.0" y="57.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">paint</text><text x="20" y="104" font-size="12" text-anchor="start" font-weight="700" style="fill:var(--fg)">After: input first, list later and interruptible</text><rect x="20" y="115" width="120" height="36" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="80.0" y="137.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">input update</text><rect x="140" y="115" width="100" height="36" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="190.0" y="137.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">paint</text><rect x="260" y="115" width="180" height="36" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/><text x="350.0" y="137.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">render ~30 rows</text><rect x="440" y="115" width="100" height="36" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="490.0" y="137.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">paint</text>
+</svg>
+<figcaption>Deferring changes the order of the work; virtualising changes the amount. Not to scale.</figcaption>
+</figure>
+<details class="ask"><summary>What is virtualisation in one sentence?</summary><p>Only the rows on screen (plus a few spare) exist in the DOM, inside a container as tall as the whole list, and they are swapped as you scroll.</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r7">
+<p>I'd measure before touching code: a React Profiler recording while typing and a Performance trace with CPU throttling, to see whether the time goes to React rendering, to the filter itself, or to layout and paint of thousands of DOM nodes. Then the usual suspects in order. Is the input state owned by a component that also renders the list, so every keystroke re-renders 10,000 rows? Are keys stable ids? Are rows memoised with stable props? How long does the filter take?</p>
+<p>The structural fix is almost always virtualisation: render the 30 visible rows, not 10,000, accepting that find-in-page and screen-reader position information needs extra work such as <code>aria-setsize</code>/<code>aria-posinset</code> (or <code>aria-rowcount</code> in a grid). Then I'd keep the input urgent and defer the list with <code>useDeferredValue</code> plus a memoised list, so typing never waits for rendering, showing a dimmed stale list meanwhile. I'd prove it with the same recorded interaction before and after: input-to-paint time per keystroke and INP from the field at p75.</p>
+</div></details>
+
+<h3 id="r8-q">R8 · Debounce or useDeferredValue: how do you decide?</h3>
+<div class="plain"><p><strong>Debounce</strong>: "wait until they stop, then do it". <strong>Deferred value</strong>: "do it now, but drop it the moment they press another key".</p></div>
+<details class="ask example"><summary>typing abc quickly</summary><pre><code>// debounce 300 ms:   a.. b.. c.. ...300 ms... one search for "abc"
+// deferred value:    renders "a", drops it when "b" arrives, finishes "abc"</code></pre></details>
+<figure>
+<svg viewBox="0 0 484 178" width="100%" role="img" aria-label="Typing a, b, c. With debounce nothing happens until 300 milliseconds after c, then one search for abc runs. With a deferred value rendering starts at once for a, is abandoned when b arrives, again when c arrives, and the render for abc completes." style="max-width:484px">
+<text x="10" y="22" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">keys</text>
+<text x="10" y="72" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">debounce</text>
+<text x="10" y="126" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">deferred</text>
+<text x="100" y="22" font-size="15" text-anchor="middle" style="fill:var(--fg)" font-weight="700">a</text>
+<path d="M100,30 V150" style="stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="3 4"/>
+<text x="160" y="22" font-size="15" text-anchor="middle" style="fill:var(--fg)" font-weight="700">b</text>
+<path d="M160,30 V150" style="stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="3 4"/>
+<text x="220" y="22" font-size="15" text-anchor="middle" style="fill:var(--fg)" font-weight="700">c</text>
+<path d="M220,30 V150" style="stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="3 4"/>
+<rect x="220" y="54" width="150" height="28" rx="5" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="295.0" y="73" font-size="12" text-anchor="middle" style="fill:var(--fg)">quiet 300 ms</text>
+<rect x="374" y="54" width="100" height="28" rx="5" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/><text x="424.0" y="73" font-size="12" text-anchor="middle" style="fill:var(--fg)">search abc</text>
+<rect x="100" y="108" width="58" height="28" rx="5" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="129.0" y="127" font-size="12" text-anchor="middle" style="fill:var(--fg)">a &#10005;</text>
+<rect x="160" y="108" width="58" height="28" rx="5" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="189.0" y="127" font-size="12" text-anchor="middle" style="fill:var(--fg)">ab &#10005;</text>
+<rect x="220" y="108" width="120" height="28" rx="5" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/><text x="280.0" y="127" font-size="12" text-anchor="middle" style="fill:var(--fg)">render abc</text>
+<text x="474" y="170" font-size="12.5" text-anchor="end" style="fill:var(--muted)">time &#8594;</text>
+</svg>
+<figcaption>Debounce waits, then works once. A deferred value starts at once and throws away outdated renders (&#10005;), which only happens when a render takes longer than the gap between keys.</figcaption>
+</figure>
+
+<p><strong>The trade-off:</strong> debounce reduces <em>work</em> by adding a fixed delay; <code>useDeferredValue</code> reduces <em>blocking</em> without reducing work and without a fixed delay. They solve different bottlenecks, so the question is "where is the slow part?"</p>
+<table>
+<tr><th>Bottleneck</th><th>Use</th><th>Why</th></tr>
+<tr><td>Network: one request per keystroke, rate limits, cost</td><td>Debounce (250–400 ms) + abort stale requests</td><td>React scheduling can't stop a request being sent</td></tr>
+<tr><td>Render: expensive list/chart on every keystroke, data already local</td><td><code>useDeferredValue</code> + <code>memo</code></td><td>No fixed delay; fast devices update almost instantly, slow ones stay responsive; interruptible</td></tr>
+<tr><td>Both: server search returns a big list</td><td>Debounce the request, defer the rendering of results</td><td>react.dev: "You can also use these techniques together."</td></tr>
+<tr><td>Continuous events (scroll, resize)</td><td>Throttle / <code>requestAnimationFrame</code></td><td>Need regular updates during the gesture (<a href="0007-debounce-throttle.html#usecases">lesson <span data-ln="0007">9</span></a>)</td></tr>
+</table>
+<p>react.dev's reasoning: debouncing and throttling "still produce a janky experience because they're <em>blocking</em>: they merely postpone the moment when rendering blocks the keystroke", whereas a deferred re-render is interruptible and needs no chosen delay (<a href="https://react.dev/reference/react/useDeferredValue#how-is-deferring-a-value-different-from-debouncing-and-throttling">react.dev: deferring vs debouncing</a>).</p>
+<h4><span class="tier t2">Intermediate</span>Both, each for its own bottleneck</h4>
+<pre><code>import { useQuery } from '@tanstack/react-query';
+import { useDeferredValue, useEffect, useState } from 'react';
+
+export function useDebouncedValue&lt;T&gt;(value: T, ms: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() =&gt; {
+    const id = setTimeout(() =&gt; setDebounced(value), ms);
+    return () =&gt; clearTimeout(id); // each keystroke cancels the previous timer
+  }, [value, ms]);
+  return debounced;
+}
+
+export function Search() {
+  const [text, setText] = useState('');
+  const apiQuery = useDebouncedValue(text.trim(), 300); // fewer requests: a network concern
+  const { data = [] } = useQuery({
+    queryKey: ['search', apiQuery],
+    queryFn: ({ signal }) =&gt; searchApi(apiQuery, signal), // stale requests are aborted
+    enabled: apiQuery.length &gt;= 2,
+    placeholderData: (prev) =&gt; prev, // keep old hits on screen while the next ones load
+  });
+  const hits = useDeferredValue(data); // a big result list renders without blocking typing
+  return (
+    &lt;&gt;
+      &lt;input value={text} onChange={(e) =&gt; setText(e.target.value)} aria-label="Search" /&gt;
+      &lt;HitList hits={hits} /&gt; {/* HitList is wrapped in memo() */}
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>Cancellation and the search answer itself are in <a href="0030-react-answers-1.html#q10-model">lesson <span data-ln="0030">46</span>, Q10</a>; the debounce implementation is in <a href="0007-debounce-throttle.html#tiers">lesson <span data-ln="0007">9</span></a>.</p>
+<div class="angular"><p>RxJS gives you only the time-based half: <code>debounceTime(300)</code>, <code>distinctUntilChanged()</code>, <code>switchMap</code> (which cancels the stale request, like the <code>signal</code> above). Angular has no equivalent of interruptible rendering, so heavy lists are handled with virtual scroll and <code>OnPush</code> instead.</p></div>
+<table>
+<tr><th>You type "abc" quickly</th><th>Debounce 300 ms</th><th><code>useDeferredValue</code></th></tr>
+<tr><td>Requests sent</td><td>1</td><td>no effect on requests</td></tr>
+<tr><td>When work starts</td><td>300 ms after "c"</td><td>right after each key</td></tr>
+<tr><td>If a new key arrives mid-work</td><td>timer restarts</td><td>background render is abandoned and restarted</td></tr>
+<tr><td>One row that takes 200 ms to render</td><td>still blocks</td><td>still blocks: it cannot interrupt inside a single component</td></tr>
+</table>
+<details class="ask"><summary>Why can a background render be interrupted?</summary><p>React renders component by component and can pause between them to handle a key press. It cannot pause in the middle of one component's own function.</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r8">
+<p>I ask where the cost is. If it's the network, one request per keystroke, I debounce, around 300 ms, and abort stale requests, because React's scheduler can't stop a request from being sent. If it's rendering, the data is local and the list or chart is expensive, I use <code>useDeferredValue</code> with a memoised child: the input stays urgent, the expensive part re-renders in the background and gets interrupted by the next keystroke, and there's no fixed delay, so a fast laptop feels instant while a slow phone stays responsive. Debounce for rendering just postpones the same blocking render.</p>
+<p>For server search with big result lists I do both: debounce the query, defer the rendering of the results. I'd measure requests per search session for the debounce, and INP on the search input, plus the Profiler showing the list render moved off the keystroke, for the deferral.</p>
+</div></details>
+
+<h3 id="r9-q">R9 · What would you measure to prove a fix worked?</h3>
+<div class="plain"><p>"Lab" = your machine, same steps every time. "Field" = real users' devices. <strong>p75</strong> = the value that three out of four page loads are at or better than.</p></div>
+<p><strong>The trade-off:</strong> lab measurements are repeatable and attributable but not what users feel; field data is what users feel but noisy and slow to arrive. A convincing answer uses both: the lab to find and verify the fix, the field to prove it mattered.</p>
+<table>
+<tr><th>Layer</th><th>Tool</th><th>Number</th></tr>
+<tr><td>React render</td><td>DevTools Profiler, or <code>&lt;Profiler onRender&gt;</code></td><td>Commits per interaction, <code>actualDuration</code> vs <code>baseDuration</code>, components that rendered</td></tr>
+<tr><td>Main thread</td><td>Chrome Performance panel (same recorded steps, same CPU throttling, production build)</td><td>Long tasks (&gt; 50 ms), input delay / processing / presentation per interaction</td></tr>
+<tr><td>User-perceived, field</td><td><code>web-vitals</code> (attribution build) → your RUM, or CrUX</td><td>INP, LCP, CLS at <strong>p75</strong>, split by device class and release</td></tr>
+<tr><td>Business / guardrail</td><td>Analytics</td><td>Search success, conversion, error rate: did nothing else get worse?</td></tr>
+</table>
+<h4><span class="tier t2">Intermediate</span>Lab and field in one place</h4>
+<pre><code>import { Profiler, type ProfilerOnRenderCallback, type ReactNode } from 'react';
+import { onINP, onLCP } from 'web-vitals/attribution';
+
+// Lab: React's own numbers for one subtree (dev or a profiling build)
+const onRender: ProfilerOnRenderCallback = (id, phase, actualDuration, baseDuration) =&gt; {
+  // actualDuration falling well below baseDuration = memoisation is working
+  console.table({ id, phase, actualDuration, baseDuration });
+};
+export function Measured({ children }: { children: ReactNode }) {
+  return &lt;Profiler id="orders-table" onRender={onRender}&gt;{children}&lt;/Profiler&gt;;
+}
+
+// Field: what real users felt, with attribution to find the culprit
+onINP(({ value, rating, attribution }) =&gt; {
+  navigator.sendBeacon(
+    '/rum',
+    JSON.stringify({
+      metric: 'INP',
+      value, // ms; report and compare the p75 per release
+      rating, // 'good' | 'needs-improvement' | 'poor'
+      target: attribution.interactionTarget, // CSS selector of what was clicked/typed into
+      inputDelay: attribution.inputDelay,
+      processing: attribution.processingDuration,
+      presentation: attribution.presentationDelay,
+      release, // so before/after is a query, not a guess
+    }),
+  );
+});
+onLCP((m) =&gt; navigator.sendBeacon('/rum', JSON.stringify({ metric: 'LCP', value: m.value, release })));</code></pre>
+<p>Facts to quote: INP good is ≤ 200 ms, poor &gt; 500 ms, assessed at the 75th percentile; it is made of input delay, processing duration and presentation delay; only clicks, taps and key presses count (<a href="https://web.dev/articles/inp">web.dev: INP</a>). The attribution build reports <code>interactionTarget</code> and the three phases (<a href="https://github.com/GoogleChrome/web-vitals">web-vitals on GitHub</a>). <code>&lt;Profiler&gt;</code> is disabled in production builds by default; use a profiling build for production numbers (<a href="https://react.dev/reference/react/Profiler">react.dev: Profiler</a>).</p>
+<p class="muted">Reminder: <strong>LCP</strong> is when the largest content appears, <strong>INP</strong> how fast input gets a new frame, <strong>CLS</strong> how much the layout jumps (<a href="0011-web-performance.html#vocab">lesson <span data-ln="0011">20</span></a>).</p>
+<p><strong>Method:</strong> write down the baseline first; change one thing; re-run the <em>same</em> trace (same steps, same throttling, production build) several times and compare medians; ship behind a flag or in a release you can tag; compare field p75 before and after for the same page and device class over a similar period. Numbers without a baseline prove nothing.</p>
+<details class="ask example"><summary>what p75 means</summary><pre><code>const inp = [80, 90, 110, 120, 150, 180, 240, 900];   // ms, one per visit, sorted
+console.log(inp[Math.ceil(inp.length * 0.75) - 1]);   // 180: the p75
+// the average is about 234, pulled up by one very bad visit</code></pre></details>
+<details class="ask"><summary><code>actualDuration</code> versus <code>baseDuration</code>?</summary><code>actualDuration</code> is the time this commit really spent rendering the subtree; <code>baseDuration</code> estimates the cost if nothing were memoised. A large gap shows memoisation is working (<a href="https://react.dev/reference/react/Profiler#onrender-callback">react.dev: Profiler</a>).</details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r9">
+<p>I measure at three layers, before and after, with the same method. In the lab: the React Profiler for the specific interaction, how many commits, which components rendered and actual versus base duration, then a Chrome Performance trace of the same steps, production build, CPU throttled, run several times, looking at long tasks and the input-delay, processing and presentation split of the interaction. That proves the mechanism changed.</p>
+<p>In the field: <code>web-vitals</code> with attribution sent to our RUM, tagged with the release, so I can compare INP at the 75th percentile for that page and device class before and after. Good is 200 ms or less. Attribution tells me which element and which phase dominated. Finally a guardrail metric, such as search success or error rate, to make sure the fix didn't break something users care about. A baseline captured before the change is what makes any of it convincing.</p>
+</div></details>
+
+<h2 id="prod"><span class="secno">6. </span>APIs and production (R10–R12)</h2>
+
+<h3 id="r10-q">R10 · What should the UI do when an API returns no data, times out or goes offline?</h3>
+<div class="plain"><p>"It failed" is not one case. Nothing to show, still waiting, no network and server broken need different words on screen.</p></div>
+<p><strong>The trade-off:</strong> showing cached data keeps the user productive but risks acting on stale numbers; blocking with an error is honest but unhelpful. The answer depends on how dangerous stale data is (a news feed vs an FX quote) and is made explicit by giving each outcome its own state.</p>
+<table>
+<tr><th>Outcome</th><th>It is…</th><th>UI</th></tr>
+<tr><td>200 with <code>[]</code></td><td>Success, not an error</td><td>Empty state with a next action ("No payees yet. Add one.")</td></tr>
+<tr><td>Slow</td><td>Not yet a failure</td><td>Skeleton after ~300 ms (avoid flashing), keep previous data dimmed if any</td></tr>
+<tr><td>Timeout</td><td>Unknown: the server may have done it</td><td>Retry button; for mutations, retry only with an idempotency key</td></tr>
+<tr><td>Offline</td><td>Transport failure</td><td>Cached data with "last updated 10:42", disable actions that need the network, queue safe ones</td></tr>
+<tr><td>4xx</td><td>Our request is wrong or not allowed</td><td>Specific message; don't auto-retry (except 408/429)</td></tr>
+<tr><td>5xx</td><td>Their failure, often transient</td><td>Retry with backoff, then an error with a correlation id for support</td></tr>
+</table>
+<h4><span class="tier t2">Intermediate</span>Make every outcome a state</h4>
+<pre><code>export type Load&lt;T&gt; =
+  | { kind: 'idle' }
+  | { kind: 'loading'; previous?: T } // keep showing old data while refreshing
+  | { kind: 'ok'; data: T; fetchedAt: number }
+  | { kind: 'empty' } // a successful answer with nothing in it: not an error
+  | { kind: 'stale'; data: T; fetchedAt: number; reason: 'offline' | 'timeout' | 'error' }
+  | { kind: 'timeout'; retryable: true }
+  | { kind: 'offline' }
+  | { kind: 'error'; status?: number; retryable: boolean; correlationId?: string };
+
+export async function loadRates(cache: { data: Rate[]; fetchedAt: number } | undefined): Promise&lt;Load&lt;Rate[]&gt;&gt; {
+  if (!navigator.onLine) {
+    // onLine === false is a reliable "offline"; true only means "has some network"
+    return cache ? { kind: 'stale', ...cache, reason: 'offline' } : { kind: 'offline' };
+  }
+  try {
+    const res = await fetch('/api/rates', { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) {
+      const correlationId = res.headers.get('x-correlation-id') ?? undefined;
+      const retryable = res.status &gt;= 500 || res.status === 429;
+      return cache ? { kind: 'stale', ...cache, reason: 'error' } : { kind: 'error', status: res.status, retryable, correlationId };
+    }
+    const data = parseRates(await res.json()); // validate at the boundary (R14)
+    return data.length === 0 ? { kind: 'empty' } : { kind: 'ok', data, fetchedAt: Date.now() };
+  } catch (e) {
+    if (e instanceof DOMException &amp;&amp; e.name === 'TimeoutError') {
+      return cache ? { kind: 'stale', ...cache, reason: 'timeout' } : { kind: 'timeout', retryable: true };
+    }
+    return cache ? { kind: 'stale', ...cache, reason: 'error' } : { kind: 'error', retryable: true };
+  }
+}</code></pre>
+<p><code>AbortSignal.timeout(ms)</code> aborts with a <code>TimeoutError</code> <code>DOMException</code>, distinct from a user abort's <code>AbortError</code>; combine it with a user signal using <code>AbortSignal.any([…])</code>; its timer counts active time and is effectively paused in the back/forward cache (<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static">MDN: AbortSignal.timeout</a>). The union pattern itself is <a href="0024-discriminated-unions-typed-apis.html#tiers">lesson <span data-ln="0024">29</span></a>.</p>
+<p class="muted">Reminder: idempotent means doing it twice has the same effect as once, which is what makes a retry safe (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>).</p>
+<details class="ask example"><summary>telling a timeout from a cancel</summary><pre><code>const signal = AbortSignal.timeout(10);
+await new Promise((r) =&gt; setTimeout(r, 50));
+console.log(signal.reason.name);   // "TimeoutError" (controller.abort() gives "AbortError")</code></pre></details>
+<h4><span class="tier t3">Advanced</span>Offline is a hint, not a fact</h4>
+<pre><code>import { useSyncExternalStore } from 'react';
+
+function subscribe(onChange: () =&gt; void) {
+  window.addEventListener('online', onChange);
+  window.addEventListener('offline', onChange);
+  return () =&gt; {
+    window.removeEventListener('online', onChange);
+    window.removeEventListener('offline', onChange);
+  };
+}
+
+// A hint for the banner, never a gate: "online" can still mean no internet
+export function useOnlineHint(): boolean {
+  return useSyncExternalStore(subscribe, () =&gt; navigator.onLine, () =&gt; true);
+}</code></pre>
+<p>MDN: a LAN connection counts as online even without internet access, so the property "is inherently unreliable, and you should not disable features based on the online status, only provide hints"; the <code>online</code>/<code>offline</code> events fire on <code>window</code> when it changes (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine">MDN: navigator.onLine</a>). Treat a failed fetch as the real signal. TanStack Query already pauses retries while offline and refetches on reconnect; service-worker caching for true offline is in <a href="0012-networking-storage.html#storage">lesson <span data-ln="0012">17</span></a>.</p>
+<details class="ask"><summary>Why a discriminated union and not <code>isLoading</code>, <code>isError</code> and <code>data</code>?</summary><p>Three independent flags allow combinations that make no sense (loading and error and data). A union with a <code>kind</code> allows only the real cases, and TypeScript makes you handle each (<a href="0024-discriminated-unions-typed-apis.html#tiers">lesson <span data-ln="0024">29</span></a>).</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r10">
+<p>I make each outcome a distinct state in a discriminated union, so the UI can't confuse them: idle, loading with optional previous data, success, empty, stale with a reason, timeout, offline and error with retryability and a correlation id. Empty is a success: it gets an empty state with a next action, not an error. Loading shows a skeleton after a short delay and keeps previous data visible. A timeout, via <code>AbortSignal.timeout</code>, is "unknown", so reads get a retry button and automatic retries with backoff, and mutations only retry with an idempotency key.</p>
+<p>Offline, I show cached data clearly labelled "last updated at…", and disable actions that need the server. I treat <code>navigator.onLine</code> and the online/offline events as hints for a banner, since "online" can mean a LAN with no internet; the real signal is a failed request. How stale is acceptable is a product decision: fine for a transaction list, not for an FX quote, which should expire and block the action. I'd test each state with MSW and the DevTools offline and throttling presets.</p>
+</div></details>
+
+<h3 id="r11-q">R11 · How do you debug a production error that never shows in the browser console?</h3>
+<div class="plain"><p>You cannot open DevTools on the user's phone, so the app has to send you the evidence: what broke, in which version, after which steps.</p></div>
+<p><strong>The trade-off:</strong> more telemetry (replay, breadcrumbs, verbose logs) shortens debugging but costs bandwidth, money and user privacy. The answer is to capture enough structured context automatically, mask by default, and be able to reproduce by release, flag and request id.</p>
+<p>"Never shows in the console" usually means: it happened on a user's device, not yours; it was swallowed (<code>catch {}</code>, a promise nobody awaited, an error boundary showing a fallback); or it's a backend failure surfacing as wrong UI.</p>
+<details class="ask example"><summary>an error that try/catch never sees</summary><pre><code>try {
+  setTimeout(() =&gt; { throw new Error('boom'); }, 0);
+} catch {
+  console.log('never runs');   // the try block finished before the timer fired
+}
+// only window's "error" event (or the console) sees "boom"</code></pre></details>
+<table>
+<tr><th>Piece</th><th>What it gives you</th></tr>
+<tr><td><code>window</code> <code>error</code> + <code>unhandledrejection</code></td><td>Errors React never sees: event handlers, timers, async code, third-party scripts</td></tr>
+<tr><td>Error boundaries + <code>createRoot</code> <code>onCaughtError</code> / <code>onUncaughtError</code></td><td>Render errors with a <code>componentStack</code></td></tr>
+<tr><td>Source maps uploaded privately to the error tool</td><td>Readable stack traces without publishing your source (<a href="https://docs.sentry.io/platforms/javascript/sourcemaps/">Sentry: source maps</a>)</td></tr>
+<tr><td>Release tagging</td><td>"Started in 4.12.0", and matching maps to the right build</td></tr>
+<tr><td>Breadcrumbs</td><td>The clicks, navigations and requests just before the error</td></tr>
+<tr><td>Session replay (masked)</td><td>What the user saw; mask all text and inputs by default, especially in fintech</td></tr>
+<tr><td>Correlation id</td><td>Joins the browser report to gateway and service logs</td></tr>
+<tr><td>Feature flags in the report</td><td>Bisect: does it only happen with flag X on? Turn it off without a deploy (<a href="https://martinfowler.com/articles/feature-toggles.html">Fowler: feature toggles</a>)</td></tr>
+</table>
+<h4><span class="tier t2">Intermediate</span>Capture all three error paths, and join them to the backend</h4>
+<pre><code>import { createRoot } from 'react-dom/client';
+
+const base = () =&gt; ({ release: RELEASE, url: location.pathname, flags: activeFlags() });
+
+// 1. Errors React never sees: event handlers, timers, third-party scripts
+window.addEventListener('error', (e) =&gt; {
+  report({ kind: 'error', message: e.message, stack: (e.error as Error | undefined)?.stack, ...base() });
+});
+// 2. Promise rejections nobody awaited or caught
+window.addEventListener('unhandledrejection', (e) =&gt; {
+  const err = e.reason instanceof Error ? e.reason : new Error(String(e.reason));
+  report({ kind: 'unhandledrejection', message: err.message, stack: err.stack, ...base() });
+});
+
+// 3. Render errors, with the component stack (React 19 root options)
+createRoot(document.getElementById('root')!, {
+  onUncaughtError: (error, info) =&gt;
+    report({ kind: 'react-uncaught', message: String(error), componentStack: info.componentStack ?? undefined, ...base() }),
+  onCaughtError: (error, info) =&gt;
+    report({ kind: 'react-boundary', message: String(error), componentStack: info.componentStack ?? undefined, ...base() }),
+}).render(&lt;App /&gt;);
+
+// 4. Join the front end to the back end: send an id, log it on both sides
+export async function apiFetch(input: string, init: RequestInit = {}) {
+  const correlationId = crypto.randomUUID();
+  const headers = new Headers(init.headers);
+  headers.set('x-correlation-id', correlationId);
+  const res = await fetch(input, { ...init, headers });
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status} ${input}`), { correlationId });
+  return res;
+}</code></pre>
+<p>Error boundaries do not catch errors in "event handlers", "server side rendering", "asynchronous code (e.g. <code>setTimeout</code> or <code>requestAnimationFrame</code> callbacks)" or in the boundary itself; there is still no function-component boundary, so use a class or <code>react-error-boundary</code> (<a href="https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary">react.dev: error boundaries</a>). The root options are documented under <a href="https://react.dev/reference/react-dom/client/createRoot">react.dev: createRoot</a>. In practice an SDK such as Sentry installs most of this for you; the interview point is knowing what each layer catches. Wider observability (RUM, dashboards, alerts) is in <a href="0028-frontend-architecture-at-scale.html#delivery">lesson <span data-ln="0028">33</span></a>.</p>
+<div class="angular"><p>Angular's equivalent of all three React paths is one class: a custom <code>ErrorHandler</code> receives errors from templates and event handlers and, depending on the setup (zone.js or global error listeners in zoneless apps), uncaught async errors. React splits it: boundaries for render, root options for reporting, and window listeners for everything else. HTTP interceptors ≈ the <code>apiFetch</code> wrapper for correlation ids.</p></div>
+<details class="ask"><summary>What is a source map, and why does it matter here?</summary><p>Production code is minified: names are shortened and lines merged. A source map translates a position in that file back to your source, so a stack trace names real functions.</p></details>
+<details class="ask"><summary>An error boundary caught it. Why is the console of no help later?</summary><p>The user saw a fallback and nothing was sent anywhere. Report from the boundary (or <code>onCaughtError</code>), or the failure is invisible to you.</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r11">
+<p>If it never shows in my console, it happened on someone else's device or got swallowed, so I need it reported automatically. I capture three paths: window <code>error</code> and <code>unhandledrejection</code> for event handlers, async code and third-party scripts; error boundaries for render errors, with <code>onCaughtError</code> and <code>onUncaughtError</code> on the root to report them with the component stack; and API failures with their status. Every report carries the release, route, active feature flags and breadcrumbs of recent clicks and requests, and the build uploads source maps privately to the error tool so stacks are readable without publishing source.</p>
+<p>To cross into the backend, every request sends a correlation id that the gateway and services log, and the error report includes it, so I can pull the server logs for that exact request. Session replay helps for "it looked wrong" bugs, but with all text and inputs masked by default. Then I bisect: which release did it start in, which browsers, does it correlate with a flag? I can turn the flag off without a deploy while I write a failing test that reproduces it.</p>
+</div></details>
+
+<h3 id="r12-q">R12 · How do you load several API calls without creating a waterfall?</h3>
+<div class="plain"><p>A <strong>waterfall</strong> is requests waiting in a queue when they did not need to: the second starts only when the first has finished.</p></div>
+<details class="ask example"><summary>the cost in milliseconds</summary><pre><code>await getA();               // 300 ms
+await getB();               // then another 300 ms: 600 ms in total
+await Promise.all([getA(), getB()]);   // together: about 300 ms</code></pre></details>
+<p><strong>The trade-off:</strong> starting everything early is fastest but couples data loading to routes instead of components and may fetch things the user never sees; fetching inside each component is modular but serialises requests down the tree. Aggregating on the server (BFF/GraphQL) removes round trips but adds a service to own.</p>
+<table>
+<tr><th>Cause of the waterfall</th><th>Fix</th></tr>
+<tr><td>Sequential <code>await</code>s of independent calls</td><td>Start them together: <code>Promise.all</code> (all needed) or <code>Promise.allSettled</code> (show what succeeded) (<a href="0002-promises-async-await.html#combinators">lesson <span data-ln="0002">8</span></a>)</td></tr>
+<tr><td>Fetch-on-render in nested components: the child's query starts only after the parent's data arrives</td><td>Hoist the queries, or prefetch in the route loader / on hover, so all start at navigation</td></tr>
+<tr><td>Several <code>useSuspenseQuery</code> calls in one component run one after another</td><td><code>useSuspenseQueries</code>, or prefetch before render</td></tr>
+<tr><td>Lazy-loaded code that then fetches its data</td><td>Load code and data in parallel (preload the chunk, prefetch the data)</td></tr>
+<tr><td>Genuinely dependent requests (need the user id first)</td><td>Keep only that dependency sequential, or flatten it into one endpoint: BFF or a GraphQL query (<a href="0033-graphql-apollo.html#combine">lesson <span data-ln="0033">50</span>, Q25</a>)</td></tr>
+</table>
+<h4><span class="tier t1">Trivial</span>Sequential vs parallel, in plain TypeScript</h4>
+<pre><code>// Waterfall: each await blocks the next, so time = sum
+export async function dashboardSlow() {
+  const user = await getUser();
+  const balances = await getBalances(user.id);
+  const txs = await getTransactions(user.id); // did not need balances
+  const promos = await getPromos(); // did not need anything
+  return { user, balances, txs, promos };
+}
+
+// Parallel where independent, sequential only where dependent: time = longest chain
+export async function dashboardFast() {
+  const promosP = getPromos(); // start now, independent of the user
+  const user = await getUser(); // the one real dependency
+  const [balances, txs, promos] = await Promise.allSettled([
+    getBalances(user.id),
+    getTransactions(user.id),
+    promosP,
+  ]);
+  return {
+    user,
+    balances: balances.status === 'fulfilled' ? balances.value : null, // one widget's failure
+    txs: txs.status === 'fulfilled' ? txs.value : null, //  does not blank the page
+    promos: promos.status === 'fulfilled' ? promos.value : [],
+  };
+}</code></pre>
+<h4><span class="tier t2">Intermediate</span>Start on navigation, read in one hook</h4>
+<pre><code>import { queryOptions, useSuspenseQueries, type QueryClient } from '@tanstack/react-query';
+
+const balancesQuery = (userId: string) =&gt;
+  queryOptions({ queryKey: ['balances', userId], queryFn: () =&gt; getBalances(userId) });
+const txQuery = (userId: string) =&gt;
+  queryOptions({ queryKey: ['tx', userId], queryFn: () =&gt; getTransactions(userId) });
+
+// Route loader: starts both fetches on navigation, before any component renders
+export function accountRouteLoader(qc: QueryClient, userId: string) {
+  void qc.prefetchQuery(balancesQuery(userId));
+  void qc.prefetchQuery(txQuery(userId));
+}
+
+// In the component: one hook for both, so Suspense does not serialise them
+export function AccountPage({ userId }: { userId: string }) {
+  const [balances, txs] = useSuspenseQueries({ queries: [balancesQuery(userId), txQuery(userId)] });
+  return &lt;p&gt;{balances.data.length} balances, {txs.data.length} transactions&lt;/p&gt;;
+}</code></pre>
+<p>TanStack's guide names these patterns: nested-component fetching causes waterfalls; multiple <code>useSuspenseQuery</code> calls in one component run in series, so prefer <code>useSuspenseQueries</code>; prefetch at the router level or in a parent; flatten dependent requests in the API (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/request-waterfalls">TanStack: request waterfalls</a>). <code>Promise.allSettled</code> result shapes are <code>{ status: 'fulfilled', value }</code> / <code>{ status: 'rejected', reason }</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/allSettled">MDN: allSettled</a>). Place Suspense boundaries per independent region, so one slow widget doesn't hold back the page (React course Day 22 in the <a href="../React/reference/syllabus.html">syllabus</a>).</p>
+<p class="muted">Reminder: <code>Promise.all</code> rejects on the first failure; <code>allSettled</code> waits for all and reports each (<a href="0002-promises-async-await.html#combinators">lesson <span data-ln="0002">8</span></a>).</p>
+<details class="ask example"><summary>what allSettled gives back</summary><pre><code>const r = await Promise.allSettled([Promise.resolve(1), Promise.reject(new Error('down'))]);
+console.log(r[0]);                  // { status: 'fulfilled', value: 1 }
+console.log(r[1].status);           // "rejected"
+console.log(r[1].reason.message);   // "down"</code></pre></details>
+<div class="angular"><p>Angular names: <code>forkJoin</code> ≈ <code>Promise.all</code>; a route resolver ≈ a route loader (but resolvers block navigation, while prefetch-and-suspend can render a shell first); <code>switchMap</code> chains ≈ dependent requests. Nested components each calling a service in <code>ngOnInit</code> produce exactly the same waterfall.</p></div>
+<figure>
+<svg viewBox="0 0 760 270" width="100%" role="img" aria-label="Timeline with the R12 numbers: sequential total 750 milliseconds, parallel total 400 milliseconds">
+<defs><marker id="cl6-5855" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="20" y="16" font-size="12" text-anchor="start" font-weight="700" style="fill:var(--bad)">Sequential: 750 ms</text><rect x="20" y="26" width="90" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--bad)"/><text x="65.0" y="42.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">user 100</text><rect x="110" y="52" width="180" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--bad)"/><text x="200.0" y="68.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">balances 200</text><rect x="290" y="78" width="270" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--bad)"/><text x="425.0" y="94.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">transactions 300</text><rect x="560" y="104" width="135" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--bad)"/><text x="627.5" y="120.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">promos 150</text><text x="20" y="150" font-size="12" text-anchor="start" font-weight="700" style="fill:var(--ok)">Parallel: 400 ms</text><rect x="20" y="160" width="135" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="87.5" y="176.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">promos 150</text><rect x="20" y="186" width="90" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="65.0" y="202.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">user 100</text><rect x="110" y="212" width="180" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="200.0" y="228.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">balances 200</text><rect x="110" y="238" width="270" height="24" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="245.0" y="254.0" font-size="11" text-anchor="middle" font-weight="700" style="fill:var(--fg)">transactions 300</text>
+</svg>
+<figcaption>Same four calls. Only the true dependency (user first) stays in sequence.</figcaption>
+</figure>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r12">
+<p>I separate dependent from independent requests and only let real dependencies be sequential. In plain async code that means starting independent promises together with <code>Promise.all</code>, or <code>Promise.allSettled</code> when partial results are useful, like a dashboard where one widget failing shouldn't blank the page. Total time becomes the longest dependency chain instead of the sum.</p>
+<p>In React the classic waterfall is fetch-on-render in nested components: the child's query can't start until the parent has rendered with its data. So I start fetches before render: in the route loader, on link hover, or hoisted to a parent with the query options shared, and if I use Suspense I read several queries with <code>useSuspenseQueries</code> rather than several suspending hooks in a row. Suspense boundaries go around independent regions so a slow widget doesn't block the rest. If the client still needs many round trips for one screen, that's a signal for a BFF endpoint or a GraphQL query that aggregates on the server. I'd verify on the network panel's waterfall view and by LCP for that route.</p>
+</div></details>
+
+<h2 id="a11y-ts"><span class="secno">7. </span>Accessibility and TypeScript (R13–R14)</h2>
+
+<h3 id="r13-q">R13 · What does an accessible autocomplete need beyond keyboard support?</h3>
+<div class="plain"><p>An <strong>autocomplete</strong> (ARIA calls it a <strong>combobox</strong>) is a text box with a list of suggestions. A sighted user sees the list appear and the highlight move; a screen reader user must be told the same things in words. <strong>ARIA</strong> attributes are how you tell them.</p></div>
+<p><strong>The trade-off:</strong> a native <code>&lt;input list&gt;</code> + <code>&lt;datalist&gt;</code> is accessible for free but can't be styled or filtered asynchronously; a custom combobox can do anything but you inherit the whole ARIA contract and must test it with real assistive technology. "No ARIA is better than bad ARIA" (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</p>
+<table>
+<tr><th>Need</th><th>How (<a href="https://www.w3.org/WAI/ARIA/apg/patterns/combobox/">W3C APG combobox</a>)</th></tr>
+<tr><td>Role</td><td><code>role="combobox"</code> on the input; popup <code>role="listbox"</code> with <code>role="option"</code> children</td></tr>
+<tr><td>State</td><td><code>aria-expanded</code> true/false; <code>aria-controls</code> → listbox id; <code>aria-autocomplete="list"</code></td></tr>
+<tr><td>Active option without moving focus</td><td>DOM focus stays on the input; <code>aria-activedescendant</code> → the active option's id; <code>aria-selected="true"</code> on it</td></tr>
+<tr><td>Accessible name</td><td>A visible <code>&lt;label&gt;</code> (placeholder is not a label); the listbox gets a name too</td></tr>
+<tr><td>Result count</td><td>A polite live region (<code>role="status"</code>) present from page load, updated after typing pauses, not on every keystroke</td></tr>
+<tr><td>No focus stealing</td><td>Never move focus into the list or away on results arriving; mouse-down on options must not blur the input</td></tr>
+<tr><td>Escape hatches</td><td>Escape closes; free text still works if the field allows it; no time limit</td></tr>
+<tr><td>Visual</td><td>Visible focus/active styling not by colour alone; pointer targets at least 24×24 CSS px (WCAG 2.2 AA, 2.5.8)</td></tr>
+<tr><td>Testing</td><td>axe for the basics, then VoiceOver (macOS and iOS), NVDA + Firefox/Chrome, TalkBack; announcements differ between them</td></tr>
+</table>
+<h4><span class="tier t3">Advanced</span>The ARIA contract in JSX</h4>
+<pre><code>import { useId, useMemo, useState, type KeyboardEvent } from 'react';
+
+export function PayeeCombobox({ payees, onPick }: { payees: Payee[]; onPick: (p: Payee) =&gt; void }) {
+  const [text, setText] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const inputId = useId();
+  const listId = useId();
+  const results = useMemo(
+    () =&gt; payees.filter((p) =&gt; p.name.toLowerCase().includes(text.toLowerCase())).slice(0, 8),
+    [payees, text],
+  );
+  // announce the count after typing pauses, not on every keystroke
+  const announcement = useDebouncedValue(open ? `${results.length} payees found` : '', 600);
+
+  function choose(p: Payee) {
+    setText(p.name);
+    setOpen(false);
+    setActive(-1);
+    onPick(p); // focus stays in the input: never move it on the user
+  }
+  function onKeyDown(e: KeyboardEvent&lt;HTMLInputElement&gt;) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((i) =&gt; Math.min(i + 1, results.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) =&gt; Math.max(i - 1, 0)); }
+    else if (e.key === 'Enter' &amp;&amp; open &amp;&amp; active &gt;= 0) { e.preventDefault(); choose(results[active]); }
+    else if (e.key === 'Escape') { setOpen(false); setActive(-1); }
+  }
+
+  return (
+    &lt;div className="combo"&gt;
+      &lt;label htmlFor={inputId}&gt;Payee&lt;/label&gt;
+      &lt;input
+        id={inputId}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={open &amp;&amp; active &gt;= 0 ? `${listId}-${active}` : undefined}
+        value={text}
+        onChange={(e) =&gt; { setText(e.target.value); setOpen(true); setActive(-1); }}
+        onKeyDown={onKeyDown}
+        onBlur={() =&gt; setOpen(false)}
+        autoComplete="off"
+      /&gt;
+      &lt;ul id={listId} role="listbox" aria-label="Payees" hidden={!open || results.length === 0}&gt;
+        {results.map((p, i) =&gt; (
+          &lt;li
+            key={p.id}
+            id={`${listId}-${i}`}
+            role="option"
+            aria-selected={i === active}
+            onMouseDown={(e) =&gt; e.preventDefault()} // keep focus in the input
+            onClick={() =&gt; choose(p)}
+          &gt;
+            {p.name}
+          &lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+      {/* rendered from the start, so screen readers are already watching it */}
+      &lt;div role="status" className="visually-hidden"&gt;{announcement}&lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+<p>Keyboard per APG: Down Arrow opens/moves into the popup, Enter accepts, Escape dismisses, Alt+Down optionally opens without moving. In production I'd reach for a tested primitive (React Aria, Headless UI, Downshift; Angular CDK/Material on the Angular side) rather than hand-rolling it, and still test with screen readers. Live regions and focus management in depth: <a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span>: live regions</a>; the autocomplete as a system-design case: <a href="0037-frontend-system-design-case.html#yourturn">lesson <span data-ln="0037">37</span>: your turn</a>.</p>
+<details class="ask"><summary>Why keep DOM focus on the input?</summary><p>The user is still typing. Moving focus to an option would stop typing, and on mobile may close the keyboard. <code>aria-activedescendant</code> lets the screen reader announce the highlighted option while focus stays put.</p></details>
+<details class="ask"><summary>What is a "live region"?</summary><p>An element whose text changes are announced by the screen reader without focus moving to it. It must already exist in the page before the text changes, or the announcement may be missed.</p></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r13">
+<p>Keyboard support is the floor. Screen-reader users also need to know what the control is, what state it's in and what happened. So I follow the APG combobox pattern: <code>role="combobox"</code> on the input with a real visible label, <code>aria-expanded</code>, <code>aria-controls</code> pointing at a <code>listbox</code> of <code>option</code>s, and <code>aria-activedescendant</code> naming the highlighted option, so DOM focus never leaves the input while arrow keys move through results, and the active option has <code>aria-selected</code>. When results change, a polite live region that exists from page load announces "8 payees found", debounced so it doesn't chatter on every keystroke.</p>
+<p>Behaviourally: never steal focus when async results arrive, keep the input focused when an option is clicked, Escape closes, and free text still works if valid. Visually, a clear active style that isn't colour-only and targets of at least 24 by 24 CSS pixels. Then I'd test with axe and, more importantly, with VoiceOver on iOS and macOS and NVDA, because combobox support differs between screen readers. Realistically I'd build on a tested primitive like React Aria and spend my effort on testing.</p>
+</div></details>
+
+<h3 id="r14-q">R14 · How do you type an API response so the compiler catches a missing field?</h3>
+<div class="plain"><p>TypeScript checks the code you wrote before it runs. It never sees the reply that arrives while it runs. To be sure a field is there, something must look at the actual data: a <strong>schema</strong>.</p></div>
+<p><strong>The trade-off:</strong> a compile-time type alone is free at runtime but is only a promise about data you don't control; runtime validation costs bundle size and CPU but turns a silent <code>undefined</code> deep in the UI into one clear error at the boundary. Codegen keeps types in sync with the contract but still trusts the server at runtime.</p>
+<p>Be precise about the question: <strong>the compiler can't see the network</strong>. It catches a missing field in <em>your code</em> (you forgot to handle a field or a variant) only if the type is right; whether the <em>server</em> actually sent the field is a runtime question.</p>
+<details class="ask example"><summary>a type that lies</summary><pre><code>const payment = JSON.parse('{"id":"p1"}') as { id: string; amountMinor: number };
+console.log(payment.amountMinor);         // undefined, although the type says number
+console.log(payment.amountMinor + 100);   // NaN</code></pre></details>
+<table>
+<tr><th>Approach</th><th>Catches at compile time</th><th>Catches at runtime</th></tr>
+<tr><td><code>res.json() as Payment</code> / <code>http.get&lt;Payment&gt;()</code></td><td>Your code's misuse of the declared type</td><td>Nothing: it's an assertion, not a check</td></tr>
+<tr><td>Codegen from OpenAPI / GraphQL schema</td><td>Drift between client and contract (regenerate in CI)</td><td>Nothing, unless you also generate validators</td></tr>
+<tr><td><code>unknown</code> + schema (Zod) + <code>z.infer</code></td><td>Same as above, one source of truth</td><td>Missing/mistyped fields, unknown variants, at the boundary</td></tr>
+<tr><td>Discriminated unions + <code>never</code> check</td><td>A new variant you forgot to handle</td><td>(with a schema) an unexpected variant</td></tr>
+</table>
+<h4><span class="tier t2">Intermediate</span>Unknown in, validated union out</h4>
+<pre><code>import * as z from 'zod';
+
+// What does NOT protect you at runtime:
+type PaymentDto = { id: string; amountMinor: number; currency: string };
+export async function unsafe(): Promise&lt;PaymentDto&gt; {
+  const res = await fetch('/api/payments/42');
+  return (await res.json()) as PaymentDto; // a claim, not a check; HttpClient.get&lt;T&gt;() is the same claim
+}
+
+// The boundary: unknown in, validated type out
+const Money = z.object({ amountMinor: z.number().int(), currency: z.string().length(3) });
+const Payment = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('pending'), id: z.string(), money: Money }),
+  z.object({ status: z.literal('settled'), id: z.string(), money: Money, settledAt: z.iso.datetime() }),
+  z.object({ status: z.literal('failed'), id: z.string(), money: Money, reason: z.string() }),
+]);
+export type Payment = z.infer&lt;typeof Payment&gt;; // one source of truth for type and check
+
+export async function getPayment(id: string): Promise&lt;Payment&gt; {
+  const res = await fetch(`/api/payments/${id}`);
+  const json: unknown = await res.json();
+  const parsed = Payment.safeParse(json);
+  if (!parsed.success) {
+    // report the issues (path + code) to monitoring, show a generic error to the user
+    throw new Error(`Bad payment payload: ${parsed.error.issues.map((i) =&gt; i.path.join('.')).join(', ')}`);
+  }
+  return parsed.data;
+}
+
+// Compile time: a missing branch or field is now a type error
+export function label(p: Payment): string {
+  switch (p.status) {
+    case 'pending': return 'Processing';
+    case 'settled': return `Settled ${p.settledAt}`; // settledAt exists only here
+    case 'failed': return `Failed: ${p.reason}`;
+    default: {
+      const never: never = p; // add a fourth status and this line fails to compile
+      return never;
+    }
+  }
+}</code></pre>
+<p>Zod's <code>safeParse</code> returns a discriminated union of <code>{ success: true, data }</code> or <code>{ success: false, error }</code>, and <code>z.infer&lt;typeof Schema&gt;</code> extracts the static type so the schema is the single source of truth (<a href="https://zod.dev/basics">Zod basics</a>; this code was type-checked against Zod 4). For OpenAPI, <a href="https://openapi-ts.dev/introduction">openapi-typescript</a> generates types; GraphQL codegen does the same for operations (<a href="0033-graphql-apollo.html#codegen">lesson <span data-ln="0033">50</span></a>). Full treatment of narrowing, Result types and branded money types: <a href="0024-discriminated-unions-typed-apis.html#zod">lesson <span data-ln="0024">29</span></a>.</p>
+<div class="angular"><p><code>HttpClient.get&lt;Payment&gt;()</code> is exactly the <code>as Payment</code> claim with nicer syntax: no runtime check happens. Pipe through <code>map((json: unknown) =&gt; Payment.parse(json))</code> in the service, so the rest of the app only ever sees validated data.</p></div>
+<figure>
+<svg viewBox="0 0 760 110" width="100%" role="img" aria-label="Data flows from network as unknown, through schema validation, into typed application code; invalid data is reported">
+<defs><marker id="cl7-7036" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="20" y="20" width="150" height="44" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95.0" y="38.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">network JSON</text><text x="95.0" y="54.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">type: unknown</text><rect x="250" y="20" width="180" height="44" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/><text x="340.0" y="46.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">schema.safeParse</text><rect x="520" y="20" width="220" height="44" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="630.0" y="38.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">typed app code</text><text x="630.0" y="54.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">type: Payment</text><path d="M170,42 H245" fill="none" stroke-width="1.6" marker-end="url(#cl7-7036)" style="stroke:var(--muted)"/><path d="M430,42 H515" fill="none" stroke-width="1.6" marker-end="url(#cl7-7036)" style="stroke:var(--ok)"/><text x="475" y="34" font-size="11" text-anchor="middle" style="fill:var(--ok)">success</text><path d="M340,64 V88 H515" fill="none" stroke-width="1.6" marker-end="url(#cl7-7036)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="520" y="92" font-size="11" text-anchor="start" style="fill:var(--bad)">failure: report and show an error</text>
+</svg>
+<figcaption>Validate once at the edge; inside the app the type can be trusted.</figcaption>
+</figure>
+<details class="ask"><summary><code>unknown</code> versus <code>any</code>?</summary><p>Both accept any value. <code>any</code> switches checking off; <code>unknown</code> lets you do nothing with it until you have narrowed or validated it.</p></details>
+<details class="ask example"><summary>what each lets you do</summary><pre><code>const a: any = JSON.parse('{}');
+a.user.name;                 // compiles, throws at run time
+const u: unknown = JSON.parse('{}');
+u.user;                      // compile error: check it first</code></pre></details>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="r14">
+<p>The compiler can't see the network, so I treat the response as <code>unknown</code> at the boundary and validate it. A cast like <code>as Payment</code>, or <code>HttpClient.get&lt;Payment&gt;</code>, is a claim, not a check: if the server drops a field, the type still says it's there and the failure surfaces later as <code>undefined</code> somewhere in the UI. I define a Zod schema, derive the type with <code>z.infer</code> so the schema is the single source of truth, and <code>safeParse</code> in the API layer: on failure I report the issue paths to monitoring and show a generic error; on success the rest of the app works with a type that is actually true.</p>
+<p>For variants, like payment status, I model a discriminated union so each branch only exposes its own fields and add an exhaustive <code>never</code> check, so a new status fails the build until it's handled. To keep the schema in sync with the backend I'd generate from the OpenAPI or GraphQL schema in CI, either types plus validators or schemas directly. The cost is some bundle size and parse time, which is negligible for typical payloads; for huge lists I'd validate a sample or validate in a worker.</p>
+</div></details>
+
+<h2 id="predict"><span class="secno">8. </span>Predict the output</h2>
+<p>All three were run (React 19, jsdom, no Strict Mode; Strict Mode would double the dev-only renders).</p>
+<div class="predict" data-answer="null up" data-placeholder="Type the trend values Child receives, in order">
+<pre><code>// R1, state + Effect. Parent re-renders &lt;Trend count={1} /&gt; after &lt;Trend count={0} /&gt;.
+// Child logs the `trend` prop each time it renders. What does it log AFTER the change?
+function Trend({ count }: { count: number }) {
+  const [prev, setPrev] = useState(count);
+  const [trend, setTrend] = useState&lt;string | null&gt;(null);
+  useEffect(() =&gt; {
+    if (prev !== count) { setTrend(count &gt; prev ? 'up' : 'down'); setPrev(count); }
+  }, [count, prev]);
+  return &lt;Child trend={trend} /&gt;; // Child: console.log(String(trend))
+}</code></pre>
+<div class="why">Two renders after the change: first with the stale <code>null</code> (committed and painted), then, after the Effect sets state, with <code>up</code>. With the set-during-render version Child logs only <code>up</code>.</div></div>
+
+<div class="predict" data-answer="undefined 0 1" data-placeholder="Type the logged values in order">
+<pre><code>// R1, the ref-based usePrevious from above
+function Show({ count, tick }: { count: number; tick: number }) {
+  const prev = usePrevious(count);
+  console.log(String(prev));
+  return null;
+}
+// renders, in order:
+// &lt;Show count={0} tick={0} /&gt;
+// &lt;Show count={1} tick={0} /&gt;
+// &lt;Show count={1} tick={1} /&gt;   (parent re-rendered for another reason)</code></pre>
+<div class="why">The ref holds the value from the previous <em>render</em>. The third render follows a render where count was already 1, so "previous" is 1, not 0. <code>usePreviousDistinct</code> logs <code>undefined 0 0</code>.</div></div>
+
+<div class="predict" data-answer="750 400" data-placeholder="Two numbers: slow total, fast total (ms)">
+<pre><code>// R12. getUser 100 ms, getBalances 200 ms, getTransactions 300 ms, getPromos 150 ms.
+// Roughly how long do dashboardSlow() and dashboardFast() from R12 take?</code></pre>
+<div class="why">Slow: 100 + 200 + 300 + 150 = 750. Fast: promos start at 0 and finish at 150; the user arrives at 100, then balances and transactions run together, finishing at 100 + 300 = 400. The longest dependency chain wins.</div></div>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Why does copying a prop into state inside <code>useEffect</code> cost an extra render?</p>
+<button>Effects run before rendering, so React must render everything twice</button>
+<button>React always renders twice whenever any component holds some state</button>
+<button data-correct>The stale render commits first, then the Effect triggers another</button>
+<button>useEffect clones every prop, and cloning then triggers another render</button>
+<div class="why">Effects run after commit. The first render shows the stale value; the state update inside the Effect causes a second render of the component and its children.</div></div>
+
+<div class="q"><p>2. A context value object is created inline in the provider's parent. What happens?</p>
+<button data-correct>Every consumer re-renders each time that parent component renders again</button>
+<button>Only consumers reading changed fields re-render after that parent renders</button>
+<button>Memoised consumers skip rendering because their own props stay equal</button>
+<button>React compares the object fields deeply and usually skips consumers</button>
+<div class="why">A new object fails the <code>Object.is</code> check, so all readers re-render, and <code>memo</code> does not stop context updates. Memoise the value.</div></div>
+
+<div class="q"><p>3. Which case is useMemo most clearly worth it for?</p>
+<button>Joining two short strings into a heading inside one component</button>
+<button>Wrapping every inline object to be safe across the codebase</button>
+<button>Speeding up the very first render of a slow component</button>
+<button data-correct>Building chart points from many trades for a memoised chart</button>
+<div class="why">Expensive derivation plus a memoised consumer that needs a stable reference. <code>useMemo</code> never speeds up the first render.</div></div>
+
+<div class="q"><p>4. Search calls the server on each keystroke and renders small results. Best first fix?</p>
+<button>Wrap the results in useDeferredValue and remove all other logic</button>
+<button data-correct>Debounce the query and abort stale requests before new ones</button>
+<button>Virtualise the results list so fewer elements need to render</button>
+<button>Move the search input into a global Redux store slice</button>
+<div class="why">The bottleneck is the network. React scheduling cannot stop requests; debounce plus cancellation can.</div></div>
+
+<div class="q"><p>5. With TanStack Query cache-based optimistic updates, what does onMutate return?</p>
+<button>The server response so that onSuccess can update the cache</button>
+<button>A cancel function that aborts the request when errors happen</button>
+<button data-correct>A snapshot of previous data that onError uses for rollback</button>
+<button>A boolean that tells TanStack whether to retry the mutation</button>
+<div class="why"><code>onMutate</code> cancels queries, snapshots, writes the optimistic value and returns the snapshot, which <code>onError</code> restores.</div></div>
+
+<div class="q"><p>6. Which statement about <code>navigator.onLine</code> is correct?</p>
+<button>True guarantees the server is reachable, so actions are safe</button>
+<button data-correct>A true value can still mean the internet is unreachable</button>
+<button>It updates only after a page reload, never through events</button>
+<button>It is reliable everywhere, so features can be disabled safely</button>
+<div class="why">MDN: a LAN connection counts as online; use it for hints, and treat a failed request as the real signal. <code>online</code>/<code>offline</code> events fire on <code>window</code>.</div></div>
+
+<div class="q"><p>7. Why does <code>http.get&lt;Payment&gt;()</code> not catch a missing field from the server?</p>
+<button>Generics are erased only when strict mode is turned off</button>
+<button>The compiler checks responses only in development builds by default</button>
+<button>HttpClient validates the JSON but ignores nested object fields entirely</button>
+<button data-correct>It is a compile-time claim; nothing checks it at runtime</button>
+<div class="why">Types are erased. Only runtime validation (e.g. Zod <code>safeParse</code> on <code>unknown</code>) can detect what the server actually sent.</div></div>
+
+<h2 id="followups"><span class="secno">10. </span>Follow-ups to rehearse</h2>
+<details><summary>"Isn't setting state during render impure?"</summary><p>It's allowed only for the rendering component's own state, behind a guard that stops it repeating. React discards that render's output and re-runs the component before children render, so nothing impure reaches the DOM. Setting <em>another</em> component's state during render is an error (<a href="https://react.dev/reference/react/useState#storing-information-from-previous-renders">react.dev</a>).</p></details>
+<details><summary>"With the React Compiler, do we still need memo, useMemo, useCallback?"</summary><p>Mostly not for new code; keep <code>useMemo</code>/<code>useCallback</code> where you need precise control, typically to keep an Effect dependency stable. Don't rip out existing memoisation without tests, because removing it can change compilation output (<a href="https://react.dev/learn/react-compiler/introduction">react.dev: React Compiler</a>). It does not fix context broadcasts or 10,000-row DOMs.</p></details>
+<details><summary>"useTransition or useDeferredValue?"</summary><p>Same priority mechanism. Use <code>startTransition</code> when you own the state update (switching tabs); use <code>useDeferredValue</code> when you receive a value you don't control (a prop or a query result). Neither can control a text input's own value.</p></details>
+<details><summary>"How would you persist the server cache for offline?"</summary><p>TanStack Query has persisters (localStorage/IndexedDB) with a max age and a buster tied to the release; Redux Persist is the RTK option (<a href="0032-redux-toolkit.html#persist">lesson <span data-ln="0032">49</span>, Q20</a>). Never persist sensitive financial data unencrypted, and show "last updated" on anything restored.</p></details>
+<details><summary>"What if the optimistic action is a transfer?"</summary><p>Don't be optimistic about the outcome; be fast about acknowledgement. Show "Sending… / Pending" immediately, use an idempotency key, poll or subscribe for the final state, and handle "unknown" after a timeout by querying status rather than resending (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">39</span></a>, <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">41</span></a>).</p></details>
+<details><summary>"How do you stop a source map leak?"</summary><p>Generate hidden source maps (no <code>sourceMappingURL</code> comment), upload them to the error tool in CI, and don't deploy them to the public CDN. Security context in <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>.</p></details>
+<details><summary>"Zod on every response: isn't that slow?"</summary><p>Usually negligible next to network time. For very large payloads, validate the envelope and a sample, validate in a worker, or rely on codegen plus contract tests in CI. Measure parse time on a low-end device before deciding.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>, <a href="https://react.dev/reference/react/useMemo">useMemo</a>, <a href="https://react.dev/reference/react/useContext">useContext</a>, <a href="https://react.dev/reference/react/useOptimistic">useOptimistic</a>, <a href="https://react.dev/reference/react/useDeferredValue">useDeferredValue</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates">TanStack optimistic updates</a>, <a href="https://web.dev/articles/inp">web.dev: INP</a>, <a href="https://www.w3.org/WAI/ARIA/apg/patterns/combobox/">APG combobox</a>, <a href="https://zod.dev/basics">Zod</a>.</li>
+<li>React course depth: <a href="../React/lessons/0004-state-snapshots-and-batching.html">Day 3: state and batching</a>, <a href="../React/lessons/0005-render-commit-and-rerenders.html">Day 4: re-renders</a>, <a href="../React/lessons/0006-reconciliation-keys-state-identity.html">Day 5: keys</a>, <a href="../React/lessons/0007-effects-as-synchronisation.html">Day 6: effects</a>; planned Days 11 (context), 13 (<code>useSyncExternalStore</code>), 17 (concurrent), 18 (memo), 20 (profiling, virtualisation), 22 (Suspense), 27 (TS with React), 34 (TanStack Query) in the <a href="../React/reference/syllabus.html">React syllabus</a>.</li>
+<li>Related here: <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span> (promises)</a>, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span> (debounce)</a>, <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span> (performance)</a>, <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span> (accessibility)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span> (typed APIs)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span> (observability)</a>, <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">37</span> (FE system design)</a>.</li>
+<li>Back: <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">47</span>, state across navigation</a>. Next: <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span>, Redux Toolkit</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux and GraphQL reference</a>. All questions in one place: <a href="../reference/question-bank.html">question bank</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "grill me on R1–R14 in random order, two minutes each" or "make R7 a live-coding task with a 10,000-row fixture".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

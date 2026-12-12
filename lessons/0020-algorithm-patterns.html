@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>25 · Algorithm patterns</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 25</span><!--/crumbs--> · two pointers, sliding window, prefix sums, binary search, sorting, intervals</p>
+<h1>Algorithm patterns: recognise the problem from its wording</h1>
+<p><strong>Today's win:</strong> when you read an array or string problem you can name the pattern within a minute ("contiguous + longest → sliding window", "sorted + pair → two pointers", "minimum value that works → binary search on the answer"), turn the O(n²) brute force into O(n) or O(n log n), and write a correct comparator for any sort, including the stability and string-ordering traps.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN: Array.prototype.sort</a>. Cheat sheet: <a href="../reference/algorithms.html#recogniser">algorithms reference: pattern recogniser</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Two pointers</dt><dd>Two indices moving through the data, usually from both ends towards each other (sorted pair sum, palindrome) or one fast and one slow (in-place dedupe, linked-list cycle). Replaces a nested loop with one pass: O(n²) → O(n), O(1) space.<details class="ask example"><summary>two ends moving inwards</summary><pre><code>const a = [1, 2, 3, 4];
+for (let i = 0, j = a.length - 1; i &lt; j; i++, j--) [a[i], a[j]] = [a[j], a[i]];
+a; // [4, 3, 2, 1]</code></pre></details></dd>
+<dt>Sliding window</dt><dd>A contiguous range <code>[start, end]</code> that grows on the right and shrinks on the left while keeping some invariant ("no repeats", "sum ≥ target"). Each index enters and leaves once, so O(n) total even though there is an inner <code>while</code>.<details class="ask example"><summary>a window of size 2</summary><pre><code>const n = [4, 1, 5, 2];
+let sum = n[0] + n[1];      // 5
+sum += n[2] - n[0];         // 6  (window [1, 5])
+sum += n[3] - n[1];         // 7  (window [5, 2])</code></pre></details></dd>
+<dt>Prefix sum</dt><dd><code>prefix[i]</code> = sum of the first i elements. Any range sum is a subtraction: <code>prefix[r + 1] − prefix[l]</code>. With a hash map of prefix values seen, "how many subarrays sum to k" becomes O(n).</dd>
+<dt>Binary search, lower bound</dt><dd>Halve a <em>sorted</em> (or monotonic) search space each step: O(log n). Lower bound = first index whose value is ≥ target, also the insertion point. "Binary search on the answer": search over possible answers when "does x work?" is monotonic.<details class="ask example"><summary>what lower bound returns</summary><pre><code>const a = [10, 20, 20, 30];
+a.findIndex((x) =&gt; x &gt;= 20); // 1: the lower bound of 20 (binary search finds it in O(log n))
+a.findIndex((x) =&gt; x &gt;= 25); // 3: where 25 would be inserted</code></pre></details></dd>
+<dt>Comparator</dt><dd><code>(a, b) =&gt; number</code>: negative puts <code>a</code> first, positive puts <code>b</code> first, zero keeps them as they are. Must be consistent (reflexive, anti-symmetric, transitive) or the result is undefined (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort#description">MDN</a>).<details class="ask example"><summary>boolean against number</summary><pre><code>const byBool = (a: number, b: number) =&gt; a &gt; b; // wrong: true/false become 1/0, never -1
+const byNum  = (a: number, b: number) =&gt; a - b; // right</code></pre></details></dd>
+<dt>Stable sort</dt><dd>Equal elements keep their input order; required of <code>sort</code> since ES2019 (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN</a>). <code>toSorted</code> is the non-mutating version, Baseline since July 2023 (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/toSorted">MDN</a>).</dd>
+<dt>Monotonic</dt><dd>Only ever goes one way. The property that makes windows shrinkable and binary search valid: if capacity 15 works, 16 works too.</dd>
+</dl>
+
+<h2 id="recogniser"><span class="secno">2. </span>The pattern recogniser</h2>
+<div class="plain"><p>A <strong>pattern</strong> is a reusable shortcut. Almost every one here does the same thing: it notices that the brute force repeats work, and remembers or skips that work.</p><p>Two words first. A <strong>substring</strong> or <strong>subarray</strong> is a contiguous slice (no gaps). A <strong>subsequence</strong> keeps the order but may skip items.</p></div>
+<details class="ask example"><summary>substring against subsequence</summary><pre><code>const s = 'pwwkew';
+s.slice(2, 5); // 'wke'  a substring: neighbours only
+// 'pwke' is a subsequence: p, w, k, e in order, but with a gap
+s.includes('pwke'); // false</code></pre></details>
+
+<table>
+<tr><th>If the problem says…</th><th>Try</th><th>Typical cost</th></tr>
+<tr><td>"pair / triplet that sums to X" in a <strong>sorted</strong> array; "palindrome"; "in place", "remove duplicates"</td><td>Two pointers</td><td>O(n) (after an O(n log n) sort if needed)</td></tr>
+<tr><td>"longest / shortest <strong>contiguous</strong> substring or subarray such that…"; "at most k distinct"; "window of size k"</td><td>Sliding window + map/set of what is inside</td><td>O(n)</td></tr>
+<tr><td>"sum of range i..j" many times; "subarray sums to k" (with negatives)</td><td>Prefix sums (+ hash map of prefixes)</td><td>O(n) build, O(1) per query</td></tr>
+<tr><td>"sorted", "find position", "first / last occurrence", "insert into sorted list"</td><td>Binary search (lower bound)</td><td>O(log n)</td></tr>
+<tr><td>"minimum capacity / speed / time such that it is possible"</td><td>Binary search on the answer + greedy check</td><td>O(n log range)</td></tr>
+<tr><td>"overlapping", "merge ranges", "meeting rooms", "free slots"</td><td>Sort by start, then sweep</td><td>O(n log n)</td></tr>
+<tr><td>"top K", "K closest", "K most frequent"</td><td>Heap or sort (<a href="0019-stacks-queues-graphs.html#heap">lesson <span data-ln="0019">24</span></a>)</td><td>O(n log k)</td></tr>
+<tr><td>"have I seen it", "count", "group", "first unique"</td><td>Hash map / set (<a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">22</span></a>)</td><td>O(n)</td></tr>
+<tr><td>nested data, "all paths", "tree", "flatten", "diff"</td><td>Recursion / DFS (<a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">23</span></a>)</td><td>O(nodes)</td></tr>
+<tr><td>"shortest number of steps", "dependencies", "order"</td><td>BFS / topological sort (<a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span></a>)</td><td>O(V + E)</td></tr>
+<tr><td>"maximum subarray sum"; "best time to buy and sell"</td><td>One pass keeping the best-so-far (Kadane / running min)</td><td>O(n)</td></tr>
+</table>
+<details class="ask example"><summary>wording to pattern</summary><pre><code>// "longest substring with at most 2 letters" -&gt; sliding window
+// "two prices in a sorted list adding to 10" -&gt; two pointers
+// "total sales between day i and day j"      -&gt; prefix sums
+// "smallest speed that finishes in time"     -&gt; binary search on the answer</code></pre></details>
+<p class="note">Out of scope for a front-end loop (per the course mission): hard dynamic programming and advanced graph theory. If one appears, say the brute force, name the pattern you suspect ("this smells like DP over prefixes"), and optimise the part you can.</p>
+<details class="ask"><summary>How do you decide which pattern fits?</summary>
+<p>Ask three things about the input: is it sorted (two pointers, binary search)? Must the answer be contiguous (window, prefix sums)? Am I searching for something I saw before (hash map)? Then check the constraint: n around 10⁵ rules out O(n²).</p></details>
+
+
+<h2 id="two-pointers"><span class="secno">3. </span>Two pointers</h2>
+<p class="muted">Reminder: O(n) means work grows in step with the input, O(n²) means ten times the input costs a hundred times the work (<a href="0017-big-o-arrays-hashmaps.html#bigo">Big-O, lesson <span data-ln="0017">22</span></a>).</p>
+<div class="plain"><p><strong>Two pointers</strong>: two bookmarks in the same array. Look at what they point to, then move one of them, never back. Because each only moves forward (or inward), the total number of moves is at most n.</p></div>
+<figure>
+<svg viewBox="0 0 360 278" width="100%" style="max-width:440px" role="img" aria-label="Pair sum on the sorted array 1,3,4,6,8,11 with target 10: the two pointers start at both ends and move inward until they reach 4 and 6.">
+<rect x="12" y="8" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="36" y="29" text-anchor="middle" font-size="14" style="fill:var(--fg)">1</text>
+<rect x="68" y="8" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="92" y="29" text-anchor="middle" font-size="14" style="fill:var(--fg)">3</text>
+<rect x="124" y="8" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="148" y="29" text-anchor="middle" font-size="14" style="fill:var(--fg)">4</text>
+<rect x="180" y="8" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="204" y="29" text-anchor="middle" font-size="14" style="fill:var(--fg)">6</text>
+<rect x="236" y="8" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="260" y="29" text-anchor="middle" font-size="14" style="fill:var(--fg)">8</text>
+<rect x="292" y="8" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="316" y="29" text-anchor="middle" font-size="14" style="fill:var(--fg)">11</text>
+<text x="36" y="56" text-anchor="middle" font-size="13" style="fill:var(--accent)">lo ↑</text>
+<text x="316" y="56" text-anchor="middle" font-size="13" style="fill:var(--accent)">hi ↑</text>
+<text x="12" y="76" text-anchor="start" font-size="13" style="fill:var(--fg)">1 + 11 = 12, too big: move hi left</text>
+<rect x="12" y="94" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="36" y="115" text-anchor="middle" font-size="14" style="fill:var(--fg)">1</text>
+<rect x="68" y="94" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="92" y="115" text-anchor="middle" font-size="14" style="fill:var(--fg)">3</text>
+<rect x="124" y="94" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="148" y="115" text-anchor="middle" font-size="14" style="fill:var(--fg)">4</text>
+<rect x="180" y="94" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="204" y="115" text-anchor="middle" font-size="14" style="fill:var(--fg)">6</text>
+<rect x="236" y="94" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="260" y="115" text-anchor="middle" font-size="14" style="fill:var(--fg)">8</text>
+<rect x="292" y="94" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="316" y="115" text-anchor="middle" font-size="14" style="fill:var(--fg)">11</text>
+<text x="36" y="142" text-anchor="middle" font-size="13" style="fill:var(--accent)">lo ↑</text>
+<text x="260" y="142" text-anchor="middle" font-size="13" style="fill:var(--accent)">hi ↑</text>
+<text x="12" y="162" text-anchor="start" font-size="13" style="fill:var(--fg)">1 + 8 = 9, too small: move lo right</text>
+<text x="12" y="188" text-anchor="start" font-size="13" style="fill:var(--muted)">… two more moves …</text>
+<rect x="12" y="202" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="36" y="223" text-anchor="middle" font-size="14" style="fill:var(--fg)">1</text>
+<rect x="68" y="202" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="92" y="223" text-anchor="middle" font-size="14" style="fill:var(--fg)">3</text>
+<rect x="124" y="202" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="148" y="223" text-anchor="middle" font-size="14" style="fill:var(--fg)">4</text>
+<rect x="180" y="202" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="204" y="223" text-anchor="middle" font-size="14" style="fill:var(--fg)">6</text>
+<rect x="236" y="202" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="260" y="223" text-anchor="middle" font-size="14" style="fill:var(--fg)">8</text>
+<rect x="292" y="202" width="48" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="316" y="223" text-anchor="middle" font-size="14" style="fill:var(--fg)">11</text>
+<text x="148" y="250" text-anchor="middle" font-size="13" style="fill:var(--accent)">lo ↑</text>
+<text x="204" y="250" text-anchor="middle" font-size="13" style="fill:var(--accent)">hi ↑</text>
+<text x="12" y="270" text-anchor="start" font-size="13" style="fill:var(--ok)">4 + 6 = 10: found, indexes [2, 3]</text>
+</svg>
+<figcaption>Target 10. Each move throws away one element for good, so the pointers only travel towards each other.</figcaption>
+</figure>
+
+<h3><span class="tier t1">Trivial</span>Pair sum in a sorted array, palindrome check, in-place dedupe</h3>
+<pre><code>function pairSumSorted(nums: readonly number[], target: number): [number, number] | null {
+  let lo = 0;
+  let hi = nums.length - 1;
+  while (lo &lt; hi) {
+    const sum = nums[lo] + nums[hi];
+    if (sum === target) return [lo, hi];
+    if (sum &lt; target) lo++;      // need bigger: only moving lo right can help
+    else hi--;                    // need smaller: only moving hi left can help
+  }
+  return null;
+}
+// O(n) time, O(1) space. Unsorted input: hash-map two-sum (lesson <span data-ln="0017">22</span>) is O(n) with O(n) space.
+
+function isPalindrome(s: string): boolean {
+  const t = s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');   // keep letters and digits only
+  for (let i = 0, j = t.length - 1; i &lt; j; i++, j--) if (t[i] !== t[j]) return false;
+  return true;
+}
+// isPalindrome('A man, a plan, a canal: Panama') → true
+
+function dedupeSortedInPlace(nums: number[]): number {
+  if (nums.length === 0) return 0;
+  let write = 1;                                          // slow pointer: next free slot
+  for (let read = 1; read &lt; nums.length; read++) {        // fast pointer: scans everything
+    if (nums[read] !== nums[write - 1]) nums[write++] = nums[read];
+  }
+  return write;                                           // new logical length
+}</code></pre>
+<p>The argument to say out loud for pair sum: "if the sum is too small, the smallest element can never be part of a solution with anything at or below <code>hi</code>, so I discard it." That is why two pointers is correct, not just fast.</p>
+
+<p><code>pairSumSorted([1, 3, 4, 6, 8, 11], 10)</code>:</p>
+<table>
+<tr><th><code>lo</code></th><th><code>hi</code></th><th>Values</th><th>Sum</th><th>Move</th></tr>
+<tr><td>0</td><td>5</td><td>1 + 11</td><td>12</td><td>too big: <code>hi--</code></td></tr>
+<tr><td>0</td><td>4</td><td>1 + 8</td><td>9</td><td>too small: <code>lo++</code></td></tr>
+<tr><td>1</td><td>4</td><td>3 + 8</td><td>11</td><td>too big: <code>hi--</code></td></tr>
+<tr><td>1</td><td>3</td><td>3 + 6</td><td>9</td><td>too small: <code>lo++</code></td></tr>
+<tr><td>2</td><td>3</td><td>4 + 6</td><td>10</td><td>found: [2, 3]</td></tr>
+</table>
+<p><code>dedupeSortedInPlace([1, 1, 2, 2, 2, 3])</code>:</p>
+<table>
+<tr><th><code>read</code></th><th>Value</th><th>Differs from last kept?</th><th><code>write</code> after</th><th>Kept prefix</th></tr>
+<tr><td>1</td><td>1</td><td>no</td><td>1</td><td>1</td></tr>
+<tr><td>2</td><td>2</td><td>yes</td><td>2</td><td>1 2</td></tr>
+<tr><td>3</td><td>2</td><td>no</td><td>2</td><td>1 2</td></tr>
+<tr><td>4</td><td>2</td><td>no</td><td>2</td><td>1 2</td></tr>
+<tr><td>5</td><td>3</td><td>yes</td><td>3</td><td>1 2 3</td></tr>
+</table>
+<details class="ask"><summary>What breaks if the array is not sorted?</summary>
+<p>The whole argument for discarding a side disappears: moving <code>lo</code> no longer guarantees a bigger sum. Either sort first (O(n log n), and remember original indexes if they are asked for) or use the <a href="0017-big-o-arrays-hashmaps.html#tiers">hash-map two-sum</a>.</p></details>
+<details class="ask"><summary>How would you extend this to three numbers that sum to zero?</summary>
+<p>Sort, fix one number with an outer loop, run the two-pointer pair search on the rest for its negation, and skip equal neighbours to avoid duplicate triplets. O(n²) total.</p></details>
+
+<h2 id="sliding-window"><span class="secno">4. </span>Sliding window</h2>
+<p class="muted">Reminder: <code>Map</code> and <code>Set</code> give O(1) average lookups (<a href="0017-big-o-arrays-hashmaps.html#hashmap">hash maps, lesson <span data-ln="0017">22</span></a>).</p>
+<div class="plain"><p>A <strong>window</strong> is a slice of the array between <code>start</code> and <code>end</code>. Stretch it to the right one item at a time; when it breaks the rule, pull the left edge in. You update what you know about the window instead of recounting it.</p></div>
+
+<p class="note"><strong>Prompt:</strong> "Given a string, find the length of the longest substring without repeating characters." Try it first (15 minutes).</p>
+<p><strong>Clarify:</strong> length or the substring itself? Case-sensitive? Character set (ASCII vs Unicode)? Empty string returns 0? <strong>Examples:</strong> <code>'abcabcbb'</code> → 3 (<code>abc</code>), <code>'bbbbb'</code> → 1, <code>'pwwkew'</code> → 3 (<code>wke</code>; <code>pwke</code> is a subsequence, not a substring), <code>''</code> → 0, <code>'abba'</code> → 2 (the trap, see below). <strong>Brute force:</strong> every start, extend until a repeat: O(n²) with a set (O(n³) if you re-scan). <strong>Optimise:</strong> when a repeat appears, you do not need to restart; move the left edge just past the previous occurrence.</p>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 720 200" width="100%" role="img" aria-label="Sliding window over abcabcbb. Top row: window covers a b c at indexes 0 to 2. Bottom row: end reaches index 3, another a; start jumps to index 1, just past the previous a, so the window is b c a." style="min-width:540px">
+  <g font-size="16" font-family="ui-monospace,monospace" text-anchor="middle" style="fill:var(--fg)">
+    <text x="85" y="55">a</text><text x="145" y="55">b</text><text x="205" y="55">c</text><text x="265" y="55">a</text><text x="325" y="55">b</text><text x="385" y="55">c</text><text x="445" y="55">b</text><text x="505" y="55">b</text>
+    <text x="85" y="145">a</text><text x="145" y="145">b</text><text x="205" y="145">c</text><text x="265" y="145">a</text><text x="325" y="145">b</text><text x="385" y="145">c</text><text x="445" y="145">b</text><text x="505" y="145">b</text>
+  </g>
+  <g fill="none" stroke-width="2.5">
+    <rect x="60" y="32" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+    <rect x="120" y="122" width="170" height="34" rx="6" style="stroke:var(--ok)"/>
+    <rect x="245" y="122" width="40" height="34" rx="6" style="stroke:var(--accent)"/>
+    <rect x="65" y="122" width="40" height="34" rx="6" style="stroke:var(--bad)" stroke-dasharray="4 3"/>
+  </g>
+  <g font-size="12" style="fill:var(--muted)" text-anchor="middle">
+    <text x="85" y="88">start=0</text><text x="205" y="88">end=2</text>
+    <text x="85" y="178">old a (i = 0)</text><text x="145" y="178">start=1</text><text x="265" y="178">end=3</text>
+  </g>
+  <g font-size="13" style="fill:var(--muted)">
+    <text x="560" y="45">window "abc"</text><text x="560" y="65">best = 3</text>
+    <text x="560" y="130">'a' seen at 0 ≥ start</text><text x="560" y="150">→ start = 0 + 1</text><text x="560" y="170">window "bca", best 3</text>
+  </g>
+</svg>
+</div>
+<figcaption>Keep a map from character to its last index. When <code>s[end]</code> was last seen <em>inside</em> the window, jump <code>start</code> to one past it. Each index enters once and <code>start</code> only moves right, so the whole scan is O(n).</figcaption>
+</figure>
+<details><summary>Show solution</summary>
+<pre><code>function longestUniqueSubstring(s: string): number {
+  const lastSeen = new Map&lt;string, number&gt;();   // char → last index
+  let best = 0;
+  let start = 0;
+  for (let end = 0; end &lt; s.length; end++) {
+    const prev = lastSeen.get(s[end]);
+    if (prev !== undefined &amp;&amp; prev &gt;= start) start = prev + 1;  // only if inside the window
+    lastSeen.set(s[end], end);
+    best = Math.max(best, end - start + 1);
+  }
+  return best;
+}
+// O(n) time, O(k) space for k distinct characters.</code></pre>
+<p><strong>The <code>'abba'</code> trap:</strong> at the final <code>a</code>, its last index is 0, but <code>start</code> is already 2 (after the second <code>b</code>). Without the <code>prev &gt;= start</code> guard, <code>start</code> would move <em>backwards</em> to 1 and the answer would be 3. Testing <code>'abba'</code> unprompted is a strong signal.</p>
+<p><strong>Variants:</strong> return the substring (track <code>bestStart</code>); "at most k distinct characters" (count map, shrink while <code>map.size &gt; k</code>); "minimum window containing all of t" (need-count map, shrink while valid).</p>
+</details>
+
+<details><summary>Trace the window on <code>'abba'</code> (spoils the solution)</summary>
+<table>
+<tr><th><code>end</code></th><th>Char</th><th>Last seen at</th><th><code>start</code></th><th>Window</th><th><code>best</code></th></tr>
+<tr><td>0</td><td>a</td><td>never</td><td>0</td><td>a</td><td>1</td></tr>
+<tr><td>1</td><td>b</td><td>never</td><td>0</td><td>ab</td><td>2</td></tr>
+<tr><td>2</td><td>b</td><td>1 (inside)</td><td>2</td><td>b</td><td>2</td></tr>
+<tr><td>3</td><td>a</td><td>0 (left of start: ignore)</td><td>2</td><td>ba</td><td>2</td></tr>
+</table>
+</details>
+
+<h3><span class="tier t2">Intermediate</span>Fixed-size and shrinking windows on numbers</h3>
+<pre><code>// Fixed size k: slide by adding the new element and removing the one that left.
+function maxSumWindow(nums: readonly number[], k: number): number | null {
+  if (k &lt;= 0 || k &gt; nums.length) return null;
+  let sum = 0;
+  for (let i = 0; i &lt; k; i++) sum += nums[i];
+  let best = sum;
+  for (let i = k; i &lt; nums.length; i++) {
+    sum += nums[i] - nums[i - k];
+    best = Math.max(best, sum);
+  }
+  return best;
+}
+
+// Variable size: shortest subarray with sum ≥ target (positive numbers only).
+function minSubarrayLen(target: number, nums: readonly number[]): number {
+  let best = Infinity;
+  let sum = 0;
+  let start = 0;
+  for (let end = 0; end &lt; nums.length; end++) {
+    sum += nums[end];
+    while (sum &gt;= target) {                     // valid: try to shrink from the left
+      best = Math.min(best, end - start + 1);
+      sum -= nums[start++];
+    }
+  }
+  return best === Infinity ? 0 : best;
+}
+// Both O(n). With negative numbers the window is no longer monotonic: use prefix sums instead.</code></pre>
+<p><code>minSubarrayLen(7, [2, 3, 1, 2, 4, 3])</code>: grow until the sum reaches 7, then shrink while it still does.</p>
+<table>
+<tr><th><code>end</code> added</th><th>Sum before shrinking</th><th>Shrink steps (length recorded)</th><th><code>best</code></th></tr>
+<tr><td>2</td><td>2</td><td>none</td><td>∞</td></tr>
+<tr><td>3</td><td>5</td><td>none</td><td>∞</td></tr>
+<tr><td>1</td><td>6</td><td>none</td><td>∞</td></tr>
+<tr><td>2</td><td>8</td><td>[2,3,1,2] = 4</td><td>4</td></tr>
+<tr><td>4</td><td>10</td><td>[3,1,2,4] = 4, [1,2,4] = 3</td><td>3</td></tr>
+<tr><td>3</td><td>9</td><td>[2,4,3] = 3, [4,3] = 2</td><td>2</td></tr>
+</table>
+<details class="ask"><summary>Fixed or variable window: how do you know?</summary>
+<p>If the size is given ("any k consecutive days"), it is fixed: add one, drop one. If the question asks for the longest or shortest slice that satisfies a condition, the size is what you are solving for, so it is variable.</p></details>
+<details class="ask"><summary>What do you store about the window?</summary>
+<p>Only what lets you test the rule in O(1): a running sum, a map of counts, or a map of last positions. If testing the rule means re-reading the window, you have lost the O(n).</p></details>
+
+<div class="angular"><p>Sliding windows are the shape of a lot of front-end runtime code: a rate limiter that allows N requests per rolling minute keeps a queue of timestamps and drops those older than the window; RxJS <code>bufferTime</code>/<code>windowTime</code> and "moving average of the last 20 prices" in a trading UI are fixed windows; <code>debounceTime</code> and <code>throttleTime</code> are time windows over events (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>). Virtual scrolling (CDK <code>cdk-virtual-scroll-viewport</code>, or the React course's virtualisation day) renders a window of rows over a long list.</p></div>
+
+<h2 id="prefix-sums"><span class="secno">5. </span>Prefix sums</h2>
+<div class="plain"><p>A <strong>prefix sum</strong> is a running total, like the odometer in a car. The distance of one leg is the reading at the end minus the reading at the start: no need to add up the road again.</p></div>
+<figure>
+<svg viewBox="0 0 360 156" width="100%" style="max-width:440px" role="img" aria-label="nums 5,2,7,1 above their running totals 0,5,7,14,15. The sum of 2 and 7 equals prefix 3 minus prefix 1, that is 14 minus 5.">
+<text x="8" y="32" text-anchor="start" font-size="13" style="fill:var(--muted)">nums</text>
+<rect x="92" y="12" width="52" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="118" y="33" text-anchor="middle" font-size="14" style="fill:var(--fg)">5</text>
+<rect x="148" y="12" width="52" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="174" y="33" text-anchor="middle" font-size="14" style="fill:var(--fg)">2</text>
+<rect x="204" y="12" width="52" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="230" y="33" text-anchor="middle" font-size="14" style="fill:var(--fg)">7</text>
+<rect x="260" y="12" width="52" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="286" y="33" text-anchor="middle" font-size="14" style="fill:var(--fg)">1</text>
+<text x="8" y="88" text-anchor="start" font-size="13" style="fill:var(--muted)">prefix</text>
+<rect x="68" y="68" width="44" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="90" y="89" text-anchor="middle" font-size="14" style="fill:var(--fg)">0</text>
+<text x="90" y="116" text-anchor="middle" font-size="12" style="fill:var(--muted)">[0]</text>
+<rect x="124" y="68" width="44" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="146" y="89" text-anchor="middle" font-size="14" style="fill:var(--fg)">5</text>
+<text x="146" y="116" text-anchor="middle" font-size="12" style="fill:var(--muted)">[1]</text>
+<rect x="180" y="68" width="44" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="202" y="89" text-anchor="middle" font-size="14" style="fill:var(--fg)">7</text>
+<text x="202" y="116" text-anchor="middle" font-size="12" style="fill:var(--muted)">[2]</text>
+<rect x="236" y="68" width="44" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/><text x="258" y="89" text-anchor="middle" font-size="14" style="fill:var(--fg)">14</text>
+<text x="258" y="116" text-anchor="middle" font-size="12" style="fill:var(--muted)">[3]</text>
+<rect x="292" y="68" width="44" height="32" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="314" y="89" text-anchor="middle" font-size="14" style="fill:var(--fg)">15</text>
+<text x="314" y="116" text-anchor="middle" font-size="12" style="fill:var(--muted)">[4]</text>
+<text x="180" y="144" text-anchor="middle" font-size="13" style="fill:var(--fg)">sum of the blue nums = 14 − 5 = 9</text>
+</svg>
+<figcaption>Each prefix box sits on a boundary between two numbers. A range sum is the box at its right edge minus the box at its left edge.</figcaption>
+</figure>
+<details class="ask example"><summary>one range sum as a subtraction</summary><pre><code>const nums = [5, 2, 7, 1];
+const prefix = [0, 5, 7, 14, 15];  // prefix[i] = sum of the first i
+prefix[3] - prefix[1];             // 9  = nums[1] + nums[2] = 2 + 7</code></pre></details>
+
+<pre><code>class RangeSum {
+  private readonly prefix: number[] = [0];      // prefix[i] = sum of first i elements
+  constructor(nums: readonly number[]) {
+    for (const n of nums) this.prefix.push(this.prefix[this.prefix.length - 1] + n);
+  }
+  sum(from: number, to: number): number {       // inclusive indexes
+    return this.prefix[to + 1] - this.prefix[from];
+  }
+}
+// Build O(n), each query O(1). Use for dashboards summing ranges of a time series.
+
+// How many contiguous subarrays sum to k? Works with negatives (unlike the window).
+function subarraySumCount(nums: readonly number[], k: number): number {
+  const seen = new Map&lt;number, number&gt;([[0, 1]]); // prefix value → how many times seen
+  let sum = 0;
+  let count = 0;
+  for (const n of nums) {
+    sum += n;
+    count += seen.get(sum - k) ?? 0;               // an earlier prefix p with sum − p = k
+    seen.set(sum, (seen.get(sum) ?? 0) + 1);
+  }
+  return count;
+}
+// O(n) time and space. This is two-sum (lesson <span data-ln="0017">22</span>) applied to prefix sums.</code></pre>
+
+<p>For <code>nums = [3, -1, 4, -2, 2]</code>, the running totals and the count of subarrays that sum to <code>k = 3</code>:</p>
+<table>
+<tr><th>Item</th><th>Running sum</th><th>Need an earlier sum of (sum − 3)</th><th>Times seen</th><th>Count</th></tr>
+<tr><td>start</td><td>0</td><td></td><td></td><td>0</td></tr>
+<tr><td>3</td><td>3</td><td>0</td><td>1: [3]</td><td>1</td></tr>
+<tr><td>-1</td><td>2</td><td>-1</td><td>0</td><td>1</td></tr>
+<tr><td>4</td><td>6</td><td>3</td><td>1: [-1, 4]</td><td>2</td></tr>
+<tr><td>-2</td><td>4</td><td>1</td><td>0</td><td>2</td></tr>
+<tr><td>2</td><td>6</td><td>3</td><td>1: [-1, 4, -2, 2]</td><td>3</td></tr>
+</table>
+<details class="ask"><summary>Why does the map start with <code>{0: 1}</code>?</summary>
+<p>It stands for the empty prefix. Without it, a subarray that starts at index 0 (here <code>[3]</code>) has no earlier total to match and is missed.</p></details>
+
+<h2 id="binary-search"><span class="secno">6. </span>Binary search, and binary search on the answer</h2>
+<div class="plain"><p><strong>Binary search</strong> is the higher-or-lower guessing game: look at the middle, throw away the half that cannot contain the answer. <strong>Monotonic</strong> means the yes/no answer flips only once along the range: no, no, no, yes, yes, yes.</p></div>
+
+<pre><code>// First index i with sorted[i] &gt;= target (= insertion point). Half-open [lo, hi).
+function lowerBound(sorted: readonly number[], target: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo &lt; hi) {
+    const mid = (lo + hi) &gt;&gt;&gt; 1;              // unsigned shift: floor of the average
+    if (sorted[mid] &lt; target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function binarySearch(sorted: readonly number[], target: number): number {
+  const i = lowerBound(sorted, target);
+  return sorted[i] === target ? i : -1;
+}
+// O(log n). One template (lower bound) answers: exists?, first occurrence, insertion point,
+// count of values below x (= lowerBound(x)), count in a range (two calls).</code></pre>
+<p><code>lowerBound([1, 3, 3, 5, 8], 3)</code>, searching the half-open range <code>[lo, hi)</code>:</p>
+<table>
+<tr><th><code>lo</code></th><th><code>hi</code></th><th><code>mid</code></th><th>Value</th><th>Decision</th></tr>
+<tr><td>0</td><td>5</td><td>2</td><td>3</td><td>not &lt; 3: <code>hi = 2</code></td></tr>
+<tr><td>0</td><td>2</td><td>1</td><td>3</td><td>not &lt; 3: <code>hi = 1</code></td></tr>
+<tr><td>0</td><td>1</td><td>0</td><td>1</td><td>&lt; 3: <code>lo = 1</code></td></tr>
+<tr><td>1</td><td>1</td><td></td><td></td><td>stop: index 1, the first 3</td></tr>
+</table>
+<details class="ask"><summary>What causes an infinite loop in binary search?</summary>
+<p>A step that does not shrink the range, typically <code>lo = mid</code> while <code>mid</code> rounds down to <code>lo</code>. In this template one branch is <code>lo = mid + 1</code> and the other <code>hi = mid</code> with <code>mid &lt; hi</code>, so the range always gets smaller.</p></details>
+
+<p><strong>Binary search on the answer:</strong> "Packages with these weights must ship in order within D days. What is the smallest ship capacity that works?" The answer lies between <code>max(weights)</code> and <code>sum(weights)</code>, and "capacity c works" is monotonic, so binary search over c with a greedy O(n) check.</p>
+<details class="ask example"><summary>what "monotonic" looks like</summary><pre><code>const works = (capacity: number) =&gt; capacity &gt;= 15; // ship example
+[13, 14, 15, 16, 17].map(works);
+// [false, false, true, true, true]  flips once: search for that point</code></pre></details>
+<div class="plain"><p>You are not searching the array. You are guessing the <em>answer</em>, and checking each guess by simulation. <strong>Greedy</strong> means the check takes the obvious choice at every step: load the next package today if it fits.</p></div>
+
+<details><summary>Show solution</summary>
+<pre><code>function minCapacity(weights: readonly number[], days: number): number {
+  const fits = (capacity: number): boolean =&gt; {
+    let daysUsed = 1;
+    let load = 0;
+    for (const w of weights) {
+      if (load + w &gt; capacity) { daysUsed++; load = 0; }   // start a new day
+      load += w;
+    }
+    return daysUsed &lt;= days;
+  };
+  let lo = Math.max(...weights);                     // must carry the heaviest package
+  let hi = weights.reduce((a, b) =&gt; a + b, 0);       // everything in one day
+  while (lo &lt; hi) {
+    const mid = (lo + hi) &gt;&gt;&gt; 1;
+    if (fits(mid)) hi = mid;                          // works: try smaller
+    else lo = mid + 1;                                // fails: need bigger
+  }
+  return lo;
+}
+// minCapacity([1,2,3,4,5,6,7,8,9,10], 5) → 15.  O(n log(sum)) time, O(1) space.</code></pre>
+<p>Same shape: "minimum speed to finish in H hours", "smallest page size so the report fits in N pages", "largest font size that fits the box" (a real UI one: binary search over font size with a measure function).</p></details>
+<details><summary>Trace the search for weights 1 to 10 in 5 days (spoils the solution)</summary>
+<table>
+<tr><th><code>lo</code></th><th><code>hi</code></th><th>Guess</th><th>Days needed</th><th>Then</th></tr>
+<tr><td>10</td><td>55</td><td>32</td><td>2</td><td>fits: <code>hi = 32</code></td></tr>
+<tr><td>10</td><td>32</td><td>21</td><td>3</td><td>fits: <code>hi = 21</code></td></tr>
+<tr><td>10</td><td>21</td><td>15</td><td>5</td><td>fits: <code>hi = 15</code></td></tr>
+<tr><td>10</td><td>15</td><td>12</td><td>6</td><td>too small: <code>lo = 13</code></td></tr>
+<tr><td>13</td><td>15</td><td>14</td><td>6</td><td>too small: <code>lo = 15</code></td></tr>
+<tr><td>15</td><td>15</td><td></td><td></td><td>answer 15</td></tr>
+</table>
+</details>
+<p class="note">Front-end binary search: finding the first visible row in a variable-height virtual list (binary search over the prefix sums of row heights), finding where to insert a streamed price tick into a sorted order book, and <code>git bisect</code>, which is binary search over commits to find a regression.</p>
+
+<h2 id="sorting"><span class="secno">7. </span>Sorting: what <code>Array.prototype.sort</code> actually does</h2>
+<p class="muted">Reminder: "mutates" means the original array itself changes; why that hurts in UI state is in <a href="0006-copying-equality-immutability.html#immutability">immutability, lesson <span data-ln="0006">6</span></a>.</p>
+<div class="plain"><p>A <strong>comparator</strong> answers "who goes first?" with a number: negative means <code>a</code>, positive means <code>b</code>, zero means leave them. A <strong>stable</strong> sort does not reshuffle items that tie.</p></div>
+<details class="ask example"><summary>the number a comparator returns</summary><pre><code>const byAge = (a: number, b: number) =&gt; a - b;
+byAge(20, 30);                  // -10: 20 goes first
+byAge(30, 20);                  //  10: 20 goes first again
+[30, 4, 20].toSorted(byAge);    // [4, 20, 30]</code></pre></details>
+
+<ul>
+<li><strong>Sorts in place and returns the same array.</strong> Mutating an <code>@Input()</code> array or a store slice this way is a classic bug; use <code>toSorted()</code> or <code>[...arr].sort()</code>.</li>
+<li><strong>Default order is string order</strong> by UTF-16 code units, with <code>undefined</code> moved to the end: <code>[10, 9, 1].sort()</code> → <code>[1, 10, 9]</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN</a>).</li>
+<li><strong>Stable since ES2019</strong>; complexity is implementation-defined (V8 uses TimSort, O(n log n), close to O(n) on nearly sorted data).</li>
+<li><strong>Human text</strong> needs locale-aware comparison: <code>localeCompare</code>, or for many strings a reused <code>Intl.Collator</code>, which MDN recommends for sorting large arrays; <code>{ numeric: true }</code> sorts <code>item2</code> before <code>item10</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/localeCompare">MDN</a>).</li>
+</ul>
+<pre><code>type Txn = { id: string; currency: string; amount: number; date: string };
+
+// Multi-key comparator: chain with || (0 falls through to the next key).
+const byCurrencyThenAmountDesc = (a: Txn, b: Txn): number =&gt;
+  a.currency.localeCompare(b.currency) || b.amount - a.amount;
+
+// ISO dates sort correctly as strings; Date objects: a.getTime() - b.getTime().
+const byDate = (a: Txn, b: Txn): number =&gt; a.date.localeCompare(b.date);
+
+// Human-friendly file names: create the collator once, reuse its compare.
+const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
+// ['item10', 'item2', 'Item1'].toSorted(naturalCompare) → ['Item1', 'item2', 'item10']
+
+// Generic, typed, reusable "sort by key" helper.
+function sortBy&lt;T&gt;(items: readonly T[], ...keys: Array&lt;(item: T) =&gt; number | string&gt;): T[] {
+  return items.toSorted((a, b) =&gt; {
+    for (const key of keys) {
+      const x = key(a), y = key(b);
+      if (x &lt; y) return -1;
+      if (x &gt; y) return 1;
+    }
+    return 0;
+  });
+}</code></pre>
+<p>Comparator bugs interviewers look for: returning a boolean (<code>(a, b) =&gt; a &gt; b</code>: gives 0 or 1, never negative, so the sort is wrong); <code>a - b</code> on strings (NaN); subtracting huge numbers or mixing <code>NaN</code> (inconsistent comparator); calling <code>new Date()</code> or <code>toLowerCase()</code> inside the comparator for 100k rows (precompute keys: the "decorate-sort-undecorate" or Schwartzian transform).</p>
+<details class="ask"><summary>What does stability buy you in practice?</summary>
+<p>You can sort in passes: by the secondary key first, then by the primary; ties on the primary keep the secondary order. It also means re-sorting a table does not make equal rows jump about.</p></details>
+
+<div class="angular"><p>Stable sorting is what makes table "sort by column, then by another column" behave: users click <em>Date</em> then <em>Currency</em> and expect rows with the same currency to stay in date order. With Angular Material's <code>MatSort</code> or any data grid, if you implement custom sorting, either rely on stability (sort by secondary key first, then primary) or, clearer, a multi-key comparator like the one above. Never sort inside a template expression; derive a sorted array once in a <code>computed()</code> signal or memoised selector.</p></div>
+
+<h2 id="intervals"><span class="secno">8. </span>Intervals</h2>
+<p class="muted">Reminder: <code>[start: number, end: number]</code> is a named tuple type, an array of fixed length (<a href="0023-typescript-generics.html#tiers">TypeScript code, lesson <span data-ln="0023">28</span></a>).</p>
+<div class="plain"><p>An <strong>interval</strong> is a pair [start, end], such as a meeting. <strong>Sweep</strong> means walking along the timeline in order, keeping a little state as you pass each event.</p></div>
+
+<p class="note"><strong>Prompt:</strong> "Merge all overlapping intervals." Clarify: are intervals closed (does <code>[1,4]</code> overlap <code>[4,5]</code>? usually yes)? Sorted already? Can I mutate the input? Empty input? <strong>Brute force:</strong> repeatedly merge any overlapping pair until nothing changes: O(n²) or worse. <strong>Optimal:</strong> sort by start; then each interval either extends the last merged one or starts a new one.</p>
+<figure>
+<svg viewBox="0 0 370 166" width="100%" style="max-width:450px" role="img" aria-label="Timeline: intervals 1 to 3 and 2 to 6 overlap and merge into 1 to 6; 8 to 10 and 15 to 18 stay separate.">
+<text x="6" y="27" text-anchor="start" font-size="13" style="fill:var(--muted)">input</text>
+<rect x="85" y="10" width="30" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="2"/><text x="100.0" y="27" text-anchor="middle" font-size="12" style="fill:var(--fg)">1–3</text>
+<rect x="190" y="10" width="30" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="2"/><text x="205.0" y="27" text-anchor="middle" font-size="12" style="fill:var(--fg)">8–10</text>
+<rect x="295" y="10" width="45" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="2"/><text x="317.5" y="27" text-anchor="middle" font-size="12" style="fill:var(--fg)">15–18</text>
+<rect x="100" y="40" width="60" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="2"/><text x="130.0" y="57" text-anchor="middle" font-size="12" style="fill:var(--fg)">2–6</text>
+<text x="6" y="109" text-anchor="start" font-size="13" style="fill:var(--muted)">merged</text>
+<rect x="85" y="92" width="75" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="2"/><text x="122.5" y="109" text-anchor="middle" font-size="12" style="fill:var(--fg)">1–6</text>
+<rect x="190" y="92" width="30" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="2"/><text x="205.0" y="109" text-anchor="middle" font-size="12" style="fill:var(--fg)">8–10</text>
+<rect x="295" y="92" width="45" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="2"/><text x="317.5" y="109" text-anchor="middle" font-size="12" style="fill:var(--fg)">15–18</text>
+<path d="M70,138 H355" style="stroke:var(--rule)" stroke-width="1.5"/>
+<path d="M70,134 V142" style="stroke:var(--muted)"/>
+<text x="70" y="158" text-anchor="middle" font-size="12" style="fill:var(--muted)">0</text>
+<path d="M145,134 V142" style="stroke:var(--muted)"/>
+<text x="145" y="158" text-anchor="middle" font-size="12" style="fill:var(--muted)">5</text>
+<path d="M220,134 V142" style="stroke:var(--muted)"/>
+<text x="220" y="158" text-anchor="middle" font-size="12" style="fill:var(--muted)">10</text>
+<path d="M295,134 V142" style="stroke:var(--muted)"/>
+<text x="295" y="158" text-anchor="middle" font-size="12" style="fill:var(--muted)">15</text>
+</svg>
+<figcaption>1–3 and 2–6 share time, so they become one bar. A gap before the next start means a new bar.</figcaption>
+</figure>
+<details><summary>Show solution</summary>
+<pre><code>type Interval = [start: number, end: number];
+
+function mergeIntervals(intervals: readonly Interval[]): Interval[] {
+  const sorted = intervals.toSorted((a, b) =&gt; a[0] - b[0]);   // do not mutate the caller's array
+  const merged: Interval[] = [];
+  for (const [start, end] of sorted) {
+    const last = merged[merged.length - 1];
+    if (last &amp;&amp; start &lt;= last[1]) last[1] = Math.max(last[1], end); // overlap (or touch): extend
+    else merged.push([start, end]);                               // copy: never alias input tuples
+  }
+  return merged;
+}
+// [[1,3],[8,10],[2,6],[15,18]] → [[1,6],[8,10],[15,18]]   O(n log n) time, O(n) space.
+
+// How many rooms for these meetings? Sweep sorted starts against sorted ends.
+function minRooms(meetings: readonly Interval[]): number {
+  const starts = meetings.map((m) =&gt; m[0]).sort((a, b) =&gt; a - b);
+  const ends = meetings.map((m) =&gt; m[1]).sort((a, b) =&gt; a - b);
+  let rooms = 0, best = 0, j = 0;
+  for (let i = 0; i &lt; starts.length; i++) {
+    while (ends[j] &lt;= starts[i]) { j++; rooms--; }   // free rooms whose meeting has ended
+    rooms++;
+    best = Math.max(best, rooms);
+  }
+  return best;
+}</code></pre>
+<p>Front-end uses: a calendar day view laying out overlapping events into columns (the <code>minRooms</code> sweep tells you how many columns), merging selected date ranges, coalescing "loaded" ranges in an infinite list so you know which pages to fetch.</p></details>
+
+<details><summary>Trace merge and rooms (spoils the solution)</summary>
+<p>Merge, after sorting: <code>[1,3] [2,6] [8,10] [15,18]</code>.</p>
+<table>
+<tr><th>Take</th><th>Last merged</th><th>Decision</th><th>Result</th></tr>
+<tr><td>[1,3]</td><td>none</td><td>push</td><td>[1,3]</td></tr>
+<tr><td>[2,6]</td><td>[1,3]</td><td>2 ≤ 3: extend to 6</td><td>[1,6]</td></tr>
+<tr><td>[8,10]</td><td>[1,6]</td><td>8 &gt; 6: push</td><td>[1,6] [8,10]</td></tr>
+<tr><td>[15,18]</td><td>[8,10]</td><td>push</td><td>[1,6] [8,10] [15,18]</td></tr>
+</table>
+<p>Rooms for <code>[0,30] [5,10] [15,20]</code>: starts 0 5 15, ends 10 20 30.</p>
+<table>
+<tr><th>Meeting starts</th><th>Ended by then</th><th>Rooms in use</th><th>Peak</th></tr>
+<tr><td>0</td><td>none</td><td>1</td><td>1</td></tr>
+<tr><td>5</td><td>none</td><td>2</td><td>2</td></tr>
+<tr><td>15</td><td>the one ending at 10</td><td>2</td><td>2</td></tr>
+</table>
+</details>
+
+<h2 id="one-pass"><span class="secno">9. </span>One pass with a running best (Kadane, buy/sell)</h2>
+<div class="plain"><p>Walk the array once, carrying the best thing seen so far. At each item ask: "does it improve my running value, and does that improve my record?" <strong>Kadane's</strong> rule: if the sum you are carrying would hurt, drop it and start again here.</p></div>
+
+<pre><code>// Largest sum of a contiguous subarray (at least one element).
+function maxSubarray(nums: readonly number[]): number {
+  let best = nums[0];
+  let current = nums[0];
+  for (let i = 1; i &lt; nums.length; i++) {
+    current = Math.max(nums[i], current + nums[i]);   // extend, or restart here
+    best = Math.max(best, current);
+  }
+  return best;
+}
+
+// Best single buy-then-sell profit.
+function maxProfit(prices: readonly number[]): number {
+  let minPrice = Infinity;
+  let best = 0;
+  for (const p of prices) {
+    minPrice = Math.min(minPrice, p);
+    best = Math.max(best, p - minPrice);
+  }
+  return best;
+}
+// Both O(n) time, O(1) space.</code></pre>
+
+<p><code>maxSubarray([-2, 1, -3, 4, -1, 2, 1, -5, 4])</code>:</p>
+<table>
+<tr><th>Item</th><th>-2</th><th>1</th><th>-3</th><th>4</th><th>-1</th><th>2</th><th>1</th><th>-5</th><th>4</th></tr>
+<tr><td><code>current</code></td><td>-2</td><td>1</td><td>-2</td><td>4</td><td>3</td><td>5</td><td>6</td><td>1</td><td>5</td></tr>
+<tr><td><code>best</code></td><td>-2</td><td>1</td><td>1</td><td>4</td><td>4</td><td>5</td><td>6</td><td>6</td><td>6</td></tr>
+</table>
+<p><code>maxProfit([7, 1, 5, 3, 6, 4])</code>:</p>
+<table>
+<tr><th>Price</th><th>7</th><th>1</th><th>5</th><th>3</th><th>6</th><th>4</th></tr>
+<tr><td>lowest so far</td><td>7</td><td>1</td><td>1</td><td>1</td><td>1</td><td>1</td></tr>
+<tr><td>best profit</td><td>0</td><td>0</td><td>4</td><td>4</td><td>5</td><td>5</td></tr>
+</table>
+<details class="ask"><summary>What does Kadane return when every number is negative?</summary>
+<p>The largest single number, because the code starts from <code>nums[0]</code> and the subarray must be non-empty. Starting at 0 would wrongly return 0. On an empty array it returns <code>undefined</code>, so ask what the caller wants.</p></details>
+
+<h2 id="predict"><span class="secno">10. </span>Predict the output</h2>
+<div class="predict" data-answer="b,a,c">
+<pre><code>const rows = [{ k: 'b', n: 1 }, { k: 'a', n: 1 }, { k: 'c', n: 2 }];
+console.log(rows.toSorted((x, y) =&gt; x.n - y.n).map((r) =&gt; r.k).join());</code></pre>
+<div class="why">Stable sort: <code>b</code> and <code>a</code> compare equal (both <code>n: 1</code>), so they keep input order.</div></div>
+
+<div class="predict" data-answer="1 -1">
+<pre><code>console.log('2'.localeCompare('10'));
+console.log('2'.localeCompare('10', undefined, { numeric: true }));</code></pre>
+<div class="why">By default strings compare character by character ("2" &gt; "1"). With <code>numeric: true</code>, digit runs compare as numbers (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/localeCompare">MDN</a>).</div></div>
+
+<div class="predict" data-answer="true 1,2,3">
+<pre><code>const a = [3, 1, 2];
+const b = a.sort((x, y) =&gt; x - y);
+console.log(a === b, String(a));</code></pre>
+<div class="why"><code>sort</code> mutates and returns the same array. <code>toSorted</code> would return a new one and leave <code>a</code> untouched.</div></div>
+
+<div class="predict" data-answer="3 2">
+<pre><code>// using longestUniqueSubstring from section <span data-sec="sliding-window">4</span>
+console.log(longestUniqueSubstring('pwwkew'), longestUniqueSubstring('abba'));</code></pre>
+<div class="why"><code>'wke'</code> has length 3. For <code>'abba'</code> the guard <code>prev &gt;= start</code> stops the window moving backwards, giving 2.</div></div>
+
+<h2 id="quiz"><span class="secno">11. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. "Longest contiguous subarray with at most two distinct values." Which pattern?</p>
+<button>Binary search over each of the possible lengths</button>
+<button data-correct>Sliding window with a count map of values</button>
+<button>Prefix sums with a map of earlier prefixes</button>
+<button>Sort first, then use two pointers from ends</button>
+<div class="why">"Longest contiguous … such that" is the sliding-window signature. Grow on the right, shrink while the map has more than two keys.</div></div>
+
+<div class="q"><p>2. Why is the sliding window O(n) despite the inner while loop?</p>
+<button>The inner loop runs only a constant number of times</button>
+<button>The engine merges the two loops into one when compiling</button>
+<button data-correct>Each index enters and leaves the window at most once</button>
+<button>The window size is fixed, so each step is constant</button>
+<div class="why">Amortised argument: <code>start</code> only moves right, so across the whole run the inner loop does at most n steps in total.</div></div>
+
+<div class="q"><p>3. What does <code>[5, 1, 10].sort((a, b) =&gt; a &gt; b)</code> rely on?</p>
+<button>Nothing is wrong: booleans are fine as comparator results</button>
+<button>A stable sort that converts booleans into strings first</button>
+<button>An ascending numeric sort that ignores the return value</button>
+<button data-correct>A broken comparator that never returns a negative number</button>
+<div class="why"><code>true</code>/<code>false</code> coerce to 1/0, so "a before b" is never signalled. The result is engine-dependent. Return <code>a - b</code>.</div></div>
+
+<div class="q"><p>4. "Smallest capacity to ship all packages within D days." Which approach?</p>
+<button data-correct>Binary search on capacity with a greedy feasibility check</button>
+<button>Sort packages by weight, then take the D heaviest</button>
+<button>Sliding window over packages with a running weight sum</button>
+<button>Breadth-first search over all possible ways to split days</button>
+<div class="why">Feasibility is monotonic in capacity (if c works, c + 1 works), so binary search over the answer range [max, sum] with an O(n) check.</div></div>
+
+<div class="q"><p>5. Merge intervals: why sort by start first?</p>
+<button>Sorting by start also sorts intervals by their end</button>
+<button data-correct>Overlaps can then only involve the last merged interval</button>
+<button>JavaScript sort is stable so duplicates are removed first</button>
+<button>Sorted intervals can merge with a single binary search</button>
+<div class="why">After sorting by start, any interval that overlaps an earlier group must overlap the most recent merged interval, so one linear sweep suffices.</div></div>
+
+<h2 id="answer"><span class="secno">12. </span>Your spoken answer (60 seconds): "How do you approach an unfamiliar coding problem?"</h2>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="patterns-answer">
+<p>"I start by restating it and asking about inputs: size, sortedness, duplicates, negative numbers, empty input, and what to return when there is no answer. Then I write two or three tiny examples, including an edge case, which become my tests.</p>
+<p>Next I say the brute force and its cost, usually nested loops, O(n²). Then I look for the bottleneck and match the wording to a pattern: contiguous and longest or shortest suggests a sliding window; sorted and a pair suggests two pointers; repeated range sums suggest prefix sums; 'minimum value that works' suggests binary search on the answer; overlapping ranges suggest sort and sweep; anything with 'seen' or 'count' suggests a hash map.</p>
+<p>I code the optimal version in small named steps, narrating invariants, like 'start never moves backwards'. Then I trace my examples by hand, check the edge cases, and finish with time and space complexity and what I would change for much larger inputs."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Why <code>(lo + hi) &gt;&gt;&gt; 1</code> instead of <code>Math.floor((lo + hi) / 2)</code>?"</summary>
+<p>Both are correct for array indices in JS (numbers are doubles, so <code>lo + hi</code> does not overflow at realistic sizes). <code>&gt;&gt;&gt; 1</code> is the idiomatic integer halving; in Java/C the concern is 32-bit overflow, hence <code>lo + (hi - lo) / 2</code>. Saying this shows you know <em>why</em> the idiom exists.</p></details>
+<details><summary>"Sliding window with negative numbers?"</summary>
+<p>Shrinking is only safe when adding elements moves the window property one way (sums grow with positives). With negatives, use prefix sums plus a hash map (count) or a monotonic deque over prefix sums (shortest subarray with sum ≥ k).</p></details>
+<details><summary>"What sorting algorithm does JavaScript use?"</summary>
+<p>The spec does not say; it only requires a consistent comparator to produce a sorted, stable result. V8 (Chrome, Node) switched to TimSort in 2018 (<a href="https://v8.dev/blog/array-sort">v8.dev: Getting things sorted in V8</a>), a merge/insertion hybrid that is fast on partially sorted data.</p></details>
+<details><summary>"Can you do merge intervals without sorting?"</summary>
+<p>Not in general, below O(n log n) for arbitrary real-valued intervals. If coordinates are small integers (say minutes of a day), a counting/bucket approach is O(n + range): mark starts and ends in an array, then a prefix sum tells you coverage. That is a nice trade-off to mention for calendar UIs.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN: sort</a>, <a href="https://v8.dev/blog/array-sort">v8.dev on TimSort</a>.</li>
+<li>Practise: LeetCode 3 (longest substring), 76 (minimum window substring), 167 (two sum II), 125 (palindrome), 209 (minimum size subarray), 560 (subarray sum equals k), 35 (search insert position), 1011 (ship capacity), 56 (merge intervals), 253 (meeting rooms II), 53 (maximum subarray), 121 (buy/sell stock).</li>
+<li>Previous: <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span>, stacks, queues and graphs</a>. Next: <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>, build-it-yourself utilities</a>. Cheat sheet: <a href="../reference/algorithms.html#recogniser">pattern recogniser</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five problem statements and I will name the pattern" or "time me on minimum window substring".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

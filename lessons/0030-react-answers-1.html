@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>46 · React answers 1: search, re-renders, leaks</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 46</span><!--/crumbs--> · answers questions 10, 11 and 13</p>
+<h1>React interview answers, part 1: search without waste, prop drilling and re-renders, listener leaks</h1>
+<p><strong>Today's win:</strong> three React questions you will almost certainly get, answered at senior level in React vocabulary, with the TSX on demand: (Q10) a search box that does not spam the API and never shows outdated results, (Q11) how you avoid prop drilling and unnecessary re-renders, (Q13) how you prevent event-listener leaks. For each one you also get the Angular translation, which is your strongest card: "here is how I do it in RxJS, and here is the React equivalent".</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://react.dev/learn/synchronizing-with-effects">react.dev: Synchronizing with Effects</a>, <a href="https://react.dev/reference/react/useDeferredValue">useDeferredValue</a>, <a href="https://react.dev/reference/react/useContext">useContext</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation">TanStack Query: query cancellation</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux and GraphQL reference</a>. React depth lives in the <a href="../React/reference/syllabus.html">React course</a> (React 19.3 at the time of writing).</p>
+
+<h2 id="just-enough"><span class="secno">1. </span>Just enough React to answer these three</h2>
+<div class="plain"><p>A React component is a function that returns a description of the screen. When its <code>state</code> (data it remembers) changes, React runs the function again ("re-render"), compares the new description with the old one, and changes only the parts of the page that differ.</p></div>
+<div class="note">
+<ul>
+<li><strong>A render is a function call.</strong> A component is a function of props and state that returns UI. When its state changes, React calls it again, and by default calls all of its children again too (<a href="../React/lessons/0005-render-commit-and-rerenders.html#triggers">React course: what triggers a re-render</a>). "Re-render" means "re-run the function and diff the result", not "repaint the DOM".</li>
+<li><strong>State is a snapshot.</strong> Each render sees fixed values; <code>setX</code> schedules the next render (<a href="../React/lessons/0004-state-snapshots-and-batching.html#snapshot">snapshots</a>).</li>
+<li><strong>Effects synchronise with the outside world</strong> after commit: <code>useEffect(setup, deps)</code> runs <code>setup</code> after render when <code>deps</code> changed, and the function <code>setup</code> returns is the <strong>cleanup</strong>, run before the next setup and on unmount (<a href="../React/lessons/0007-effects-as-synchronisation.html#model">React course: effects as synchronisation</a>).</li>
+<li><strong>Strict Mode</strong> in development mounts, unmounts and re-mounts every component once, precisely to expose missing cleanup (<a href="https://react.dev/learn/synchronizing-with-effects">react.dev</a>).</li>
+<li><strong>Context</strong> passes a value down the tree without props; every component that reads it re-renders when the value changes by <code>Object.is</code>, and <code>memo</code> does not stop that (<a href="https://react.dev/reference/react/useContext">react.dev: useContext caveats</a>).</li>
+</ul>
+<p class="muted">Reminder: a function created during a render keeps that render's values: a <strong>closure</strong> (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>).</p>
+</div>
+
+<figure>
+<svg viewBox="0 0 760 278" width="100%" role="img" aria-label="Render and commit: state change, render, compare, commit, paint, effect">
+<defs><marker id="cl1-6014" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="41.66666666666667" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="126.66666666666667" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Your event handler</text><path d="M126.66666666666667,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="295.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">React</text><path d="M380.0,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="548.3333333333334" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633.3333333333334" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">DOM and screen</text><path d="M633.3333333333334,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M126.66666666666667,71 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-6014)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">setText("app"): schedule an update</text><rect x="262" y="86" width="236" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="101" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">render: call component and children</text><rect x="262" y="120" width="236" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="135" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">reconcile: compare old and new tree</text><path d="M380.0,173 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl1-6014)" style="stroke:var(--muted)"/><text x="506.6666666666667" y="168" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">commit: apply only the differences</text><rect x="581" y="188" width="104" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633.3333333333334" y="203" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">browser paints</text><path d="M380.0,241 H129.66666666666669" fill="none" stroke-width="1.6" marker-end="url(#cl1-6014)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">effects: old cleanup, then new setup</text>
+</svg>
+<figcaption>One update, in order. Render is your code; commit is React touching the DOM; effects run after the commit.</figcaption>
+</figure>
+<table>
+<tr><th>Word</th><th>In plain words</th><th>Closest Angular idea</th></tr>
+<tr><td><code>props</code></td><td>Inputs a parent passes to a child; read-only</td><td><code>@Input()</code> / <code>input()</code></td></tr>
+<tr><td><code>state</code></td><td>Data the component remembers between calls</td><td>a signal or field in the component</td></tr>
+<tr><td>hook</td><td>A <code>use…</code> function that plugs a feature into a component</td><td><code>inject()</code>-style helper functions</td></tr>
+<tr><td>render</td><td>React calls your function to get the next UI</td><td>running the template in change detection</td></tr>
+<tr><td>commit</td><td>React writes the changes to the DOM</td><td>the DOM updates of change detection</td></tr>
+<tr><td>effect</td><td>Code that runs after commit to connect to something outside React</td><td><code>ngOnInit</code> + <code>ngOnDestroy</code>, repeated whenever inputs change</td></tr>
+</table>
+<details class="ask"><summary>When exactly does the Effect run, before or after the paint?</summary><p>Usually after: the browser paints the new screen first, then React runs the Effect. If the update came from an interaction such as a click, React may run it before the paint (<a href="https://react.dev/reference/react/useEffect#caveats">react.dev: useEffect caveats</a>). So never rely on an Effect to prevent a visual flash; that is what <code>useLayoutEffect</code> is for. More: <a href="../React/lessons/0005-render-commit-and-rerenders.html#commit">React course: commit</a>.</p></details>
+<details class="ask"><summary>Three <code>setState</code> calls in one click: three renders?</summary><p>One. React "waits until all code in the event handlers has run before processing your state updates" (<a href="https://react.dev/learn/queueing-a-series-of-state-updates#react-batches-state-updates">react.dev: batching</a>). Separate clicks are processed separately. See <a href="../React/lessons/0004-state-snapshots-and-batching.html#batching">batching</a>.</p></details>
+<details class="ask example"><summary>a state snapshot inside one click</summary><pre><code>const [count, setCount] = useState(0);
+function onClick() {
+  setCount(count + 1);
+  setCount(count + 1);   // count is still 0 here, so the result is 1, not 2
+}
+// setCount((c) =&gt; c + 1) twice would give 2</code></pre></details>
+<h2 id="vocab"><span class="secno">2. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Debounce</dt><dd>Run only after input has paused for N ms. Reduces <em>requests</em>. Implementation and timeline in <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>.</dd>
+<dt>Race condition / out-of-order responses</dt><dd>Request for "ap" is slow, request for "app" is fast; "ap" resolves last and overwrites the screen. React's docs call this a race condition and fix it with cleanup (an <code>ignore</code> flag or abort) (<a href="https://react.dev/learn/synchronizing-with-effects#fetching-data">react.dev: fetching data</a>).</dd>
+<dt>AbortController</dt><dd>A cancellation token: pass <code>controller.signal</code> to <code>fetch</code> or <code>addEventListener</code>; <code>controller.abort()</code> rejects the fetch with an <code>AbortError</code> or removes the listeners (<a href="https://developer.mozilla.org/en-US/docs/Web/API/AbortController">MDN</a>).<details class="ask example"><summary>abort rejects the fetch</summary><pre><code>const controller = new AbortController();
+const request = fetch('/api/search?q=ap', { signal: controller.signal });
+controller.abort();
+request.catch((e) =&gt; console.log(e.name));   // "AbortError"</code></pre></details></dd>
+<dt>Query key</dt><dd>In TanStack Query, the array that identifies cached data (<code>['search', q]</code>). Different key, different cache entry, so results cannot be mixed up (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-keys">query keys</a>).</dd>
+<dt><code>useDeferredValue</code></dt><dd>Gives you a "lagging" copy of a value; React re-renders with the new value in an interruptible background render. Optimises <em>rendering</em>, not network (<a href="https://react.dev/reference/react/useDeferredValue">react.dev</a>).</dd>
+<dt>Prop drilling</dt><dd>Passing props through components that do not use them, only to reach a deep child.</dd>
+<dt>Composition <span class="d">(children / slots)</span></dt><dd>Passing JSX as <code>children</code> or named props so the parent that owns the data renders the consumer directly; the intermediate layers never see the data (<a href="https://react.dev/learn/passing-data-deeply-with-context#before-you-use-context">react.dev: before you use context</a>).</dd>
+<dt><code>memo</code>, <code>useMemo</code>, <code>useCallback</code></dt><dd>Skip re-rendering a component whose props are unchanged (shallow <code>Object.is</code> per prop); keep object/function props referentially stable. With React Compiler, much of this is automatic (<a href="https://react.dev/reference/react/memo">react.dev: memo</a>).</dd>
+<dt>Selector</dt><dd>A function that picks the slice of a store a component needs; the component re-renders only when that slice changes (Redux <code>useSelector</code>, Zustand, <code>useSyncExternalStore</code>). Deep dive in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>.</dd>
+<dt><code>useEffectEvent</code></dt><dd>Shipped in stable React 19.2, October 2025 (<a href="https://react.dev/blog/2025/10/01/react-19-2">release post</a>): wraps a function used inside an Effect so it always sees the latest props/state without being a dependency (<a href="https://react.dev/reference/react/useEffectEvent">react.dev</a>; <a href="../React/lessons/0007-effects-as-synchronisation.html#event">React course</a>).</dd>
+</dl>
+
+<h2 id="q10-model"><span class="secno">3. </span>Q10: search without waste and without stale results</h2>
+<p>Two separate problems, and naming them separately is half the answer:</p>
+<p class="muted">Reminder: <strong>debounce</strong> waits for a quiet gap; <strong>throttle</strong> runs at most once per interval (<a href="0007-debounce-throttle.html#model">lesson <span data-ln="0007">9</span></a>).</p>
+<ol>
+<li><strong>Too many requests</strong> → debounce the input (and skip short or unchanged queries, cache repeated ones).</li>
+<li><strong>Outdated responses</strong> → make sure only the response for the <em>current</em> query can reach the screen: abort the old request, or ignore it, or key results by query.</li>
+</ol>
+<div class="plain"><p>You wait until the user stops typing before asking the server (debounce). Separately, when an answer comes back, you check that it still belongs to what is in the box now; if not, you throw it away or never let it finish (abort).</p></div>
+<figure>
+<svg viewBox="0 0 760 240" width="100%" role="img" aria-label="Timeline: keystrokes a, ap, app within 300 milliseconds produce one request for app after the pause; then user types appl, a request for appl starts, the user types apple, the appl request is aborted and only the apple response renders.">
+  <defs><marker id="ar30" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule)" stroke-width="1.5"><path d="M40,60 H730"/><path d="M40,130 H730"/><path d="M40,200 H730"/></g>
+  <g style="fill:var(--muted)" font-size="12"><text x="40" y="45">keystrokes</text><text x="40" y="115">requests (after 300 ms pause)</text><text x="40" y="185">screen</text></g>
+  <g style="fill:var(--accent)"><circle cx="90" cy="60" r="5"/><circle cx="130" cy="60" r="5"/><circle cx="170" cy="60" r="5"/><circle cx="420" cy="60" r="5"/><circle cx="560" cy="60" r="5"/></g>
+  <g style="fill:var(--fg)" font-size="12" text-anchor="middle"><text x="90" y="80">a</text><text x="130" y="80">ap</text><text x="170" y="80">app</text><text x="420" y="80">appl</text><text x="560" y="80">apple</text></g>
+  <g style="stroke:var(--ok)" stroke-width="5"><path d="M260,130 H360"/><path d="M650,130 H710"/></g>
+  <g style="stroke:var(--bad)" stroke-width="5" stroke-dasharray="6 4"><path d="M510,130 H560"/></g>
+  <g style="fill:var(--fg)" font-size="11" text-anchor="middle"><text x="310" y="150">GET q=app</text><text x="535" y="150" style="fill:var(--bad)">q=appl aborted</text><text x="662" y="150">GET q=apple</text></g>
+  <g style="stroke:var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#ar30)"><path d="M170,68 C200,100 230,120 256,128"/><path d="M360,135 V192"/><path d="M710,135 V192"/></g>
+  <g style="fill:var(--fg)" font-size="12" text-anchor="middle"><text x="360" y="220">results: app</text><text x="690" y="220">results: apple</text></g>
+  <text x="232" y="98" font-size="11" style="fill:var(--muted)">3 keys, 1 request</text>
+</svg>
+<figcaption>Debounce collapses bursts of keystrokes into one request; cancellation (or keying by query) guarantees a slow, outdated response never overwrites a newer one. These are different tools for different problems.</figcaption>
+</figure>
+<div class="angular"><p>Angular ↔ React, Q10: in Angular you would write <code>query.valueChanges.pipe(map(q =&gt; q.trim()), debounceTime(300), distinctUntilChanged(), filter(q =&gt; q.length &gt;= 2), switchMap(q =&gt; this.api.search(q).pipe(catchError(() =&gt; of([])))))</code>. <code>switchMap</code> unsubscribes from the previous inner observable, and <code>HttpClient</code> aborts the in-flight request on unsubscribe: both problems in one operator. React has no streams built in, so the same two jobs are split: a debounced value (a hook) plus effect cleanup (abort) or a query library keyed by the query. Map them out loud: <code>debounceTime</code> ↔ <code>useDebouncedValue</code>; <code>switchMap</code> ↔ AbortController in effect cleanup, or TanStack Query's key + signal; <code>shareReplay</code>/caching ↔ the query cache.</p></div>
+
+<figure>
+<svg viewBox="0 0 760 312" width="100%" role="img" aria-label="Out-of-order responses without and with cleanup">
+<defs><marker id="cl2-9623" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="41.66666666666667" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="126.66666666666667" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Component</text><path d="M126.66666666666667,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="295.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Search API</text><path d="M380.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="548.3333333333334" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633.3333333333334" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Screen</text><path d="M633.3333333333334,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M126.66666666666667,71 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl2-9623)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">GET q=ap (slow)</text><path d="M126.66666666666667,105 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl2-9623)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">GET q=app (fast)</text><path d="M380.0,139 H129.66666666666669" fill="none" stroke-width="1.6" marker-end="url(#cl2-9623)" style="stroke:var(--ok)"/><text x="253.33333333333334" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">app results arrive first</text><path d="M126.66666666666667,173 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl2-9623)" style="stroke:var(--muted)"/><text x="380.0" y="168" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">show "app"</text><path d="M380.0,207 H129.66666666666669" fill="none" stroke-width="1.6" marker-end="url(#cl2-9623)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="253.33333333333334" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">ap results arrive late</text><path d="M126.66666666666667,241 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl2-9623)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="380.0" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">show "ap": wrong, box says "app"</text><rect x="4" y="256" width="293" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="150.6" y="271" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">with cleanup: abort "ap" before asking "app"</text>
+</svg>
+<figcaption>The race without protection, then with an abort in the Effect cleanup.</figcaption>
+</figure>
+<table>
+<tr><th>Technique</th><th>Fewer requests?</th><th>No stale results?</th><th>Cheaper rendering?</th></tr>
+<tr><td>Debounce the value</td><td>Yes</td><td>No (only makes races rarer)</td><td>Fewer renders of the results</td></tr>
+<tr><td>Abort or <code>ignore</code> flag in cleanup</td><td>No</td><td>Yes</td><td>No</td></tr>
+<tr><td>Cache keyed by query (TanStack Query)</td><td>Yes, for repeats</td><td>Yes</td><td>No</td></tr>
+<tr><td><code>useDeferredValue</code> + <code>memo</code></td><td>No</td><td>Not its job</td><td>Typing stays responsive</td></tr>
+</table>
+<h3><span class="tier t1">Trivial</span><code>useDebouncedValue</code></h3>
+<pre><code>import { useEffect, useState } from 'react';
+
+export function useDebouncedValue&lt;T&gt;(value: T, delayMs = 300): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() =&gt; {
+    const id = setTimeout(() =&gt; setDebounced(value), delayMs);
+    return () =&gt; clearTimeout(id);            // every keystroke cancels the previous timer
+  }, [value, delayMs]);
+  return debounced;
+}</code></pre>
+<p>The cleanup <em>is</em> the debounce: a new <code>value</code> runs the previous effect's cleanup, clearing the pending timer. The input itself stays controlled by un-debounced state, so typing is never laggy.</p>
+
+<h3><span class="tier t2">Intermediate</span>Fetch in an Effect, abort on change, derive loading</h3>
+<pre><code>type Result = { id: string; title: string };
+type Outcome = { query: string; results: Result[] } | { query: string; error: Error };
+
+async function searchApi(q: string, signal: AbortSignal): Promise&lt;Result[]&gt; {
+  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal });
+  if (!res.ok) throw new Error(`Search failed: HTTP ${res.status}`);
+  return res.json() as Promise&lt;Result[]&gt;;
+}
+
+export function useSearch(rawQuery: string) {
+  const query = useDebouncedValue(rawQuery.trim(), 300);
+  const enabled = query.length &gt;= 2;
+  const [last, setLast] = useState&lt;Outcome | null&gt;(null);
+
+  useEffect(() =&gt; {
+    if (!enabled) return;
+    const controller = new AbortController();
+    searchApi(query, controller.signal)
+      .then((results) =&gt; setLast({ query, results }))
+      .catch((e: unknown) =&gt; {
+        if (controller.signal.aborted) return;                 // superseded: not an error
+        setLast({ query, error: e instanceof Error ? e : new Error(String(e)) });
+      });
+    return () =&gt; controller.abort();                           // new query or unmount: cancel the old request
+  }, [query, enabled]);
+
+  // derived, not stored: no extra state, no extra render
+  const isLoading = enabled &amp;&amp; last?.query !== query;
+  return { query, enabled, isLoading, last };
+}
+
+export function Search() {
+  const [text, setText] = useState('');
+  const { isLoading, last } = useSearch(text);
+  return (
+    &lt;&gt;
+      &lt;input type="search" aria-label="Search" value={text} onChange={(e) =&gt; setText(e.target.value)} /&gt;
+      &lt;p role="status"&gt;{isLoading ? 'Searching…' : ''}&lt;/p&gt;
+      {last &amp;&amp; 'error' in last ? &lt;p role="alert"&gt;{last.error.message}&lt;/p&gt; : null}
+      {last &amp;&amp; 'results' in last ? &lt;ul&gt;{last.results.map((r) =&gt; &lt;li key={r.id}&gt;{r.title}&lt;/li&gt;)}&lt;/ul&gt; : null}
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>Why this is correct: each effect run owns its controller; the cleanup aborts it before the next run, so a superseded response either never arrives or lands in a <code>catch</code> that ignores it. Storing <em>which query</em> a result belongs to lets you derive <code>isLoading</code> instead of juggling flags in the effect. If the async API cannot be aborted (an SDK promise), use React's documented <code>let ignore = false; … return () =&gt; { ignore = true; }</code> pattern instead (<a href="https://react.dev/learn/synchronizing-with-effects#fetching-data">react.dev</a>; <a href="../React/lessons/0007-effects-as-synchronisation.html#cleanup">React course: cleanup patterns</a>). Aborting is better when possible because it also frees the network and the server. The <code>Outcome</code> union is the discriminated-union pattern from <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>.</p>
+<p class="muted">Reminder: a rejected promise goes to <code>.catch</code>; an aborted <code>fetch</code> rejects like any other failure (<a href="0002-promises-async-await.html#model">lesson <span data-ln="0002">8</span></a>).</p>
+
+<details class="ask"><summary>Why is <code>setState</code> not used to store <code>isLoading</code>?</summary><p>It can be computed: "the result I hold is for a different query than the one I want" is exactly "loading". Storing it as well would give two values that can disagree, and setting it inside the Effect would cause one more render (<a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>; <a href="../React/lessons/0007-effects-as-synchronisation.html#no-effect">React course</a>).</p></details>
+<details class="ask"><summary>What happens, step by step, when the query changes while a request is running?</summary><ol><li>The component re-renders with the new <code>query</code>.</li><li>React sees that a dependency changed and runs the <em>previous</em> Effect's cleanup: <code>controller.abort()</code>.</li><li>The old <code>fetch</code> promise rejects; the <code>catch</code> sees <code>signal.aborted</code> and returns quietly.</li><li>The new Effect runs with a fresh controller and starts the new request.</li></ol></details>
+<details class="ask"><summary>Does aborting stop the server from doing the work?</summary><p>Not necessarily. The browser stops waiting and may close the connection, but a server that has already started can finish. That is harmless for a search (a read) and dangerous to assume for a payment (a write): see idempotency keys in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>.</p></details>
+<h3><span class="tier t3">Advanced</span>The production answer: TanStack Query keyed by the query</h3>
+<pre><code>import { keepPreviousData, useQuery } from '@tanstack/react-query';
+
+export function useSearchQuery(rawQuery: string) {
+  const query = useDebouncedValue(rawQuery.trim(), 300);
+  return useQuery({
+    queryKey: ['search', query],                              // one cache entry per query string
+    queryFn: ({ signal }) =&gt; searchApi(query, signal),       // consuming signal enables cancellation
+    enabled: query.length &gt;= 2,
+    staleTime: 60_000,                                        // typing "app" again within a minute: no request
+    placeholderData: keepPreviousData,                        // keep old results visible while the new key loads
+  });
+}
+
+// const { data, isPending, isError, error, isPlaceholderData } = useSearchQuery(text);
+// dim the list while isPlaceholderData is true</code></pre>
+<p>What the library gives you, in interview phrasing: <strong>results are stored per key</strong>, so a late response for <code>['search','ap']</code> is cached under that key and simply is not the key being rendered; <strong>deduplication</strong> of identical in-flight requests; <strong>caching</strong> with <code>staleTime</code>, so back-and-forth typing and back navigation are free; <strong>cancellation</strong>: the docs say "when a query becomes out-of-date or inactive, this <code>signal</code> will become aborted", and only if your <code>queryFn</code> consumes it (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation">query cancellation</a>); retries and error states. <code>keepPreviousData</code> as a <code>placeholderData</code> value is the v5 API (<a href="https://tanstack.com/query/latest/docs/framework/react/guides/paginated-queries">paginated queries</a>; v5.108 on npm, December 2026). React course: <a href="../React/reference/syllabus.html">Day 22 and Day 34</a>; the Redux equivalent is RTK Query in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>.</p>
+<details class="ask example"><summary>why a late response cannot show up</summary><pre><code>queryKey: ['search', 'ap']    // cache entry A (slow request)
+queryKey: ['search', 'app']   // cache entry B, the one on screen
+// A's late response is written into entry A only, so the screen does not change</code></pre></details>
+
+<h3><span class="tier t3">Advanced</span><code>useDeferredValue</code> for client-side filtering (no network)</h3>
+<pre><code>import { memo, useDeferredValue, useState } from 'react';
+
+export function TransactionFilter({ transactions }: { transactions: Txn[] }) {
+  const [text, setText] = useState('');
+  const deferredText = useDeferredValue(text);           // lags behind during heavy renders
+  const isStale = text !== deferredText;
+  return (
+    &lt;&gt;
+      &lt;input aria-label="Filter transactions" value={text} onChange={(e) =&gt; setText(e.target.value)} /&gt;
+      &lt;div style={{ opacity: isStale ? 0.6 : 1 }}&gt;
+        &lt;TransactionList transactions={transactions} filter={deferredText} /&gt;
+      &lt;/div&gt;
+    &lt;/&gt;
+  );
+}
+
+// memo is REQUIRED: without it the list re-renders with the parent anyway
+const TransactionList = memo(function TransactionList({ transactions, filter }: { transactions: Txn[]; filter: string }) {
+  const rows = transactions.filter((t) =&gt; t.merchant.toLowerCase().includes(filter.toLowerCase()));
+  return &lt;ul&gt;{rows.map((t) =&gt; &lt;li key={t.id}&gt;{t.merchant}&lt;/li&gt;)}&lt;/ul&gt;;
+});</code></pre>
+<p>Say precisely what it is and is not. It keeps typing responsive while an expensive render catches up: the background render is interruptible and has no fixed delay. It is <strong>not</strong> a debounce: react.dev says it "does not by itself prevent extra network requests", and that debouncing can still be combined with it for that purpose (<a href="https://react.dev/reference/react/useDeferredValue">react.dev: useDeferredValue</a>). The slow child must be wrapped in <code>memo</code> for it to help. With Suspense-enabled data fetching it also shows the previous results instead of a fallback while new ones load. Concurrency details: React course <a href="../React/reference/syllabus.html">Day 17</a>.</p>
+
+<h3 id="q10-extra">Senior extras worth one sentence each</h3>
+<details class="ask"><summary>Does RTK Query abort the outdated search request for you, as TanStack Query does with <code>signal</code>?</summary><p>Do not claim that. RTK Query keeps one cache entry per argument value, so a late answer for "ap" lands in the "ap" entry and cannot replace "app"; but its docs do not say that a running query is aborted when the argument changes or the component unmounts (the lazy-query and mutation triggers do offer <code>.abort()</code>: <a href="https://redux.js.org/toolkit/rtk-query/api/created-api/hooks#uselazyquery">hooks reference</a>). Read <code>currentData</code> when you must not show the previous argument's result; <code>data</code> may still hold it. In the model answer below, the automatic abort via <code>signal</code> is the TanStack Query behaviour.</p></details>
+<ul>
+<li>Minimum length and <code>distinctUntilChanged</code>-style skipping of identical queries (TanStack's cache does the latter for free).</li>
+<li>Accessibility: announce result counts through a polite live region (<code>role="status"</code>), combobox semantics for suggestions (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</li>
+<li>Server-side: rate limits and a short CDN or edge cache for popular queries; request ids in logs.</li>
+<li>Put the query in the URL (<code>?q=</code>) so results are shareable and survive navigation (<a href="0031-react-answers-2-state-across-navigation.html#url-state">lesson <span data-ln="0031">47</span></a>).</li>
+</ul>
+
+<h2 id="q11-model"><span class="secno">4. </span>Q11: prop drilling and unnecessary re-renders</h2>
+<p>Again two problems that interviewers deliberately bundle: <strong>prop drilling</strong> is a code-structure problem; <strong>unnecessary re-renders</strong> are a performance problem. Context fixes the first and can <em>cause</em> the second, which is exactly the trap they want you to name.</p>
+<div class="plain"><p>"Prop drilling" is handing a parcel through five people who do not open it. "Re-render" is a component function running again. The first makes code tedious; the second costs time only when the work is large.</p></div>
+<details class="ask example"><summary>drilling in one line</summary><pre><code>&lt;Page user={user} /&gt;   // Page passes it to Layout, Layout to Sidebar, Sidebar to Avatar
+// only Avatar reads `user`; Layout and Sidebar just carry it</code></pre></details>
+<figure>
+<svg viewBox="0 0 760 250" width="100%" role="img" aria-label="Prop drilling passes user through three layers; composition hands the Avatar in as children; context lets the Avatar read the value directly">
+<defs><marker id="cl3-8248" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="125" y="18" font-size="13" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Drilling</text><text x="380" y="18" font-size="13" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Composition</text><text x="635" y="18" font-size="13" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Context</text><rect x="50" y="30" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="125.0" y="51.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Page (has user)</text><rect x="50" y="85" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="125.0" y="106.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Layout</text><rect x="50" y="140" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="125.0" y="161.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Sidebar</text><rect x="50" y="195" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="125.0" y="216.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Avatar</text><path d="M125,64 V83" fill="none" stroke-width="1.6" marker-end="url(#cl3-8248)" style="stroke:var(--muted)"/><path d="M125,119 V138" fill="none" stroke-width="1.6" marker-end="url(#cl3-8248)" style="stroke:var(--muted)"/><path d="M125,174 V193" fill="none" stroke-width="1.6" marker-end="url(#cl3-8248)" style="stroke:var(--muted)"/><text x="135" y="77" font-size="11" text-anchor="start" style="fill:var(--accent)">user</text><text x="135" y="132" font-size="11" text-anchor="start" style="fill:var(--accent)">user</text><text x="135" y="187" font-size="11" text-anchor="start" style="fill:var(--accent)">user</text><rect x="305" y="30" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="51.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Page (has user)</text><rect x="305" y="85" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="106.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Layout</text><rect x="305" y="140" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="161.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Sidebar</text><rect x="305" y="195" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="216.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Avatar</text><path d="M305,47 H285 V212 H300" fill="none" stroke-width="1.6" marker-end="url(#cl3-8248)" style="stroke:var(--accent)"/><text x="380" y="244" font-size="11" text-anchor="middle" style="fill:var(--muted)">Page builds &lt;Avatar user&gt; itself</text><rect x="560" y="30" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="635.0" y="51.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Provider (user)</text><rect x="560" y="85" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="635.0" y="106.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Layout</text><rect x="560" y="140" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="635.0" y="161.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Sidebar</text><rect x="560" y="195" width="150" height="34" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="635.0" y="216.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Avatar (useContext)</text><path d="M710,47 H735 V212 H715" fill="none" stroke-width="1.6" marker-end="url(#cl3-8248)" style="stroke:var(--accent)"/><text x="635" y="244" font-size="11" text-anchor="middle" style="fill:var(--muted)">middle layers pass nothing</text>
+</svg>
+<figcaption>Three ways to get <code>user</code> to a deep component. Composition and context both spare the middle layers; only context re-renders every reader when the value changes.</figcaption>
+</figure>
+<table>
+<tr><th>Tool</th><th>Fixes drilling?</th><th>Effect on re-renders</th><th>Use when</th></tr>
+<tr><td>Composition (children, slot props)</td><td>Yes, for UI layering</td><td>Reduces them: <code>children</code> created by the owner are not re-rendered by the wrapper</td><td>First choice; layout and wrapper components</td></tr>
+<tr><td>Move state down / colocate</td><td>Often removes the need</td><td>Reduces them: only the small subtree re-renders</td><td>State used by one area only</td></tr>
+<tr><td>Context</td><td>Yes</td><td>All consumers re-render on value change; <code>memo</code> does not stop it</td><td>Low-frequency, widely needed values: theme, locale, auth, feature flags, DI-like services</td></tr>
+<tr><td>Split contexts (state vs actions, per concern)</td><td>Yes</td><td>Consumers subscribe only to what they read</td><td>Context with mixed fast and slow values</td></tr>
+<tr><td>External store + selectors (Redux, Zustand, <code>useSyncExternalStore</code>)</td><td>Yes</td><td>Fine-grained: re-render only when the selected slice changes</td><td>Frequently changing shared client state</td></tr>
+<tr><td>Server-state cache (TanStack Query, RTK Query, Apollo)</td><td>Yes, for server data</td><td>Components subscribe per query key</td><td>Anything that is really a copy of server data</td></tr>
+<tr><td><code>memo</code> + <code>useCallback</code>/<code>useMemo</code>, or React Compiler</td><td>No</td><td>Skips children whose props are equal</td><td>After measuring with the Profiler</td></tr>
+</table>
+<div class="angular"><p>Angular ↔ React, Q11: Angular rarely has "prop drilling" because services injected by DI reach any depth; React's closest analogue is a context that carries a service or store, which is why many React codebases put a store or a TanStack client in context and read <em>slices</em> through hooks (React course <a href="../React/reference/syllabus.html">Day 11: context vs Angular DI</a>). For re-renders: <code>ChangeDetectionStrategy.OnPush</code> (skip unless inputs change by reference) ↔ <code>memo</code>; both require immutable updates. Signals and <code>computed</code> (fine-grained, per-binding updates) ↔ store selectors and <code>useSyncExternalStore</code>; NgRx <code>store.select</code> ↔ <code>useSelector</code>. Content projection (<code>&lt;ng-content&gt;</code>) ↔ <code>children</code>, and named slots (<code>select=</code>) ↔ JSX passed as named props.</p></div>
+
+<details class="ask"><summary>A parent re-renders. Does a child with unchanged props re-render?</summary><p>Yes, by default. React re-runs all children of a component that re-renders, whether or not their props changed. It is skipped only if the child is wrapped in <code>memo</code> and its props are equal, or if the child element was created higher up and passed in as <code>children</code> (<a href="../React/lessons/0005-render-commit-and-rerenders.html#triggers">triggers</a>, <a href="../React/lessons/0005-render-commit-and-rerenders.html#children-trick">the children trick</a>).</p></details>
+<details class="ask"><summary>Why does <code>Object.is</code> matter so much here?</summary><p>It compares identity, not contents: <code>Object.is({a:1},{a:1})</code> is <code>false</code>. So an object, array or function created during render looks "changed" every time, even with the same contents. The same rule drives <code>memo</code> props, context values, hook dependencies and store selectors (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span>: equality</a>).</p></details>
+<h3><span class="tier t1">Trivial</span>Composition instead of drilling</h3>
+<pre><code>// BEFORE: Page → Layout → Sidebar → Avatar, only Avatar uses `user`
+&lt;Layout user={user}&gt;…&lt;/Layout&gt;
+
+// AFTER: the owner of `user` renders the consumer and hands over finished JSX
+function Page({ user }: { user: User }) {
+  return (
+    &lt;Layout sidebar={&lt;Sidebar footer={&lt;Avatar user={user} /&gt;} /&gt;}&gt;
+      &lt;Dashboard user={user} /&gt;
+    &lt;/Layout&gt;
+  );
+}
+function Layout({ sidebar, children }: { sidebar: ReactNode; children: ReactNode }) {
+  return &lt;div className="layout"&gt;&lt;aside&gt;{sidebar}&lt;/aside&gt;&lt;main&gt;{children}&lt;/main&gt;&lt;/div&gt;;
+}</code></pre>
+<p>react.dev recommends trying this before context: data passed through many layers that do not use it "often means that you forgot to extract some components along the way" (<a href="https://react.dev/learn/passing-data-deeply-with-context#before-you-use-context">before you use context</a>). Bonus: when <code>Layout</code> re-renders for its own state, the <code>sidebar</code>/<code>children</code> elements are the same objects, so React does not re-render them (<a href="../React/lessons/0005-render-commit-and-rerenders.html#children-trick">React course: the children trick</a>).</p>
+<details class="ask example"><summary>children are not re-rendered by the wrapper</summary><pre><code>function Toggle({ children }) {
+  const [open, setOpen] = useState(false);
+  return &lt;div&gt;&lt;button onClick={() =&gt; setOpen(!open)}&gt;Menu&lt;/button&gt;{children}&lt;/div&gt;;
+}
+&lt;Toggle&gt;&lt;HeavyChart /&gt;&lt;/Toggle&gt;   // a click re-renders Toggle, not HeavyChart</code></pre></details>
+
+<h3><span class="tier t2">Intermediate</span>Context done properly: split, memoised, guarded</h3>
+<pre><code>type Session = { user: User | null; currency: CurrencyCode };
+type SessionActions = { signIn(creds: Credentials): Promise&lt;void&gt;; signOut(): void; setCurrency(c: CurrencyCode): void };
+
+const SessionStateContext = createContext&lt;Session | null&gt;(null);
+const SessionActionsContext = createContext&lt;SessionActions | null&gt;(null);
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState&lt;Session&gt;({ user: null, currency: 'GBP' });
+  // actions never change identity, so components that only call actions never re-render on state changes
+  const actions = useMemo&lt;SessionActions&gt;(() =&gt; ({
+    async signIn(creds) { const user = await api.signIn(creds); setSession((s) =&gt; ({ ...s, user })); },
+    signOut() { setSession((s) =&gt; ({ ...s, user: null })); },
+    setCurrency(currency) { setSession((s) =&gt; ({ ...s, currency })); },
+  }), []);
+  return (
+    &lt;SessionActionsContext value={actions}&gt;
+      &lt;SessionStateContext value={session}&gt;{children}&lt;/SessionStateContext&gt;
+    &lt;/SessionActionsContext&gt;
+  );
+}
+
+export function useSession() {
+  const ctx = useContext(SessionStateContext);
+  if (!ctx) throw new Error('useSession must be used inside &lt;SessionProvider&gt;');
+  return ctx;
+}
+export function useSessionActions() {
+  const ctx = useContext(SessionActionsContext);
+  if (!ctx) throw new Error('useSessionActions must be used inside &lt;SessionProvider&gt;');
+  return ctx;
+}</code></pre>
+<p>Three points to say: (1) a value created inline (<code>value={{ user, login }}</code>) is a new object every render, so every consumer re-renders; stabilise it with <code>useMemo</code>/<code>useCallback</code>, as react.dev shows (<a href="https://react.dev/reference/react/useContext#optimizing-re-renders-when-passing-objects-and-functions">useContext: optimizing re-renders</a>); (2) split by update frequency, so the "sign out" button does not re-render when the currency changes; (3) React 19 lets you render <code>&lt;Context value&gt;</code> directly instead of <code>&lt;Context.Provider&gt;</code>. Context has no selector API: if consumers need different slices of a fast-changing value, that is the signal to move to a store.</p>
+
+<details class="ask"><summary>What do <code>memo</code>, <code>useMemo</code> and <code>useCallback</code> each remember?</summary><table>
+<tr><th>Tool</th><th>Remembers</th><th>Returns the old one while</th></tr>
+<tr><td><code>memo(Component)</code></td><td>the last rendered output</td><td>every prop is <code>Object.is</code>-equal</td></tr>
+<tr><td><code>useMemo(fn, deps)</code></td><td>the result of <code>fn</code></td><td><code>deps</code> are unchanged</td></tr>
+<tr><td><code>useCallback(fn, deps)</code></td><td>the function itself</td><td><code>deps</code> are unchanged</td></tr>
+</table>
+</details>
+<details class="ask"><summary>Why the functional form <code>setSession((s) =&gt; …)</code>?</summary><p>The actions object is created once (<code>useMemo</code> with <code>[]</code>), so a plain <code>session</code> variable inside it would forever be the first render's value. That is a "stale closure". The updater receives the latest state (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span>: closures</a>; <a href="../React/lessons/0004-state-snapshots-and-batching.html#snapshot">state snapshots</a>).</p></details>
+<h3><span class="tier t2">Intermediate</span>Move state down, then memoise only what the Profiler shows</h3>
+<pre><code>// BAD: every keystroke re-renders the expensive chart
+function AccountPage({ account }: { account: Account }) {
+  const [note, setNote] = useState('');
+  return (&lt;&gt;&lt;textarea value={note} onChange={(e) =&gt; setNote(e.target.value)} /&gt;&lt;BalanceChart account={account} /&gt;&lt;/&gt;);
+}
+
+// GOOD 1: colocate the state with the only thing that uses it
+function AccountPage({ account }: { account: Account }) {
+  return (&lt;&gt;&lt;NoteEditor /&gt;&lt;BalanceChart account={account} /&gt;&lt;/&gt;);
+}
+
+// GOOD 2 (when the parent must own the state): memo + stable props
+const BalanceChart = memo(function BalanceChart({ account, onPointClick }: ChartProps) { /* heavy */ });
+function AccountPage({ account }: { account: Account }) {
+  const [note, setNote] = useState('');
+  const onPointClick = useCallback((p: Point) =&gt; openTxn(p.txnId), []);   // same function every render
+  return (&lt;&gt;&lt;textarea value={note} onChange={(e) =&gt; setNote(e.target.value)} /&gt;
+           &lt;BalanceChart account={account} onPointClick={onPointClick} /&gt;&lt;/&gt;);
+}</code></pre>
+<p>Order of preference from the React course: move state down → lift content up as children → memoise (<a href="../React/lessons/0005-render-commit-and-rerenders.html#fixes">React course: stopping wasted re-renders</a>). With React Compiler (1.0 stable since 7 October 2025: <a href="https://react.dev/blog/2025/10/07/react-compiler-1">react.dev blog</a>) components and values are memoised automatically, and manual <code>memo</code>/<code>useCallback</code> become the exception (<a href="https://react.dev/learn/react-compiler">react.dev: React Compiler</a>; React course <a href="../React/reference/syllabus.html">Days 18–19</a>). Re-renders are not bugs by themselves; the senior answer is "measure with the React DevTools Profiler, then fix the ones that cost frames" (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</p>
+<p class="muted">Reminder: <strong>INP</strong> (Interaction to Next Paint) is the delay between an input and the next frame; slow re-renders raise it (<a href="0011-web-performance.html#inp">lesson <span data-ln="0011">20</span></a>).</p>
+
+<details class="ask"><summary>When is <code>memo</code> a waste or a trap?</summary><p>When the component is cheap, or when a prop is new on every render (an inline <code>{…}</code>, <code>[…]</code> or arrow), in which case the comparison runs and then the component renders anyway. Covered later, in <a href="0046-react-trade-offs.html#r2-q">lesson <span data-ln="0046">48</span>, R2</a>.</p></details>
+<h3><span class="tier t3">Advanced</span>A store with selectors (what Redux and Zustand do inside)</h3>
+<pre><code>import { useSyncExternalStore } from 'react';
+
+export function createStore&lt;S&gt;(initial: S) {
+  let state = initial;
+  const listeners = new Set&lt;() =&gt; void&gt;();
+  return {
+    getState: () =&gt; state,
+    setState(update: (s: S) =&gt; S) {
+      const next = update(state);
+      if (Object.is(next, state)) return;
+      state = next;
+      listeners.forEach((l) =&gt; l());
+    },
+    subscribe(listener: () =&gt; void) { listeners.add(listener); return () =&gt; listeners.delete(listener); },
+  };
+}
+
+export function useStore&lt;S, T&gt;(store: ReturnType&lt;typeof createStore&lt;S&gt;&gt;, selector: (s: S) =&gt; T): T {
+  // re-renders only when the SELECTED value changes (Object.is)
+  return useSyncExternalStore(store.subscribe, () =&gt; selector(store.getState()));
+}
+
+// usage
+const walletStore = createStore({ balances: {} as Record&lt;CurrencyCode, number&gt;, selected: 'GBP' as CurrencyCode });
+function GbpBalance() {
+  const pence = useStore(walletStore, (s) =&gt; s.balances.GBP ?? 0);   // primitive: stable, cheap to compare
+  return &lt;Money minor={pence} currency="GBP" /&gt;;
+}</code></pre>
+<p>The selector must return a stable value: returning a fresh object or array each call (<code>s =&gt; ({ a: s.a })</code>, <code>s =&gt; s.list.filter(…)</code>) makes every snapshot "different", causing re-renders or React's infinite-loop warning. Fixes: select primitives, select several times, or memoise (Reselect's <code>createSelector</code>, Zustand's <code>useShallow</code>). That is exactly Q17 in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>; <code>useSyncExternalStore</code> and tearing are React course <a href="../React/reference/syllabus.html">Day 13</a>.</p>
+<details class="ask example"><summary>a selector that always looks changed</summary><pre><code>const state = { a: 1 };
+const select = (s) =&gt; ({ a: s.a });
+console.log(Object.is(select(state), select(state)));   // false: a new object each call
+console.log(Object.is(state.a, state.a));               // true: select the number instead</code></pre></details>
+
+<div class="plain"><p>A <strong>store</strong> is an object outside React holding shared data. A <strong>selector</strong> is a function saying "I only care about this piece". The component is re-run only when its piece changes.</p></div>
+<details class="ask"><summary>What is "tearing", and why use <code>useSyncExternalStore</code> instead of <code>useState</code> + <code>useEffect</code>?</summary><p>React can pause a render and resume it. If an outside store changes during the pause, some components could show the old value and others the new one on the same screen: that is tearing. <code>useSyncExternalStore</code> lets React detect the change and keep the screen consistent, and it re-reads the snapshot so no update is missed between render and subscribe (<a href="https://react.dev/reference/react/useSyncExternalStore">react.dev</a>; React course <a href="../React/reference/syllabus.html">Day 13</a>).</p></details>
+<h2 id="q13-model"><span class="secno">5. </span>Q13: preventing memory leaks from event listeners</h2>
+<p>The framework-agnostic half (why a forgotten listener retains closures and detached DOM nodes, how to find it with heap snapshots, <code>once</code>, <code>signal</code>, delegation) is in <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>. The React half is one rule with several shapes: <strong>anything you subscribe to in an Effect, you unsubscribe from in that Effect's cleanup</strong>, with exactly the same function reference and options.</p>
+<p class="muted">Reminder: a <strong>memory leak</strong> is memory still reachable from a root although you no longer need it (<a href="0049-browser-memory-leaks.html#retention">lesson <span data-ln="0049">19</span></a>).</p>
+<div class="plain"><p>A leak here means: the component has gone from the screen, but something long-lived (the <code>window</code>, a socket, a timer) still holds a function that points back into it. So its memory cannot be freed, and the function may still run.</p></div>
+<figure>
+<svg viewBox="0 0 760 190" width="100%" role="img" aria-label="window holds the listener, the listener closure holds component state and detached DOM nodes; cleanup removes the first link">
+<defs><marker id="cl4-2894" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="20" y="60" width="170" height="60" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="105.0" y="86.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">window</text><text x="105.0" y="102.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">lives as long as the tab</text><rect x="290" y="60" width="180" height="60" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="86.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">listener function</text><text x="380.0" y="102.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">a closure</text><rect x="570" y="60" width="170" height="60" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="655.0" y="86.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">state, DOM nodes</text><text x="655.0" y="102.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">should be freed</text><path d="M190,90 H285" fill="none" stroke-width="1.6" marker-end="url(#cl4-2894)" style="stroke:var(--bad)"/><path d="M470,90 H565" fill="none" stroke-width="1.6" marker-end="url(#cl4-2894)" style="stroke:var(--bad)"/><text x="238" y="80" font-size="11" text-anchor="middle" style="fill:var(--bad)">holds</text><text x="518" y="80" font-size="11" text-anchor="middle" style="fill:var(--bad)">holds</text><text x="238" y="150" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--ok)">cleanup cuts this link</text><path d="M238,138 V96" fill="none" stroke-width="1.6" marker-end="url(#cl4-2894)" style="stroke:var(--ok)" stroke-dasharray="5 4"/>
+</svg>
+<figcaption>The garbage collector keeps anything reachable from <code>window</code>. Removing the listener makes the rest unreachable (<a href="0049-browser-memory-leaks.html">lesson <span data-ln="0049">19</span>: memory leaks</a>).</figcaption>
+</figure>
+<table>
+<tr><th>Leak source</th><th>Cleanup</th></tr>
+<tr><td><code>window</code>/<code>document</code> listeners</td><td><code>removeEventListener</code> with the same function and the same <code>capture</code> flag, or one <code>AbortController</code></td></tr>
+<tr><td>Timers</td><td><code>clearTimeout</code>/<code>clearInterval</code></td></tr>
+<tr><td>WebSocket, EventSource, BroadcastChannel</td><td><code>close()</code> or remove handlers</td></tr>
+<tr><td>Observers (Resize, Intersection, Mutation)</td><td><code>disconnect()</code></td></tr>
+<tr><td>Store/RxJS subscriptions, SDK listeners</td><td><code>unsubscribe()</code>, or prefer <code>useSyncExternalStore</code></td></tr>
+<tr><td>Third-party widgets (charts, maps)</td><td>The widget's <code>destroy()</code></td></tr>
+<tr><td>In-flight fetches</td><td><code>controller.abort()</code></td></tr>
+</table>
+<p>Classic bugs interviewers plant: removing a <em>different</em> function (<code>removeEventListener('resize', () =&gt; …)</code> or <code>handler.bind(this)</code> creates a new reference, so removal is a silent no-op; <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>); mismatched <code>capture</code> option; adding listeners in the render body instead of an Effect; and "fixing" Strict Mode's double setup with a ref guard, which hides the leak instead of fixing it (<a href="../React/lessons/0007-effects-as-synchronisation.html#cleanup">React course</a>).</p>
+<details class="ask example"><summary>a removal that removes nothing</summary><pre><code>const target = new EventTarget();
+const log = () =&gt; console.log('resize');
+target.addEventListener('resize', () =&gt; log());
+target.removeEventListener('resize', () =&gt; log());   // a different function: no effect
+target.dispatchEvent(new Event('resize'));           // still logs "resize"</code></pre></details>
+<div class="angular"><p>Angular ↔ React, Q13: <code>@HostListener</code> and template <code>(event)</code> bindings are removed by Angular automatically, like React's JSX <code>onClick</code>. Manual subscriptions are where both leak: Angular's answers are <code>takeUntilDestroyed()</code>, <code>DestroyRef.onDestroy()</code>, the unlisten function returned by <code>Renderer2.listen</code>, and the <code>async</code> pipe. React's single equivalent is the Effect cleanup function, which runs on unmount <em>and</em> before every re-run when dependencies change (Angular's <code>ngOnDestroy</code> only covers the first).</p></div>
+
+<figure>
+<svg viewBox="0 0 760 346" width="100%" role="img" aria-label="Effect lifecycle for accountId a1, change to a2, then unmount">
+<defs><marker id="cl5-8795" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="41.66666666666667" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="126.66666666666667" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">React</text><path d="M126.66666666666667,38 V340" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="295.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Your Effect</text><path d="M380.0,38 V340" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="548.3333333333334" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633.3333333333334" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Outside world</text><path d="M633.3333333333334,38 V340" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M126.66666666666667,71 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">mount: setup(a1)</text><path d="M380.0,105 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--muted)"/><text x="506.6666666666667" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">add listeners, fetch a1</text><path d="M126.66666666666667,139 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">accountId changes: cleanup(a1)</text><path d="M380.0,173 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--muted)"/><text x="506.6666666666667" y="168" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">abort a1</text><path d="M126.66666666666667,207 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">setup(a2)</text><path d="M380.0,241 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--muted)"/><text x="506.6666666666667" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">add listeners, fetch a2</text><path d="M126.66666666666667,275 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--muted)"/><text x="253.33333333333334" y="270" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">unmount: cleanup(a2)</text><path d="M380.0,309 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl5-8795)" style="stroke:var(--ok)"/><text x="506.6666666666667" y="304" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">abort a2: nothing left behind</text>
+</svg>
+<figcaption>Cleanup runs before every re-run with the old values, and once more on unmount.</figcaption>
+</figure>
+<h3><span class="tier t1">Trivial</span>Symmetric setup and cleanup</h3>
+<pre><code>useEffect(() =&gt; {
+  const onResize = () =&gt; setWidth(window.innerWidth);
+  window.addEventListener('resize', onResize, { passive: true });
+  return () =&gt; window.removeEventListener('resize', onResize);   // same reference
+}, []);</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>One AbortController for many listeners (and the fetch)</h3>
+<pre><code>useEffect(() =&gt; {
+  const controller = new AbortController();
+  const { signal } = controller;
+
+  window.addEventListener('keydown', onKeyDown, { signal });
+  document.addEventListener('visibilitychange', onVisibility, { signal });
+  socket.addEventListener('message', onMessage, { signal });          // any EventTarget accepts signal
+  fetch(`/api/accounts/${accountId}`, { signal }).then(/* … */).catch(() =&gt; {});
+
+  return () =&gt; controller.abort();       // removes every listener and cancels the request
+}, [accountId]);</code></pre>
+<p>Passing <code>signal</code> to <code>addEventListener</code> removes the listener when the signal aborts (<a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#signal">MDN: addEventListener signal</a>). One cleanup line, no reference bookkeeping, and impossible to remove the wrong function.</p>
+
+<details class="ask"><summary>What goes wrong if the dependency array is left out, or is <code>[]</code> when it should not be?</summary><p>No array: cleanup and setup run after every render, which is correct but wasteful. <code>[]</code> with a value used inside: the listener keeps the first render's value (stale closure), for example fetching the old <code>accountId</code>. List every reactive value you read, and let the lint rule check it (<a href="../React/lessons/0007-effects-as-synchronisation.html#deps">React course: dependencies</a>).</p></details>
+<h3><span class="tier t3">Advanced</span><code>useEventListener</code> that always calls the latest handler without re-subscribing</h3>
+<pre><code>import { useEffect, useEffectEvent } from 'react';
+
+export function useEventListener&lt;K extends keyof WindowEventMap&gt;(
+  type: K,
+  handler: (event: WindowEventMap[K]) =&gt; void,
+  options?: { passive?: boolean; capture?: boolean },
+) {
+  const onEvent = useEffectEvent(handler);          // reads latest props/state; not a dependency
+  const passive = options?.passive;
+  const capture = options?.capture;
+
+  useEffect(() =&gt; {
+    const controller = new AbortController();
+    window.addEventListener(type, (e) =&gt; onEvent(e), { signal: controller.signal, passive, capture });
+    return () =&gt; controller.abort();
+  }, [type, passive, capture]);                     // primitives only: an options object literal would re-subscribe every render
+}
+
+// usage: no useCallback needed, never stale, subscribed once
+useEventListener('keydown', (e) =&gt; { if (e.key === 'Escape' &amp;&amp; isOpen) close(); });</code></pre>
+<p>Before React 19.2 this was done with a "latest ref" (<code>handlerRef.current = handler</code> in a layout effect). <code>useEffectEvent</code> makes it official; Effect Events must only be called from inside Effects, not passed around or called during render (<a href="https://react.dev/reference/react/useEffectEvent">react.dev: useEffectEvent</a>). How to prove a leak is fixed: DevTools Memory → heap snapshot after mounting/unmounting the component a few times → filter "Detached" and check retainers; or the Performance monitor's "JS event listeners" count staying flat (<a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome DevTools: fix memory problems</a>).</p>
+
+<details class="ask"><summary>Do JSX handlers such as <code>onClick</code> need cleanup?</summary><p>No. React attaches them and drops them with the element. Cleanup is for subscriptions you create yourself in an Effect.</p></details>
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. In a search box, what does <code>useDeferredValue</code> reduce?</p>
+<button>The number of requests the search API receives</button>
+<button data-correct>Input lag from expensive rendering of the results</button>
+<button>The time the server takes to compute results</button>
+<button>The size of each JSON response payload received</button>
+<div class="why">It defers and makes interruptible the <em>render</em> with the new value. react.dev says it does not by itself prevent extra network requests; debounce does that.</div></div>
+
+<div class="q"><p>2. Which line stops an outdated response from overwriting newer results?</p>
+<button>Adding the query to the dependency array</button>
+<button>Wrapping the result list in React memo</button>
+<button data-correct>Returning a cleanup that aborts the request</button>
+<button>Deferring setState with a setTimeout of zero</button>
+<div class="why">Each effect run owns its request; the cleanup runs before the next run and aborts (or flags as ignored) the previous one.</div></div>
+
+<div class="q"><p>3. A context value is <code>{{ user, login }}</code> written inline. What happens?</p>
+<button>React compares the fields and skips unchanged ones</button>
+<button>Only consumers wrapped in memo will then re-render</button>
+<button>The provider throws a warning in development mode</button>
+<button data-correct>Every consumer re-renders each time the provider renders</button>
+<div class="why">A new object every render fails the <code>Object.is</code> check, so all consumers re-render, and <code>memo</code> does not shield context consumers. Fix with <code>useMemo</code>/<code>useCallback</code> or split contexts.</div></div>
+
+<div class="q"><p>4. Which fix for wasted re-renders should you usually try first?</p>
+<button data-correct>Move state down to the component using it</button>
+<button>Wrap every component in the tree with memo</button>
+<button>Replace all useState calls with one global store</button>
+<button>Convert the component into a class with lifecycles</button>
+<div class="why">Colocating state shrinks the subtree that re-renders, with no extra code to keep correct. Memoisation comes after measuring.</div></div>
+
+<div class="q"><p>5. Why does <code>removeEventListener('scroll', () =&gt; onScroll())</code> leak?</p>
+<button>Arrow functions cannot be used as event listeners</button>
+<button data-correct>It removes a different function, not the original</button>
+<button>Scroll listeners must always be marked as passive</button>
+<button>Removal only works inside an animation frame callback</button>
+<div class="why">Listeners are matched by reference (plus the capture flag). A fresh arrow never matches, so the original stays attached with everything its closure holds. Use a stored reference or an AbortController signal.</div></div>
+
+<div class="q"><p>6. Strict Mode runs your effect setup, cleanup, setup in development. Best response?</p>
+<button>Guard the setup with a ref, running once</button>
+<button>Turn off Strict Mode for that component tree</button>
+<button data-correct>Make the cleanup fully undo whatever setup did</button>
+<button>Do the subscribing directly in the render body</button>
+<div class="why">The double run exists to expose missing cleanup. A ref guard hides the bug; symmetric cleanup fixes it, and also makes dependency changes correct.</div></div>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answers</h2>
+<p>Say each answer out loud first, timed (about 90 seconds each). Then open the model answer and compare.</p>
+<details><summary>Show the model answer for Q10 (search)</summary>
+<div class="answer" id="q10">
+<p>"There are two problems: too many requests, and responses arriving out of order. For the first, I debounce the query, about 300 ms, with a small <code>useDebouncedValue</code> hook, so the input stays instant but the request fires only after a pause; I also skip queries under two characters and identical repeats. For the second, each request is tied to the query that caused it: I fetch in an Effect keyed on the debounced query and return a cleanup that aborts the previous request with an <code>AbortController</code>, so a slow response for 'ap' can never overwrite the results for 'app'. If the API can't be aborted, I use React's <code>ignore</code>-flag pattern in the cleanup.</p>
+<p>In production I'd rather use TanStack Query or RTK Query: the query key includes the search term, so results are cached per term, duplicates are deduped, going back to a previous term is instant thanks to <code>staleTime</code>, and the <code>signal</code> the library passes to my fetcher aborts outdated requests. <code>placeholderData: keepPreviousData</code> keeps the old list visible while the next loads. If filtering is client-side and rendering is the bottleneck, <code>useDeferredValue</code> plus a memoised list keeps typing smooth; it's not a debounce and doesn't reduce requests. In Angular this whole thing is <code>debounceTime</code>, <code>distinctUntilChanged</code> and <code>switchMap</code>; in React it's a debounced value plus cleanup or a keyed query cache."</p>
+</div></details>
+<details><summary>Show the model answer for Q11 (prop drilling and re-renders)</summary>
+<div class="answer" id="q11">
+<p>"I treat them as two problems. For prop drilling, my first tool is composition: the component that owns the data renders the consumer and passes it down as <code>children</code> or a slot prop, so intermediate layout components never see the data. Then I check whether state is in the right place; often it can move down to where it's used. For values that are truly global and change rarely, like the session, theme, locale or feature flags, I use context, wrapped in a custom hook that throws outside its provider. Server data goes in a query cache, and frequently changing shared client state goes in a store such as Redux Toolkit or Zustand, read through selectors.</p>
+<p>For re-renders: context re-renders every consumer when its value changes, and <code>memo</code> doesn't stop that, so I memoise the value, split state from actions and split contexts by concern, and move to a store with selectors once consumers need different slices. Within the tree I prefer structural fixes, moving state down and passing children, before <code>memo</code>, <code>useCallback</code> and <code>useMemo</code>, and I apply those only where the React Profiler shows real cost; with React Compiler most of that memoisation is automatic. Selectors must return stable values, primitives or memoised selectors, otherwise they re-render every time. The Angular analogy is DI services instead of drilling, and OnPush or signals instead of memo and selectors."</p>
+</div></details>
+<details><summary>Show the model answer for Q13 (listener leaks)</summary>
+<div class="answer" id="q13">
+<p>"A listener leaks when it outlives the component: the target, say <code>window</code>, keeps a reference to the handler, the handler's closure keeps component state and sometimes detached DOM nodes, and the handler may even keep calling <code>setState</code> on an unmounted component. In React the rule is: any subscription made in an Effect is undone in that Effect's cleanup, which runs on unmount and before every re-run when dependencies change.</p>
+<p>Practically: JSX handlers like <code>onClick</code> are managed by React, so the risk is manual <code>addEventListener</code>, timers, sockets, observers, store subscriptions and third-party widgets. I remove listeners with the same function reference and capture flag, never a fresh arrow or a <code>bind</code> result. My preferred pattern is one <code>AbortController</code> per Effect: pass its <code>signal</code> to every <code>addEventListener</code> and <code>fetch</code>, and the cleanup is just <code>controller.abort()</code>. For reusable cases I write a <code>useEventListener</code> hook with <code>useEffectEvent</code>, so the handler always sees fresh state without re-subscribing. Strict Mode's double setup in development is my early warning; I fix the cleanup rather than guarding with a ref. To verify, I take heap snapshots after mounting and unmounting, look for detached nodes and growing listener counts. It's the same discipline as <code>takeUntilDestroyed</code> or <code>DestroyRef</code> in Angular."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Debounce or throttle for search?"</summary>
+<p>Debounce: you want the request for the final, settled term. Throttle suits continuous signals where intermediate values matter (scroll position, resize, live price drag). For type-ahead with very fast servers, some teams use a short debounce plus cancellation; the cancellation is not optional either way (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>).</p></details>
+<details><summary>"Why not debounce the onChange handler with lodash directly?"</summary>
+<p>You can, but a debounced function created during render is a new function every render (so the timer resets or multiplies) unless you memoise it, and its pending call must be cancelled on unmount. Debouncing the <em>value</em> with a hook keeps the input controlled, makes cleanup automatic, and composes with query keys.</p></details>
+<details><summary>"Isn't fetching in useEffect an anti-pattern?"</summary>
+<p>react.dev lists its downsides (no caching, waterfalls, race conditions you must handle yourself, nothing on the server) and recommends a framework's data loading or a client cache like TanStack Query (<a href="https://react.dev/learn/synchronizing-with-effects#what-are-good-alternatives-to-data-fetching-in-effects">react.dev: alternatives</a>). Effects are fine for small cases if you write the cleanup; for a real product I use the library.</p></details>
+<details><summary>"When is context fine for frequently changing values?"</summary>
+<p>When few components consume it and they all need the whole value anyway (a form's local state), or when the subtree under the provider is small. Otherwise use a store with selectors, or pass a stable store instance through context and subscribe to slices (that is how React-Redux works).</p></details>
+<details><summary>"Does React Compiler make all of this obsolete?"</summary>
+<p>It removes most manual <code>memo</code>/<code>useMemo</code>/<code>useCallback</code>, but not architecture: context still re-renders all consumers on change, misplaced state still re-renders big subtrees of work, and race conditions and cleanup are untouched. It also skips code that breaks the Rules of React, so purity matters more, not less.</p></details>
+<details><summary>"A component sets state after unmount: is that a leak?"</summary>
+<p>Since React 18 the old "can't perform a state update on an unmounted component" warning is gone, because the update itself is harmless. The real problem is what kept the callback alive (a listener, a timer, a request); fix that with cleanup, and the late <code>setState</code> disappears with it.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://react.dev/learn/synchronizing-with-effects">Synchronizing with Effects</a>, <a href="https://react.dev/learn/you-might-not-need-an-effect">You Might Not Need an Effect</a>, <a href="https://react.dev/reference/react/useDeferredValue">useDeferredValue</a>, <a href="https://react.dev/learn/passing-data-deeply-with-context">Passing data deeply with context</a>, <a href="https://tanstack.com/query/latest/docs/framework/react/overview">TanStack Query</a>.</li>
+<li>React course depth: <a href="../React/lessons/0005-render-commit-and-rerenders.html">re-renders and fixes</a>, <a href="../React/lessons/0007-effects-as-synchronisation.html">effects and cleanup</a>, and the planned <a href="../React/reference/syllabus.html">Days 11, 13, 17, 18, 22, 34</a>.</li>
+<li>Related here: <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span> (debounce)</a>, <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span> (DOM events and leaks)</a>, <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span> (performance)</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span> (Observer, composition, hooks as pattern)</a>, <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span> (Redux selectors)</a>.</li>
+<li>Back: <a href="0045-final-mock.html">lesson <span data-ln="0045">45</span></a>, the end of the core course. Next: <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">47</span>, state across navigation and forms</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux and GraphQL reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "live-code the search component with me under a timer" or "convert my RxJS typeahead to React".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

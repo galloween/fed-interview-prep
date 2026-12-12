@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>52 · Extension architecture, Manifest V3 and the service worker</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 52</span><!--/crumbs--> · answers e1 (Manifest V2 vs V3), e2 (architecture and components), e3 (service worker lifecycle)</p>
+<h1>Extension architecture, Manifest V3 and the service worker</h1>
+<p><strong>Today's win:</strong> you can draw an extension's parts from memory, say which code runs where with which powers, explain what Manifest V3 changed and why, and write a service worker that survives being killed at any moment.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">Chrome: extension service worker lifecycle</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>. Runnable code: <a href="../examples/mv3-demo/README.md">the MV3 demo extension</a>. Facts checked December 2026; browser versions matter and are stated.</p>
+
+<h2 id="start">Start here: what is an extension? One click, traced</h2>
+<p>A <strong>browser extension</strong> is a folder of ordinary web files (JSON, JavaScript, HTML, CSS) that you install <em>into the browser</em>. A website runs only while you visit it and only inside its own origin. An extension stays installed, can add buttons to the browser itself and, with your permission, can read and change other people's web pages.</p>
+<p class="muted">Reminder: an <strong>origin</strong> is scheme, host and port together (<a href="0012-networking-storage.html#origin-site">lesson <span data-ln="0012">17</span></a>).</p>
+<div class="plain"><p>There is no server and no single "app". The folder contains several small programs, the browser starts each one when it is needed, and they can only talk by sending messages to each other, a bit like a few tiny services that share a database (<code>chrome.storage</code>).</p></div>
+<p>Take the smallest useful example: <strong>"Link counter"</strong>. You click its toolbar icon, press <em>Count</em>, and it tells you how many links the current page has. The whole package is four files.</p>
+<pre><code>// manifest.json: the table of contents the browser reads first
+{
+  "manifest_version": 3,
+  "name": "Link counter",
+  "version": "1.0.0",
+  "action": { "default_popup": "popup.html" },          // the toolbar button and its panel
+  "background": { "service_worker": "sw.js" },          // the background program
+  "permissions": ["activeTab", "scripting"]             // what it asks to be allowed to do
+}
+
+&lt;!-- popup.html: a tiny web page shown under the toolbar button --&gt;
+&lt;button id="count"&gt;Count&lt;/button&gt; &lt;output id="out"&gt;&lt;/output&gt;
+&lt;script src="popup.js"&gt;&lt;/script&gt;
+
+// popup.js
+document.getElementById('count').addEventListener('click', async () =&gt; {
+  const reply = await chrome.runtime.sendMessage({ type: 'count' });
+  document.getElementById('out').textContent = reply.total;
+});
+
+// sw.js
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) =&gt; {
+  if (message.type !== 'count') return false;
+  chrome.tabs.query({ active: true, currentWindow: true })
+    .then(([tab]) =&gt; chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () =&gt; document.links.length,               // this line runs INSIDE the web page's tab
+    }))
+    .then(([{ result }]) =&gt; sendResponse({ total: result }));
+  return true;                                          // "I will answer later" (see E3)
+});</code></pre>
+<figure>
+<svg viewBox="0 0 760 458" width="100%" role="img" aria-label="Sequence: the user opens the popup and presses Count, the popup messages the service worker, the worker injects a function into the tab, and the result travels back.">
+<defs><marker id="s50a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="95" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">You</text>
+<path d="M95,38V452" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="196" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="285" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Popup</text>
+<path d="M285,38V452" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="386" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="475" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Service worker</text>
+<path d="M475,38V452" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="576" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="665" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Page tab</text>
+<path d="M665,38V452" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<path d="M95,76H283" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50a)"/>
+<text x="190" y="70" font-size="12" text-anchor="middle" style="fill:var(--fg)">click toolbar icon</text>
+<text x="285" y="110" font-size="12" text-anchor="middle" style="fill:var(--accent)">activeTab: access to this tab</text>
+<path d="M95,152H283" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50a)"/>
+<text x="190" y="146" font-size="12" text-anchor="middle" style="fill:var(--fg)">press Count</text>
+<path d="M285,190H473" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50a)"/>
+<text x="380" y="184" font-size="12" text-anchor="middle" style="fill:var(--fg)">sendMessage({type:"count"})</text>
+<text x="475" y="224" font-size="12" text-anchor="middle" style="fill:var(--accent)">worker starts if it was stopped</text>
+<path d="M475,266H663" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50a)"/>
+<text x="570" y="260" font-size="12" text-anchor="middle" style="fill:var(--fg)">scripting.executeScript(func)</text>
+<path d="M665,304H477" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s50a)"/>
+<text x="570" y="298" font-size="12" text-anchor="middle" style="fill:var(--fg)">result: 42</text>
+<path d="M475,342H287" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s50a)"/>
+<text x="380" y="336" font-size="12" text-anchor="middle" style="fill:var(--fg)">sendResponse({total: 42})</text>
+<path d="M285,380H97" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s50a)"/>
+<text x="190" y="374" font-size="12" text-anchor="middle" style="fill:var(--fg)">shows 42</text>
+<text x="475" y="414" font-size="12" text-anchor="middle" style="fill:var(--accent)">idle about 30 s: stopped again</text>
+</svg>
+<figcaption>One user action crosses three separate JavaScript programs.</figcaption>
+</figure>
+<table>
+<tr><th>Step</th><th>What happens</th><th>Term for it</th></tr>
+<tr><td>Install</td><td>The browser reads <code>manifest.json</code> and warns the user about risky requests; none of these two permissions shows a warning (<a href="https://developer.chrome.com/docs/extensions/reference/permissions-list">permissions list</a>)</td><td>manifest, permissions</td></tr>
+<tr><td>Click the icon</td><td><code>popup.html</code> opens; the click also grants temporary access to the current tab</td><td>action, popup, <a href="https://developer.chrome.com/docs/extensions/develop/concepts/activeTab">activeTab</a></td></tr>
+<tr><td>Press Count</td><td>The popup cannot see the page's DOM (it is a different document), so it asks the background program</td><td>message passing</td></tr>
+<tr><td>Inject</td><td>The function is copied into the tab and run there</td><td>content script / scripting (<a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span></a>)</td></tr>
+<tr><td>Close the popup</td><td>The popup document is destroyed, variables and all (<a href="https://developer.chrome.com/docs/extensions/develop/ui/add-popup">popup docs</a>)</td><td>keep state in <code>chrome.storage</code></td></tr>
+</table>
+<details class="ask"><summary>Why not let the popup do all of this itself?</summary><p>Here it could: a popup is an extension page and may call <code>chrome.scripting</code> directly. The worker earns its place when work must continue after the popup closes, or must react to events while no popup exists (alarms, messages from content scripts).</p></details>
+<details class="ask"><summary>Which of these files can see the web page?</summary><p>None of the four directly. Only code injected into the tab (the <code>func</code> here, or a content script) touches the page DOM. That separation is the security model: the powerful parts are kept away from untrusted pages.</p></details>
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Manifest</dt><dd><code>manifest.json</code>: the declaration of entry points, permissions and version (<code>manifest_version: 3</code>). The browser reads it before running any of your code.</dd>
+<dt>Extension service worker</dt><dd>The event-driven background context of MV3. No DOM, started for events, stopped when idle (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">lifecycle</a>).</dd>
+<dt>Content script</dt><dd>Your code running inside a web page's frame, by default in an <em>isolated world</em> (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">docs</a>; full lesson: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span></a>).</dd>
+<dt>Extension page</dt><dd>Any HTML file in your package opened on the <code>chrome-extension://&lt;id&gt;</code> origin: popup, options, side panel, DevTools page, offscreen document, a full tab.</dd>
+<dt>Host permissions</dt><dd>Match patterns naming the sites the extension may touch, listed apart from API permissions in MV3 (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/declare-permissions">declare permissions</a>).<details class="ask example"><summary>match patterns</summary><pre><code>"https://shop.example.com/*"   // one host, https only
+"https://*.example.com/*"      // example.com and its subdomains
+"&lt;all_urls&gt;"                   // every site</code></pre></details></dd>
+<dt>Web accessible resources</dt><dd>Package files that web pages are allowed to load; nothing is accessible by default (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/web-accessible-resources">reference</a>).<details class="ask example"><summary>a page loading a packaged image</summary><pre><code>// content script
+img.src = chrome.runtime.getURL('icon.png');   // chrome-extension://&lt;id&gt;/icon.png
+// the page's document loads it only if icon.png is listed as web accessible</code></pre></details></dd>
+<dt>declarativeNetRequest (DNR)</dt><dd>Rules that the browser evaluates to block, redirect or modify requests without running your code per request (<a href="https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest">API</a>).</dd>
+</dl>
+<div class="plain"><p><strong>Manifest</strong> = the form you hand the browser: "here are my files and what I want to do". <strong>Service worker</strong> = a background script that is only awake while there is something to handle. <strong>Content script</strong> = your script dropped into a web page. <strong>Extension page</strong> = your own HTML screens. <strong>API permission</strong> = may I use this browser feature; <strong>host permission</strong> = on which sites. <strong>Offscreen document</strong> = an invisible page you create only because the worker has no DOM.</p></div>
+
+<h2 id="arch"><span class="secno">2. </span>Mental model: several small programs, one package</h2>
+<div class="plain"><p>Ask two questions about any piece of code: <em>whose origin is it on</em> (mine, or the web page's?) and <em>how long does it live</em>? Those two answers tell you what it can do and what it forgets.</p></div>
+<figure>
+<svg viewBox="0 0 760 390" width="100%" role="img" aria-label="Extension architecture: extension pages and the service worker share the extension origin and chrome APIs; content scripts live inside web page frames and talk to the service worker by message passing; storage is shared.">
+  <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:none;stroke:var(--rule)" stroke-width="1.5">
+    <rect x="10" y="30" width="420" height="350" rx="12"/>
+    <rect x="510" y="30" width="240" height="250" rx="12"/>
+  </g>
+  <g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+    <rect x="30" y="55" width="180" height="200" rx="8"/>
+    <rect x="240" y="110" width="170" height="90" rx="8" style="stroke:var(--accent)"/>
+    <rect x="30" y="300" width="380" height="60" rx="8"/>
+    <rect x="530" y="60" width="200" height="90" rx="8" style="stroke:var(--accent)"/>
+    <rect x="530" y="170" width="200" height="90" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="220" y="20">Extension origin (chrome-extension://id)</text>
+    <text x="630" y="20">A web page tab</text>
+    <text x="120" y="80">Extension pages</text>
+    <text x="325" y="138">Service worker</text>
+    <text x="220" y="325">chrome.storage (local, sync, session)</text>
+    <text x="630" y="88">Content script</text>
+    <text x="630" y="198">Page's own JavaScript</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle">
+    <text x="120" y="108">popup</text><text x="120" y="130">options page</text><text x="120" y="152">side panel</text>
+    <text x="120" y="174">DevTools page</text><text x="120" y="196">offscreen document</text><text x="120" y="232">DOM + extension APIs</text>
+    <text x="325" y="162">events, no DOM</text><text x="325" y="182">stopped when idle</text>
+    <text x="220" y="345">the shared, durable state</text>
+    <text x="630" y="112">isolated world</text><text x="630" y="132">few chrome.* APIs</text>
+    <text x="630" y="222">main world, untrusted</text><text x="630" y="242">no chrome.* for you</text>
+    <text x="470" y="96">messages</text>
+  </g>
+  <g style="stroke:var(--muted);fill:none" stroke-width="1.5">
+    <path d="M212,155 L238,155" marker-start="url(#a1)" marker-end="url(#a1)"/>
+    <path d="M412,135 L528,105" marker-start="url(#a1)" marker-end="url(#a1)"/>
+    <path d="M325,202 L325,298" marker-start="url(#a1)" marker-end="url(#a1)"/>
+    <path d="M630,152 L630,168" marker-start="url(#a1)" marker-end="url(#a1)"/>
+    <path d="M120,257 L120,298" marker-start="url(#a1)" marker-end="url(#a1)"/>
+  </g>
+</svg>
+<figcaption>The service worker is the hub, not the brain that stays awake. Content scripts sit in hostile territory and reach it only through messages.</figcaption>
+</figure>
+
+<table>
+<tr><th>Component</th><th>Declared with</th><th>Lives</th><th>Use it for</th></tr>
+<tr><td>Service worker</td><td><code>background.service_worker</code></td><td>While handling events</td><td>Coordination, privileged APIs, network calls</td></tr>
+<tr><td>Content script</td><td><code>content_scripts</code> or <code>chrome.scripting</code></td><td>As long as the document</td><td>Reading and changing pages</td></tr>
+<tr><td><a href="https://developer.chrome.com/docs/extensions/develop/ui/add-popup">Popup</a></td><td><code>action.default_popup</code></td><td>Until focus leaves it; cannot be kept open</td><td>Quick actions and status</td></tr>
+<tr><td>Options page</td><td><code>options_page</code> / <code>options_ui</code></td><td>While its tab or dialog is open</td><td>Settings</td></tr>
+<tr><td><a href="https://developer.chrome.com/docs/extensions/reference/api/sidePanel">Side panel</a></td><td><code>side_panel</code> + <code>sidePanel</code> permission (Chrome 114+; <code>open()</code> 116+, needs a user gesture)</td><td>Stays open across tab switches</td><td>Persistent companion UI</td></tr>
+<tr><td><a href="https://developer.chrome.com/docs/extensions/how-to/devtools/extend-devtools">DevTools page</a></td><td><code>devtools_page</code></td><td>One per open DevTools window</td><td>Custom panels; inspecting the page</td></tr>
+<tr><td><a href="https://developer.chrome.com/docs/extensions/reference/api/offscreen">Offscreen document</a></td><td><code>offscreen</code> permission, created at run time (Chrome 109+)</td><td>Until closed (audio reason: 30 s of silence)</td><td>DOM parsing, audio, clipboard for the DOM-less worker</td></tr>
+<tr><td><a href="https://developer.chrome.com/docs/extensions/reference/manifest/web-accessible-resources">Web accessible resources</a></td><td><code>web_accessible_resources</code></td><td>Static files</td><td>Images, frames or scripts a page must load</td></tr>
+</table>
+<p>Two traps worth saying aloud. An offscreen document supports only the <code>runtime</code> extension API and you may have only one per profile. A web accessible resource lets listed sites probe for your extension (fingerprinting) and attack that file, so list the minimum; <code>use_dynamic_url</code> makes URLs change per session.</p>
+
+<table>
+<tr><th>I need to…</th><th>Put it in</th><th>Not in</th></tr>
+<tr><td>Change what a web page shows</td><td>Content script</td><td>Worker (no DOM, not on that page)</td></tr>
+<tr><td>Call my API with the user's session or token</td><td>Service worker</td><td>Content script (page origin, CORS, <a href="https://developer.chrome.com/docs/extensions/develop/concepts/network-requests">network requests</a>)</td></tr>
+<tr><td>React to a schedule or a browser event</td><td>Service worker + alarms</td><td>Popup (usually closed)</td></tr>
+<tr><td>Show a form of settings</td><td>Options page</td><td>Injected UI</td></tr>
+<tr><td>Read a variable the page's own script created</td><td>Main-world script (<a href="0051-extensions-content-scripts-worlds-iframes.html#worlds"><span data-ln="0051">53</span></a>)</td><td>Isolated content script</td></tr>
+</table>
+<details class="ask"><summary>Why split an extension into so many parts instead of one program?</summary><p>Privilege separation. A web page can be hostile, and code running next to it may be attacked, so that code gets very few APIs. The parts with power (cookies, tabs, network on any permitted host) run in a separate extension process and accept only messages they validate (<a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>).</p></details>
+<details class="ask"><summary>What is the difference between permissions and host_permissions?</summary><p><code>permissions</code> names browser features (<code>storage</code>, <code>alarms</code>, <code>scripting</code>). <code>host_permissions</code> names sites. Injecting a script usually needs both: the <code>scripting</code> API and access to that site. Detail: <a href="0052-extensions-messaging-permissions-security.html#permissions"><span data-ln="0052">54</span> permissions</a>.</p></details>
+<details class="ask example"><summary>a feature, and where it may be used</summary><pre><code>"permissions": ["scripting"],                        // may use chrome.scripting
+"host_permissions": ["https://shop.example.com/*"]   // ...on this site
+// executeScript into a https://bank.example tab is refused: no host access</code></pre></details>
+<details class="ask"><summary>What breaks if the popup holds the state?</summary><p>Everything is lost as soon as the user clicks elsewhere: the popup closes and its document is destroyed. Write to <code>chrome.storage</code> as the user acts, and read it back when the popup opens.</p></details>
+<h3><span class="tier t1">Trivial</span>A manifest that shows the shape</h3>
+<pre><code>{
+  "manifest_version": 3,
+  "name": "Price watcher",
+  "version": "1.0.0",
+  "background": { "service_worker": "sw.js", "type": "module" },
+  "action": { "default_popup": "popup.html" },
+  "options_page": "options.html",
+  "content_scripts": [
+    { "matches": ["https://shop.example.com/*"], "js": ["content.js"] }
+  ],
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://api.example.com/*"],
+  "optional_host_permissions": ["https://*/*"]
+}</code></pre>
+
+<h2 id="mv3"><span class="secno">3. </span>Manifest V2 vs V3</h2>
+<div class="plain"><p>Manifest V2 and V3 are two versions of the extension platform's rules. V3 says: your background code does not stay running, you do not download code after review, and you describe network blocking as rules instead of running a function on every request.</p></div>
+<figure>
+<svg viewBox="0 0 480 185" width="100%" role="img" aria-label="Two timelines. The MV2 persistent background page is alive for the whole browser session. The MV3 service worker runs only in short stretches that start with an event and is stopped in between." style="max-width:480px">
+<text x="10" y="20" font-size="14" text-anchor="start" style="fill:var(--fg)" font-weight="700">MV2 persistent background page</text>
+<rect x="10" y="30" width="460" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="1.5"/>
+<text x="240" y="49" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">alive for the whole browser session</text>
+<text x="10" y="92" font-size="14" text-anchor="start" style="fill:var(--fg)" font-weight="700">MV3 service worker</text>
+<rect x="40" y="102" width="90" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="85.0" y="121" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">running</text>
+<text x="40" y="154" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">&#8593; event</text>
+<rect x="200" y="102" width="70" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="235.0" y="121" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">running</text>
+<text x="200" y="154" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">&#8593; event</text>
+<rect x="360" y="102" width="90" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="405.0" y="121" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">running</text>
+<text x="360" y="154" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">&#8593; event</text>
+<text x="165" y="121" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">stopped</text>
+<text x="315" y="121" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">stopped</text>
+<text x="470" y="175" font-size="12.5" text-anchor="end" style="fill:var(--muted)">time &#8594;</text>
+</svg>
+<figcaption>Each new running block starts from nothing: global variables from the previous block are gone. MV2 also allowed non-persistent event pages, which behaved more like the lower line.</figcaption>
+</figure>
+<table>
+<tr><th>Topic</th><th>MV2</th><th>MV3</th></tr>
+<tr><td>Background</td><td>Background page, persistent or event page, with a DOM</td><td><a href="https://developer.chrome.com/docs/extensions/develop/migrate/what-is-mv3">Service worker</a>, no DOM, always non-persistent in Chrome</td></tr>
+<tr><td>Changing requests</td><td>Blocking <code>webRequest</code></td><td><code>declarativeNetRequest</code>; <code>webRequestBlocking</code> is <a href="https://developer.chrome.com/docs/extensions/reference/api/webRequest">only for policy-installed extensions</a>. Observing with <code>webRequest</code> remains</td></tr>
+<tr><td>Remote code</td><td>Allowed with a CSP allowance</td><td><a href="https://developer.chrome.com/docs/extensions/develop/migrate/improve-security">Not allowed</a>: all logic ships in the package (configuration and data may still be fetched). Separate, user-enabled <a href="https://developer.chrome.com/docs/extensions/reference/api/userScripts">userScripts API</a> covers user-supplied scripts</td></tr>
+<tr><td>CSP</td><td>A string, could be relaxed</td><td>Object with <code>extension_pages</code> and <code>sandbox</code>; <a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-security-policy">minimum</a> <code>script-src 'self' 'wasm-unsafe-eval'; object-src 'self'</code>: no <code>unsafe-eval</code>, no inline script</td></tr>
+<tr><td>Site access</td><td>Mixed into <code>permissions</code></td><td><code>host_permissions</code> / <code>optional_host_permissions</code></td></tr>
+<tr><td>Injection</td><td><code>tabs.executeScript</code> with code strings</td><td><a href="https://developer.chrome.com/docs/extensions/develop/migrate/api-calls"><code>chrome.scripting</code></a> with bundled <code>files</code> or a <code>func</code></td></tr>
+<tr><td>Toolbar</td><td><code>browser_action</code>, <code>page_action</code></td><td>One <code>action</code> API</td></tr>
+<tr><td>Async style</td><td>Callbacks</td><td>Promises on most methods (event listeners are still callbacks)</td></tr>
+</table>
+
+<details class="ask"><summary>Why did Chrome replace the background page with a service worker?</summary><p>A background page was a whole hidden document that could stay in memory for as long as the browser ran, one per extension. A worker is started for an event and stopped afterwards, so idle extensions cost little. The price is that you must write restartable code.</p></details>
+<details class="ask"><summary>declarativeNetRequest versus webRequest: what exactly is the difference?</summary><p>With blocking <code>webRequest</code> the browser pauses the request, calls <em>your function</em>, and waits for the answer. With DNR you hand over a list of rules in advance and the browser matches them itself.</p><table><tr><th></th><th>Blocking webRequest</th><th>DNR</th></tr><tr><td>Decision logic</td><td>Any JavaScript</td><td>Fixed conditions and actions</td></tr><tr><td>Extension sees each request</td><td>Yes</td><td>No</td></tr><tr><td>Limits</td><td>Your own speed</td><td>Rule quotas</td></tr></table><p>Quotas to know roughly: at least 30,000 static rules are guaranteed; 30,000 dynamic rules (Chrome 121+, of which at most 5,000 of the riskier kinds such as redirect); 5,000 session rules (<a href="https://developer.chrome.com/docs/extensions/reference/api/declarativeNetRequest">API reference</a>).</p></details>
+<details class="ask"><summary>What counts as remote code, and can I still use a server?</summary><p>Remote code is anything executed that did not ship in the reviewed package: a CDN script, a downloaded module, a string given to <code>eval</code>. A server may still send data (JSON, feature flags, rule lists). The one exception path is the <a href="https://developer.chrome.com/docs/extensions/reference/api/userScripts">userScripts API</a> for user-script managers: it needs the permission plus a toggle the user switches on ("Allow User Scripts" from Chrome 138, Developer mode before).</p></details>
+<h3 id="status">Status of the phase-out (Chrome)</h3>
+<p>From the <a href="https://developer.chrome.com/docs/extensions/develop/migrate/mv2-deprecation-timeline">official timeline</a>: MV2 began to be disabled on stable Chrome on 9 October 2024; Chrome 138 (July 2025) disabled it for everyone with no re-enable, and was the last version to honour the enterprise policy; Chrome 139 removed MV2 support; the remaining MV2 items were removed from the Chrome Web Store on 31 August 2026.</p>
+<h3 id="firefox">Firefox differs</h3>
+<ul>
+<li>Mozilla stated it <a href="https://blog.mozilla.org/addons/2024/03/13/manifest-v3-manifest-v2-march-2024-update/">has no plans to deprecate MV2</a> (March 2024, with at least 12 months' notice if that changes).</li>
+<li>Firefox MV3 <a href="https://blog.mozilla.org/addons/2024/03/13/manifest-v3-manifest-v2-march-2024-update/">keeps blocking <code>webRequest</code></a> and also offers DNR.</li>
+<li>Firefox runs MV3 background code as an <em>event page</em> (with a DOM), not a service worker. To support both, declare <code>"scripts"</code> and <code>"service_worker"</code> with the same file; Chrome 121+ and Firefox 121+ each take their own (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background">MDN: background</a>).</li>
+<li>Host permissions can be revoked by the user at any time; check before relying on them (<a href="https://extensionworkshop.com/documentation/develop/manifest-v3-migration-guide/">migration guide</a>).</li>
+</ul>
+
+<h3><span class="tier t2">Intermediate</span>The same job in MV3: rules and injection</h3>
+<pre><code>// Needs "declarativeNetRequest" in permissions (or ...WithHostAccess plus host permissions).
+await chrome.declarativeNetRequest.updateDynamicRules({
+  removeRuleIds: [1],
+  addRules: [{
+    id: 1,
+    priority: 1,
+    action: { type: 'block' },
+    condition: { urlFilter: '||tracker.example', resourceTypes: ['script', 'xmlhttprequest'] },
+  }],
+});
+
+// Needs "scripting" plus a host permission or activeTab.
+chrome.action.onClicked.addListener(async (tab) =&gt; { // fires only with no default_popup
+  const [{ result }] = await chrome.scripting.executeScript({
+    target: { tabId: tab.id! },
+    func: (selector: string) =&gt; document.querySelectorAll(selector).length,
+    args: ['a[href]'], // func is serialised: closures are lost, pass data as args
+  });
+  console.log(result);
+});</code></pre>
+<p><a href="https://developer.chrome.com/docs/extensions/develop/concepts/activeTab"><code>activeTab</code></a> grants temporary access to the current tab after a user gesture, without a broad install warning. More in <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">54</span>: messaging, permissions and security</a>.</p>
+<details class="ask example"><summary>what that urlFilter matches</summary><pre><code>// urlFilter: '||tracker.example'   (|| means "start of a domain name")
+// blocked:      https://tracker.example/t.js
+// blocked:      https://cdn.tracker.example/t.js
+// not blocked:  https://nottracker.example/t.js</code></pre></details>
+
+<h2 id="sw"><span class="secno">4. </span>Service worker lifecycle</h2>
+<div class="plain"><p>Think of a serverless function inside the browser: an event arrives, a fresh process runs your file from the top, handles the event, and is thrown away when quiet. Anything you only kept in a variable is gone.</p></div>
+<figure>
+<svg viewBox="0 0 760 170" width="100%" role="img" aria-label="Lifecycle: stopped, then an event starts the worker which runs top-level code and registers listeners, then handles events, goes idle, and after about thirty seconds is stopped again, losing all variables while storage survives.">
+<defs><marker id="s50b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="10" y="40" width="130" height="55" rx="8"/><rect x="215" y="40" width="160" height="55" rx="8"/><rect x="450" y="40" width="130" height="55" rx="8"/><rect x="650" y="40" width="100" height="55" rx="8"/></g>
+<g style="fill:var(--fg)" font-size="13" text-anchor="middle"><text x="75" y="72">Stopped</text><text x="295" y="63">Starting: top-level</text><text x="295" y="81">code adds listeners</text><text x="515" y="72">Handling events</text><text x="700" y="72">Idle</text></g>
+<g style="stroke:var(--muted);fill:none" stroke-width="1.5"><path d="M140,67H213" marker-end="url(#s50b)"/><path d="M375,67H448" marker-end="url(#s50b)"/><path d="M580,67H648" marker-end="url(#s50b)"/><path d="M700,95V135H75V97" marker-end="url(#s50b)"/><path d="M680,40V18H540V38" marker-end="url(#s50b)"/></g>
+<g style="fill:var(--muted)" font-size="11.5" text-anchor="middle"><text x="177" y="58">event</text><text x="610" y="13">new event: timer resets</text><text x="388" y="153">about 30 s idle: variables and timers are lost; storage stays</text></g>
+</svg>
+<figcaption>The lifecycle is a loop you will go round many times a day.</figcaption>
+</figure>
+<p><strong>Start:</strong> on first install or update, the worker gets the web <code>install</code> event, then <code>chrome.runtime.onInstalled</code> (reason <code>install</code>, <code>update</code> or <code>chrome_update</code>), then <code>activate</code>. When a profile starts, <code>runtime.onStartup</code> fires. After that it is started on demand by events: a message, a toolbar click, an alarm, a navigation event, a command.</p>
+<p class="muted">Reminder: an <strong>event</strong> is handled as a task on the worker's event loop, one at a time (<a href="0001-event-loop.html#model">lesson <span data-ln="0001">7</span></a>).</p>
+<p><strong>Termination</strong> (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">Chrome rules</a>):</p>
+<ul>
+<li>after 30 seconds of inactivity (an event or an extension API call resets the timer);</li>
+<li>when one request (event or API call) takes longer than 5 minutes;</li>
+<li>when a <code>fetch()</code> response takes more than 30 seconds to arrive.</li>
+</ul>
+<table>
+<tr><th>Chrome</th><th>What extends the lifetime</th></tr>
+<tr><td>109</td><td>Messages from an offscreen document</td></tr>
+<tr><td>110</td><td>Extension API calls reset the idle timer</td></tr>
+<tr><td>114</td><td>Messages sent over a long-lived port (merely opening one no longer does)</td></tr>
+<tr><td>116</td><td>Active WebSocket traffic; some user-prompt APIs may exceed 5 minutes</td></tr>
+<tr><td>118</td><td>An active <code>chrome.debugger</code> session</td></tr>
+</table>
+<p>(A native messaging connection has kept it alive since Chrome 105.) The rule to state in an interview: <strong>design for termination; do not fight it</strong>.</p>
+
+<figure>
+<svg viewBox="0 0 760 382" width="100%" role="img" aria-label="Sequence: a message arrives while the worker is stopped; the browser starts it, the top-level code registers the listener, the event is delivered, state is read from storage and a reply is sent.">
+<defs><marker id="s50c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="95" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Content script</text>
+<path d="M95,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="196" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="285" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Browser</text>
+<path d="M285,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="386" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="475" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">New worker</text>
+<path d="M475,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="576" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="665" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">chrome.storage</text>
+<path d="M665,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<text x="475" y="72" font-size="12" text-anchor="middle" style="fill:var(--accent)">worker is currently stopped</text>
+<path d="M95,114H283" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50c)"/>
+<text x="190" y="108" font-size="12" text-anchor="middle" style="fill:var(--fg)">sendMessage</text>
+<path d="M285,152H473" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50c)"/>
+<text x="380" y="146" font-size="12" text-anchor="middle" style="fill:var(--fg)">start, run file top to bottom</text>
+<text x="475" y="186" font-size="12" text-anchor="middle" style="fill:var(--accent)">onMessage.addListener runs now</text>
+<path d="M285,228H473" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50c)"/>
+<text x="380" y="222" font-size="12" text-anchor="middle" style="fill:var(--fg)">deliver the message</text>
+<path d="M475,266H663" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s50c)"/>
+<text x="570" y="260" font-size="12" text-anchor="middle" style="fill:var(--fg)">get state</text>
+<path d="M665,304H477" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s50c)"/>
+<text x="570" y="298" font-size="12" text-anchor="middle" style="fill:var(--fg)">state</text>
+<path d="M475,342H97" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s50c)"/>
+<text x="285" y="336" font-size="12" text-anchor="middle" style="fill:var(--fg)">sendResponse</text>
+</svg>
+<figcaption>Why listeners must be added synchronously: delivery follows straight after the first run of the file.</figcaption>
+</figure>
+<details class="ask"><summary>What exactly goes wrong if I add a listener after an await?</summary><p>The browser starts the worker, the file finishes its first run with no listener for that event, and the event that woke the worker has nobody to go to. It often works during development, because an open DevTools keeps the worker alive and the listener from an earlier run is still there.</p></details>
+<details class="ask"><summary>setTimeout, alarms or an offscreen document: which do I use?</summary><table><tr><th>Need</th><th>Use</th></tr><tr><td>A few hundred ms of debounce during one event</td><td><code>setTimeout</code> is fine</td></tr><tr><td>"In 10 minutes" or "every hour"</td><td><code>chrome.alarms</code></td></tr><tr><td>DOM parsing, audio, clipboard</td><td>Offscreen document</td></tr></table></details>
+<details class="ask"><summary>Where does state go: a variable, storage.session, storage.local or IndexedDB?</summary><p>A variable is only a cache. <code>storage.session</code> survives worker restarts but not a browser restart or extension reload. <code>storage.local</code> survives both. IndexedDB suits large or indexed data (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>).</p></details>
+<details class="ask"><summary>Why serialise writes if JavaScript is single-threaded?</summary><p>Because <code>get</code> and <code>set</code> are asynchronous. Two handlers can both read <code>count = 4</code> and both write 5. Chaining the read-modify-write steps on one promise makes the second wait for the first (<a href="0002-promises-async-await.html">promises</a>).</p></details>
+<details class="ask example"><summary>a lost update</summary><pre><code>let stored = 4;
+const get = async () =&gt; stored;
+const set = async (v) =&gt; { stored = v; };
+const bump = async () =&gt; set((await get()) + 1);
+await Promise.all([bump(), bump()]);
+console.log(stored);   // 5, not 6</code></pre></details>
+<h3><span class="tier t1">Trivial</span>The classic bug</h3>
+<pre><code>let count = 0; // reset every time the worker is restarted
+chrome.action.onClicked.addListener(() =&gt; console.log(++count));</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Register synchronously, persist in storage, schedule with alarms</h3>
+<pre><code>// WRONG: the listener is added after an await, too late for the event that woke the worker.
+// chrome.storage.local.get('cfg').then(() =&gt; chrome.runtime.onMessage.addListener(...));
+
+chrome.runtime.onInstalled.addListener(() =&gt; {
+  chrome.alarms.create('sync', { periodInMinutes: 30 });
+});
+
+chrome.alarms.onAlarm.addListener(async (alarm) =&gt; {
+  if (alarm.name !== 'sync') return;
+  const { count = 0 } = await chrome.storage.local.get('count');
+  await chrome.storage.local.set({ count: count + 1 });
+});</code></pre>
+<p><a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/events">Listeners must be registered at the top level</a>, in the first turn of the script, so the pending event has somewhere to go. <code>setTimeout</code> dies with the worker; <a href="https://developer.chrome.com/docs/extensions/reference/api/alarms">alarms</a> wake it. Alarms can be late, cannot wake a sleeping device, and should be re-checked on start-up. Chrome's pages disagree on the shortest period (the lifecycle page says 30 s since Chrome 120, the current API reference says 1 s), so do not design around sub-30-second alarms.</p>
+
+<h3><span class="tier t3">Advanced</span>Hydrate once per start, serialise writes, create the offscreen document safely</h3>
+<pre><code>interface State { queue: string[] }
+
+// A promise, not a variable: every handler awaits the same load after a restart.
+let state: Promise&lt;State&gt; | undefined;
+const load = () =&gt; (state ??= chrome.storage.session.get('state')
+  .then((r) =&gt; (r['state'] as State | undefined) ?? { queue: [] }));
+
+let writes: Promise&lt;unknown&gt; = Promise.resolve();
+export function update(change: (s: State) =&gt; void): Promise&lt;void&gt; {
+  const run = writes.then(async () =&gt; {
+    const s = await load();
+    change(s);
+    await chrome.storage.session.set({ state: s });
+  });
+  writes = run.catch(() =&gt; {});
+  return run;
+}
+
+let creating: Promise&lt;void&gt; | null = null;
+export async function ensureOffscreen(): Promise&lt;void&gt; {
+  const open = await chrome.runtime.getContexts({           // Chrome 116+
+    contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+  });
+  if (open.length) return;
+  creating ??= chrome.offscreen.createDocument({
+    url: 'offscreen.html',
+    reasons: [chrome.offscreen.Reason.DOM_PARSER],
+    justification: 'Parse HTML fetched by the service worker',
+  }).finally(() =&gt; (creating = null));
+  await creating;
+}</code></pre>
+<p><a href="https://developer.chrome.com/docs/extensions/reference/api/storage">Storage areas</a>: <code>local</code> (10 MB from Chrome 114), <code>sync</code> (about 100 KB, 8 KB per item), <code>session</code> (in memory, 10 MB from 112, cleared on reload, update or restart, hidden from content scripts unless you widen its access level).</p>
+<p><strong>Keep-alive pitfalls:</strong> heartbeat timers and self-messaging loops waste resources and depend on rules that have changed between versions; an idle port is not enough since Chrome 114; DevTools open on the worker can stop it from terminating, hiding restart bugs during development. Test by stopping it from <code>chrome://serviceworker-internals</code> or closing its DevTools and waiting.</p>
+<p class="muted">Reminder: <strong>IndexedDB</strong> is the browser's asynchronous database for larger structured data (<a href="0012-networking-storage.html#storage">lesson <span data-ln="0012">17</span></a>).</p>
+
+<h2 id="update"><span class="secno">5. </span>Update flow</h2>
+<div class="plain"><p>Installed extensions update themselves. The awkward part: tabs that were already open still contain the <em>old</em> content script, which has lost its line back to the extension.</p></div>
+<ol>
+<li>Chrome <a href="https://developer.chrome.com/docs/extensions/develop/concepts/extensions-update-lifecycle">checks for updates</a> on start-up and every few hours.</li>
+<li>It installs only when the extension is idle: worker stopped and no extension page open. Content scripts do not count. <code>runtime.onUpdateAvailable</code> lets you call <code>runtime.reload()</code> at a safe moment.</li>
+<li>If the new version adds a permission with a warning, the extension is <a href="https://developer.chrome.com/docs/extensions/develop/concepts/permission-warnings">disabled until the user accepts</a>. Prefer optional permissions for new features.</li>
+<li><code>onInstalled</code> fires with <code>reason: 'update'</code>: migrate storage schemas here.</li>
+<li>Content scripts already in open tabs are orphaned: their <code>chrome.runtime</code> calls fail with "Extension context invalidated", and Chrome does not inject the new ones into those documents until they reload. Re-inject from <code>onInstalled</code> if it matters, and make old scripts stop (check <code>chrome.runtime?.id</code>).</li>
+</ol>
+<figure>
+<svg viewBox="0 0 490 232" width="100%" role="img" aria-label="Before an update the content script in an open tab is connected to version 1 of the extension. After the update the same old script stays in the tab, cut off from version 2." style="max-width:490px">
+<defs><marker id="ar50orph" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="10" y="20" font-size="14" text-anchor="start" style="fill:var(--fg)" font-weight="700">Before the update</text>
+<rect x="10" y="32" width="190" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="105" y="58" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Open tab</text><text x="105" y="75" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">content script v1</text>
+<rect x="290" y="32" width="190" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="385" y="58" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Extension</text><text x="385" y="75" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">version 1</text>
+<path d="M200,61 H286" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-start="url(#ar50orph)" marker-end="url(#ar50orph)"/>
+<text x="10" y="128" font-size="14" text-anchor="start" style="fill:var(--fg)" font-weight="700">After the update, tab not reloaded</text>
+<rect x="10" y="140" width="190" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="105" y="166" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Same tab</text><text x="105" y="183" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">content script v1</text>
+<rect x="290" y="140" width="190" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="385" y="166" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Extension</text><text x="385" y="183" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">version 2</text>
+<path d="M200,169 H232 M254,169 H290" style="stroke:var(--bad)" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="243" y="175" font-size="18" text-anchor="middle" style="fill:var(--bad)" font-weight="700">&#10005;</text>
+<text x="10" y="220" font-size="13" text-anchor="start" style="fill:var(--bad)">"Extension context invalidated"</text>
+</svg>
+<figcaption>The old script keeps running and keeps its listeners and injected UI, but it can no longer talk to the extension. It must notice this and clean itself up.</figcaption>
+</figure>
+
+<details class="ask"><summary>What is an "orphaned" content script, and how should it behave?</summary><p>A copy left in an open page after the extension reloaded or updated. Its <code>chrome.runtime</code> calls fail. Before sending, check <code>chrome.runtime?.id</code>; if it is gone, remove listeners, observers and injected UI, and stop.</p></details>
+<details class="ask example"><summary>an old script shutting itself down</summary><pre><code>if (!chrome.runtime?.id) {   // the extension was reloaded or updated under us
+  observer.disconnect();
+  panel.remove();
+}</code></pre></details>
+<details class="ask"><summary>How do you change the stored data format safely?</summary><p>Keep a <code>schemaVersion</code> in <code>storage.local</code> and run migrations in <code>onInstalled</code> with <code>reason === "update"</code>. Make each step idempotent: the worker can be stopped halfway and run it again.</p></details>
+
+<div class="angular"><p>Popup, options and side panel are ordinary single-page apps, so Angular works: one build output per page, or one app with <code>withHashLocation()</code> routing (there is no server to rewrite deep links). Two CSP traps: critical CSS inlining <a href="https://developer.chrome.com/docs/aurora/aurora-resource-inlining">adds an inline <code>onload</code> handler</a>, so set <code>optimization.styles.inlineCritical: false</code>; and the JIT compiler needs <code>eval</code>, so ship AOT (the default). The popup is destroyed on close: keep state in <code>chrome.storage</code> behind a service exposing signals, not in root services. <code>chrome.storage.onChanged</code> callbacks update signals fine in zoneless apps.</p></div>
+
+<h2 id="drills"><span class="secno">6. </span>Your turn: drills</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>A service worker keeps a counter in a module variable. What happens?</p>
+<button>It survives until browser restarts</button>
+<button data-correct>It resets after idle termination</button>
+<button>It is copied into storage</button>
+<button>It throws after thirty seconds</button>
+<div class="why">Globals live only as long as the worker instance. Persist in <code>chrome.storage</code> or IndexedDB.</div></div>
+<div class="q"><p>Why must event listeners be registered at the top level?</p>
+<button data-correct>So waking events find them</button>
+<button>So Chrome can tree-shake them</button>
+<button>So callbacks may return promises</button>
+<button>So permissions get granted early</button>
+<div class="why">The worker may be started because of an event; the listener has to exist by the end of the first script evaluation.</div></div>
+<div class="q"><p>Which MV2 capability did MV3 restrict for ordinary extensions?</p>
+<button>Reading document content from websites</button>
+<button>Storing structured data between sessions</button>
+<button data-correct>Blocking requests from JavaScript callbacks</button>
+<button>Opening several tabs from toolbar</button>
+<div class="why">Blocking <code>webRequest</code> gave way to declarative rules in Chrome; policy-installed extensions are the exception, and Firefox still allows it.</div></div>
+<div class="q"><p>You need to run <code>DOMParser</code> on fetched HTML in MV3 Chrome. Where?</p>
+<button>Directly in the service worker</button>
+<button>In a web accessible resource</button>
+<button>Inside the manifest's action key</button>
+<button data-correct>In an offscreen extension document</button>
+<div class="why">The worker has no DOM. An offscreen document with reason <code>DOM_PARSER</code> does; a content script would also work, but inside someone else's page.</div></div>
+<div class="q"><p>A job must run every hour. What do you use?</p>
+<button>A setInterval in the worker</button>
+<button data-correct>The alarms API with onAlarm</button>
+<button>A port that stays open</button>
+<button>A popup with a timer</button>
+<div class="why">Timers die with the worker; an alarm is held by the browser and starts the worker again.</div></div>
+<div class="q"><p>What may an MV3 extension still fetch from your server?</p>
+<button>JavaScript modules run with import</button>
+<button>Script tags for extension pages</button>
+<button data-correct>JSON configuration that toggles features</button>
+<button>Code strings passed to eval</button>
+<div class="why">Data is fine; executable logic must be in the package and reviewable.</div></div>
+
+<h2 id="answers"><span class="secno">7. </span>Your spoken answers</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer: Manifest V2 vs V3</summary>
+<div class="answer" id="e1"><p>MV3 changes three things that matter. Execution: the background page became an event-driven service worker with no DOM, so state lives in storage and timers become alarms. Security: no remotely hosted code, a CSP that cannot be loosened to <code>unsafe-eval</code>, injection through <code>chrome.scripting</code> with packaged files or functions, and site access split into <code>host_permissions</code> that users can control. Network: blocking <code>webRequest</code> is replaced by <code>declarativeNetRequest</code>, where the browser applies rules itself; that is better for privacy and performance but less expressive, which is the controversy for content blockers. It also unifies browser and page actions and adds promises. In Chrome, MV2 is finished: disabled for everyone in 138, removed in 139. Firefox keeps MV2 and blocking <code>webRequest</code>, and uses event pages, so a cross-browser build needs care.</p></div></details>
+<details><summary>Show the model answer: architecture and components</summary>
+<div class="answer" id="e2"><p>I think of it as separate programs with different privileges. The manifest declares them. The service worker is the privileged coordinator and only runs when an event needs it. Content scripts run inside web pages, in an isolated world with DOM access and a small set of APIs. Extension pages (popup, options, side panel, DevTools panels, offscreen documents) are normal HTML on the extension origin with full extension APIs. They communicate by message passing and share <code>chrome.storage</code>. Web accessible resources are the deliberate hole that lets a page load a packaged file. The design rule: trust flows inwards, so anything from a page or content script is validated by the worker, and privileged work stays out of the page.</p></div></details>
+<details><summary>Show the model answer: service worker lifecycle</summary>
+<div class="answer" id="e3"><p>It installs and activates on install or update, then lives on demand. Chrome stops it after about 30 seconds idle, or if a single event takes over five minutes or a fetch response over 30 seconds. Events such as messages, clicks, alarms or navigation start it again. So I register all listeners synchronously at the top level, treat globals as a cache that may vanish, persist in <code>chrome.storage</code> or IndexedDB, use alarms instead of timers, and make handlers idempotent and resumable. I do not build keep-alive hacks; if I need a DOM or long-lived audio I use an offscreen document, and for push-style connections an active WebSocket counts from Chrome 116.</p></div></details>
+
+<h2 id="followups"><span class="secno">8. </span>Follow-ups to rehearse</h2>
+<details><summary>How is this different from a PWA's service worker?</summary><p>Same base technology, different job. A web service worker mainly intercepts its origin's fetches for offline and caching (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>). An extension worker is the background hub for extension events; its <code>fetch</code> handler sees the extension's own pages, not web pages' traffic.</p></details>
+<details><summary>How would you migrate a large MV2 extension?</summary><p>Inventory DOM use, globals, timers, XHR, blocking listeners and remote scripts. Move DOM work to offscreen or content scripts, state to storage, timers to alarms, rules to DNR, libraries into the bundle. Then test by killing the worker between every step.</p></details>
+<details><summary>Can the popup talk to the content script directly?</summary><p>Yes: <code>chrome.tabs.sendMessage(tabId, message)</code>, optionally with a <code>frameId</code>. Content to popup only works while the popup is open, so route through the worker or storage.</p></details>
+<details><summary>Why is DNR better for privacy?</summary><p>The extension declares rules and does not need to see each request's content; the browser does the matching.</p></details>
+
+<h2 id="what-next"><span class="secno">9. </span>What next</h2>
+<ul>
+<li>Load <a href="../examples/mv3-demo/README.md">the demo</a> and stop its service worker; watch what survives.</li>
+<li>Re-read the <a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">lifecycle page</a>; cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>.</li>
+<li>Previous: <a href="0035-mock-4-frameworks.html">lesson <span data-ln="0035">51</span>, the frameworks mock</a>. Next: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span>: content scripts, worlds and iframes</a>, then <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">54</span></a> and the <a href="0053-extensions-design-exercise.html">design exercise</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, for example "quiz me on service worker termination".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

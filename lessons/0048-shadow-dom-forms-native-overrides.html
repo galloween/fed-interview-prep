@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15 · Shadow DOM, form interception and overriding natives</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 15</span><!--/crumbs--> · topics d6 (Shadow DOM), d5 (intercepting form submissions), d7 (overriding native functions)</p>
+<h1>Shadow DOM, form interception and overriding natives</h1>
+<p><strong>Today's win:</strong> you can inject UI into a hostile stylesheet, stop a payment form before it leaves and release it again, and wrap a native function without breaking the page that depends on it.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN: Using shadow DOM</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals reference</a>.</p>
+<p class="note">Everything is framed as a content script on a page you do not own. Which JavaScript world you run in decides what works, covered later: see <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">53</span>: content scripts, worlds and iframes</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Shadow host / shadow root / shadow tree</dt><dd>An element (host) with a separate, encapsulated subtree attached; the ordinary DOM is the <em>light tree</em> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN</a>).</dd>
+<dt>Open / closed</dt><dd>Open: <code>host.shadowRoot</code> returns the root. Closed: it returns <code>null</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/attachShadow">MDN: attachShadow</a>).</dd>
+<dt>Retargeting</dt><dd>Outside a shadow tree, <code>event.target</code> is reported as the host, so internals do not leak (<a href="https://dom.spec.whatwg.org/#retarget">DOM spec</a>).</dd>
+<dt>Composed event</dt><dd>One allowed to cross shadow boundaries. Browser-dispatched UI events such as <code>click</code> are composed; custom events are not unless you ask (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/composed">MDN</a>).</dd>
+<dt>Implicit submission</dt><dd>Pressing Enter in a field submits the form as if its default button were clicked (<a href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission">HTML spec</a>).</dd>
+<dt>Submitter</dt><dd>The button that caused the submission, on <code>SubmitEvent.submitter</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/SubmitEvent/submitter">MDN</a>).</dd>
+<dt>Monkey patching</dt><dd>Replacing a function at run time, usually wrapping the original.</dd>
+<dt>Main world / isolated world</dt><dd>Page scripts run in the main world. Content scripts default to an isolated world: same DOM, separate JavaScript globals (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">Chrome: content scripts</a>).</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> the <strong>capture phase</strong> is the event travelling down from <code>window</code> before it bubbles back up (<a href="0009-dom-events.html#model">lesson <span data-ln="0009">13</span></a>); how <code>this</code> is chosen is <a href="0004-this-binding.html#model">lesson <span data-ln="0004">3</span></a>; a <code>WeakMap</code> or <code>WeakSet</code> remembers objects without keeping them alive (<a href="0006-copying-equality-immutability.html#collections">lesson <span data-ln="0006">6</span></a>).</p>
+
+<div class="plain"><p><strong>Shadow DOM</strong> is a private room attached to an element: what you put inside has its own styles, and ordinary page queries do not look in. <strong>Monkey patching</strong> is swapping a built-in function for your own that usually calls the original afterwards.</p></div>
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 250" width="100%" role="img" aria-label="A document containing a host element whose shadow root holds a button. A click path climbs from the button through the shadow root to the host and document; outside the shadow tree the target is reported as the host.">
+  <defs><marker id="sd-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+    <rect x="20" y="20" width="180" height="46" rx="8"/><rect x="20" y="100" width="180" height="46" rx="8"/>
+  </g>
+  <rect x="290" y="90" width="450" height="140" rx="10" style="fill:none;stroke:var(--accent)" stroke-dasharray="6 5"/>
+  <g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+    <rect x="320" y="100" width="180" height="46" rx="8"/><rect x="540" y="170" width="180" height="46" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" text-anchor="middle">
+    <text x="110" y="48">document</text><text x="110" y="128">div (shadow host)</text><text x="410" y="128">#shadow-root</text><text x="630" y="198">button#btn</text>
+  </g>
+  <g style="stroke:var(--accent)" stroke-width="2" fill="none" marker-end="url(#sd-ar)">
+    <path d="M540,190 C460,190 420,180 410,150"/><path d="M320,123 H204"/><path d="M110,100 V70"/>
+  </g>
+  <g style="fill:var(--muted)" font-size="12">
+    <text x="300" y="222">shadow tree: target = button</text><text x="20" y="175">light tree: target = host</text>
+  </g>
+</svg></div>
+<figcaption>Bubble path of a composed event. The path crosses the boundary; the reported target changes at it.</figcaption>
+</figure>
+
+<h2 id="shadow"><span class="secno">3. </span>Shadow DOM</h2>
+<h3><span class="tier t1">Trivial</span>Attach and isolate</h3>
+<pre><code>const _host = document.createElement('div');
+const _root = _host.attachShadow({ mode: 'closed' });   // keep the reference: host.shadowRoot is null
+_root.innerHTML = `
+  &lt;style&gt;
+    :host { all: initial; }              /* stop inherited page styles */
+    button { font: 14px system-ui; }
+  &lt;/style&gt;
+  &lt;button part="trigger"&gt;Check payee&lt;/button&gt;
+`;                                        // constant markup only
+document.documentElement.append(_host);</code></pre>
+<table>
+<tr><th>Styling rule</th><th>Behaviour</th></tr>
+<tr><td>Page selectors (<code>button {}</code>)</td><td>Do not match inside the shadow tree; shadow selectors do not match outside.</td></tr>
+<tr><td>Inherited properties (<code>color</code>, <code>font</code>, …)</td><td><strong>Do</strong> flow in from the host. So do CSS custom properties.</td></tr>
+<tr><td><code>:host</code>, <code>:host(.open)</code></td><td>Styles the host from inside; an outer rule matching the host wins over a normal (non-<code>!important</code>) <code>:host</code> rule (<a href="https://drafts.csswg.org/css-cascade-5/#encapsulation-contexts">CSS Cascade: encapsulation contexts</a>).</td></tr>
+<tr><td><code>::slotted(sel)</code></td><td>Styles slotted light-DOM elements, top level only (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/::slotted">MDN</a>).</td></tr>
+<tr><td><code>::part(name)</code></td><td>Lets the outside style elements that opted in with <code>part="name"</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/::part">MDN</a>).</td></tr>
+<tr><td><code>rem</code> units</td><td>Still relative to the page's root font size: prefer <code>px</code> in injected UI.</td></tr>
+</table>
+<details class="ask example"><summary>what gets through to a button in a shadow root</summary><pre><code>/* shadow style: */   button { color: var(--accent, black); }
+/* page style: */
+x-card { --accent: teal; }                                  /* works: variables inherit */
+x-card::part(trigger) { text-transform: uppercase; }        /* works: needs part="trigger" */
+x-card button { color: red; }                               /* no effect: selectors stop here */</code></pre></details>
+<p>Only some elements can host a shadow root: autonomous custom elements plus a list including <code>div</code>, <code>span</code>, <code>section</code> and <code>body</code>; an <code>&lt;input&gt;</code> throws <code>NotSupportedError</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/attachShadow">MDN</a>).</p>
+
+<details class="ask"><summary>Open or closed: which do you pick?</summary><p>Open by default: tests, tooling and accessibility helpers can reach inside. Closed when you inject UI into pages whose scripts should not casually poke at it, such as extension overlays; keep your own reference to the root. Neither stops a script that patched <code>attachShadow</code> before you ran.</p></details>
+<details class="ask"><summary>Shadow DOM, CSS Modules, BEM or an iframe: what is different?</summary><table><tr><th>Technique</th><th>Outside styles get in?</th><th>Separate DOM queries?</th><th>Separate JavaScript?</th></tr><tr><td>BEM naming</td><td>Yes</td><td>No</td><td>No</td></tr><tr><td>CSS Modules / scoped styles</td><td>Yes (only your names are unique)</td><td>No</td><td>No</td></tr><tr><td>Shadow DOM</td><td>Only inheritance and custom properties</td><td>Yes</td><td>No</td></tr><tr><td>iframe</td><td>No</td><td>Yes</td><td>Yes</td></tr></table></details>
+<h3><span class="tier t2">Intermediate</span>Slots, custom elements, declarative shadow DOM</h3>
+<div class="plain"><p>A <strong>slot</strong> is a hole in the shadow tree where the host's own children are <em>shown</em>. They are not moved: <code>parentElement</code> of a slotted node is still the host, and the page's CSS, not the shadow style sheet, styles it (except through <code>::slotted</code>).</p></div>
+<pre><code>class XWarning extends HTMLElement {
+  #root = this.attachShadow({ mode: 'open' });
+  connectedCallback() {
+    this.#root.innerHTML = `
+      &lt;slot name="title"&gt;Warning&lt;/slot&gt;   &lt;!-- fallback text if nothing is assigned --&gt;
+      &lt;slot&gt;&lt;/slot&gt;`;
+  }
+}
+customElements.define('x-warning', XWarning);
+// &lt;x-warning&gt;&lt;b slot="title"&gt;New payee&lt;/b&gt;&lt;p&gt;Check the name.&lt;/p&gt;&lt;/x-warning&gt;</code></pre>
+<p>Slotted nodes stay in the light tree (page CSS still styles them); the slot only changes where they render (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_templates_and_slots">MDN: templates and slots</a>). <strong>Declarative shadow DOM</strong> lets server HTML create a root: <code>&lt;template shadowrootmode="open"&gt;</code>. The HTML parser honours it, <code>innerHTML</code> does not; use <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/setHTMLUnsafe"><code>setHTMLUnsafe()</code></a> (no sanitising, so trusted strings only).</p>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 230" width="100%" role="img" aria-label="The host x-warning has two light DOM children. The shadow tree has two slots. The rendered, flattened tree shows the children in the slot positions while the DOM keeps them under the host.">
+<defs><marker id="sl-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
+<text x="110" y="20" font-size="13" text-anchor="middle" style="fill:var(--muted)">light DOM (author)</text>
+<text x="400" y="20" font-size="13" text-anchor="middle" style="fill:var(--muted)">shadow tree (component)</text>
+<text x="650" y="20" font-size="13" text-anchor="middle" style="fill:var(--muted)">what is drawn</text>
+<rect x="40" y="36" width="140" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="110" y="57" font-size="13" text-anchor="middle" style="fill:var(--fg)">x-warning</text>
+<rect x="40" y="100" width="140" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="110" y="121" font-size="13" text-anchor="middle" style="fill:var(--fg)">b slot="title"</text>
+<rect x="40" y="156" width="140" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="110" y="177" font-size="13" text-anchor="middle" style="fill:var(--fg)">p</text>
+<path d="M70,68 V100" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M50,68 C20,90 20,160 40,172" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<rect x="330" y="36" width="140" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="400" y="57" font-size="13" text-anchor="middle" style="fill:var(--fg)">#shadow-root</text>
+<rect x="330" y="100" width="140" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="400" y="121" font-size="13" text-anchor="middle" style="fill:var(--fg)">slot name="title"</text>
+<rect x="330" y="156" width="140" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="400" y="177" font-size="13" text-anchor="middle" style="fill:var(--fg)">slot (default)</text>
+<path d="M400,68 V100" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M340,68 C310,90 310,160 330,172" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M182,116 H326" style="fill:none;stroke:var(--accent)" stroke-width="2" marker-end="url(#sl-ar)" stroke-dasharray="5 4"/>
+<path d="M182,172 H326" style="fill:none;stroke:var(--accent)" stroke-width="2" marker-end="url(#sl-ar)" stroke-dasharray="5 4"/>
+<rect x="580" y="36" width="150" height="152" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="655" y="62" font-size="13" text-anchor="middle" style="fill:var(--fg)">x-warning</text>
+<rect x="595" y="100" width="120" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="655" y="121" font-size="13" text-anchor="middle" style="fill:var(--fg)">title text</text>
+<rect x="595" y="144" width="120" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="655" y="165" font-size="13" text-anchor="middle" style="fill:var(--fg)">paragraph</text>
+<text x="255" y="215" font-size="12" text-anchor="middle" style="fill:var(--muted)">dashed: assigned to the slot, not moved</text>
+</svg></div>
+<figcaption>A child with <code>slot="title"</code> goes to the slot of that name; everything else goes to the unnamed slot. The fallback text in a slot shows only when nothing is assigned.</figcaption>
+</figure>
+<details class="ask"><summary>Why is <code>::part</code> needed if CSS variables already pass through?</summary><p>Variables let the outside set <em>values you chose to read</em>. <code>::part</code> lets the outside write any property on <em>elements you chose to expose</em>. Prefer variables for theming; use parts when consumers need layout or typography control.</p></details>
+<details class="ask"><summary>Does an input inside a shadow root take part in the surrounding form?</summary><p>No: a <code>&lt;form&gt;</code> outside does not see it, and its value is missing from <code>new FormData(form)</code> (checked in Chrome 158). A custom element can opt in as a form-associated element with <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/attachInternals"><code>attachInternals()</code></a>, or keep the real input in the light DOM and slot it.</p></details>
+<p class="note">Content-script caveat: in Chrome's isolated world <code>window.customElements</code> is <code>null</code> (observed in Chrome 158), so define custom elements from a main-world script or use a plain <code>div</code> host.</p>
+
+<h3 id="events"><span class="tier t3">Advanced</span>Events through the boundary</h3>
+<div class="plain"><p>Seen from outside, a click inside a shadow tree looks like a click on the host element. That rewrite of <code>target</code> is <strong>retargeting</strong>. An event is <strong>composed</strong> if it is allowed to leave the shadow tree at all, and it <strong>bubbles</strong> if it climbs through ancestors. These are two separate switches.</p></div>
+<pre><code>document.addEventListener('click', (e) =&gt; {
+  e.target;              // the host (retargeted)
+  e.composedPath()[0];   // real origin for open roots; the host for closed ones
+});
+
+// Your own events must opt in to leave the component
+el.dispatchEvent(new CustomEvent('payee-confirmed', { bubbles: true, composed: true }));</code></pre>
+<ul>
+<li><code>composedPath()</code> omits nodes of closed shadow trees when the listener is outside them (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/composedPath">MDN</a>).</li>
+<li><code>submit</code> and <code>change</code> do not leave a shadow tree: a document-level listener misses forms inside shadow roots (checked in Chrome 158; <code>input</code> and <code>click</code> do cross).</li>
+<li>"Click outside" logic must use <code>composedPath().includes(popup)</code>, not <code>popup.contains(e.target)</code>.</li>
+<li><strong>Extension gotcha:</strong> keystrokes in your shadow input reach the page retargeted to a <code>div</code>, so the page's keyboard shortcuts may fire. Stop <code>keydown</code>/<code>keyup</code> at your host; page capture listeners on <code>window</code> or <code>document</code> still run first.</li>
+</ul>
+
+<p>A custom event dispatched on an element inside a shadow root, with listeners on that element, the shadow root, the host and <code>body</code> (run in Chrome 158):</p>
+<table>
+<tr><th><code>bubbles</code></th><th><code>composed</code></th><th>Listeners that run</th></tr>
+<tr><td>false</td><td>false</td><td>element</td></tr>
+<tr><td>true</td><td>false</td><td>element, shadow root</td></tr>
+<tr><td>false</td><td>true</td><td>element, host</td></tr>
+<tr><td>true</td><td>true</td><td>element, shadow root, host, body</td></tr>
+</table>
+<details class="ask"><summary>Why does the host hear a composed event that does not bubble?</summary><p>For listeners outside the tree the event is retargeted to the host, so from their point of view the host <em>is</em> the target, and target listeners run whether or not the event bubbles.</p></details>
+<details class="ask"><summary>Which built-in events stay inside?</summary><code>change</code> and <code>submit</code> do; <code>click</code>, <code>input</code>, <code>keydown</code> and focus events cross. Test behaviour rather than the flag: in Chrome 158 a <code>submit</code> caused by a real click reports <code>composed === true</code>, yet its path still ends at the shadow root and the host never hears it.</details>
+<div class="demo-box">
+<p>A page rule makes every button in this box red. The second button lives in a shadow root. Click both.</p>
+<style>#sd-demo button{color:var(--bad);font-weight:700}</style>
+<div id="sd-demo"><button type="button">Light button</button> <span id="sd-host"></span></div>
+<pre id="sd-log">event log:</pre>
+</div>
+
+<h3 id="isolation"><span class="tier t3">Advanced</span>Isolating extension UI: what you get and what you do not</h3>
+<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a separate page inside the page, and a content script's <strong>isolated world</strong> is its own set of JavaScript globals (covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#worlds">lesson <span data-ln="0051">53</span></a>). <strong>CSP</strong> limits what a page may load and run (covered later in <a href="0013-frontend-security.html#csp">lesson <span data-ln="0013">18</span></a>).</p>
+<table>
+<tr><th></th><th>Shadow root in the page</th><th>Extension-origin <code>&lt;iframe&gt;</code></th></tr>
+<tr><td>CSS isolation</td><td>Selectors yes; host element still styleable by the page</td><td>Full inside the frame</td></tr>
+<tr><td>Page script access</td><td>Closed root hides internals; page can still remove, cover or move the host and watch events</td><td>Cross-origin: page cannot read it</td></tr>
+<tr><td>Cost</td><td>Cheap, sizes naturally</td><td>Messaging, sizing, page CSP interplay</td></tr>
+</table>
+<p>Shadow DOM is <strong>encapsulation, not a security boundary</strong>. A main-world script can patch <code>attachShadow</code> before you to capture closed roots; a closed root created from an isolated world is not affected by that patch. Collect secrets in an extension page, not in an overlay (covered later in <a href="0052-extensions-messaging-permissions-security.html">lesson <span data-ln="0052">54</span></a>).</p>
+
+<div class="angular"><p><strong>Angular.</strong> <code>encapsulation: ViewEncapsulation.ShadowDom</code> renders a component into a native shadow root; the default <code>Emulated</code> only rewrites selectors with attributes, so global styles still reach in (<a href="https://angular.dev/api/core/ViewEncapsulation">API</a>; an <code>ExperimentalIsolatedShadowDom</code> value also exists, marked experimental). With <code>ShadowDom</code> the template can also use native <code>&lt;slot&gt;</code> projection, and global page CSS stops matching inside the component. <code>createCustomElement</code> from <code>@angular/elements</code> packages a component as a custom element (<a href="https://angular.dev/guide/elements">guide</a>).</p></div>
+
+<h2 id="forms"><span class="secno">4. </span>Intercepting form submissions</h2>
+<details class="ask example"><summary>submit() and requestSubmit() differ</summary><pre><code>form.addEventListener('submit', (e) =&gt; { e.preventDefault(); console.log('submit'); });
+form.requestSubmit();   // logs "submit" (if the fields are valid)
+form.submit();          // logs nothing and navigates straight away</code></pre></details>
+<div class="plain"><p>A normal submit is a chain: the user clicks, the browser validates the fields, fires <code>submit</code>, and only if nobody cancels it collects the data and navigates. You intercept at the <code>submit</code> step. <code>form.submit()</code> jumps straight to the end of the chain.</p></div>
+<table>
+<tr><th>Path</th><th><code>submit</code> event?</th><th>Validation?</th><th>How to catch it</th></tr>
+<tr><td>Button click, Enter in a field</td><td>Yes</td><td>Yes</td><td>Capture-phase <code>submit</code> listener</td></tr>
+<tr><td><code>form.requestSubmit(btn?)</code></td><td>Yes</td><td>Yes</td><td>Same (<a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/requestSubmit">MDN</a>)</td></tr>
+<tr><td><code>form.submit()</code></td><td><strong>No</strong></td><td><strong>No</strong></td><td>Patch <code>HTMLFormElement.prototype.submit</code> in the main world (<a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/submit">MDN</a>)</td></tr>
+<tr><td>SPA: click handler → <code>fetch</code>, no form</td><td>No</td><td>No</td><td>Click/keydown capture, or patch <code>fetch</code>/XHR</td></tr>
+<tr><td>Form inside a shadow root</td><td>Stays in the shadow tree</td><td>Yes</td><td>Listen on that root</td></tr>
+</table>
+
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 190" width="100%" role="img" aria-label="Submission flow: click or Enter, then validation, then the submit event, then building form data with the formdata event, then navigation. form.submit skips validation and the submit event. preventDefault stops the flow at the submit event.">
+<defs><marker id="fs-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="70" width="130" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="75" y="90" font-size="13" text-anchor="middle" style="fill:var(--fg)">click / Enter /</text>
+<text x="75" y="106" font-size="12" text-anchor="middle" style="fill:var(--fg)">requestSubmit()</text>
+<rect x="170" y="70" width="110" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="225" y="97" font-size="13" text-anchor="middle" style="fill:var(--fg)">validation</text>
+<rect x="310" y="70" width="120" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="370" y="97" font-size="13" text-anchor="middle" style="fill:var(--fg)">submit event</text>
+<rect x="460" y="70" width="130" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="525" y="90" font-size="13" text-anchor="middle" style="fill:var(--fg)">build data</text>
+<text x="525" y="106" font-size="12" text-anchor="middle" style="fill:var(--fg)">formdata event</text>
+<rect x="620" y="70" width="120" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="680" y="97" font-size="13" text-anchor="middle" style="fill:var(--fg)">request sent</text>
+<path d="M140,92 H166" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#fs-ar)"/>
+<path d="M280,92 H306" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#fs-ar)"/>
+<path d="M430,92 H456" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#fs-ar)"/>
+<path d="M590,92 H616" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#fs-ar)"/>
+<rect x="10" y="10" width="130" height="32" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="75" y="31" font-size="13" text-anchor="middle" style="fill:var(--fg)">form.submit()</text>
+<path d="M140,26 C300,10 480,20 510,66" style="fill:none;stroke:var(--bad)" stroke-width="2" marker-end="url(#fs-ar)" stroke-dasharray="5 4"/>
+<text x="320" y="44" font-size="12" text-anchor="middle" style="fill:var(--bad)">skips validation and submit</text>
+<path d="M370,114 V144" style="fill:none;stroke:var(--bad)" stroke-width="2" marker-end="url(#fs-ar)"/>
+<text x="370" y="162" font-size="12" text-anchor="middle" style="fill:var(--bad)">preventDefault(): stops here</text>
+<path d="M225,114 V144" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#fs-ar)"/>
+<text x="225" y="162" font-size="12" text-anchor="middle" style="fill:var(--muted)">invalid: stops here</text>
+</svg></div>
+<figcaption>Where each entry point joins the submission chain (<a href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-submit">HTML spec: form submission</a>).</figcaption>
+</figure>
+<h3><span class="tier t1">Trivial</span>Block and inspect</h3>
+<pre><code>window.addEventListener('submit', (e) =&gt; {
+  const _form = e.target as HTMLFormElement;
+  const _data = new FormData(_form, e.submitter);   // includes the clicked button's name and value
+  if (_data.get('amount') &amp;&amp; isSuspicious(_data)) {
+    e.preventDefault();                      // no navigation
+    e.stopImmediatePropagation();            // the SPA's own handler never runs either
+  }
+}, { capture: true });</code></pre>
+<p>Capture on <code>window</code>, registered at <code>document_start</code>, is the earliest hook you can get. <code>preventDefault()</code> alone stops the browser's navigation but not a page handler that then calls <code>fetch</code>. <code>FormData</code> skips disabled controls, controls without a <code>name</code> and unchecked boxes (<a href="https://developer.mozilla.org/en-US/docs/Web/API/FormData/FormData">MDN</a>).</p>
+
+<details class="ask example"><summary>what FormData leaves out</summary><pre><code>// &lt;form&gt;&lt;input name="a" value="1"&gt; &lt;input value="2"&gt;
+//       &lt;input name="c" value="3" disabled&gt; &lt;input type="checkbox" name="d"&gt;&lt;/form&gt;
+[...new FormData(form)];   // [["a", "1"]]</code></pre></details>
+<h3><span class="tier t2">Intermediate</span>Hold, check asynchronously, release</h3>
+<pre><code>const _approved = new WeakSet&lt;HTMLFormElement&gt;();
+
+window.addEventListener('submit', async (e) =&gt; {
+  const _form = e.target as HTMLFormElement;
+  if (_approved.delete(_form)) return;       // our own replay: let it through
+  e.preventDefault();                        // must happen synchronously, before any await
+  e.stopImmediatePropagation();
+  const _submitter = e.submitter;            // read now
+
+  if (await userConfirms(_form)) {
+    _approved.add(_form);
+    _form.requestSubmit(_submitter);         // validation + submit event again, unlike submit()
+    _approved.delete(_form);                 // invalid form fires no submit: do not leave it approved
+  }
+}, { capture: true });</code></pre>
+<p>Traps: calling <code>requestSubmit()</code> synchronously inside the submit handler is ignored, because the form is already firing submission events (<a href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-submit">HTML spec: form submission algorithm</a>). And <code>form.submit</code> may not be the method at all: a control named <code>submit</code> shadows it. Use <code>HTMLFormElement.prototype.submit.call(form)</code>.</p>
+<details class="ask example"><summary>a control that hides the method</summary><pre><code>// &lt;form&gt;&lt;button name="submit"&gt;Pay&lt;/button&gt;&lt;/form&gt;
+typeof form.submit;                            // "object": the button, not the method
+HTMLFormElement.prototype.submit.call(form);   // the real method</code></pre></details>
+
+<details class="ask"><summary>What if the user clicks "Pay" twice while your check is running?</summary><p>The pattern above asks twice: each click fires its own unapproved <code>submit</code> (two confirmations in a Chrome 158 run). Keep a second set for forms being checked:</p><pre><code>const _checking = new WeakSet&lt;HTMLFormElement&gt;();
+// after preventDefault() and stopImmediatePropagation():
+if (_checking.has(_form)) return;          // already asking: swallow the repeat
+_checking.add(_form);
+try { /* await userConfirms(_form), then replay */ }
+finally { _checking.delete(_form); }</code></pre></details>
+<details class="ask"><summary>Why <code>preventDefault</code> <em>and</em> <code>stopImmediatePropagation</code>?</summary><p>They do different jobs. The first stops the browser navigating; the second stops the page's own <code>submit</code> handlers from sending the data by <code>fetch</code> (<a href="0009-dom-events.html#table">who stops what</a>).</p></details>
+<details class="ask"><summary>What if the check never answers?</summary><p>Set a timeout and decide in advance whether to fail open (submit anyway) or closed (stay blocked and say why). A silent, dead button is the worst outcome.</p></details>
+<h3><span class="tier t2">Intermediate</span><code>formdata</code>: add fields without touching the DOM</h3>
+<pre><code>form.addEventListener('formdata', (e) =&gt; {
+  e.formData.set('risk_token', token);       // goes out with the native submission
+});</code></pre>
+<p>The event fires whenever the entry list is built: native submission, <code>new FormData(form)</code>, and (in testing) <code>form.submit()</code>. It does not fire for a request built from component state (<a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/formdata_event">MDN</a>).</p>
+
+<h3><span class="tier t3">Advanced</span>Pages that never submit a form</h3>
+<pre><code>const _isPayButton = (el: EventTarget) =&gt; el instanceof Element &amp;&amp; el.matches('[data-action="pay"]');
+
+window.addEventListener('click', (e) =&gt; {
+  if (e.composedPath().some(_isPayButton)) intercept(e);
+}, true);
+
+window.addEventListener('keydown', (e) =&gt; {
+  if (e.key !== 'Enter' || e.isComposing) return;   // Enter may just be confirming IME input
+  if (e.composedPath()[0] instanceof HTMLInputElement) intercept(e);
+}, true);</code></pre>
+<p>Inside a real form, prefer <code>submit</code>: implicit submission already routes through it, so a separate Enter handler double-counts. Selector heuristics break when the site ships new markup; the network layer is the more stable hook, at the price of running in the main world (next section). DOM-level interception is a safety net for users, never an authorisation control: the server must enforce.</p>
+
+<h2 id="override"><span class="secno">5. </span>Overriding native functions</h2>
+<details class="ask example"><summary>why this has to be forwarded</summary><pre><code>const account = { id: 7, show() { return this.id; } };
+const original = account.show;
+account.show = function (...args) { return Reflect.apply(original, this, args); };
+account.show();   // 7; calling original(...args) instead would lose this</code></pre></details>
+<p>A content script's isolated world has its own <code>window.fetch</code>, <code>XMLHttpRequest.prototype</code> and <code>history</code> wrappers. Patching them changes only <em>your</em> calls. To see the <em>page's</em> calls the patch must run in the <strong>main world</strong> (<code>"world": "MAIN"</code> in the manifest or <code>chrome.scripting</code>) and at <code>document_start</code>, before the page saves its own references (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts">manifest: content_scripts</a>, <a href="0051-extensions-content-scripts-worlds-iframes.html">lesson <span data-ln="0051">53</span></a>).</p>
+
+<div class="plain"><p>A patch is a layer of wrapping paper around the original function: callers think they call <code>fetch</code>, they call your function, and yours calls the real one. A good wrapper is invisible: same input, same output, same errors.</p></div>
+<figure id="wrapper-chain">
+<svg viewBox="0 0 440 160" width="100%" style="display:block;max-width:500px;margin:0 auto" role="img" aria-label="The caller calls your wrapper, believing it is the original. The wrapper reports, then calls the original with the same this and arguments, and passes the return value or error back unchanged.">
+  <defs><marker id="wr-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <defs><marker id="wr-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
+  <rect x="10" y="40" width="100" height="52" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="60" y="71" font-size="13" text-anchor="middle" style="fill:var(--fg)">caller</text>
+  <rect x="160" y="24" width="120" height="84" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+  <text x="220" y="50" font-size="13" text-anchor="middle" style="fill:var(--fg)" font-weight="700">your wrapper</text>
+  <text x="220" y="72" font-size="11" text-anchor="middle" style="fill:var(--muted)">report(args)</text>
+  <text x="220" y="90" font-size="11" text-anchor="middle" style="fill:var(--muted)">Reflect.apply</text>
+  <rect x="330" y="40" width="100" height="52" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="380" y="71" font-size="13" text-anchor="middle" style="fill:var(--fg)">original</text>
+  <path d="M112,54 L157,54" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#wr-ar)"/>
+  <path d="M282,54 L327,54" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#wr-ar)"/>
+  <path d="M328,80 L283,80" style="stroke:var(--accent);fill:none" stroke-width="1.5" marker-end="url(#wr-ar2)"/>
+  <path d="M158,80 L113,80" style="stroke:var(--accent);fill:none" stroke-width="1.5" marker-end="url(#wr-ar2)"/>
+  <text x="220" y="18" font-size="11" text-anchor="middle" style="fill:var(--accent)">window.fetch now points here</text>
+  <text x="220" y="132" font-size="11" text-anchor="middle" style="fill:var(--muted)">top arrows: this + arguments, unchanged</text>
+  <text x="220" y="150" font-size="11" text-anchor="middle" style="fill:var(--accent)">bottom arrows: return value or error, unchanged</text>
+</svg>
+<figcaption>The caller cannot tell the difference as long as both directions pass through unchanged.</figcaption>
+</figure>
+<h3><span class="tier t1">Trivial</span>The faithful wrapper</h3>
+<pre><code>const _original = window.fetch;
+window.fetch = function (this: unknown, ...args: Parameters&lt;typeof fetch&gt;) {
+  report(args);                                    // your code must never throw or reject
+  return Reflect.apply(_original, this, args);     // same this, same args, same return value
+};</code></pre>
+<p>Checklist: preserve <code>this</code> (<code>({ f: fetch }).f(url)</code> rejects with "Illegal invocation"), forward <strong>all</strong> arguments, return exactly what the original returns, let its errors propagate, and do not consume a response body you hand back: read <code>response.clone()</code>.</p>
+
+<details class="ask"><summary>Why <code>Reflect.apply(_original, this, args)</code> and not <code>_original(...args)</code>?</summary><p>The short form calls the original with no <code>this</code>. Built-ins check it: <code>({ f: fetch }).f(url)</code> fails with "Illegal invocation", and <code>XMLHttpRequest.prototype.send</code> needs the actual instance. <code>Reflect.apply</code> passes <code>this</code> through explicitly, and does not depend on the function having an unpatched <code>.apply</code> (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>).</p></details>
+<details class="ask"><summary>Why must the wrapper be a <code>function</code>, not an arrow?</summary><p>An arrow has no <code>this</code> of its own, so you could not forward the caller's.</p></details>
+<h3><span class="tier t2">Intermediate</span>XHR and History</h3>
+<pre><code>const _meta = new WeakMap&lt;XMLHttpRequest, { method: string; url: string }&gt;();
+const _proto = XMLHttpRequest.prototype;
+const { open: _open, send: _send } = _proto;
+
+_proto.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...rest: any[]) {
+  _meta.set(this, { method, url: String(url) });
+  return Reflect.apply(_open, this, [method, url, ...rest]);  // omitted async must stay omitted
+};
+_proto.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
+  this.addEventListener('loadend', () =&gt; report(_meta.get(this), this.status), { once: true });
+  return Reflect.apply(_send, this, [body]);
+};
+
+const _pushState = history.pushState;
+history.pushState = function (this: History, ...args) {
+  const _result = Reflect.apply(_pushState, this, args);
+  window.dispatchEvent(new Event('x:locationchange'));        // after the URL changed
+  return _result;
+};</code></pre>
+
+<h3><span class="tier t3">Advanced</span><code>addEventListener</code>: keep removal working</h3>
+<pre><code>type Fn = EventListener;
+const _wrappers = new WeakMap&lt;Fn, Fn&gt;();
+const _proto = EventTarget.prototype;
+const { addEventListener: _add, removeEventListener: _remove } = _proto;
+
+const _wrap = (fn: Fn): Fn =&gt; {
+  let wrapper = _wrappers.get(fn);              // one wrapper per function: dedup rules still apply
+  if (!wrapper) {
+    _wrappers.set(fn, (wrapper = function (this: EventTarget, event: Event) {
+      log(event.type);
+      return Reflect.apply(fn, this, [event]);
+    }));
+  }
+  return wrapper;
+};
+
+_proto.addEventListener = function (this: EventTarget, type, listener, options) {
+  return Reflect.apply(_add, this,
+    [type, typeof listener === 'function' ? _wrap(listener) : listener, options]);
+};
+_proto.removeEventListener = function (this: EventTarget, type, listener, options) {
+  const _mapped = typeof listener === 'function' ? _wrappers.get(listener) ?? listener : listener;
+  return Reflect.apply(_remove, this, [type, _mapped, options]);
+};</code></pre>
+<p>Without the map, the page's <code>removeEventListener(fn)</code> silently does nothing and you have created a leak in their app. <code>{ handleEvent }</code> objects pass through untouched here.</p>
+
+<h3><span class="tier t3">Advanced</span>Proxy, detection, restoring</h3>
+<pre><code>window.fetch = new Proxy(window.fetch, {
+  apply(target, thisArg, args: Parameters&lt;typeof fetch&gt;) {
+    report(args);
+    return Reflect.apply(target, thisArg, args);
+  },
+});
+
+// Detection heuristic used by pages (and anti-tamper code)
+const _looksNative = (fn: Function) =&gt; Function.prototype.toString.call(fn).includes('[native code]');
+
+// Restore only if nobody patched on top of you
+function patch&lt;T extends object, K extends keyof T&gt;(obj: T, key: K, make: (orig: T[K]) =&gt; T[K]) {
+  const _original = obj[key];
+  const _mine = make(_original);
+  obj[key] = _mine;
+  return () =&gt; { if (obj[key] === _mine) obj[key] = _original; };
+}</code></pre>
+<p>A plain wrapper fails <code>_looksNative</code> (its source is printed); a Proxy or a bound function reports <code>[native code]</code>, so the test proves nothing either way (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/toString">MDN: Function.toString</a>). A Proxy also keeps <code>name</code> and <code>length</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Proxy">MDN: Proxy</a>).</p>
+<table>
+<tr><th>Risk</th><th>Mitigation</th></tr>
+<tr><td>Your bug breaks every request on the site</td><td><code>try/catch</code> around your part only; keep the wrapper tiny</td></tr>
+<tr><td>Page captured the original before you patched</td><td><code>document_start</code> injection</td></tr>
+<tr><td>A fresh <code>iframe</code> or worker has unpatched globals</td><td>Inject into all frames; workers need another approach</td></tr>
+<tr><td>Page can read, undo or spoof your main-world code</td><td>Treat every message from the main world as untrusted input</td></tr>
+<tr><td>Several patchers stack up</td><td>Always call the previous function; never restore blindly</td></tr>
+<tr><td>Performance on hot paths</td><td>Do nothing synchronous and expensive; defer reporting</td></tr>
+</table>
+<div class="angular"><p><strong>zone.js is this technique at framework scale.</strong> It patches browser APIs such as timers, DOM events and XHR so Angular learns when async work finishes (<a href="https://angular.dev/guide/zoneless">Angular: zoneless</a>, <a href="https://github.com/angular/angular/blob/main/packages/zone.js/README.md">zone.js README</a>). That is why a stack trace on a zone app shows wrappers, why load order (<code>zone.js</code> first, as a polyfill) matters, and why a content script's main-world patch may sit on top of, or underneath, zone's. Zoneless Angular drops the patching. For your own HTTP calls use an <code>HttpInterceptorFn</code>, not a patch (<a href="https://angular.dev/guide/http/interceptors">guide</a>).</p></div>
+
+<details class="ask"><summary>Wrapper or <code>Proxy</code>?</summary><table><tr><th></th><th>Wrapper function</th><th><code>Proxy</code> with <code>apply</code></th></tr><tr><td><code>name</code>, <code>length</code>, static properties</td><td>Lost unless copied</td><td>Passed through</td></tr><tr><td><code>toString()</code></td><td>Shows your source</td><td>Shows <code>[native code]</code></td></tr><tr><td><code>new</code></td><td>Needs extra handling</td><td><code>construct</code> trap</td></tr><tr><td>Identity</td><td>New function</td><td>Also a new object: compare fails</td></tr></table></details>
+<h2 id="predict"><span class="secno">6. </span>Predict the output</h2>
+<div class="predict" data-answer="doc-capture:host host-capture:host btn:btn root:btn host:host doc:host">
+<pre><code>// &lt;div id="host"&gt;&lt;/div&gt;
+const root = host.attachShadow({ mode: 'open' });
+root.innerHTML = '&lt;button id="btn"&gt;Pay&lt;/button&gt;';
+const btn = root.querySelector('#btn');
+const on = (label) =&gt; (e) =&gt; console.log(label + ':' + e.target.id);
+
+document.addEventListener('click', on('doc-capture'), true);
+host.addEventListener('click', on('host-capture'), true);
+root.addEventListener('click', on('root'));
+btn.addEventListener('click', on('btn'));
+host.addEventListener('click', on('host'));
+document.addEventListener('click', on('doc'));
+btn.click();</code></pre>
+<div class="why">Capture runs top-down, then bubble bottom-up. Listeners inside the tree see <code>btn</code>; the host and everything above see the retargeted <code>host</code>.</div></div>
+
+<div class="predict" data-answer="root-save host-close">
+<pre><code>const root = host.attachShadow({ mode: 'open' });
+const btn = root.appendChild(document.createElement('button'));
+for (const type of ['save', 'close']) {
+  root.addEventListener(type, () =&gt; console.log('root-' + type));
+  host.addEventListener(type, () =&gt; console.log('host-' + type));
+  document.body.addEventListener(type, () =&gt; console.log('body-' + type));
+}
+btn.dispatchEvent(new CustomEvent('save', { bubbles: true }));
+btn.dispatchEvent(new CustomEvent('close', { composed: true }));</code></pre>
+<div class="why"><code>save</code> bubbles but is not composed: it stops at the shadow root. <code>close</code> is composed but does not bubble: ancestors are skipped, yet the host still hears it, because for retargeted purposes it is "at target".</div></div>
+
+<div class="predict" data-answer="7 5" data-placeholder="Two numbers">
+<pre><code>// document &gt; html &gt; body &gt; div#host
+const root = host.attachShadow({ mode: 'closed' });
+const btn = root.appendChild(document.createElement('button'));
+root.addEventListener('click', (e) =&gt; console.log(e.composedPath().length));
+host.addEventListener('click', (e) =&gt; console.log(e.composedPath().length));
+btn.click();</code></pre>
+<div class="why">Inside: button, shadow root, host, body, html, document, window = 7. Outside a closed tree the first two are hidden = 5.</div></div>
+
+<div class="predict" data-answer="A submit B formdata C formdata D">
+<pre><code>// &lt;form action="javascript:void 0"&gt;&lt;input name="iban" value="X"&gt;&lt;/form&gt;
+form.addEventListener('submit', (e) =&gt; { e.preventDefault(); console.log('submit'); });
+form.addEventListener('formdata', () =&gt; console.log('formdata'));
+console.log('A');
+form.requestSubmit();
+console.log('B');
+new FormData(form);
+console.log('C');
+form.submit();
+console.log('D');</code></pre>
+<div class="why">Everything is synchronous. A cancelled submission never builds the entry list, so no <code>formdata</code> after <code>submit</code>. <code>new FormData</code> fires it; <code>submit()</code> skips the <code>submit</code> event but still builds the data.</div></div>
+
+<div class="predict" data-answer="B-in A-in native A-out B-out native">
+<pre><code>const api = { send() { console.log('native'); } };
+const saved = api.send;
+const wrap = (tag) =&gt; {
+  const next = api.send;
+  api.send = function (...args) {
+    console.log(tag + '-in');
+    const result = Reflect.apply(next, this, args);
+    console.log(tag + '-out');
+    return result;
+  };
+};
+wrap('A');
+wrap('B');
+api.send();
+saved();</code></pre>
+<div class="why">The last patch is the outermost layer. A reference saved before patching bypasses every layer, which is why injection order matters.</div></div>
+
+<h2 id="code"><span class="secno">7. </span>Your turn: coding task</h2>
+<p>Write <code>interceptFetch(onRequest)</code> that lets <code>onRequest(request)</code> veto a page's requests by returning <code>false</code>, handles both <code>fetch(url, init)</code> and <code>fetch(request)</code>, and returns an uninstall function.</p>
+<details><summary>Show solution</summary>
+<pre><code>function interceptFetch(onRequest: (request: Request) =&gt; boolean | Promise&lt;boolean&gt;): () =&gt; void {
+  const _original = window.fetch;
+  const _wrapper: typeof fetch = async (input, init) =&gt; {
+    const _request = new Request(input, init);          // normalises both call shapes
+    let allowed = true;
+    try { allowed = await onRequest(_request.clone()); } // clone: reading the body must not consume it
+    catch { /* our bug must not break the page */ }
+    if (!allowed) throw new TypeError('Failed to fetch'); // fail the way a network error fails
+    return Reflect.apply(_original, window, [_request]);
+  };
+  window.fetch = _wrapper;
+  return () =&gt; { if (window.fetch === _wrapper) window.fetch = _original; };
+}</code></pre>
+<p>Say the trade-offs: the call becomes at least one microtask later, construction errors now surface through the returned promise (as they would with <code>fetch</code>), and XHR, <code>sendBeacon</code>, form posts and WebSocket are not covered. O(body size) extra memory when the hook reads the body.</p></details>
+
+<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A document listener receives a click from inside a closed shadow root. What is <code>target</code>?</p>
+<button>The inner button that was actually clicked on</button>
+<button>The shadow root that contains the clicked button</button>
+<button data-correct>The host element that owns the shadow root</button>
+<button>A null value, because that root is closed</button>
+<div class="why">Retargeting applies to open and closed roots alike; closed additionally trims <code>composedPath()</code>.</div></div>
+
+<div class="q"><p>2. Which page style still affects text inside a shadow tree?</p>
+<button>A descendant selector matching the inner paragraph tag</button>
+<button>A universal selector written in the page stylesheet</button>
+<button>A class selector matching a class used inside</button>
+<button data-correct>An inherited font colour set on its host</button>
+<div class="why">Selectors stop at the boundary; inheritance does not. Reset with <code>:host { all: initial }</code>, remembering outer rules on the host still win.</div></div>
+
+<div class="q"><p>3. A page calls <code>form.submit()</code>. Your capture-phase submit listener:</p>
+<button data-correct>Does not run, since no event is dispatched</button>
+<button>Runs as normal, because capture sees absolutely all</button>
+<button>Runs late, after the navigation has already started</button>
+<button>Runs only if the form passes its validation</button>
+<div class="why">Only patching the prototype method in the main world catches it.</div></div>
+
+<div class="q"><p>4. How should you replay a submission you held for confirmation?</p>
+<button>Call form.submit() once the user has clearly confirmed</button>
+<button data-correct>Call requestSubmit() and skip it with a flag</button>
+<button>Dispatch a new synthetic submit event on it</button>
+<button>Redispatch the original event object once again afterwards</button>
+<div class="why"><code>requestSubmit</code> validates, fires <code>submit</code> and lets the page's handlers run. A synthetic submit event does not submit anything.</div></div>
+
+<div class="q"><p>5. A content script patches <code>window.fetch</code> but never sees page requests. Why?</p>
+<button>Network calls are hidden from all extension code</button>
+<button>The fetch property is read-only inside browser tabs</button>
+<button data-correct>Its isolated world has a separate window object</button>
+<button>The patch needs webRequest permission to be granted</button>
+<div class="why">Run the patch in the main world, at <code>document_start</code>.</div></div>
+
+<div class="q"><p>6. Why keep a WeakMap when wrapping <code>addEventListener</code>?</p>
+<button data-correct>So that the page can still remove listeners</button>
+<button>So listeners fire in the original registration order</button>
+<button>So passive listeners stay passive after being wrapped</button>
+<button>So events keep their isTrusted flag when forwarded</button>
+<div class="why">Removal matches by function identity; the page only knows the original function.</div></div>
+
+<h2 id="answer"><span class="secno">9. </span>Your spoken answers (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<p><strong>"What is Shadow DOM and when would you use it?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="d6">
+<p>"A separate DOM subtree attached to a host element, with scoped styles and a boundary for DOM queries. Page selectors don't reach in and mine don't leak out, though inherited properties and custom properties do pass through. Slots project light-DOM children; <code>:host</code> and <code>::part</code> are the styling hooks in each direction. Events that are composed cross the boundary with their target retargeted to the host, and <code>composedPath</code> shows the real path for open roots. Closed mode hides the root from <code>host.shadowRoot</code>, but it is encapsulation, not security.</p>
+<p>I use it for design-system components, third-party widgets and especially extension UI injected into arbitrary sites. Where the page must not be able to read the content, I use an extension-origin iframe instead. In Angular it is <code>ViewEncapsulation.ShadowDom</code>."</p>
+</div></details>
+<p><strong>"How do you intercept a form submission on a page you don't control?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="d5">
+<p>"A capture-phase <code>submit</code> listener on <code>window</code>, installed early. I read <code>e.submitter</code> and build <code>FormData</code>, call <code>preventDefault</code> and <code>stopImmediatePropagation</code> synchronously, do my async check, then replay with <code>requestSubmit(submitter)</code> guarded by a <code>WeakSet</code> flag.</p>
+<p>Then the gaps: <code>form.submit()</code> fires no event and skips validation, so I patch the prototype in the main world; submit doesn't leave shadow roots; many SPAs never use a form, so I capture click and Enter, or patch <code>fetch</code> and XHR. The <code>formdata</code> event lets me add fields to native submissions. And client-side interception is user protection, not enforcement: the server still validates."</p>
+</div></details>
+<p><strong>"How do you override a native browser function, and what are the risks?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="d7">
+<p>"Save the original, assign a wrapper, and call through with <code>Reflect.apply</code> so <code>this</code>, arguments, return value and errors are unchanged; or use a <code>Proxy</code> with an <code>apply</code> trap. Where identity matters, as with <code>addEventListener</code>, I map originals to wrappers so removal still works. For an extension the patch has to run in the main world at <code>document_start</code>, because isolated-world globals are separate and the page may cache references early.</p>
+<p>Risks: breaking the site on every call, stacking with other patchers such as zone.js or monitoring SDKs, fresh frames and workers bypassing the patch, the page detecting or undoing it, and performance on hot paths. I keep wrappers minimal, fail open or closed deliberately, restore only if mine is still on top, and prefer a real API (events, extension APIs) whenever one exists."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"How do you find elements inside third-party web components?"</summary>
+<p>Recurse through <code>element.shadowRoot</code> for open roots and query each. In a Chrome content script, <code>chrome.dom.openOrClosedShadowRoot()</code> also reaches closed ones (<a href="https://developer.chrome.com/docs/extensions/reference/api/dom">docs</a>). Observation needs one <code>observe()</code> per root (<a href="0047-dom-traversal-mutationobserver.html#shadow">lesson <span data-ln="0047">14</span></a>).</p></details>
+<details><summary>"Why is <code>event.target</code> wrong in my delegated handler for web components?"</summary>
+<p>It has been retargeted to the host. Use <code>e.composedPath()[0]</code>, or walk the path looking for a match, since <code>closest()</code> cannot climb out of a shadow tree.</p></details>
+<details><summary>"Should a monitoring patch fail open or closed?"</summary>
+<p>Telemetry fails open: swallow your own errors and call the original. A protective control may fail closed for the specific risky action, with a visible message and an override, never for the whole page.</p></details>
+<details><summary>"Can you intercept without patching?"</summary>
+<p>Often: DOM events for user actions, the Navigation API for route changes, <code>PerformanceObserver</code> for resource timing, and extension network APIs such as <code>webRequest</code> (observation in MV3) or <code>declarativeNetRequest</code> (rules) (covered later in <a href="0050-extensions-architecture-mv3.html">lesson <span data-ln="0050">52</span></a>).</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Previous: <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> · traversal and MutationObserver</a>. Events refresher: <a href="0009-dom-events.html"><span data-ln="0009">13</span> · DOM events</a>. Next: <a href="0014-accessibility.html"><span data-ln="0014">16</span> · accessibility</a>.</li>
+<li>Extension side, covered later: <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span> · worlds and iframes</a>, <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">54</span> · messaging and security</a>.</li>
+<li>Source again: <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN: Using shadow DOM</a>. Cheat sheet: <a href="../reference/dom-internals.html">DOM internals</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "drill me on shadow event order" or "review my fetch patch".</p>
+
+<script>
+(() => {
+  const host = document.getElementById('sd-host');
+  const root = host.attachShadow({ mode: 'open' });
+  root.innerHTML = '<style>:host{all:initial}button{font:14px system-ui}</style><button type="button">Shadow button</button>';
+  const log = document.getElementById('sd-log');
+  const name = (n) => (n.textContent || '').trim().slice(0, 20);
+  document.getElementById('sd-demo').addEventListener('click', (e) => {
+    log.textContent += '\ntarget=' + e.target.tagName + (e.target === host ? ' (the host)' : ' "' + name(e.target) + '"') +
+      '  composedPath()[0]=' + e.composedPath()[0].tagName;
+  });
+})();
+</script>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

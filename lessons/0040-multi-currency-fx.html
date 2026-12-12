@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>40 · Multi-currency accounts and FX</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 40</span><!--/crumbs--> · answers SD1 (multi-currency accounts) and SD2 (real-time exchange on weekends)</p>
+<h1>Multi-currency accounts and FX</h1>
+<p><strong>Today's win:</strong> you can design multi-currency balances that pick the right pocket for a card spend, convert on the fly with a correct per-currency ledger entry, and you can design an exchange that keeps quoting when FX markets are closed: where the rate comes from, how a quote with a TTL is issued and re-validated, how weekend markups, limits and exposure monitoring protect against a Monday gap, and how the UI shows a quote countdown honestly.</p>
+<p class="muted">Time: about 50 minutes. Primary sources: <a href="https://www.moderntreasury.com/journal/how-to-scale-a-ledger-part-v">Modern Treasury: How to Scale a Ledger, Part V (per-currency double entry)</a> and <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>. Prerequisites: <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>, <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">39</span></a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
+<p class="note">Everything below is <em>a reasonable design</em> for interview purposes, built from public engineering patterns. It does not describe any specific company's internal systems; where a company's public help page is cited, it is an example of a product policy, not of its architecture.</p>
+
+<div class="plain"><p>A traveller's wallet with a separate pouch per currency. Paying in dollars, you use the dollar pouch; if it is short, you go to the exchange desk and swap euros. The desk quotes a price that is good for a few seconds and earns a bit on the difference. At the weekend the wholesale market is shut, so the desk does not know what dollars will cost on Monday, and charges extra for that risk.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Pocket <span class="d">(sub-account, currency balance)</span></dt><dd>One ledger account per (user, currency). A user with 30 currencies has 30 customer accounts; "total balance in GBP" is a derived, indicative number.</dd>
+<dt>Currency pair, base and quote</dt><dd>In EUR/GBP = 0.8600, EUR is the base and GBP the quote currency: 1 EUR buys 0.86 GBP. Always say which direction a rate is in; half of FX bugs are inverted rates.</dd>
+<dt>Mid-market rate, bid, ask, spread</dt><dd>Mid is halfway between what the market pays (bid) and charges (ask). A provider's customer rate is mid adjusted by a <strong>spread</strong> or <strong>markup</strong>, usually stated in basis points (1 bp = 0.01%).</dd>
+<dt>Liquidity provider (LP)</dt><dd>A bank or market maker the institution trades with to obtain the currency it has promised customers.</dd>
+<dt>FX position / exposure</dt><dd>The net amount of each currency the institution is long or short after customer conversions (the <code>treasury:fx-position</code> accounts in <a href="0038-backend-primer-money.html#model">lesson <span data-ln="0038">38</span></a>). Unhedged exposure is what a market move hurts.</dd>
+<dt>Market hours and the weekend gap</dt><dd>The interbank FX market trades around the clock on weekdays and largely closes from Friday evening to Sunday evening New York time. Prices at Sunday's reopening can differ from Friday's close: the <strong>gap</strong>.</dd>
+<dt>Weekend markup</dt><dd>An extra spread some providers add while markets are closed, to cover gap risk. Revolut's help centre, for example, states that it charges an extra exchange fee while markets are closed, Friday 5pm to Sunday 6pm New York time; the amount and which plans pay it have varied by country and over time, so check the current page (<a href="https://help.revolut.com/help/card-payments-withdrawals/getting-started-with-card-payments/spending-in-different-currencies/what-are-revolut-weekend-fees">Revolut Help: weekend fees</a>); OFX states that "an additional markup may apply" when markets are closed (<a href="https://www.ofx.com/en-gb/faqs/does-ofx-offer-the-same-exchange-rates-on-weekends/">OFX FAQ</a>). Other providers choose to absorb the risk instead.</dd>
+<dt>Quote</dt><dd>A server-issued, single-use promise: "you may sell up to X EUR at rate R until time T". Identified by an ID, stored server-side, re-validated at execution.</dd>
+<dt>Stale-price arbitrage</dt><dd>Trading against a price you know is out of date (e.g. a weekend rate after big news), then reversing once the price updates, to extract a risk-free profit from the provider.</dd>
+</dl>
+
+<!-- ============================ SD1 ============================ -->
+<table>
+<tr><th>Term</th><th>Plain meaning</th><th>Illustrative example</th></tr>
+<tr><td>Base / quote</td><td>The thing being priced / the currency of the price</td><td>EUR/GBP 0.86: one euro costs 86 pence</td></tr>
+<tr><td>Bid / ask</td><td>What the market pays you / charges you</td><td>0.8598 / 0.8602</td></tr>
+<tr><td>Mid</td><td>Halfway between them</td><td>0.8600</td></tr>
+<tr><td>Basis point</td><td>One hundredth of one per cent</td><td>50 bp = 0.5%</td></tr>
+<tr><td>Spread or markup</td><td>The provider's cut, built into the rate</td><td>0.8600 − 0.5% = 0.8557</td></tr>
+<tr><td>Long / short</td><td>Holding more of a currency / having promised what you do not hold</td><td>Sold pounds to users before buying them: short GBP</td></tr>
+<tr><td>Hedge</td><td>A trade that cancels the risk you hold</td><td>Buy those pounds from an LP</td></tr>
+</table>
+<details class="ask"><summary>Why does a provider lose money if it "just converts"?</summary><p>It does not convert at the market for each user. It credits you pounds immediately from its own books and buys pounds later. If pounds get dearer in between, the difference is its loss. The spread pays for that risk and the operating cost.</p></details>
+
+<h2 id="sd1-req"><span class="secno">2. </span>SD1: requirements and clarifying questions</h2>
+<p><em>"Design multi-currency accounts, where one user holds balances in 30+ currencies and spends from whichever matches the purchase. How do you pick the right balance, convert on the fly, and keep every currency's ledger correct?"</em></p>
+<table>
+<tr><th>Ask</th><th>Assume</th><th>Consequence</th></tr>
+<tr><td>Which flows spend? Card only, or transfers too?</td><td>Card payments (authorisation then settlement) and outgoing transfers</td><td>Funding selection happens in the card authorisation path, which is latency-critical (<a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">42</span></a>)</td></tr>
+<tr><td>If the matching pocket is short, what then?</td><td>Auto-convert from other pockets in a user-defined fallback order</td><td>Need rates available in-memory at auth time</td></tr>
+<tr><td>May one payment be funded from several pockets?</td><td>No, one source pocket per payment (simpler, explainable); mention multi-source as an extension</td><td>Selection returns one plan or a decline</td></tr>
+<tr><td>Overdraft?</td><td>No</td><td>Guarded holds (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">39</span></a>)</td></tr>
+<tr><td>Rate shown to the user for card spend?</td><td>Rate at authorisation, disclosed in the transaction detail</td><td>Store the rate and quote ID on the entry</td></tr>
+<tr><td>Refunds of converted purchases?</td><td>Policy needed (see deep dive)</td><td>Refund currency and rate rules</td></tr>
+</table>
+<p><strong>Non-functional:</strong> per-currency ledgers always balance; card decision within a few tens of milliseconds of our own budget (the network's overall timeout is out of our control); no double spend across concurrent authorisations; full audit of rates used.</p>
+<p><strong>Scale (assumptions):</strong> 10 M active users × 2 card payments/day ≈ 230 auths/s average, maybe 2,000/s peak; 30–40 currencies ⇒ ~1,500 pairs, but rates can be derived through a pivot (e.g. USD) from ~40 rates. Rate updates: many per second per major pair from LPs, conflated to what we need.</p>
+
+<h2 id="sd1-arch"><span class="secno">3. </span>SD1: architecture</h2>
+<figure>
+<svg viewBox="0 0 760 360" width="100%" role="img" aria-label="SD1 architecture. Card network calls the card authorisation service. It asks the funding selector, which reads the in-memory rates cache and the user's pocket balances and fallback order, and then places a guarded hold in the ledger with per-currency accounts. The rate engine feeds the rates cache from liquidity providers. The ledger writes events through an outbox to a stream consumed by treasury exposure and by the read model for the app. The app reads balances through a BFF.">
+  <defs><marker id="ar40a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="30" width="120" height="50" rx="8"/>
+    <rect x="170" y="30" width="150" height="50" rx="8"/>
+    <rect x="360" y="30" width="160" height="50" rx="8" style="stroke:var(--accent)"/>
+    <rect x="570" y="20" width="180" height="70" rx="8" style="stroke:var(--accent)"/>
+    <rect x="360" y="140" width="160" height="50" rx="8"/>
+    <rect x="170" y="140" width="150" height="50" rx="8"/>
+    <rect x="10" y="140" width="120" height="50" rx="8"/>
+    <rect x="570" y="140" width="180" height="50" rx="8"/>
+    <rect x="570" y="230" width="180" height="50" rx="8"/>
+    <rect x="360" y="230" width="160" height="50" rx="8"/>
+    <rect x="170" y="290" width="150" height="50" rx="8"/>
+    <rect x="10" y="290" width="120" height="50" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="12.5" font-weight="700" text-anchor="middle">
+    <text x="70" y="52">Card network</text>
+    <text x="245" y="52">Card auth service</text>
+    <text x="440" y="52">Funding selector</text>
+    <text x="660" y="44">Ledger</text>
+    <text x="440" y="162">Rates cache</text>
+    <text x="245" y="162">Rate engine</text>
+    <text x="70" y="162">LPs / feeds</text>
+    <text x="660" y="162">Outbox → stream</text>
+    <text x="660" y="252">Treasury exposure</text>
+    <text x="440" y="252">Balances read model</text>
+    <text x="245" y="312">BFF</text>
+    <text x="70" y="312">App</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="10.5" text-anchor="middle">
+    <text x="70" y="70">ISO 8583 auth</text>
+    <text x="245" y="70">tight latency budget</text>
+    <text x="440" y="70">pick pocket, price FX</text>
+    <text x="660" y="62">per-currency accounts,</text><text x="660" y="78">guarded holds, one TX</text>
+    <text x="440" y="180">in-memory, per pair, ts</text>
+    <text x="245" y="180">mid, spreads, calendar</text>
+    <text x="660" y="180">entries, holds, rates used</text>
+    <text x="660" y="270">net position per currency</text>
+    <text x="440" y="270">per-currency + total (≈)</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" marker-end="url(#ar40a)">
+    <path d="M130,55 H166"/>
+    <path d="M320,55 H356"/>
+    <path d="M520,55 H566"/>
+    <path d="M440,140 V84"/>
+    <path d="M320,165 H356"/>
+    <path d="M130,165 H166"/>
+    <path d="M320,315 H356 V284" />
+    <path d="M130,315 H166"/>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" stroke-dasharray="6 4" marker-end="url(#ar40a)">
+    <path d="M660,90 V136"/>
+    <path d="M660,190 V226"/>
+    <path d="M600,190 V210 H440 V226"/>
+  </g>
+  <text x="170" y="114" style="fill:var(--muted)" font-size="11">exposure → spreads, limits</text>
+  <path d="M570,255 H545 V120 H300 V136" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="2 3" marker-end="url(#ar40a)"/>
+</svg>
+<figcaption>Synchronous path (solid): card network → auth service → funding selector → ledger hold, with rates read from memory, never fetched over the network during an authorisation. Asynchronous path (dashed): ledger events via an outbox feed treasury and the app's read model. The dotted line: exposure informs spreads and limits.</figcaption>
+</figure>
+
+<div class="plain"><p>The <strong>hot path</strong> is the chain of steps a waiting customer is blocked on. Anything on it must be fast and dependable, so rates are delivered to the server in advance (pushed into memory) instead of being asked for while the card terminal waits. <strong>ISO 8583</strong> is the old, compact message format card networks speak.</p></div>
+<details class="ask"><summary>Why one account per currency rather than one balance converted on display?</summary><p>You owe the user specific currencies, not a value. A single converted balance would change with the market, lose or gain money silently, and be impossible to reconcile against the bank accounts that hold each currency.</p></details>
+<details class="ask"><summary>What is the "balances read model" for?</summary><p>A copy arranged for screens: available and pending per currency, plus an approximate total. It can lag the ledger slightly, so the authorisation path never decides from it (<a href="0036-system-design-method.html#walkthrough">read models</a>).</p></details>
+
+<h2 id="sd1-data"><span class="secno">4. </span>SD1: data model and API</h2>
+<p class="muted"><strong>Quick reminder:</strong> a <em>hold</em> reserves money without moving it, and a <em>journal entry</em> is a set of postings that balances per currency; both are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">38</span>)</a>. An <em>idempotency key</em> makes a retry return the first result.</p>
+<pre><code>-- One customer account per (user, currency); internal accounts per currency (fx-position, fees, card clearing)
+accounts(id, owner_id, currency, kind, allow_negative)
+balances(account_id PK, posted_minor, held_minor, version)          -- cache, same TX as postings
+user_funding_prefs(user_id, fallback_order char(3)[], auto_convert boolean)
+rates(pair, mid numeric(20,10), bid, ask, source, as_of, session)   -- 'open' | 'closed'
+journal_entries(id, idempotency_key UNIQUE, kind, status, rate_used numeric, quote_id, ...)
+postings(entry_id, account_id, currency, amount_minor)              -- per-currency SUM = 0</code></pre>
+<pre><code>// Internal, called by the card auth service
+POST /internal/funding/authorise
+  { authId, userId, amount: { minor: "2500", currency: "USD" }, merchantCategory, idempotencyKey: authId }
+→ { decision: "approve", holdEntryId, source: "EUR", sellMinor: "2331",
+    rate: { base: "USD", quote: "EUR", value: "0.9324" }, rateAsOf }   // always state the direction
+| { decision: "decline", reason: "insufficient_funds" | "rate_unavailable" }
+
+// Public, for the app
+GET  /balances               → [{ currency, available, pending }], totalIndicative: { currency, amount, asOf }
+PUT  /funding-preferences    { fallbackOrder: ["GBP","EUR","USD"], autoConvert: true }</code></pre>
+
+<details class="ask"><summary>Why does the internal API need <code>idempotencyKey: authId</code>?</summary><p>The card processor or your own service may repeat the same authorisation after a timeout. Using the authorisation ID as key means the repeat returns the first decision instead of placing a second hold (<a href="0042-cards-auth-fraud-settlement.html#sd4-design">lesson <span data-ln="0042">42</span></a>).</p></details>
+
+<h2 id="sd1-deep"><span class="secno">5. </span>SD1: deep dives</h2>
+<h3><span class="secno">5.1 </span>Picking the balance</h3>
+<ol>
+<li>If the pocket in the purchase currency has enough <em>available</em> balance (posted − held), use it. No FX.</li>
+<li>Otherwise, if auto-convert is on, walk the user's fallback order (default: home currency first, then perhaps by largest equivalent value), price the conversion with the cached rate plus spread, and pick the first pocket that covers it.</li>
+<li>Otherwise decline with a reason the app can explain ("Not enough USD; top up or enable auto-exchange").</li>
+</ol>
+<p>Selection and reservation must be one atomic step. Choose the plan, then in one ledger transaction place the hold with a guarded update (<code>… WHERE available &gt;= sell</code>). If the guard fails (a concurrent spend got there first), re-run selection once with fresh balances, then decline. This is BE5's fix applied here (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">39</span></a>).</p>
+
+<figure>
+<svg viewBox="0 0 520 325" width="100%" role="img" aria-label="Decision flow for choosing the funding pocket. If the purchase-currency pocket has enough available balance, use it. Otherwise, if auto-convert is off, decline. Otherwise convert from the first pocket in the fallback order that covers the amount; if none does, decline." style="max-width:520px">
+<defs><marker id="ar40pick" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="10" width="250" height="54" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="135" y="34" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Enough available in the</text><text x="135" y="51" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">purchase currency?</text>
+<rect x="10" y="110" width="250" height="54" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="135" y="142" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Auto-convert on?</text>
+<rect x="10" y="210" width="250" height="54" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="135" y="234" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Some pocket in fallback order</text><text x="135" y="251" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">covers it after FX?</text>
+<rect x="340" y="10" width="150" height="54" rx="8" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/><text x="415" y="34" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Use it</text><text x="415" y="51" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">no FX</text>
+<rect x="340" y="110" width="150" height="54" rx="8" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/><text x="415" y="134" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Decline</text><text x="415" y="151" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">with a reason</text>
+<rect x="340" y="210" width="150" height="54" rx="8" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/><text x="415" y="234" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Convert</text><text x="415" y="251" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">and hold it</text>
+<path d="M260,37 H336" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar40pick)"/>
+<path d="M135,64 V106" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar40pick)"/>
+<path d="M260,137 H336" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar40pick)"/>
+<path d="M135,164 V206" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar40pick)"/>
+<path d="M260,237 H336" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar40pick)"/>
+<path d="M135,264 V310 H508 V137 H494" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar40pick)"/>
+<text x="298" y="31" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">yes</text>
+<text x="145" y="90" font-size="12.5" text-anchor="start" style="fill:var(--muted)">no</text>
+<text x="298" y="131" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">no</text>
+<text x="145" y="190" font-size="12.5" text-anchor="start" style="fill:var(--muted)">yes</text>
+<text x="298" y="231" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">yes</text>
+<text x="300" y="302" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">no pocket covers it</text>
+</svg>
+<figcaption>Two ways out succeed and two questions lead to the same decline. The hold at the end is a guarded update, so a concurrent spend cannot take the same money twice.</figcaption>
+</figure>
+<table>
+<tr><th>Alice's pockets (illustrative)</th><th>Spend</th><th>Result</th></tr>
+<tr><td>USD 40.00, EUR 100.00</td><td>USD 25.00</td><td>Use USD directly, no conversion</td></tr>
+<tr><td>USD 10.00, EUR 100.00, order [EUR, GBP]</td><td>USD 25.00</td><td>Convert: USD pocket is left alone; reserve EUR 23.31</td></tr>
+<tr><td>EUR 5.00, GBP 50.00, order [EUR, GBP]</td><td>USD 25.00</td><td>EUR too small, GBP covers it</td></tr>
+<tr><td>EUR 5.00, GBP 5.00</td><td>USD 25.00</td><td>Decline: insufficient funds</td></tr>
+</table>
+<details class="ask"><summary>Why not use the USD 10 first and convert only the rest?</summary><p>That is split funding: two postings plans, two places to fail and a harder receipt. It is a legitimate product extension; state that you chose one source per payment for simplicity.</p></details>
+<details class="ask"><summary>Two taps arrive at once and both pick the EUR pocket. What stops overspending?</summary><p>The hold is a guarded update, so only one can take money that exists once (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">39</span></a>). The loser re-runs selection with the new balance.</p></details>
+
+<h3><span class="secno">5.2 </span>Converting on the fly: the ledger entry</h3>
+<p>Alice has only EUR; she taps for USD 25.00. Illustrative rate 1 USD = 0.9324 EUR after spread, so EUR 23.31 is reserved. At authorisation it is a <em>pending</em> entry (a hold), balanced per currency:</p>
+<table>
+<tr><th>Currency</th><th>Account</th><th>Debit</th><th>Credit</th></tr>
+<tr><td>EUR</td><td>customer:alice:EUR</td><td>23.31</td><td></td></tr>
+<tr><td>EUR</td><td>treasury:fx-position:EUR</td><td></td><td>23.31</td></tr>
+<tr><td>USD</td><td>treasury:fx-position:USD</td><td>25.00</td><td></td></tr>
+<tr><td>USD</td><td>card:clearing:USD</td><td></td><td>25.00</td></tr>
+</table>
+<p>The spread is revenue embedded in the FX position (it is realised when treasury values or hedges the position); an explicit fee would be its own revenue posting as in <a href="0038-backend-primer-money.html#model">lesson <span data-ln="0038">38</span></a>. At settlement the hold is released and the final entry posted, possibly for a different amount; the card clearing account must net to zero against the network's settlement (BE2, <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">42</span></a>). Per currency, debits equal credits; nothing is ever summed across currencies (<a href="https://www.moderntreasury.com/journal/how-to-scale-a-ledger-part-v">Modern Treasury</a>).</p>
+
+<details class="ask"><summary>Why does the entry need a "treasury:fx-position" account at all?</summary><p>Without it the euros would leave Alice and dollars would appear from nowhere, so neither currency would balance. The position account says "the company now has these euros and has given these dollars".</p></details>
+<details class="ask"><summary>The rate at clearing differs from the rate at authorisation. Who bears it?</summary><p>Product and scheme rules decide. Commonly the final amount is what posts, so the difference reaches the user or is absorbed by the provider; the ledger records it either way, as its own line, never by editing the hold (<a href="0042-cards-auth-fraud-settlement.html#be2-design">BE2</a>).</p></details>
+
+<h3><span class="secno">5.3 </span>Rates in the hot path</h3>
+<ul>
+<li>The rate engine pushes rates into an in-memory cache in every auth instance (or a local replica). An authorisation never makes a network call for a rate.</li>
+<li>Each rate has an <code>as_of</code> and a <code>session</code>. If a rate is older than a threshold, either widen the spread or decline conversion for that pair (fail safe), per policy.</li>
+<li>Derive cross rates via a pivot (EUR→THB = EUR→USD × USD→THB) to avoid storing every pair, but apply the spread once, to the final customer rate.<details class="ask example"><summary>a cross rate through USD</summary><pre><code>const eurUsd = 1.08, usdThb = 36;       // illustrative
+const mid = eurUsd * usdThb;            // about 38.88
+const customer = mid * (1 - 0.005);     // spread applied once: about 38.69</code></pre></details></li>
+<li>Store the exact rate and its source on the journal entry: the receipt, disputes and audit depend on it.</li>
+</ul>
+
+<h3><span class="secno">5.4 </span>Correctness checks that keep every currency's ledger right</h3>
+<ul>
+<li>Entry-level invariant: postings sum to zero per currency (enforced before commit).</li>
+<li>Global invariant per currency: sum of all accounts in that currency is zero (customer liabilities + internal accounts + nostro assets).</li>
+<li>Reconciliation per currency against each nostro bank statement and each card network settlement file.</li>
+<li>Exposure: the net FX position per currency is monitored and hedged by treasury; limits on unhedged exposure feed back into spreads.</li>
+</ul>
+
+<h3><span class="secno">5.5 </span>Refunds and edge cases</h3>
+<ul>
+<li><strong>Refund of a converted purchase</strong>: the merchant refunds USD 25.00. Credit the USD pocket (simple, no FX) or convert back to EUR at the refund-day rate (user may gain or lose) or at the original rate (the provider carries the risk). It is a product policy; the ledger handles any of them. Say which you'd pick and why.</li>
+<li><strong>Currencies with different exponents</strong> (JPY 0 decimals; KWD and BHD 3: <a href="https://www.six-group.com/en/products-services/financial-information/data-standards.html">ISO 4217 list, SIX</a>): convert via scaled integers and round once, with a documented rule.</li>
+<li><strong>Pocket closure / unsupported currency</strong>: decline conversion into it; keep the account for history.</li>
+</ul>
+
+<h3><span class="secno">5.6 </span>The front end</h3>
+<ul>
+<li>Balances list: each pocket with available and pending; a total in the home currency labelled as approximate with an "as of" time, because it uses indicative rates.</li>
+<li>Transaction detail: "Paid USD 25.00 · from EUR 23.31 · 1 USD = 0.9324 EUR"; pending vs settled badge; if settlement differs, show both amounts.</li>
+<li>Funding preferences: a reorderable list (keyboard-accessible drag and drop or up/down buttons), with a preview "a USD payment would use: EUR".</li>
+<li>Amounts are strings from the API, formatted with <code>Intl.NumberFormat</code> per currency (<a href="0037-frontend-system-design-case.html#tiers">lesson <span data-ln="0037">37</span></a>); branded types stop you adding a EUR amount to a USD one (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>).</li>
+</ul>
+
+<!-- ============================ SD2 ============================ -->
+<details class="ask"><summary>What is a nostro statement and why reconcile per currency?</summary><p>It is the other bank's list of what happened on your account with them. Your USD nostro should match what your ledger says about real dollars. Differences in one currency cannot be offset by another.</p></details>
+
+<h2 id="sd2-req"><span class="secno">6. </span>SD2: requirements and clarifying questions</h2>
+<div class="plain"><p>A shop that stays open while its supplier is closed. It can keep selling at Friday's price plus a margin, but only limited quantities, and it stops if the news says the wholesale price is about to jump. A <strong>quote</strong> is a price tag with an expiry time and your name on it. <strong>TTL</strong> (time to live) is how long it stays valid. <strong>Arbitrage</strong> is buying where something is cheap and selling where it is dear for a near-certain profit.</p></div>
+
+<p><em>"Design real-time currency exchange that keeps working on weekends when FX markets are closed. How do you quote a rate, protect against the market gapping on Monday, and stop users from exploiting stale prices?"</em></p>
+<table>
+<tr><th>Ask</th><th>Assume</th><th>Consequence</th></tr>
+<tr><td>Which currencies, and which are 24/7 (crypto)?</td><td>~30 fiat currencies; crypto out of scope</td><td>Market-hours calendar per pair, including holidays</td></tr>
+<tr><td>How long may a user hold a quote?</td><td>Seconds (e.g. 15–30 s on weekdays), product decision</td><td>Quote TTL, countdown UI</td></tr>
+<tr><td>Is a weekend markup acceptable to the business?</td><td>Yes, disclosed up front</td><td>Spread rules depend on session</td></tr>
+<tr><td>Limits?</td><td>Per-user and per-plan limits; tighter on weekends</td><td>Limits service on the execute path</td></tr>
+<tr><td>What if a currency is in crisis (peg break, capital controls)?</td><td>Must be able to halt a pair instantly</td><td>Kill switch per pair</td></tr>
+</table>
+<p><strong>Non-functional:</strong> quote in tens of milliseconds; execution atomic and idempotent; no execution at a rate other than the one the user confirmed; bounded loss from a weekend gap.</p>
+
+<h2 id="sd2-arch"><span class="secno">7. </span>SD2: architecture</h2>
+<figure>
+<svg viewBox="0 0 760 380" width="100%" role="img" aria-label="SD2 architecture. Liquidity providers and market data feed the rate engine, which applies the market-hours calendar, spreads and weekend markup, and kill switches. The quote service issues single-use quotes with a TTL, stored in a fast store. The app requests a quote via the BFF and shows a countdown. On confirm, the exchange service validates the quote, checks drift against the latest rate, checks limits, and posts one journal entry to the ledger. Ledger events flow via an outbox to the exposure monitor, which hedges with liquidity providers at reopen and feeds back spread and limit adjustments.">
+  <defs><marker id="ar40b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="30" width="130" height="56" rx="8"/>
+    <rect x="190" y="20" width="170" height="76" rx="8" style="stroke:var(--accent)"/>
+    <rect x="410" y="30" width="160" height="56" rx="8" style="stroke:var(--accent)"/>
+    <rect x="620" y="30" width="130" height="56" rx="8"/>
+    <rect x="10" y="170" width="130" height="56" rx="8"/>
+    <rect x="190" y="170" width="170" height="56" rx="8"/>
+    <rect x="410" y="160" width="160" height="76" rx="8" style="stroke:var(--accent)"/>
+    <rect x="620" y="170" width="130" height="56" rx="8"/>
+    <rect x="410" y="300" width="160" height="56" rx="8"/>
+    <rect x="190" y="300" width="170" height="56" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="12.5" font-weight="700" text-anchor="middle">
+    <text x="75" y="54">LPs / market data</text>
+    <text x="275" y="42">Rate engine</text>
+    <text x="490" y="54">Quote service</text>
+    <text x="685" y="54">Quote store</text>
+    <text x="75" y="194">App</text>
+    <text x="275" y="194">BFF</text>
+    <text x="490" y="182">Exchange service</text>
+    <text x="685" y="194">Limits</text>
+    <text x="490" y="324">Ledger + outbox</text>
+    <text x="275" y="324">Exposure monitor</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="10.5" text-anchor="middle">
+    <text x="75" y="72">weekday streams</text>
+    <text x="275" y="60">calendar: open / closed</text>
+    <text x="275" y="74">spread + weekend markup</text>
+    <text x="275" y="88">kill switch per pair</text>
+    <text x="490" y="72">id, rate, mid, TTL</text>
+    <text x="685" y="72">TTL, single use</text>
+    <text x="75" y="212">countdown, confirm</text>
+    <text x="275" y="212">auth, idempotency</text>
+    <text x="490" y="200">validate quote, drift,</text>
+    <text x="490" y="214">session, limits, then</text>
+    <text x="490" y="228">one journal entry</text>
+    <text x="685" y="212">per user, weekend caps</text>
+    <text x="490" y="342">per-currency postings</text>
+    <text x="275" y="342">net position, hedge at reopen</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" marker-end="url(#ar40b)">
+    <path d="M140,58 H186"/>
+    <path d="M360,58 H406"/>
+    <path d="M570,58 H616"/>
+    <path d="M140,198 H186"/>
+    <path d="M360,190 H406"/>
+    <path d="M330,170 V120 H470 V90"/>
+    <path d="M520,160 V90"/>
+    <path d="M570,198 H616"/>
+    <path d="M490,236 V296"/>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" stroke-dasharray="6 4" marker-end="url(#ar40b)">
+    <path d="M410,328 H364"/>
+    <path d="M190,340 H160 V100 H110 V90"/>
+    <path d="M380,300 V80 H364"/>
+  </g>
+  <g style="fill:var(--muted)" font-size="10.5">
+    <text x="386" y="114">1. POST /quotes</text>
+    <text x="528" y="128">3. read + mark used</text>
+    <text x="200" y="244">2. POST /exchanges</text>
+    <text x="150" y="290" text-anchor="end">hedge trades</text>
+    <text x="386" y="268">spread / limit feedback</text>
+  </g>
+</svg>
+<figcaption>Quote path: app → BFF → quote service, which prices from the rate engine and stores the quote with a TTL. Execute path: app → BFF → exchange service, which atomically consumes the quote, re-checks it against the latest rate and session, checks limits, then posts one journal entry. Dashed: exposure monitoring hedges with LPs and feeds back into spreads and limits.</figcaption>
+</figure>
+
+<figure>
+<svg viewBox="0 0 760 390" width="100%" role="img" aria-label="Quote lifecycle: app requests a quote, quote service stores it with TTL and returns it, app shows countdown, user confirms with quote id and idempotency key, exchange service atomically consumes the quote, checks drift and limits, posts the ledger entry, and replies.">
+<defs><marker id="sq40a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">App</text><path d="M95,46 V384" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="200" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Quote service</text><path d="M285,46 V384" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="390" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="475" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Exchange service</text><path d="M475,46 V384" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="580" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="665" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Ledger</text><path d="M665,46 V384" style="stroke:var(--rule)" stroke-dasharray="3 4"/>
+<text x="190" y="74" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">1. POST /quotes (EUR→GBP)</text><path d="M95,82 H282" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq40a)"/>
+<text x="190" y="108" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">id, rate, expiresAt</text><path d="M285,116 H98" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq40a)"/>
+<rect x="9" y="132" width="172" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="95" y="147" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">countdown; user confirms</text>
+<text x="285" y="176" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">2. POST /exchanges {quoteId}, key K</text><path d="M95,184 H472" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq40a)"/>
+<rect x="360" y="200" width="229" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="475" y="215" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">consume quote: open and unexpired</text>
+<rect x="396" y="234" width="159" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="475" y="249" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">drift, session, limits</text>
+<text x="570" y="278" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">3. one journal entry</text><path d="M475,286 H662" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq40a)"/>
+<text x="570" y="312" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">committed</text><path d="M665,320 H478" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq40a)"/>
+<text x="285" y="346" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">4. completed</text><path d="M475,354 H98" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq40a)"/>
+</svg>
+<figcaption>Price first, commit second. Only the quote ID travels back; the server already knows the price it promised.</figcaption>
+</figure>
+<details class="ask"><summary>Why store the quote on the server instead of signing it and sending it to the client?</summary><p>A signed token proves the price was yours and has not been altered, and expiry can be inside it. It cannot by itself guarantee single use: you still need a server-side record of used IDs. Storing the quote gives both, plus revocation (kill switch).</p></details>
+<details class="ask"><summary>What does the kill switch look like in practice?</summary><p>A per-pair flag that both the quote service and the execute path check, set by treasury without a deployment. Execution must check it too, or quotes already issued would still go through.</p></details>
+
+<h2 id="sd2-data"><span class="secno">8. </span>SD2: data model and API</h2>
+<pre><code>quotes(
+  id uuid PK, user_id, sell_ccy, buy_ccy,
+  rate numeric(20,10),            -- customer rate shown and promised
+  mid_at_issue numeric(20,10),    -- reference for drift checks
+  spread_bps int, weekend_markup_bps int,
+  session text,                   -- 'open' | 'closed' at issue time
+  min_sell_minor bigint, max_sell_minor bigint,
+  issued_at timestamptz, expires_at timestamptz,
+  status text                     -- 'open' | 'used' | 'expired' | 'revoked'
+)
+-- Hot quotes can live in an in-memory store with TTL; the executed quote is copied onto the journal entry.</code></pre>
+<pre><code>POST /quotes  { sell: "EUR", buy: "GBP", sellAmount: "10000" }
+→ 200 { quoteId, rate: "0.8471", buyAmount: "8471", expiresAt: "2026-12-06T10:15:30Z", serverTime: "…",
+        breakdown: { mid: "0.8600", spreadBps: 50, weekendMarkupBps: 100 }, session: "closed" }
+
+POST /exchanges  Idempotency-Key: &lt;uuid per confirm&gt;  { quoteId, sellAmount: "10000" }
+→ 201 { exchangeId, status: "completed", sold: {...}, bought: {...} }
+→ 409 { code: "QUOTE_EXPIRED" | "QUOTE_USED" | "RATE_MOVED" | "SESSION_CHANGED" }   // client re-quotes
+→ 422 { code: "LIMIT_EXCEEDED", remaining: "…" }</code></pre>
+
+<h2 id="sd2-deep"><span class="secno">9. </span>SD2: deep dives</h2>
+<h3><span class="secno">9.1 </span>Where the rate comes from when markets are closed</h3>
+<ul>
+<li>Weekdays: a reference mid from LP streams (conflated, sanity-checked across sources, outliers rejected), plus the product spread.</li>
+<li>Market closed: the reference is the last reliable price before the close (Friday's close), held flat, plus a <strong>weekend markup</strong> sized to the risk of a gap for that pair (wider for volatile or illiquid currencies). Where an LP does quote during the closed window, it can be used, typically with wide spreads; either way the customer rate is "reference + spread + markup".</li>
+<li>A calendar service knows the session per pair (weekends, holidays, early closes); the rate engine tags every rate with it.</li>
+<li>Kill switch: a pair can be halted (no quotes) or forced to wider spreads by treasury, e.g. on a peg break or sanctions event.</li>
+</ul>
+
+<h3><span class="secno">9.2 </span>Quotes with a TTL, and server-side re-validation</h3>
+<p>The quote is the contract. On <code>POST /exchanges</code>, inside one transaction:</p>
+<ol>
+<li>Consume the quote atomically: <code>UPDATE quotes SET status = 'used' WHERE id = $1 AND user_id = $2 AND status = 'open' AND expires_at &gt; now() RETURNING *</code>. Zero rows ⇒ 409 (expired, used, or not yours). Single use stops replay.</li>
+<li>Check the amount against <code>min/max_sell_minor</code> (the quote was priced for a size).</li>
+<li><strong>Drift check</strong>: compare the latest reference mid with <code>mid_at_issue</code>; if it moved more than a threshold in the user's favour, reject with <code>RATE_MOVED</code> and re-quote. This is what stops "watch the news, then hit an old quote".</li>
+<li><strong>Session check</strong>: a quote issued while closed is invalid once the market has reopened (and vice versa): reject with <code>SESSION_CHANGED</code>. Quotes issued shortly before the reopen get an expiry no later than the reopen.</li>
+<li>Limits: per-user daily and weekend caps, and a global per-pair weekend exposure cap.</li>
+<li>Post the single journal entry (both legs, per-currency balanced), with the quote ID and rate on it; outbox an event for exposure.</li>
+</ol>
+<p>Idempotency: the client sends one <code>Idempotency-Key</code> per confirmation; a retry after a timeout returns the same exchange, and the single-use quote is a second line of defence (<a href="https://stripe.com/blog/idempotency">Stripe</a>).</p>
+
+<details class="ask"><summary>Why is the consume step an <code>UPDATE … WHERE status = 'open'</code> and not a read then an update?</summary><p>Two confirmations could both read "open". In one conditional statement only one changes the row; the other gets zero rows. It is the same fix as BE5 (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">39</span></a>). Run it inside the exchange transaction so a failed later check rolls the quote back.</p></details>
+<details class="ask example"><summary>single use in one statement</summary><pre><code>UPDATE quotes SET status = 'used'
+WHERE id = 'q1' AND status = 'open' AND expires_at &gt; now()
+RETURNING *;
+-- first confirm: 1 row, go on
+-- second confirm: 0 rows, reject</code></pre></details>
+<p class="muted"><strong>Quick reminder:</strong> this is the "conditional update" fix from <a href="0039-concurrency-consistency.html#fixes">concurrency and consistency (lesson <span data-ln="0039">39</span>)</a>.</p>
+<details class="ask"><summary>The drift check rejects only moves in the user's favour. Is that fair?</summary><p>It protects the provider from being picked off, but users may ask why a worse-for-them stale rate still executes. Alternatives: reject beyond a threshold in either direction. State it as a product and regulatory choice and disclose it.</p></details>
+
+<h3><span class="secno">9.3 </span>Protecting against the Monday gap</h3>
+<table>
+<tr><th>Lever</th><th>Effect</th><th>Cost</th></tr>
+<tr><td>Weekend markup per pair</td><td>Pre-funds the expected gap; the markup is the "insurance premium"</td><td>Worse rates for users; must be disclosed</td></tr>
+<tr><td>Weekend limits (per user, per pair, global)</td><td>Caps the worst-case loss: exposure × gap</td><td>Large legitimate exchanges wait until Monday</td></tr>
+<tr><td>Exposure monitoring</td><td>Net position per currency tracked in near real time from ledger events</td><td>Needs a reliable event stream (outbox)</td></tr>
+<tr><td>Hedge at the reopen</td><td>Treasury trades the net position as soon as markets open, crystallising the gap once instead of per user</td><td>Execution risk at a thin reopen</td></tr>
+<tr><td>Dynamic widening and halts</td><td>On news or large net flows in one direction, widen or stop quoting that pair</td><td>Users see worse or no prices; needs clear UI</td></tr>
+</table>
+
+<table>
+<tr><th>Illustrative weekend loss</th><th>Value</th></tr>
+<tr><td>Users sold EUR for GBP; the company is short</td><td>GBP 1,000,000</td></tr>
+<tr><td>Pound opens dearer by</td><td>3%</td></tr>
+<tr><td>Cost to buy it back above Friday's price</td><td>GBP 30,000 equivalent</td></tr>
+<tr><td>Weekend markup collected (1%)</td><td>about GBP 10,000 equivalent</td></tr>
+<tr><td>Net loss</td><td>about GBP 20,000</td></tr>
+<tr><td>With a cap of GBP 300,000 exposure</td><td>net loss about GBP 6,000</td></tr>
+</table>
+<p class="muted">All figures invented to show the arithmetic: loss ≈ exposure × gap − markup.</p>
+<details class="ask"><summary>Why does netting help?</summary><p>If some users sell pounds while others buy, the flows cancel inside your books and only the difference is exposed. The exposure monitor tracks the net, not the total volume.</p></details>
+
+<h3><span class="secno">9.4 </span>Stopping stale-price arbitrage</h3>
+<ul>
+<li><strong>Short TTL</strong> on quotes and <strong>single use</strong>: you cannot hoard Friday's price.</li>
+<li><strong>Drift and session checks at execution</strong>: the server, not the client, decides whether the price is still good.</li>
+<li><strong>Spread wider than the expected move</strong> over the quote's lifetime, so round-tripping (EUR→GBP→EUR) loses money on average.</li>
+<li><strong>Round-trip and velocity detection</strong>: flag users who repeatedly exchange right before reopen and reverse right after; apply limits or cooling-off.</li>
+<li><strong>Rate-limit quote requests</strong> per user so nobody polls for a mispriced quote.</li>
+<li>Never trust a client-sent rate or amount-out: the client sends only <code>quoteId</code> and <code>sellAmount</code>.</li>
+</ul>
+
+<details class="ask"><summary>Give a concrete exploit that the checks stop</summary><p>On Saturday, news makes the pound certain to rise. A user buys pounds at the frozen Friday rate and sells on Monday at the new one. Markup and caps shrink the profit, session and drift checks reject old quotes, and pattern detection flags repeat offenders. A frozen price can never be fully safe; limits bound the damage.</p></details>
+
+<h3><span class="secno">9.5 </span>The front end: countdown, disclosure, optimistic display</h3>
+<ul>
+<li><strong>Countdown from the server's clock</strong>: compute an offset from <code>serverTime</code> at response time, so a wrong device clock does not show a valid-looking expired quote. When it reaches zero, disable Confirm and either auto-refresh the quote or show "Get a new rate".</li>
+<li><strong>Re-quote never executes silently</strong>: if the server answers <code>RATE_MOVED</code> or <code>QUOTE_EXPIRED</code>, show the new rate and require a new confirmation.</li>
+<li><strong>Disclosure</strong>: "Markets are closed. This rate includes a 1.00% weekend markup" with a breakdown (mid, spread, markup), before confirmation. Percentages are illustrative in this lesson.</li>
+<li><strong>Optimistic display</strong>: while typing, show an estimate ("≈ GBP 84.71") computed from the quote's rate with the same rounding as the server, clearly marked as an estimate until the exchange returns. After confirm, show pending, then completed: never optimistic on completion (<a href="0039-concurrency-consistency.html#fe">lesson <span data-ln="0039">39</span></a>).</li>
+<li><strong>Accessibility</strong>: do not announce every second. Put the countdown in an element with <code>aria-live="off"</code> (or no live region), and announce politely at a threshold ("10 seconds left") and on expiry; give a way to get more time (refresh), in the spirit of WCAG's "timing adjustable" guidance referenced by <a href="https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-live">MDN: aria-live</a>.</li>
+</ul>
+
+<details class="ask"><summary>Accessibility: why is a countdown a WCAG concern?</summary><p>Success criterion 2.2.1 (Timing Adjustable, level A) requires users to be able to turn off, adjust or extend time limits, with exceptions such as real-time events and limits that are essential (<a href="https://www.w3.org/WAI/WCAG22/Understanding/timing-adjustable.html">W3C: Understanding 2.2.1</a>). A market quote is arguably essential; still offer a one-action "Get a new rate" and never lose what the user typed.</p></details>
+
+<h2 id="tiers"><span class="secno">10. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Spreads and conversion with scaled integers</h3>
+<pre><code>const RATE_SCALE = 100_000_000n;                       // rates carried as integers × 10^8
+
+function parseRate(rate: string): bigint {             // "0.8600" → 86_000_000n
+  const [_int, _frac = ''] = rate.split('.');
+  return BigInt(_int) * RATE_SCALE + BigInt((_frac + '00000000').slice(0, 8));
+}
+
+function applySpread(mid: bigint, totalBps: bigint): bigint {  // customer receives less than mid
+  return (mid * (10_000n - totalBps)) / 10_000n;
+}
+
+function convert(sellMinor: bigint, rate: bigint, sellExp: number, buyExp: number): bigint {
+  const _num = sellMinor * rate * 10n ** BigInt(Math.max(0, buyExp - sellExp));
+  const _den = RATE_SCALE * 10n ** BigInt(Math.max(0, sellExp - buyExp));
+  return _num / _den;                                  // floor: never pay out more than quoted
+}
+
+const _rate = applySpread(parseRate('0.8600'), 50n + 100n);   // spread 50 bp + weekend markup 100 bp
+convert(10_000n, _rate, 2, 2);                                // EUR 100.00 → 8471n, i.e. GBP 84.71</code></pre>
+
+<details class="ask"><summary>Why does <code>convert</code> round down but <code>chooseFunding</code> round up?</summary><p>Both round in the company's favour on purpose: when paying out, give no more than quoted (floor); when working out how much to take to cover a fixed bill, take at least enough (ceiling). The difference is under one minor unit; the rule should be written in the product terms.</p></details>
+<details class="ask example"><summary>floor when paying, ceil when charging</summary><pre><code>const SCALE = 100_000_000n, rate = 93_240_000n;   // 0.9324
+const usd = 2501n;                                // USD 25.01 in cents
+console.log(usd * rate / SCALE);                  // 2331n (round down)
+console.log((usd * rate + SCALE - 1n) / SCALE);   // 2332n (round up)</code></pre></details>
+<details class="ask"><summary>Why scale the rate by 10<sup>8</sup>?</summary><p><code>bigint</code> has no fractions. Multiplying the rate up keeps 8 decimal places as integers; you divide the scale out at the end, so rounding happens once.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Choosing the funding pocket (SD1)</h3>
+<pre><code>interface Pocket { currency: CurrencyCode; availableMinor: bigint; exp: number }
+type FundingPlan =
+  | { kind: 'direct'; currency: CurrencyCode }
+  | { kind: 'convert'; from: CurrencyCode; sellMinor: bigint; rate: bigint }   // rate: buy per 1 sell, × 10^8
+  | { kind: 'decline'; reason: 'insufficient_funds' | 'rate_unavailable' };
+
+const ceilDiv = (a: bigint, b: bigint) =&gt; (a + b - 1n) / b;
+
+function chooseFunding(
+  spend: { minor: bigint; currency: CurrencyCode; exp: number },
+  pockets: ReadonlyMap&lt;CurrencyCode, Pocket&gt;,
+  fallbackOrder: readonly CurrencyCode[],
+  customerRate: (sell: CurrencyCode, buy: CurrencyCode) =&gt; bigint | undefined,   // from in-memory cache
+): FundingPlan {
+  const _same = pockets.get(spend.currency);
+  if (_same &amp;&amp; _same.availableMinor &gt;= spend.minor) return { kind: 'direct', currency: spend.currency };
+
+  let _sawRate = false;
+  for (const ccy of fallbackOrder) {
+    const _p = pockets.get(ccy);
+    if (!_p || ccy === spend.currency) continue;
+    const _rate = customerRate(ccy, spend.currency);
+    if (!_rate) continue;
+    _sawRate = true;
+    // sellMinor = ceil(buyMinor × 10^(sellExp − buyExp) / rate): round the sell amount up, so we never pay out short
+    const _num = spend.minor * RATE_SCALE * 10n ** BigInt(Math.max(0, _p.exp - spend.exp));
+    const _den = _rate * 10n ** BigInt(Math.max(0, spend.exp - _p.exp));
+    const _sellMinor = ceilDiv(_num, _den);
+    if (_p.availableMinor &gt;= _sellMinor) return { kind: 'convert', from: ccy, sellMinor: _sellMinor, rate: _rate };
+  }
+  return { kind: 'decline', reason: _sawRate ? 'insufficient_funds' : 'rate_unavailable' };
+}
+// Then reserve atomically with a guarded hold; on guard failure re-run once with fresh balances (lesson <span data-ln="0039">39</span>).</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Quote countdown with server time, in RxJS</h3>
+<pre><code>import { interval, type Observable } from 'rxjs';
+import { distinctUntilChanged, map, startWith, takeWhile } from 'rxjs/operators';
+
+interface QuoteDto { quoteId: string; rate: string; expiresAt: string; serverTime: string }
+
+function secondsLeft$(q: QuoteDto, receivedAtMs: number): Observable&lt;number&gt; {
+  const _offsetMs = Date.parse(q.serverTime) - receivedAtMs;      // device clock correction (ignores half the RTT)
+  const _expiresMs = Date.parse(q.expiresAt);
+  return interval(250).pipe(
+    startWith(0),
+    map(() =&gt; Math.max(0, Math.ceil((_expiresMs - (Date.now() + _offsetMs)) / 1000))),
+    distinctUntilChanged(),
+    takeWhile((s) =&gt; s &gt; 0, true),                               // emit the final 0, then complete
+  );
+}
+// UI: render the number (aria-live off); announce politely at 10 and at 0; at 0 disable Confirm
+// and offer "Get a new rate". The server is still the judge: it re-validates on execute.</code></pre>
+<p>The client countdown is a courtesy, not a control: a slow network can deliver a confirm after expiry, which is why the server consumes the quote with <code>expires_at &gt; now()</code> and the client handles <code>409 QUOTE_EXPIRED</code> by re-quoting.</p>
+
+<div class="angular"><p>In Angular, the quote is a signal-backed store: <code>quote = signal&lt;QuoteDto | null&gt;(null)</code>, <code>secondsLeft = toSignal(…)</code> derived from it, and <code>canConfirm = computed(() =&gt; quote() !== null &amp;&amp; secondsLeft() &gt; 0 &amp;&amp; !submitting())</code>. Use <code>switchMap</code> when re-quoting so a late response for an old amount cannot overwrite a newer quote (the same stale-response problem as search, covered later in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a>). In React the equivalent is a query keyed by <code>[sell, buy, amount]</code> with <code>staleTime</code> tied to <code>expiresAt</code> and a mutation for execution (<a href="../React/reference/syllabus.html">React course, Day 34</a>).</p></div>
+
+<details class="ask"><summary>Why subtract the device clock at all? Why not trust <code>Date.now()</code>?</summary><p>Phones can be minutes wrong. <code>serverTime − receivedAt</code> gives the correction; it is off by up to the network delay, which is why the server still has the final say.</p></details>
+<details class="ask example"><summary>a phone that is 3 minutes fast</summary><pre><code>const serverTime = Date.parse('2026-01-03T12:00:00Z');
+const receivedAt = Date.parse('2026-01-03T12:03:00Z'); // device clock
+const expiresAt  = Date.parse('2026-01-03T12:00:30Z');
+
+const offset = serverTime - receivedAt;                // -180000 ms
+console.log((expiresAt - (receivedAt + offset)) / 1000); // 30 seconds left
+console.log((expiresAt - receivedAt) / 1000);            // -150: looks expired</code></pre></details>
+
+<h2 id="yourturn"><span class="secno">11. </span>Your turn</h2>
+<details><summary>Prompt A: a user exchanges EUR→GBP on Saturday, and on Sunday evening GBP jumps 3% against EUR. Who loses what, and what did your design do about it?</summary>
+<div class="answer"><p>The user got a fixed rate on Saturday: no loss for them. The institution sold GBP it did not yet hold (short GBP, long EUR) and must buy GBP after the reopen at a 3% worse price: a loss of about 3% of the converted volume on that pair, minus the weekend markup collected. Design levers: the markup pre-funded part of the loss; weekend limits capped total exposure; the exposure monitor knew the net position all weekend; treasury hedged at the reopen; if the move was signalled in advance (scheduled event), the pair could have been widened or halted. Say the trade-off: tighter weekend controls mean worse rates and more refused exchanges for honest users.</p></div></details>
+<details><summary>Prompt B: a user requests 200 quotes a minute on Sunday afternoon and executes only some. What is going on, and what do you do?</summary>
+<div class="answer"><p>Probably fishing for a mispriced quote, or scripting around the reopen. Rate-limit quote creation per user and per device; make quotes single-use and short-lived; apply the drift and session checks on execution; flag the behaviour pattern (many quotes, few executions, reversals near the reopen) for the fraud/abuse pipeline; apply per-user weekend limits. In the UI, a normal user never needs more than one live quote per screen, so this limit does not hurt them.</p></div></details>
+<details><summary>Prompt C: add "scheduled exchange: convert when EUR/GBP reaches 0.88". What changes?</summary>
+<div class="answer"><p>A rule engine subscribes to the rate stream and, when the condition holds during an open session, executes via the same exchange path with a server-generated quote and an idempotency key derived from the order ID (so it fires once). Funds are held (or checked at trigger time, with a clear failure state). Exclude closed sessions or define the behaviour explicitly. The FE shows the order as "waiting for 0.88" with cancel, and notifies on fill; this is the same order lifecycle as limit orders in trading (<a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">43</span></a>).</p></div></details>
+
+<details class="ask"><summary>What does "spread wider than the expected move" mean?</summary><p>If a quote lives 30 seconds and the pair typically moves 0.05% in that time, a spread of 0.5% means a user who waits for a favourable tick still cannot beat the cost. These numbers are illustrative.</p></details>
+
+<h2 id="quiz"><span class="secno">12. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A user pays USD 25 with only EUR. How many currencies must the journal entry balance in?</p>
+<button>One, after converting the USD amount into EUR</button>
+<button data-correct>Two, EUR and USD, each summing to zero</button>
+<button>None, as conversions sit outside the main ledger</button>
+<button>One, the home currency chosen by the user</button>
+<div class="why">Each currency balances separately; FX position accounts bridge them. Converting one side to sum across currencies hides errors and depends on which rate you pick.</div></div>
+
+<div class="q"><p>2. Where should the card authorisation path get FX rates from?</p>
+<button>A synchronous call to a liquidity provider per payment</button>
+<button>The app, which sends the rate the user saw</button>
+<button data-correct>An in-memory cache fed by the rate engine, timestamped</button>
+<button>A nightly batch file loaded from the central bank</button>
+<div class="why">Authorisations are latency-critical; rates are pushed into memory and carry an as-of and session, so stale rates can be detected. Never trust a client-sent rate.</div></div>
+
+<div class="q"><p>3. What stops a user executing a Friday quote after Sunday's reopen?</p>
+<button>The countdown timer that is shown in the app</button>
+<button>A rule in the app that hides old quotes</button>
+<button>Asking users to promise they will not do it</button>
+<button data-correct>Server expiry, single use, and a reopen session check</button>
+<div class="why">Client-side timers are courtesy. The server consumes the quote atomically only if open, unexpired and from the same market session, and re-quotes otherwise.</div></div>
+
+<div class="q"><p>4. The weekend markup mainly exists to:</p>
+<button data-correct>cover the risk that prices gap at reopening</button>
+<button>pay for the extra servers running at weekends</button>
+<button>discourage users from opening the app on weekends</button>
+<button>match the rates that central banks publish daily</button>
+<div class="why">While the market is closed, the provider cannot hedge; the markup prices that risk. Limits and exposure monitoring cap the remainder.</div></div>
+
+<div class="q"><p>5. The server rejects an exchange with RATE_MOVED. The client should:</p>
+<button>retry the very same request until it finally succeeds</button>
+<button data-correct>fetch a new quote and ask the user again</button>
+<button>execute at the new rate without telling the user</button>
+<button>show a generic error and clear the entered amount</button>
+<div class="why">Never execute at a rate the user did not confirm. Re-quote, show the new rate and breakdown, require a fresh confirmation (with a new idempotency key for the new intent).</div></div>
+
+<div class="q"><p>6. Why compute the countdown from a server time offset?</p>
+<button>Browsers forbid reading the local device clock from JavaScript code</button>
+<button>Server time is always more precise than a monotonic clock</button>
+<button data-correct>The device clock may be wrong by seconds or minutes</button>
+<button>It removes any need for the server to check expiry</button>
+<div class="why">A skewed device clock would show the wrong remaining time. The offset corrects display only; the server still enforces expiry.</div></div>
+
+<h2 id="answer"><span class="secno">13. </span>Your spoken answers</h2>
+<p>Say your own versions out loud first, timed (about 3 minutes each). Then compare.</p>
+<details><summary>Show the model answer for SD1</summary>
+<div class="answer" id="sd1">
+<p>"I'd clarify which flows spend (cards and transfers), whether auto-conversion is allowed and in what order, whether one payment can draw on several pockets (I'll say no, one source per payment), overdraft rules, and how refunds of converted purchases work.</p>
+<p><strong>Model:</strong> one ledger account per user and currency, plus internal accounts per currency: FX position, fee revenue, card clearing. Balances are derived from postings and cached per account with posted, held and a version. Amounts are integer minor units; rates are high-precision decimals.</p>
+<p><strong>Picking the balance:</strong> in the card authorisation path, the funding selector first checks the pocket in the purchase currency against available balance; if short and auto-convert is on, it walks the user's fallback order, prices each candidate with the cached customer rate, and picks the first that covers the amount, rounding against the house so we never pay out short. Rates come from an in-memory cache fed by the rate engine, never a network call during authorisation, and each rate has an as-of and a market session so stale rates are detected. Selection and reservation are atomic: a guarded hold in the ledger transaction, re-selecting once if a concurrent spend wins, otherwise decline with a reason.</p>
+<p><strong>Converting on the fly:</strong> the conversion is one journal entry: debit the user's EUR, credit the EUR FX position; debit the USD FX position, credit card clearing in USD. It balances per currency, never across currencies; the rate and source are stored on the entry. At authorisation it is a hold; at settlement it becomes posted, possibly with a different amount.</p>
+<p><strong>Keeping every ledger correct:</strong> entry-level per-currency zero-sum, global per-currency zero-sum, idempotency keys from the auth ID, reconciliation per currency against nostro statements and card settlement files, and treasury monitoring and hedging the net FX position, with exposure feeding back into spreads. <strong>Front end:</strong> per-pocket available and pending, a home-currency total marked approximate with an as-of time, transaction details showing both amounts and the rate, and a reorderable, accessible fallback list."</p>
+</div></details>
+<details><summary>Show the model answer for SD2</summary>
+<div class="answer" id="sd2">
+<p>"I'd clarify the currencies and their market calendars, how long a user may hold a quote, whether a disclosed weekend markup is acceptable, limits, and the need to halt a pair.</p>
+<p><strong>Quoting:</strong> a rate engine produces a reference mid per pair from liquidity providers on weekdays, tagged with the session from a market calendar. When the market is closed, the reference is the last reliable price, typically Friday's close, plus a weekend markup sized per pair; some providers publicly describe exactly this kind of weekend fee. A quote service issues server-side, single-use quotes: ID, customer rate, the mid at issue, spread and markup, size bounds, session, and a short expiry. The client sends only the quote ID and amount.</p>
+<p><strong>Execution:</strong> in one transaction the exchange service consumes the quote with a conditional update (open, mine, unexpired), checks the amount bounds, checks drift between the latest reference and the mid at issue and that the session hasn't changed, checks per-user and global limits, then posts one journal entry balanced per currency. The request is idempotent by key. Any failed check returns a specific code and the client re-quotes and asks again; we never execute at a rate the user didn't see.</p>
+<p><strong>Monday gap:</strong> the markup pre-funds expected gaps; weekend limits per user, per pair and globally cap worst-case loss; an exposure monitor tracks the net position per currency from ledger events all weekend; treasury hedges at the reopen; treasury can widen or halt a pair on news. Quotes issued before the reopen expire at the reopen.</p>
+<p><strong>Stale-price exploits:</strong> short TTLs, single use, server-side drift and session checks, spreads wider than the expected move over a quote's life so round trips lose, quote rate limits, and detection of round-trip patterns around the reopen.</p>
+<p><strong>Front end:</strong> a countdown driven by the server's expiry with a clock-offset correction, Confirm disabled at zero with 'get a new rate', a clear breakdown including the weekend markup before confirming, an estimate marked '≈' until execution, pending then completed, and accessible announcements only at a threshold and on expiry."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Why not let the client compute the GBP amount and send it?"</summary>
+<p>Because the client is untrusted and may be stale or tampered with. The server owns the rate and the rounding; the client may <em>display</em> an estimate with the same formula, but the request carries only the quote ID and the sell amount.</p></details>
+<details><summary>"How do you handle a currency pair you have no direct rate for?"</summary>
+<p>Cross via a pivot (usually USD): EUR→THB = EUR→USD × USD→THB, using the same session and as-of constraints for both legs, and apply the customer spread once to the result. If either leg is stale or halted, the cross is too.</p></details>
+<details><summary>"How long should a quote live?"</summary>
+<p>Long enough for a human to read and confirm (seconds), short enough that the expected price move within its life is smaller than the spread. Shorter when volatility is high or the market is closed. It is a tunable, monitored parameter: track the rate of RATE_MOVED rejections and abandoned quotes.</p></details>
+<details><summary>"What do you show if rates are unavailable?"</summary>
+<p>For exchanges: "Exchange temporarily unavailable for EUR/GBP" with a reason when known (market halted), and no stale numbers presented as live. For card spends: the same-currency pocket still works; conversion-dependent payments decline with an explainable reason, or follow a pre-agreed fallback policy.</p></details>
+<details><summary>"How would you test this?"</summary>
+<p>Property-based tests on the money maths (no amount ever created by rounding; per-currency sums zero); table tests for quote validation (expired, used, wrong user, drift, session change); a simulated weekend with a gap to check exposure and limits; contract tests between quote and exchange services; FE tests with a fake clock for the countdown and the 409 re-quote flow.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources again: <a href="https://www.moderntreasury.com/journal/how-to-scale-a-ledger-part-v">Modern Treasury: per-currency double entry</a>, <a href="https://www.mathstat.dal.ca/~selinger/accounting/tutorial.html">Selinger: multiple-currency accounting</a>, <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>. Weekend pricing examples: <a href="https://help.revolut.com/help/card-payments-withdrawals/getting-started-with-card-payments/spending-in-different-currencies/what-are-revolut-weekend-fees">Revolut Help: weekend fees</a>, <a href="https://www.ofx.com/en-gb/faqs/does-ofx-offer-the-same-exchange-rates-on-weekends/">OFX FAQ</a>.</li>
+<li>Back: <a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">39</span></a>. Next: <a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">41</span>, transfers and onboarding (SD3, BE4)</a>; then <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">42</span>, card authorisation and settlement</a> and <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">43</span>, scams and trading</a>.</li>
+<li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "run SD2 as a mock and interrupt me with a peg break on Saturday".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

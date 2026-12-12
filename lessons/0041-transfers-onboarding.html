@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>41 · Instant P2P transfers and onboarding at scale</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 41</span><!--/crumbs--> · answers SD3 (instant cross-border P2P) and BE4 (KYC backlog)</p>
+<h1>Instant P2P transfers, and onboarding that survives a viral spike</h1>
+<p><strong>Today's win:</strong> you can design a peer-to-peer transfer that <em>feels</em> instant while sanctions, fraud and per-country limit checks still run, explaining exactly which checks sit on the critical path, which run asynchronously behind a hold, and what the user sees in each state. You can also answer the "KYC backlog" incident question without ever saying "we skip checks for a while".</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>, <a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">UK Money Laundering Regulations 2017, regulation 30 (timing of verification)</a>, <a href="https://ofac.treasury.gov/faqs/topic/1501">OFAC FAQs on sanctions basics</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Builds on <a href="0038-backend-primer-money.html#ledger">lesson <span data-ln="0038">38</span> (ledger)</a>, <a href="0039-concurrency-consistency.html"><span data-ln="0039">39</span> (concurrency)</a> and <a href="0040-multi-currency-fx.html"><span data-ln="0040">40</span> (FX quotes)</a>.</p>
+<p class="note">Honesty note: nothing here describes Revolut's (or any bank's) real internals. It is <strong>a reasonable design</strong> that a Senior/Staff interviewer would accept, with the regulatory facts linked to their sources. Say "a reasonable design is…" in the interview too: it signals judgement, not insider knowledge.</p>
+
+<div class="plain"><p>If you and your friend keep money with the same cloakroom, "sending" it is the attendant moving a line in one notebook from your name to theirs: no van, no other bank. That is why it can be instant. The checks are the attendant's glance at a wanted list and your daily allowance. If something looks odd, the coins go into a locked drawer while someone takes a closer look: neither of you has lost them, neither can spend them.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>On-us (internal, book) transfer</dt><dd>Both sender and recipient hold accounts on <em>your</em> ledger, so no external payment rail is needed: the transfer is a pair of ledger postings (debit A, credit B) in one database transaction. This is why it can be instant. See <a href="0038-backend-primer-money.html#ledger">lesson <span data-ln="0038">38</span></a>.</dd>
+<dt>Idempotency key</dt><dd>A client-generated unique ID sent with a mutating request so the server can recognise a retry and return the original result instead of moving money twice (<a href="https://stripe.com/blog/idempotency">Stripe</a>).</dd>
+<dt>Sanctions screening</dt><dd>Matching names, dates of birth, countries and payment text against official lists (UK OFSI consolidated list, US OFAC SDN list, EU and UN lists). A true match means the funds must be frozen and reported, not merely declined; OFAC requires a report within 10 business days of blocking (<a href="https://ofac.treasury.gov/faqs/topic/1501">OFAC FAQ 9</a>). Entities 50%+ owned by listed persons are also blocked (<a href="https://ofac.treasury.gov/faqs/topic/1501">FAQ 91</a>).</dd>
+<dt>Fuzzy matching / false positive</dt><dd>Names are matched approximately (transliteration, typos, word order), so most alerts are false positives that need a human or a second-stage model to clear. Screening is therefore a <em>pipeline</em>, not a boolean.</dd>
+<dt>Risk-based approach</dt><dd>Spend checking effort in proportion to risk: low-risk transfers get light, fast checks; high-risk ones get holds and human review. It is the organising principle of AML regulation, and the justification for different paths through your system.</dd>
+<dt>Hold (reservation)</dt><dd>Funds taken out of "available" without being finally moved. The money can't be double-spent, but the movement can still be released or reversed. Card holds work the same way (<a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">42</span></a>).</dd>
+<dt>KYC / CDD</dt><dd>Know Your Customer / Customer Due Diligence: identify and verify who the customer is (document, liveness, address, sanctions and PEP screening). In the UK, verification must happen before the business relationship, with a narrow exception allowing an account to be <em>opened</em> first only if "no transactions are carried out" until verification is complete (<a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">MLR 2017 reg. 30(4)</a>).</dd>
+<dt>Transactional outbox</dt><dd>Write the business change and the "event to publish" in the same DB transaction; a relay publishes the event later, at least once. Guarantees that a committed transfer always produces its notification (<a href="https://microservices.io/patterns/data/transactional-outbox.html">microservices.io</a>, <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>).</dd>
+<dt>Velocity limit</dt><dd>A cap over a rolling window (e.g. amount sent per 24 h per user, per corridor). Needs an atomic check-and-increment, or two concurrent requests both pass: the same race as <a href="0039-concurrency-consistency.html#be5">BE5</a>.</dd>
+</dl>
+
+<table>
+<tr><th>Term</th><th>Plain meaning</th></tr>
+<tr><td>Payment rail</td><td>The road between banks (Faster Payments, SEPA, card networks)</td></tr>
+<tr><td>Sanctions</td><td>Government lists of people and organisations you may not serve or pay</td></tr>
+<tr><td>AML</td><td>Anti-money-laundering: stopping criminals disguising where money came from</td></tr>
+<tr><td>PEP</td><td>Politically exposed person: higher bribery risk, so closer checks</td></tr>
+<tr><td>Mule account</td><td>An account used to receive and pass on stolen money</td></tr>
+<tr><td>Step-up authentication</td><td>Asking for a fingerprint or PIN again before a risky action</td></tr>
+<tr><td>SLO</td><td>The speed or reliability target you set yourself</td></tr>
+</table>
+
+<h2 id="model"><span class="secno">2. </span>The mental model: "instant" is a product promise, not a network property</h2>
+<p>The question has a trap: "instant" and "run sanctions and fraud checks" sound contradictory. They are not, because the two users are already on your books. Every user was screened at onboarding and is re-screened when lists change, so the per-transfer work is smaller than it looks. The design splits checks into two lanes:</p>
+<table>
+<tr><th>Lane</th><th>What runs there</th><th>Budget</th><th>On failure</th></tr>
+<tr><td><strong>Inline (critical path)</strong></td><td>Auth and step-up result, account status, balance and hold, per-user / per-corridor limits, sanctions status of both parties (a cached flag, plus a fast check of the free-text reference), a fast fraud score with rule fallback</td><td>Tens to low hundreds of ms in total (illustrative)</td><td>Deterministic: decline, or route to the hold lane</td></tr>
+<tr><td><strong>Async (behind a hold)</strong></td><td>Heavier fraud models, network/graph analysis (mule rings), fuzzy-match alert triage, human review, transaction monitoring that feeds suspicious-activity reporting</td><td>Seconds to hours</td><td>The money stays held; the user sees "checking"</td></tr>
+</table>
+<p>Most transfers clear the inline lane and post at once: that is the "feels instant" experience. A small fraction go into a <strong>risk-based hold</strong>: the sender is debited into a holding account (so the money can't be spent twice), the recipient sees nothing spendable yet, and the transfer completes or is returned when the async lane decides.</p>
+
+<figure>
+<svg viewBox="0 0 780 420" width="100%" role="img" aria-label="Architecture: the app calls an API gateway, then the transfer service, which runs inline checks (limits, sanctions flags, fast fraud score), then posts to the ledger in one transaction with an outbox row. An outbox relay publishes events to a stream; notification, async risk and case-management services consume them. A hold path leads to the async risk lane, which releases or returns funds.">
+  <defs><marker id="a41" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="30" width="120" height="60" rx="8"/>
+    <rect x="170" y="30" width="130" height="60" rx="8"/>
+    <rect x="340" y="20" width="200" height="80" rx="8"/>
+    <rect x="590" y="10" width="180" height="40" rx="8"/>
+    <rect x="590" y="60" width="180" height="40" rx="8"/>
+    <rect x="590" y="110" width="180" height="40" rx="8"/>
+    <rect x="340" y="160" width="200" height="80" rx="8"/>
+    <rect x="340" y="290" width="200" height="50" rx="8"/>
+    <rect x="590" y="240" width="180" height="40" rx="8"/>
+    <rect x="590" y="300" width="180" height="50" rx="8"/>
+    <rect x="590" y="366" width="180" height="40" rx="8"/>
+    <rect x="10" y="290" width="290" height="110" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="13" font-weight="700" text-anchor="middle">
+    <text x="70" y="56">App</text>
+    <text x="235" y="56">API gateway</text>
+    <text x="440" y="46">Transfer service</text>
+    <text x="680" y="35">Limits store</text>
+    <text x="680" y="85">Screening status</text>
+    <text x="680" y="135">Fast fraud score</text>
+    <text x="440" y="186">Ledger DB</text>
+    <text x="440" y="312">Event stream</text>
+    <text x="680" y="391">Notifications</text>
+    <text x="680" y="265">Async risk lane</text>
+    <text x="680" y="322">Case management</text>
+    <text x="155" y="314">Front end shows</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="11.5" text-anchor="middle">
+    <text x="70" y="76">Idempotency-Key</text>
+    <text x="235" y="76">auth, rate limit</text>
+    <text x="440" y="66">idempotency check,</text>
+    <text x="440" y="84">orchestrate inline checks</text>
+    <text x="440" y="206">postings + transfer row</text>
+    <text x="440" y="224">+ outbox row, ONE txn</text>
+    <text x="440" y="330">at-least-once, dedupe by id</text>
+    <text x="680" y="340">human review, SAR</text>
+    <text x="155" y="338">Processing → Sent</text>
+    <text x="155" y="358">Processing → Checking → Sent / Returned</text>
+    <text x="155" y="378">Declined (with a reason it is safe to show)</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="1.8" fill="none" marker-end="url(#a41)">
+    <path d="M130,60 H165"/>
+    <path d="M300,60 H335"/>
+    <path d="M540,40 L585,30"/>
+    <path d="M540,60 H585"/>
+    <path d="M540,80 L585,128"/>
+    <path d="M440,100 V155"/>
+    <path d="M440,240 V285"/>
+    <path d="M540,315 L585,268"/>
+    <path d="M540,315 L585,382"/>
+    <path d="M680,280 V296"/>
+    <path d="M590,248 L545,215"/>
+  </g>
+  <text x="552" y="205" font-size="11" style="fill:var(--muted)">release / return</text>
+</svg>
+<figcaption>A reasonable design for SD3. Everything above the ledger is synchronous and budgeted; everything below the event stream is asynchronous and retried. The only place money moves is the ledger transaction.</figcaption>
+</figure>
+
+<div class="angular"><p>The split is the same one you make in an Angular app between a component's synchronous state update and side effects kicked off in an effect or an NgRx effect: the reducer is the source of truth, the effect follows. Here the ledger transaction is the "reducer" and every notification, scoring job and case is a follower that reads committed events. In React terms, it is the difference between state and effects (<a href="../React/lessons/0007-effects-as-synchronisation.html">React course, effects as synchronisation</a>).</p></div>
+
+<figure>
+<svg viewBox="0 0 760 424" width="100%" role="img" aria-label="Instant path and held path of a transfer. App sends the transfer; the transfer service runs inline checks, posts the ledger entry and returns 201. In the second case the checks say medium risk, money moves to a holding account, 202 is returned, the async lane reviews and releases, and the app is notified.">
+<defs><marker id="sq41a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Sender app</text><path d="M95,46 V418" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="200" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Transfer service</text><path d="M285,46 V418" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="390" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="475" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Ledger</text><path d="M475,46 V418" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="580" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="665" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Async risk lane</text><path d="M665,46 V418" style="stroke:var(--rule)" stroke-dasharray="3 4"/>
+<text x="190" y="74" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">POST /transfers, key K</text><path d="M95,82 H282" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41a)"/>
+<rect x="202" y="98" width="165" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="285" y="113" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">inline checks: low risk</text>
+<text x="380" y="142" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">debit sender, credit recipient</text><path d="M285,150 H472" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41a)"/>
+<text x="190" y="176" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">201 posted</text><path d="M285,184 H98" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq41a)"/>
+<rect x="183" y="200" width="204" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="285" y="215" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">another transfer: medium risk</text>
+<text x="380" y="244" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">debit sender, credit HOLDING</text><path d="M285,252 H472" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41a)"/>
+<text x="190" y="278" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">202 held</text><path d="M285,286 H98" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq41a)"/>
+<text x="475" y="312" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">event: please review</text><path d="M285,320 H662" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq41a)"/>
+<text x="570" y="346" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">release: holding → recipient</text><path d="M665,354 H478" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41a)"/>
+<text x="380" y="380" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">push: sent</text><path d="M665,388 H98" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq41a)"/>
+</svg>
+<figcaption>Same API, two outcomes. Held money is out of the sender's spendable balance but not yet the recipient's.</figcaption>
+</figure>
+<details class="ask"><summary>Why a holding account rather than just a "held" flag?</summary><p>The ledger then shows where the money is and the balances add up. A flag would leave the sender's balance looking spendable unless every reader remembers to subtract it.</p></details>
+<details class="ask"><summary>What if both users are in countries with different rules?</summary><p>Apply both: the sender's limits and screening obligations and the recipient's. The strictest wins. Treat rules as configuration per corridor (sender country, recipient country) owned by compliance.</p></details>
+
+<h2 id="sd3-walkthrough"><span class="secno">3. </span>SD3 worked walkthrough</h2>
+<p class="muted"><strong>Quick reminder:</strong> postings and journal entries are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">38</span>)</a>, the balance race (BE5) in <a href="0039-concurrency-consistency.html#race">concurrency and consistency (lesson <span data-ln="0039">39</span>)</a>, and quotes with an expiry in <a href="0040-multi-currency-fx.html#sd2-data">multi-currency and FX (lesson <span data-ln="0040">40</span>)</a>.</p>
+<h3><span class="secno">3.1 </span>Clarifying questions (ask 4–6, then state assumptions)</h3>
+<ul>
+<li><strong>Are both users on our platform?</strong> If yes, it is an on-us transfer (ledger postings). If the recipient is at another bank, it rides an external rail (Faster Payments, SEPA Instant) and "instant" depends on that rail.</li>
+<li><strong>Same currency or cross-currency?</strong> UK sender in GBP to a Polish recipient who wants PLN means an FX step: lock a quote with an expiry before confirmation (<a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">40</span>, SD2</a>).</li>
+<li><strong>Same legal entity?</strong> Users in different countries are often customers of different licensed entities of the group. A reasonable design books the user-facing postings instantly and settles between entities later, in a netted batch, through inter-entity accounts.</li>
+<li><strong>What does "instant" mean to product?</strong> P95 time from tap to "Sent" on screen, for example under 2 s. Agree what share of transfers may legitimately take longer (held for checks).</li>
+<li><strong>Limits:</strong> which ones (per transfer, daily, monthly, per corridor, per new-account age) and who configures them (compliance, per country).</li>
+<li><strong>Scale:</strong> transfers per second at peak, and the read/write ratio of the feed.</li>
+</ul>
+<h3><span class="secno">3.2 </span>Scale assumptions (say them, round numbers)</h3>
+<p>Say 50 million users, 5% send one P2P transfer a day: 2.5 M/day, about 30/s average; peak at 10× average is about 300 transfers/s. Each transfer writes roughly one transfer row, two to four postings and one outbox row: well within one well-indexed relational cluster, partitioned by account if needed. The read side (activity feed, balances) is far larger and is served from replicas or a read model. <em>The hard problems are correctness and latency, not throughput.</em> (Numbers are illustrative assumptions, not Revolut data; see <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">36</span></a> for how to estimate.)</p>
+
+<details class="ask"><summary>Why is 300 transfers per second not a scaling problem?</summary><p>A single well-indexed relational database can handle far more small transactions than that. The contention risk is a few very busy accounts (the same row updated repeatedly), not the total. State it as an assumption to be load-tested.</p></details>
+<details class="ask"><summary>What is a "netted batch" between entities?</summary><p>Instead of sending money between companies for every transfer, add up the day's transfers each way and move only the difference. A owes B 500, B owes A 450: one payment of 50.</p></details>
+
+<h3><span class="secno">3.3 </span>Data model</h3>
+<pre><code>transfers(
+  id               uuid pk,
+  sender_id        uuid, recipient_id uuid,
+  idempotency_key  text,                 -- UNIQUE (sender_id, idempotency_key)
+  amount_minor     bigint, currency char(3),          -- integer minor units, never floats
+  fx_quote_id      uuid null,            -- locked quote for cross-currency
+  status           text,                 -- created | held | posted | returned | declined
+  risk_decision    jsonb,                -- score, rules fired, model version, reason codes
+  created_at, updated_at
+)
+ledger_entries(id, journal_id, account_id, amount_minor, currency, created_at)  -- append-only
+holds(id, account_id, amount_minor, currency, transfer_id, status, expires_at)
+limit_usage(user_id, limit_key, window_start, used_minor)  -- or a counter store
+outbox(id, aggregate_id, type, payload, created_at, published_at null)</code></pre>
+<p>Balances are <strong>derived</strong> from postings (or kept as a cached projection updated in the same transaction). Corrections are new postings, never edits: the audit trail is the ledger.</p>
+
+<h3><span class="secno">3.4 </span>API sketch</h3>
+<pre><code>POST /v1/transfers
+Idempotency-Key: 6f1c…            # generated once per "Confirm" screen
+{ "recipientId": "u_42", "amount": { "minor": 5000, "currency": "GBP" },
+  "fxQuoteId": "q_9a…", "reference": "Dinner" }
+
+201 { "id": "t_77", "status": "posted" }            # common case
+202 { "id": "t_77", "status": "held",               # risk-based hold
+      "userMessage": "We're running a quick check. This usually takes a few minutes." }
+422 { "code": "LIMIT_EXCEEDED", "limit": "daily_corridor", "resetsAt": "…" }
+409 { "code": "IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_BODY" }
+
+GET /v1/transfers/t_77              # source of truth for status
+event transfer.updated              # pushed via WebSocket/SSE/push notification</code></pre>
+<p>202 for held transfers is a deliberate signal: "accepted, not finished". The client must treat pushed events as hints and the <code>GET</code> as the truth (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a> covers WebSocket vs SSE vs polling).</p>
+
+<details class="ask"><summary>Why must the client treat push events as hints?</summary><p>Pushes can be lost, duplicated or arrive out of order (the connection drops, the app was closed). On reconnect or on receiving one, fetch <code>GET /transfers/:id</code> and render that.</p></details>
+<details class="ask"><summary>Why 409 for the same key with a different body?</summary><p>It signals a client bug. Returning the old result would tell the caller that a transfer of the new amount succeeded when it did not.</p></details>
+<details class="ask example"><summary>one key, three requests</summary><pre><code>POST /v1/transfers  Idempotency-Key: k1  { amount: 5000 }  -&gt; 201 t_77
+POST /v1/transfers  Idempotency-Key: k1  { amount: 5000 }  -&gt; 201 t_77 (replay)
+POST /v1/transfers  Idempotency-Key: k1  { amount: 9000 }  -&gt; 409</code></pre></details>
+
+<h3><span class="secno">3.5 </span>Deep dives</h3>
+<h4>Latency budget (illustrative)</h4>
+<table>
+<tr><th>Step</th><th>Target p99</th><th>Technique</th></tr>
+<tr><td>Gateway, auth, idempotency lookup</td><td>~20 ms</td><td>Key-value lookup on (sender, key)</td></tr>
+<tr><td>Limits check-and-reserve</td><td>~10 ms</td><td>Atomic counter increment with rollback on decline</td></tr>
+<tr><td>Sanctions status of both parties</td><td>~5 ms</td><td>Pre-computed per-customer flag, refreshed on every list update</td></tr>
+<tr><td>Reference text screen</td><td>~10 ms</td><td>In-memory matcher; a hit routes to hold, never to silent pass</td></tr>
+<tr><td>Fast fraud score</td><td>~50 ms hard timeout</td><td>Pre-computed features; on timeout use rules fallback</td></tr>
+<tr><td>Ledger transaction</td><td>~30 ms</td><td>One ACID transaction: postings + transfer + outbox</td></tr>
+</table>
+<p>The numbers are a template for <em>how</em> to talk, not facts. What matters: every inline dependency has a timeout and a pre-decided fallback, and the sum leaves room inside the product SLO.</p>
+
+<div class="plain"><p>A <strong>latency budget</strong> is a household budget for time: the user will wait, say, 300 ms, and each step gets a share. A <strong>timeout</strong> is the most you will spend on a step; a <strong>fallback</strong> is what you do when it is used up.</p></div>
+<details class="ask"><summary>Do the p99 numbers simply add up?</summary><p>Not exactly: it is unlikely that every step is slow on the same request, so the p99 of the whole is usually below the sum of p99s. Summing is a safe, conservative budget. Run independent checks in parallel so the cost is the slowest, not the total.</p></details>
+
+<h4>Consistency</h4>
+<ul>
+<li>Same-entity on-us transfer: <strong>one ACID transaction</strong> containing debit, credit, transfer status and outbox row. No saga needed, no half-state possible. This is the strongest answer and the reason to keep each currency's ledger in one database where you can (contrast <a href="0039-concurrency-consistency.html#be1">BE1</a>).</li>
+<li>Cross-entity: user-facing postings commit in the sender's and recipient's entities through inter-entity "due to / due from" accounts; the entities settle with each other in a periodic netted batch, reconciled daily. If the two entities live in different databases, this becomes a saga with an outbox and compensations (<a href="https://microservices.io/patterns/data/saga.html">microservices.io: saga</a>).</li>
+<li>Balance check against concurrency: conditional update or row lock on the sender's balance (<a href="0039-concurrency-consistency.html#be5">BE5</a>).</li>
+</ul>
+
+<h4>Idempotency</h4>
+<p>Unique constraint on <code>(sender_id, idempotency_key)</code>. The handler stores the request fingerprint and the final response; a retry with the same key returns the stored response; same key with a different body is a 409. The client generates the key when the confirm screen opens and reuses it for every retry of that confirmation (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span>: retry with backoff and jitter</a>).</p>
+
+<details class="ask"><summary>The key is checked first, then the row is inserted. Is that not a race?</summary><p>It would be if the check were the protection. The unique constraint on <code>(sender_id, idempotency_key)</code> is: two concurrent attempts both pass the lookup, one insert wins, the other fails and then returns the winner's response. It is check-then-act made safe by the database (<a href="0039-concurrency-consistency.html#race">lesson <span data-ln="0039">39</span></a>).</p></details>
+
+<h4>Failure modes, timeouts and fallbacks</h4>
+<table>
+<tr><th>Failure</th><th>Decision</th><th>Why</th></tr>
+<tr><td>Fraud model times out</td><td>Fall back to rules; if rules say medium risk, hold</td><td>Fail <em>to a safer path</em>, not open, not hard closed</td></tr>
+<tr><td>Screening service unavailable</td><td>Hold the transfer (fail closed), queue for screening</td><td>Releasing funds to a sanctioned person is a legal breach; a short delay is not</td></tr>
+<tr><td>Ledger write fails</td><td>Nothing moved; return 5xx; client retries with same key</td><td>Atomic transaction, idempotent retry</td></tr>
+<tr><td>Client loses response</td><td>Retry with same key returns the original result</td><td>No double send</td></tr>
+<tr><td>Notification service down</td><td>Outbox relay retries; dedupe by event id</td><td>Notifications are at-least-once; the API is the source of truth</td></tr>
+<tr><td>Async review takes too long</td><td>SLA alerts; hold has an expiry with an explicit policy (return to sender)</td><td>No money stuck in limbo without an owner</td></tr>
+</table>
+
+<table>
+<tr><th>Fail style</th><th>Meaning</th><th>Used for</th></tr>
+<tr><td>Fail closed</td><td>Cannot check → do not release</td><td>Sanctions</td></tr>
+<tr><td>Fail to safer path</td><td>Cannot score → rules, maybe hold</td><td>Fraud</td></tr>
+<tr><td>Fail open</td><td>Cannot check → carry on</td><td>Non-critical extras such as a personalised emoji</td></tr>
+</table>
+
+<h4>Per-country limits</h4>
+<p>Limits are configuration keyed by (sender country, recipient country, account tier, currency), owned by compliance and versioned. The check must be <strong>atomic</strong>: <code>UPDATE limit_usage SET used = used + :amt WHERE … AND used + :amt &lt;= :cap</code> (or an atomic counter in a key-value store), decremented again if the transfer is later declined. Read-then-write here is the BE5 race in disguise.</p>
+
+<details class="ask"><summary>A rolling 24-hour limit: how is that different from a daily limit?</summary><p>A calendar day resets at midnight, so someone can send the cap at 23:59 and again at 00:01. A rolling window looks back 24 hours from now; implement with per-hour buckets or a list of recent transfers, still updated atomically.</p></details>
+<details class="ask example"><summary>rolling window against calendar day</summary><pre><code>const cap = 100;
+const sent = [{ at: Date.parse('2026-01-01T23:59Z'), gbp: 100 }];
+const now = Date.parse('2026-01-02T00:01Z');
+
+const used = sent.filter((s) =&gt; now - s.at &lt; 86_400_000)
+  .reduce((sum, s) =&gt; sum + s.gbp, 0);
+console.log(used + 100 &lt;= cap); // false: a calendar-day cap would allow it</code></pre></details>
+<details class="ask"><summary>Reserved limit, then the transaction fails. What happens?</summary><p>The allowance is used up by a transfer that never happened. Keep the counter in the same database transaction if you can; otherwise give reservations an expiry and reconcile counters from the transfers table.</p></details>
+
+<h4>Compliance</h4>
+<ul>
+<li><strong>Audit:</strong> store every decision with inputs, rules fired, model version and reason codes. Regulators and auditors ask "why was this allowed?" months later.</li>
+<li><strong>Re-screening:</strong> when a sanctions list updates, re-screen the whole customer base in batch and freeze matches; that is what makes the cached per-customer flag safe to use inline.</li>
+<li><strong>Suspicious activity:</strong> the async lane can raise a case that leads to a suspicious activity report. In the UK, telling the customer you suspect money laundering can be the offence of "tipping off" (<a href="https://www.legislation.gov.uk/ukpga/2002/29/section/333A">Proceeds of Crime Act 2002, s.333A</a>), so user-facing copy stays neutral ("we're carrying out a routine check").</li>
+<li><strong>Never</strong> design a path where a check is skipped because it is slow. The design question is always "where does the money wait while the check runs?".</li>
+</ul>
+
+<div class="plain"><p><strong>Tipping off</strong>: telling someone they are suspected can itself be a crime, because it lets them move the money or destroy evidence. So the app says "routine check", and support staff follow the same script.</p></div>
+
+<h3><span class="secno">3.6 </span>Trade-offs to say out loud</h3>
+<table>
+<tr><th>Choice</th><th>Gain</th><th>Cost</th></tr>
+<tr><td>Hold-then-release for medium risk</td><td>Fast path stays fast; no money leaves before checks</td><td>Some users see delays; support load; needs clear UX</td></tr>
+<tr><td>Credit recipient immediately but "unavailable"</td><td>Recipient sees it arriving</td><td>Confusing balance semantics; more states to reconcile</td></tr>
+<tr><td>Run everything synchronously</td><td>Simple mental model</td><td>Tail latency of the slowest vendor becomes your SLO; outages block all transfers</td></tr>
+<tr><td>Pre-computed sanctions flag</td><td>Microsecond lookup</td><td>Must re-screen on every list change, with monitoring of that job</td></tr>
+</table>
+
+<h3><span class="secno">3.7 </span>The front-end angle</h3>
+<ul>
+<li><strong>Idempotent submit button:</strong> create the key when the confirm screen opens; disable the button on submit; on network error, retry with the <em>same</em> key and show "Still sending…", never a second "Send".</li>
+<li><strong>No optimistic "Sent":</strong> show "Sending…" until the server answers <code>posted</code>. Optimistic UI is fine for a like button, not for money (see the <a href="../reference/system-design.html#fe-money">FE checklist</a>).</li>
+<li><strong>Held state UX:</strong> "We're running a quick check" with an honest ETA, a status in the activity feed, and a push when it resolves. Neutral copy (tipping-off rules).</li>
+<li><strong>Quote expiry:</strong> for cross-currency, show the locked rate and a countdown; on expiry, re-quote before allowing confirm (<a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">40</span></a>).</li>
+<li><strong>Step-up auth:</strong> above a threshold or for a new payee, require biometric or PIN re-auth before the POST (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</li>
+<li><strong>Type the states:</strong> a discriminated union makes illegal UI states unrepresentable (<a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">29</span></a>).</li>
+</ul>
+
+<details class="ask"><summary>Why can the recipient not see "incoming" money while it is held?</summary><p>They can, if product and compliance agree, but never as spendable. Showing it creates expectations (and support calls) if the review returns the money, and may reveal that the sender is under review.</p></details>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Transfer status as a discriminated union</h3>
+<pre><code>type Money = { minor: number; currency: string };
+
+type TransferView =
+  | { status: 'sending' }
+  | { status: 'posted'; id: string; amount: Money; postedAt: string }
+  | { status: 'held'; id: string; amount: Money; etaMinutes: number }
+  | { status: 'returned'; id: string; reason: 'review_failed' | 'expired' }
+  | { status: 'declined'; code: 'LIMIT_EXCEEDED' | 'INSUFFICIENT_FUNDS' | 'RECIPIENT_UNAVAILABLE' };
+
+function label(t: TransferView): string {
+  switch (t.status) {
+    case 'sending':  return 'Sending…';
+    case 'posted':   return 'Sent';
+    case 'held':     return `Checking (usually under ${t.etaMinutes} min)`;
+    case 'returned': return 'Returned to your balance';
+    case 'declined': return 'Not sent';
+    default: { const _never: never = t; return _never; }   // exhaustiveness, lesson <span data-ln="0024">29</span>
+  }
+}</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>An idempotent submit with safe retries</h3>
+<pre><code>const _RETRYABLE = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+async function sendTransfer(body: TransferRequest, key: string, attempts = 4): Promise&lt;TransferResponse&gt; {
+  for (let i = 0; ; i++) {
+    try {
+      const res = await fetch('/v1/transfers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },  // SAME key on every retry
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (res.ok) return res.json();
+      if (!_RETRYABLE.has(res.status) || i === attempts - 1) throw await toDomainError(res);
+    } catch (e) {
+      if (e instanceof DomainError || i === attempts - 1) throw e;    // network error / timeout: retry
+    }
+    const _base = 300 * 2 ** i;
+    await new Promise((r) =&gt; setTimeout(r, _base / 2 + Math.random() * _base / 2)); // backoff + jitter
+  }
+}
+// Component: const key = crypto.randomUUID() when the confirm screen opens, not per click.</code></pre>
+<p>Why retrying a timed-out POST is safe: the key makes the server return the stored result if the first attempt actually committed. Without the key, a timeout is ambiguous and retrying could pay twice.</p>
+
+<details class="ask"><summary>Why retry 500 and 503 but not 400 or 422?</summary><p>5xx and 429 say "I could not do it now"; the same request may work later. 400 or 422 say "this request is wrong or not allowed"; repeating it gives the same answer. Honour <code>Retry-After</code> when the server sends it.</p></details>
+<details class="ask"><summary>All retries failed with timeouts. What does the UI say?</summary><p>Not "failed". The outcome is unknown: keep the key, say "We are still confirming", and check status later (<a href="0039-concurrency-consistency.html#fe">lesson <span data-ln="0039">39</span></a>).</p></details>
+
+<h3><span class="tier t3">Advanced</span>Server: idempotency, inline checks with timeouts, one ledger transaction</h3>
+<pre><code>async function createTransfer(cmd: CreateTransfer): Promise&lt;Result&gt; {
+  const prior = await idem.find(cmd.senderId, cmd.key);
+  if (prior) return prior.matches(cmd) ? prior.response : conflict('KEY_REUSED');
+
+  const _limits = await limits.tryReserve(cmd.senderId, corridorOf(cmd), cmd.amount); // atomic
+  if (!_limits.ok) return declined('LIMIT_EXCEEDED');
+
+  const [_screen, _risk] = await Promise.all([
+    screening.status([cmd.senderId, cmd.recipientId], cmd.reference)            // cached flags + text
+      .catch(() =&gt; ({ verdict: 'unavailable' as const })),
+    withTimeout(fraud.score(cmd), 50).catch(() =&gt; rules.fallbackScore(cmd)),  // fallback, not "approve"
+  ]);
+
+  const _path =
+    _screen.verdict === 'hit'          ? 'block' :
+    _screen.verdict === 'unavailable'  ? 'hold'  :          // fail closed for sanctions
+    _risk.band === 'high'              ? 'block' :
+    _risk.band === 'medium'            ? 'hold'  : 'post';
+
+  return db.tx(async (tx) =&gt; {                             // ONE transaction
+    const t = await tx.insertTransfer(cmd, _path, _risk);  // UNIQUE(sender_id, key) guards races
+    if (_path === 'post') await tx.post(journal.p2p(cmd)); // debit sender, credit recipient
+    if (_path === 'hold') await tx.post(journal.toHolding(cmd));
+    if (_path === 'block') await limits.release(_limits);  // in practice via the outbox too
+    await tx.outbox('transfer.' + _path, t);
+    const _response = responseFor(t);
+    await tx.saveIdempotentResponse(cmd.senderId, cmd.key, cmd.fingerprint, _response);
+    return _response;
+  });
+}</code></pre>
+<p>Points to narrate: the unique constraint, not the first <code>find</code>, is what stops two concurrent retries; sanctions fail closed; fraud fails to a safer path; nothing is published outside the transaction (outbox). This is a sketch: a real system would also handle the case where the limit reservation succeeds and the transaction then fails.</p>
+
+<h2 id="drills-sd3"><span class="secno">5. </span>Your turn: drills</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Why can an on-us P2P transfer be truly instant?</p>
+<button>The card network settles it within one second</button>
+<button data-correct>Both accounts live on one ledger you control</button>
+<button>Sanctions checks are waived for very small sums</button>
+<button>Faster Payments always settles in under a second</button>
+<div class="why">An on-us transfer is just postings in your own ledger, so it can commit in one ACID transaction. No external rail is involved, and checks are never optional.</div></div>
+
+<div class="q"><p>2. The sanctions screening service is down. A reasonable design will:</p>
+<button>approve transfers under a small fixed threshold for now</button>
+<button>approve them now and re-screen everything later in batch</button>
+<button data-correct>hold the funds and screen once the service recovers</button>
+<button>decline every transfer and ask users to retry later</button>
+<div class="why">Fail closed without losing the transfer: reserve the money, queue the check. Approving risks paying a sanctioned party; declining everything turns a dependency outage into a product outage.</div></div>
+
+<div class="q"><p>3. Where should the idempotency key for "Send £50" be generated?</p>
+<button>On the server, when the request first arrives there</button>
+<button data-correct>On the client per confirm screen, reused on retries</button>
+<button>On the client, freshly generated for every Send click</button>
+<button>In the gateway, derived from the request body hash</button>
+<div class="why">The key identifies one user intent. A fresh key per click turns a double-tap into two transfers; a server-generated key cannot recognise a client retry; a body hash makes two genuine identical transfers collide.</div></div>
+
+<div class="q"><p>4. Two concurrent transfers both pass the daily limit check. The fix is:</p>
+<button>a longer cache lifetime on the usage counter</button>
+<button>a client-side check before each submit is sent</button>
+<button>an async job that reverses over-limit transfers later</button>
+<button data-correct>an atomic conditional increment of the usage counter</button>
+<div class="why">Read-then-write is a race (BE5). Make check and increment one atomic operation, e.g. <code>UPDATE … WHERE used + amt &lt;= cap</code>.</div></div>
+
+<details class="ask"><summary>In the server sketch, what does the <code>UNIQUE</code> violation look like to the losing request?</summary><p>The insert throws. Catch it, roll back, read the stored response and return it (after comparing fingerprints). Do not surface a 500: from the user's point of view their transfer succeeded.</p></details>
+
+<h2 id="answer-sd3"><span class="secno">6. </span>Your spoken answer: SD3</h2>
+<p>Say yours out loud first, timed at 5 minutes for the summary, as you would open the deep-dive part of the round.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="sd3">
+<p>"I'd start by checking whether both users are on our platform. If they are, it's an on-us transfer: no external rail, just postings in our own ledger, which is why it can be instant. Cross-country usually means different legal entities, so I'd book the user-facing postings immediately through inter-entity accounts and settle between entities in a netted batch, reconciled daily. Cross-currency needs a locked FX quote with an expiry before confirmation.</p>
+<p>The key design move is <strong>two lanes of checks</strong>. Inline, with a budget of a few hundred milliseconds: account status, balance, atomic per-user and per-corridor limit reservation, the sanctions status of both parties (a pre-computed flag, safe because we re-screen the whole base whenever lists change) plus a quick screen of the reference text, and a fast fraud score with a hard timeout and a rules fallback. Low risk: post debit and credit in one ACID transaction with the transfer row and an outbox event. Medium risk or any dependency we can't reach for sanctions: move the money into a holding account, return 202 'held', and let the async lane (heavier models, graph analysis, human review) release or return it. High risk or a true sanctions hit: block, freeze where required, and open a case.</p>
+<p>Idempotency: the client sends a key generated per confirm screen; a unique constraint on sender and key plus a stored response makes retries safe. Notifications go through the outbox, at least once, deduplicated by event id. Every decision is stored with reasons and model version for audit. Failure policy: fraud scoring fails to a safer path, sanctions fail closed, nothing is ever skipped because it's slow.</p>
+<p>On the front end: no optimistic 'Sent'. 'Sending…' until the server confirms; held transfers get a neutral 'we're running a quick check' with an ETA and a push when resolved; step-up auth for new payees or large amounts; a quote countdown for cross-currency; and the status modelled as a discriminated union so the UI can't show an impossible state."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Why not run every check synchronously and keep it simple?"</summary>
+<p>Because the slowest vendor's tail latency becomes your product's latency, and its outages become your outages. A hold keeps the money safe while slow checks run, so you get the safety of synchronous checking for the risky few without charging the latency to everyone.</p></details>
+<details><summary>"The recipient spends the money, then fraud review says the sender was hacked. Now what?"</summary>
+<p>That is why medium-risk transfers are held rather than credited. For transfers already posted, you can freeze the recipient's account if it is a suspected mule, recover what remains, and handle the loss under your fraud policy. Design choice: some products credit the recipient "pending" with funds unavailable until a short risk window passes, trading recipient experience for recoverability.</p></details>
+<details><summary>"A sanctions list is updated at 14:00. What happens to customers already on the platform?"</summary>
+<p>A batch job re-screens every customer and counterparty against the delta, freezes true matches, and refreshes the cached per-customer flag. Monitor the job's completion time, because until it finishes the inline flag is stale; a conservative design marks potentially affected names "pending re-screen" first.</p></details>
+<details><summary>"How do you guarantee the recipient gets exactly one notification?"</summary>
+<p>You don't get exactly-once delivery across a network; you get at-least-once plus idempotent consumers. The outbox relay may publish twice; the notification service dedupes on event id. The app treats push as a hint and reads status from the API.</p></details>
+<details><summary>"How do you measure whether the fast path is fast enough?"</summary>
+<p>SLOs on server-side decision latency (p50/p99), the share of transfers held, median hold duration, and client-side tap-to-confirmed time from real user monitoring. Alert on held share rising, since it usually means a dependency is degraded.</p></details>
+
+<h2 id="be4-design"><span class="secno">7. </span>BE4: the viral referral spike and the KYC backlog</h2>
+<p>The question: sign-ups triple overnight, identity verification backs up for hours. Keep onboarding moving without weakening compliance. The interviewer wants three things: you decouple sign-up from verification, you scale and prioritise the bottleneck honestly, and you state plainly that checks are never skipped or weakened.</p>
+
+<div class="plain"><p>An airport when three flights land at once. You do not wave people past passport control. You form a queue that loses nobody, open more desks where you can, let families with complete papers through first, tell everyone the waiting time, and stop touts sending in fake travellers. <strong>Identity verification</strong> here is passport control; a <strong>vendor</strong> is a company you pay to check documents and faces through its API.</p></div>
+<table>
+<tr><th>Term</th><th>Plain meaning</th></tr>
+<tr><td>Queue depth / oldest item age</td><td>How many are waiting / how long the first in line has waited</td></tr>
+<tr><td>Autoscale</td><td>Add more worker copies automatically as the queue grows</td></tr>
+<tr><td>Rate limit</td><td>The most requests a vendor accepts per second or minute</td></tr>
+<tr><td>Token bucket</td><td>A jar refilled with tickets at a steady rate; each call spends one, so bursts are bounded and the average is respected</td></tr>
+<tr><td>Circuit breaker</td><td>Stop calling a failing service for a while (<a href="0036-system-design-method.html#circuit-breaker">lesson <span data-ln="0036">36</span></a>)</td></tr>
+<tr><td>Synthetic identity</td><td>A fake person assembled from real and invented details</td></tr>
+</table>
+
+<h3><span class="secno">7.1 </span>Clarify</h3>
+<ul>
+<li>Which step is the bottleneck: our workers, the third-party verification vendor's rate limit, or human review of edge cases?</li>
+<li>What does "verified" require in each country (document, liveness, address, sanctions and PEP screening)?</li>
+<li>What may a not-yet-verified customer do? In the UK the account can be opened before verification only if no transactions are carried out until verification is complete (<a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">MLR 2017 reg. 30(4)</a>). Other jurisdictions may allow simplified due diligence for low-risk, low-value products: that is a compliance decision per country, not an engineering one.</li>
+<li>Is the spike partly fraudulent (referral farming, synthetic identities)?</li>
+</ul>
+
+<h3><span class="secno">7.2 </span>A reasonable design</h3>
+<figure>
+<svg viewBox="0 0 780 250" width="100%" role="img" aria-label="Onboarding pipeline: sign-up writes an application and enqueues a verification job; a prioritiser orders jobs; a router sends them to vendor A or vendor B within each vendor's rate limit; clear results auto-approve, unclear results go to human review; the application state moves from submitted to verifying to verified or needs-info or rejected.">
+  <defs><marker id="b41" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="40" width="120" height="60" rx="8"/>
+    <rect x="160" y="40" width="130" height="60" rx="8"/>
+    <rect x="320" y="40" width="130" height="60" rx="8"/>
+    <rect x="480" y="10" width="130" height="50" rx="8"/>
+    <rect x="480" y="80" width="130" height="50" rx="8"/>
+    <rect x="640" y="10" width="130" height="50" rx="8"/>
+    <rect x="640" y="80" width="130" height="50" rx="8"/>
+    <rect x="10" y="160" width="760" height="70" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="13" font-weight="700" text-anchor="middle">
+    <text x="70" y="66">Sign-up</text><text x="225" y="66">Job queue</text><text x="385" y="66">Prioritiser</text>
+    <text x="545" y="32">Vendor A</text><text x="545" y="102">Vendor B</text>
+    <text x="705" y="32">Auto decision</text><text x="705" y="102">Human review</text>
+    <text x="390" y="186">Application state (what the app shows)</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="11.5" text-anchor="middle">
+    <text x="70" y="86">idempotent upload</text><text x="225" y="86">durable, metered</text><text x="385" y="86">risk, completeness</text>
+    <text x="545" y="50">token bucket</text><text x="545" y="120">fallback / overflow</text>
+    <text x="705" y="50">only clear results</text><text x="705" y="120">surge staffing</text>
+    <text x="390" y="212">submitted → verifying → verified | needs_more_info | rejected · features unlock only at verified</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="1.8" fill="none" marker-end="url(#b41)">
+    <path d="M130,70 H155"/><path d="M290,70 H315"/>
+    <path d="M450,60 L475,38"/><path d="M450,80 L475,102"/>
+    <path d="M610,35 H635"/><path d="M610,105 H635"/><path d="M705,60 V75"/>
+  </g>
+</svg>
+<figcaption>Decouple: the sign-up request only stores the application and enqueues work. Throughput is governed by the queue and each vendor's rate limit, not by how many people tap "Sign up".</figcaption>
+</figure>
+<ol>
+<li><strong>Decouple and queue.</strong> Sign-up writes the application (documents uploaded idempotently, so retries don't create duplicates) and enqueues a verification job. A durable queue absorbs the spike; nothing is lost and nothing times out on the user.</li>
+<li><strong>Scale what is ours; respect what is not.</strong> Autoscale workers on queue depth and age of oldest item. Vendors have rate limits, so put a token bucket per vendor in front of them and a <strong>second vendor</strong> (contracted and pre-approved by compliance beforehand) for overflow or failover. Circuit breakers stop you hammering a failing vendor.</li>
+<li><strong>Prioritise.</strong> Complete applications before incomplete ones; users who have already tried to fund or order a card; lower-risk segments that are likely to auto-clear. Keep a fairness guard (maximum age) so nobody waits forever. Never prioritise by referral bonus value.</li>
+<li><strong>Auto-decide only clear results.</strong> Clear passes and clear fails are automated at the <em>same</em> thresholds as before the spike. Unclear results go to human review with surge staffing and good tooling. Lowering match thresholds to clear the queue is weakening compliance.</li>
+<li><strong>Useful limbo.</strong> Let unverified users finish their profile, explore the app, set preferences, maybe pre-order a card that ships on verification: but no money movement where the regulation says none (reg. 30(4)).</li>
+<li><strong>Stop the abuse that inflates the queue.</strong> Pay referral rewards only after the referee is verified and makes a qualifying transaction; velocity limits per referrer and per device; duplicate and synthetic-identity detection; rate limit sign-up per device and IP range.</li>
+<li><strong>Observe and communicate.</strong> Dashboards for queue depth, oldest item age, vendor error rates and auto-clear rate; an honest ETA in the app; push or email when verified; a waitlist if needed.</li>
+</ol>
+
+<figure>
+<svg viewBox="0 0 760 356" width="100%" role="img" aria-label="Onboarding pipeline sequence: app submits the application, the API stores it and enqueues a job and answers 202, a worker takes the job when the vendor rate limit allows, calls the vendor, the vendor later calls a webhook with the result, the state becomes verified and the user gets a push.">
+<defs><marker id="sq41b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">App</text><path d="M95,46 V350" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="200" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Onboarding API</text><path d="M285,46 V350" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="390" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="475" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Queue / worker</text><path d="M475,46 V350" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="580" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="665" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Vendor</text><path d="M665,46 V350" style="stroke:var(--rule)" stroke-dasharray="3 4"/>
+<text x="190" y="74" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">submit documents</text><path d="M95,82 H282" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41b)"/>
+<text x="380" y="108" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">store + enqueue</text><path d="M285,116 H472" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41b)"/>
+<text x="190" y="142" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">202 "verifying", ETA</text><path d="M285,150 H98" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq41b)"/>
+<rect x="376" y="166" width="197" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="475" y="181" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">waits for a rate-limit token</text>
+<text x="570" y="210" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">start check</text><path d="M475,218 H662" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41b)"/>
+<text x="570" y="244" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">webhook: result (may repeat)</text><path d="M665,252 H478" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq41b)"/>
+<text x="380" y="278" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">state = verified / needs info</text><path d="M475,286 H288" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq41b)"/>
+<text x="190" y="312" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">push notification</text><path d="M285,320 H98" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq41b)"/>
+</svg>
+<figcaption>The user is never held on an open request. Whether a vendor answers directly or by webhook depends on the vendor.</figcaption>
+</figure>
+<details class="ask"><summary>Why does adding workers not always help?</summary><p>If the vendor accepts 10 checks a second (an illustrative figure), 1,000 workers still get 10 a second; they just hit the limit and receive errors. Find the narrowest part first: its rate is the pipeline's rate.</p></details>
+<details class="ask example"><summary>a token bucket</summary><pre><code>let tokens = 10;                              // burst size
+setInterval(() =&gt; { tokens = Math.min(10, tokens + 10); }, 1000);
+const tryCall = () =&gt; tokens &gt; 0 &amp;&amp; (tokens--, true);
+// 25 jobs at once: 10 run now, 15 stay queued for later seconds</code></pre></details>
+<details class="ask"><summary>How long will the backlog take to clear?</summary><p>Backlog ÷ (processing rate − arrival rate). Illustrative: 36,000 waiting, 10 checked and 8 arriving per second gives 18,000 s, five hours. If arrivals exceed capacity it never clears, so raise capacity or control intake (a waitlist).</p></details>
+<details class="ask"><summary>Can you not verify later and let them spend a little now?</summary><p>Only if the law of that country and your compliance team allow a simplified process, decided in advance. It is never an engineering shortcut under load.</p></details>
+
+<h3><span class="secno">7.3 </span>The front-end angle for BE4</h3>
+<ul>
+<li>A clear progress state ("Verifying your identity · usually within a few hours right now") instead of a spinner; resume where you left off; one push when it changes.</li>
+<li>Idempotent document upload (key per document slot) so flaky mobile networks don't create duplicate applications.</li>
+<li>Explain locked features ("available once verified") rather than hiding them; this cuts support contacts.</li>
+<li>Re-submission flows for "needs more info", deep-linked from the notification.</li>
+</ul>
+
+<details class="ask"><summary>What happens to a user who closes the app mid-verification?</summary><p>Nothing is lost: state lives on the server. On reopening, the app fetches the application status and resumes; document uploads use a key per slot so re-sending does not duplicate.</p></details>
+
+<div class="q"><p>5. Verification is backed up for hours. Which action weakens compliance?</p>
+<button>Adding a pre-approved second vendor for overflow</button>
+<button>Putting complete applications ahead of incomplete ones</button>
+<button data-correct>Lowering the automated match threshold under load</button>
+<button>Paying referral rewards only after full verification</button>
+<div class="why">Changing decision thresholds because of load changes the risk you accept. The others change throughput, order or incentives without changing the standard.</div></div>
+
+<div class="q"><p>6. Under UK MLR 2017 reg. 30(4), an unverified customer's account may be:</p>
+<button>used freely for thirty days before verification ends</button>
+<button data-correct>opened, provided no transactions are carried out yet</button>
+<button>used for incoming payments only, never for outgoing</button>
+<button>opened only once a human has reviewed documents</button>
+<div class="why">The account-opening exception requires adequate safeguards so that no transactions are carried out before verification is complete. Other jurisdictions differ; check with compliance.</div></div>
+
+<h2 id="answer-be4"><span class="secno">8. </span>Your spoken answer: BE4</h2>
+<p>Say yours out loud first (3 minutes).</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="be4">
+<p>"First I'd find the actual bottleneck: our workers, the vendor's rate limit, or manual review. Then three moves, none of which touches the standard of the checks.</p>
+<p><strong>Decouple and absorb.</strong> Sign-up only stores the application, with idempotent uploads, and enqueues a verification job on a durable queue, so the spike becomes queue depth instead of timeouts. Autoscale our workers on queue depth and oldest-item age; put a token bucket in front of each vendor, and route overflow or failures to a second vendor that compliance approved in advance, with circuit breakers.</p>
+<p><strong>Prioritise and decide.</strong> Order the queue by completeness, intent (users trying to fund) and likely auto-clear, with a maximum-age guard for fairness. Auto-decide only clear passes and clear fails at unchanged thresholds; send the rest to human review with surge staffing.</p>
+<p><strong>Make limbo useful and close the abuse.</strong> Unverified users can complete their profile and explore, but in the UK no transactions until verification is complete, per MLR regulation 30. Referral rewards pay only after verification and a qualifying transaction, with velocity limits per referrer and device and duplicate-identity checks, which also shrinks the queue.</p>
+<p>The front end shows an honest status with an ETA, resumes where the user left off, notifies on completion and handles 'needs more info' cleanly. What I would never do is skip a check, lower a match threshold or let money move before verification because the queue is long: that converts a growth problem into a regulatory one."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"The vendor is fully down for two hours. What happens?"</summary>
+<p>Jobs stay queued (nothing lost), the circuit breaker routes to the secondary vendor if one is contracted, and if not, the queue simply waits. The app's ETA updates. You do not approve anyone without verification.</p></details>
+<details><summary>"How would you know this was coming next time?"</summary>
+<p>Marketing launches go through a capacity checklist; alert on sign-up rate anomalies and queue age, not just errors; load-test the onboarding pipeline including vendor rate limits; pre-negotiate burst capacity.</p></details>
+<details><summary>"Isn't prioritising some users unfair?"</summary>
+<p>Pure FIFO is simple and fair but wastes capacity on incomplete applications. Prioritising by completeness and readiness raises throughput; a maximum-age rule keeps the tail bounded. Say the trade-off explicitly.</p></details>
+
+<h2 id="your-turn"><span class="secno">9. </span>Your turn: variants</h2>
+<p>Talk through each for 5 minutes before opening the model answer.</p>
+<details><summary>A. The recipient is at another UK bank (external Faster Payments). What changes?</summary>
+<p>The transfer now leaves your ledger: debit the sender into an "outgoing payments in flight" account, submit to the rail through a gateway, and complete or return based on the rail's response. Add Confirmation of Payee (an account-name check before payment, run by <a href="https://www.wearepay.uk/what-we-do/overlay-services/confirmation-of-payee/">Pay.UK</a>) to the confirm screen, scam warnings for new payees (<a href="0043-scam-detection-trading.html#sd5">SD5</a>), and handle "unknown" outcomes from the rail with idempotent submission and reconciliation against rail reports. The UI gains a "sent to bank" state distinct from "received".</p></details>
+<details><summary>B. Add "Request money": user B requests £20 from A, who pays with one tap.</summary>
+<p>A request is its own entity (<code>requested → paid | declined | expired | cancelled</code>). Paying it creates a normal transfer with the request id as part of the idempotency scope, so double taps or two devices cannot pay it twice (unique constraint on <code>request_id</code> in transfers). Requests are an abuse vector (spam, scam requests that look official), so rate limit them and show the requester's verified name clearly.</p></details>
+<details><summary>C. The sender taps "Cancel" while the transfer is held.</summary>
+<p>Allowed only from <code>held</code>, as a state-machine transition (<a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>) guarded in the database: <code>UPDATE transfers SET status='cancelled' WHERE id=:id AND status='held'</code>. If the review released it a millisecond earlier, the update affects zero rows and the API returns "already sent". The UI disables Cancel while a cancel request is in flight and renders whatever the server says.</p></details>
+<details><summary>D. Split a bill between five friends in three currencies.</summary>
+<p>A "split" aggregate holds the obligations; each settlement is an independent transfer with its own idempotency key and its own FX quote. Never one giant multi-party transaction across currencies and users: partial success is normal and the UI shows per-person status.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Re-read the primary sources: <a href="https://stripe.com/blog/idempotency">Stripe on idempotency</a>, <a href="https://microservices.io/patterns/data/transactional-outbox.html">transactional outbox</a>, <a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">MLR 2017 reg. 30</a>.</li>
+<li>Previous: <a href="0040-multi-currency-fx.html">lesson <span data-ln="0040">40</span>, multi-currency and FX</a>. Next: <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">42</span>, card authorisation, fraud and settlement</a>.</li>
+<li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>. Method refresher: <a href="0036-system-design-method.html#method">lesson <span data-ln="0036">36</span></a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "play the interviewer for SD3 and push me on cross-entity settlement" or "grill me on BE4 for ten minutes".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

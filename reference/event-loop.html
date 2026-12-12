@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Event loop cheat sheet</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · from <a href="../lessons/0001-event-loop.html">lesson <span data-ln="0001">7</span></a></p>
+<h1>Event loop cheat sheet</h1>
+
+<div class="plain"><p>One thing runs at a time. When it finishes, all the small follow-ups (microtasks) run, then the screen may repaint, then the next big job (task) starts.</p></div>
+
+<h2>Stack, queue, heap</h2>
+<table>
+<tr><th>Thing</th><th>Order</th><th>Holds</th></tr>
+<tr><td>Call stack</td><td>LIFO: last in, first out</td><td>one frame per unfinished call</td></tr>
+<tr><td>Queues (task, microtask)</td><td>FIFO: first in, first out, within a queue</td><td>callbacks waiting for an empty stack</td></tr>
+<tr><td>Memory heap</td><td>none</td><td>objects, functions, closed-over variables (<strong>not</strong> the <a href="../lessons/0019-stacks-queues-graphs.html#heap">heap data structure</a>)</td></tr>
+</table>
+<p><strong>Tick</strong>: casual word for one loop iteration. Node's <code>process.nextTick</code> is different: it runs <em>before</em> the loop moves on. Details: <a href="../lessons/0001-event-loop.html#tick">lesson <span data-ln="0001">7</span></a>.</p>
+
+<h2>One iteration</h2>
+<ol>
+<li>Pick <strong>one task</strong> from a task queue and run it to completion.</li>
+<li><strong>Microtask checkpoint</strong>: drain the microtask queue until empty (new microtasks included). Also happens after any callback that leaves the stack empty.</li>
+<li>If a <strong>rendering opportunity</strong> is due: rAF callbacks → style → layout (ResizeObserver) → IntersectionObserver computation (its callback is a later task) → paint.</li>
+<li>Repeat. Idle time → <code>requestIdleCallback</code>.</li>
+</ol>
+
+<h2>Which queue?</h2>
+<table>
+<tr><th>Task (macrotask)</th><th>Microtask</th><th>Rendering step</th></tr>
+<tr><td><code>&lt;script&gt;</code>, <code>setTimeout</code>, <code>setInterval</code>, user events, <code>MessageChannel</code>, network callbacks, <code>setImmediate</code> (Node)</td>
+<td><code>.then/.catch/.finally</code>, code after <code>await</code>, <code>queueMicrotask</code>, <code>MutationObserver</code>, <code>process.nextTick</code> (Node, runs first)</td>
+<td><code>requestAnimationFrame</code>, <code>ResizeObserver</code> (<code>IntersectionObserver</code> is computed here, but its callback is a task)</td></tr>
+</table>
+
+<h2>I want this to run…</h2>
+<table>
+<tr><th>When</th><th>Use</th></tr>
+<tr><td>now, synchronously</td><td>call it</td></tr>
+<tr><td>right after the current code, before rendering (deferred)</td><td><code>queueMicrotask</code>, <code>Promise.resolve().then</code></td></tr>
+<tr><td>before the next paint</td><td><code>requestAnimationFrame</code></td></tr>
+<tr><td>after the next paint (usual idiom)</td><td>rAF, then <code>setTimeout</code> or a <code>MessageChannel</code> message</td></tr>
+<tr><td>as a new task</td><td><code>setTimeout(fn)</code>, <code>MessageChannel</code>, <code>postMessage</code>, <code>scheduler.postTask</code> / <code>yield</code></td></tr>
+<tr><td>like <code>setImmediate</code> in a browser</td><td><code>MessageChannel</code> message (<a href="../lessons/0001-event-loop.html#set-immediate">shim</a>)</td></tr>
+<tr><td>end of my own work, before microtasks</td><td>no API; flush your own queue synchronously (<a href="../lessons/0001-event-loop.html#end-of-task">how</a>)</td></tr>
+<tr><td>when idle</td><td><code>requestIdleCallback</code> (not everywhere)</td></tr>
+<tr><td>Node: before the loop moves on / after I/O</td><td><code>process.nextTick</code> / <code>setImmediate</code></td></tr>
+</table>
+<pre><code>const nextMacrotask = () =&gt; new Promise&lt;void&gt;((resolve) =&gt; {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () =&gt; { port1.close(); resolve(); };
+  port2.postMessage(null);
+});</code></pre>
+<p class="note">Errors: a throw in <code>queueMicrotask</code> is an uncaught exception (<code>error</code> event); a throw in <code>.then</code> is a rejection (<code>unhandledrejection</code>). Node ES modules run top-level promise callbacks before <code>nextTick</code> ones.</p>
+
+<h2>Rules of thumb</h2>
+<ul>
+<li>Sync → all microtasks → next task. Promises beat timers.</li>
+<li><code>new Promise(executor)</code>: the executor is <strong>synchronous</strong>.</li>
+<li>Async function body runs synchronously until the first <code>await</code>; <code>await x</code> ≈ <code>Promise.resolve(x).then(rest)</code>.</li>
+<li>Chained <code>.then</code> is queued only when the previous callback finishes.</li>
+<li>Self-refilling microtasks freeze the page; self-refilling tasks do not.</li>
+<li>Yield to the browser with a <strong>task</strong> (<code>setTimeout</code>, <code>scheduler.yield()</code>), never with a microtask.</li>
+<li><code>el.click()</code> from script: microtasks wait until all listeners finish. Real click: microtasks run between listeners.</li>
+<li>Timer delays are minimums; nested timers clamp to 4 ms; background tabs throttle.</li>
+<li>Long task = over 50 ms; long tasks hurt INP (target ≤ 200 ms).</li>
+</ul>
+
+<h2>Node phases</h2>
+<p>timers → pending callbacks → poll (I/O) → check (<code>setImmediate</code>) → close. Between operations: <code>nextTick</code> queue, then promise microtasks.</p>
+
+<h2>Framework hooks</h2>
+<p><strong>Angular (zone.js)</strong>: change detection on <code>onMicrotaskEmpty</code> after each task. <strong>React</strong>: batches state updates and schedules rendering through its own scheduler (task-based, <code>MessageChannel</code>).</p>
+
+<p class="muted">Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide/In_depth">MDN in depth</a> · <a href="https://html.spec.whatwg.org/multipage/webappapis.html#event-loop-processing-model">HTML spec</a> · <a href="https://jakearchibald.com/2015/tasks-microtasks-queues-and-schedules/">Jake Archibald</a> · <a href="https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick">Node docs</a> · <a href="https://web.dev/articles/optimize-long-tasks">web.dev</a></p>
+<script src="../assets/nav.js"></script>
+</main></body></html>

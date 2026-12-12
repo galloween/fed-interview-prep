@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>20 · Web performance and Core Web Vitals</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 20</span><!--/crumbs--> · answers "how would you make a slow page fast?" and "explain Core Web Vitals"</p>
+<h1>Web performance and Core Web Vitals</h1>
+<p><strong>Today's win:</strong> you can state the three Core Web Vitals with their thresholds and what they really measure, diagnose a bad LCP, INP or CLS by its sub-parts, name the concrete fix for each cause (in plain HTML and in Angular), and deliver a structured, measurement-first answer to "this page is slow, what do you do?".</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://web.dev/articles/vitals">web.dev: Web Vitals</a> and its metric pages (<a href="https://web.dev/articles/lcp">LCP</a>, <a href="https://web.dev/articles/inp">INP</a>, <a href="https://web.dev/articles/cls">CLS</a>). Cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</p>
+
+<div class="plain"><p>Users notice three things: how long until they see the main content (<strong>LCP</strong>), how long until the screen reacts when they tap or type (<strong>INP</strong>), and whether things jump around while they read (<strong>CLS</strong>). "Performance work" means finding which of the three is bad, finding which <em>part</em> of it is slow, and fixing only that part.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Core Web Vitals (CWV)</dt><dd>Google's three user-centric metrics: loading (LCP), responsiveness (INP), visual stability (CLS). Assessed at the <strong>75th percentile</strong> of real page loads, split by mobile and desktop; a page passes only if all three are good (<a href="https://web.dev/articles/vitals">web.dev: Web Vitals</a>).</dd>
+<dt>LCP: Largest Contentful Paint</dt><dd>Render time of the largest image, video poster or text block in the viewport, relative to navigation start. Good ≤ 2.5 s, poor &gt; 4 s (<a href="https://web.dev/articles/lcp">web.dev: LCP</a>).</dd>
+<dt>INP: Interaction to Next Paint</dt><dd>Latency from a click, tap or key press to the next frame painted, across the whole visit; roughly the worst interaction (one outlier ignored per 50 interactions). Good ≤ 200 ms, poor &gt; 500 ms. Replaced FID as a CWV on 12 March 2024 (<a href="https://web.dev/articles/inp">web.dev: INP</a>, <a href="https://web.dev/blog/inp-cwv-march-12">announcement</a>).</dd>
+<dt>CLS: Cumulative Layout Shift</dt><dd>The largest burst ("session window": shifts less than 1 s apart, at most 5 s long) of unexpected layout-shift scores; each score = impact fraction × distance fraction. Good ≤ 0.1, poor &gt; 0.25. Shifts within 500 ms of user input are excluded (<a href="https://web.dev/articles/cls">web.dev: CLS</a>).</dd>
+<dt>TTFB, FCP <span class="d">(diagnostic, not CWV)</span></dt><dd>Time to First Byte (good ≤ 0.8 s) and First Contentful Paint (good ≤ 1.8 s). They explain a bad LCP but are not pass/fail vitals (<a href="https://web.dev/articles/ttfb">web.dev: TTFB</a>, <a href="https://web.dev/articles/fcp">FCP</a>).</dd>
+<dt>TBT: Total Blocking Time</dt><dd>A <em>lab</em> metric: sum of the portion over 50 ms of each long task between FCP and interactive. Lighthouse uses it as the lab proxy for INP, since lab runs have no real user interactions (<a href="https://web.dev/articles/tbt">web.dev: TBT</a>).</dd>
+<dt>Lab vs field data</dt><dd>Lab: a synthetic run on one device and network (Lighthouse, DevTools, WebPageTest): reproducible, debuggable. Field: real users (CrUX, your own RUM via the <code>web-vitals</code> library): the truth, but noisy and delayed (<a href="https://web.dev/articles/lab-and-field-data-differences">web.dev: lab vs field</a>).</dd>
+<dt>CrUX</dt><dd>The Chrome User Experience Report: Google's public field dataset (28-day rolling window) behind PageSpeed Insights and Search Console (<a href="https://developer.chrome.com/docs/crux">Chrome: CrUX</a>, <a href="https://developer.chrome.com/docs/crux/methodology/tools">CrUX tools and windows</a>).</dd>
+<dt>Long task / long animation frame (LoAF)</dt><dd>A main-thread task over 50 ms (<a href="0001-event-loop.html#vocab">lesson <span data-ln="0001">7</span></a>). LoAF is the newer Chromium API that reports frames delayed over 50 ms with script attribution, built for debugging INP (<a href="https://developer.chrome.com/docs/web-platform/long-animation-frames">Chrome: LoAF</a>).</dd>
+<dt>Performance budget</dt><dd>A limit the build or CI enforces: kilobytes of JS per route, LCP in lab runs, number of requests. Turns performance from a project into a guardrail (<a href="https://web.dev/articles/performance-budgets-101">web.dev: budgets 101</a>).</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> <strong>layout</strong> and <strong>paint</strong> are the browser working out positions and drawing (<a href="0010-rendering-pipeline.html#model">lesson <span data-ln="0010">11</span></a>); a <strong>microtask</strong> against a new task is in <a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>; a <strong>CDN</strong> and cache headers are in <a href="0012-networking-storage.html#caching">lesson <span data-ln="0012">17</span></a>.</p>
+
+<details class="ask example"><summary>Total Blocking Time for three tasks</summary><pre><code>// tasks between FCP and interactive: 30 ms, 80 ms, 200 ms
+// only the part over 50 ms counts: 0 + 30 + 150
+// TBT = 180 ms</code></pre></details>
+<details class="ask"><summary>What does "75th percentile" actually mean?</summary><p>Sort every page load from fastest to slowest and take the value three quarters of the way along. "LCP p75 = 2.4 s" means 75% of loads were 2.4 s or faster and 25% were slower. An average would let many fast loads hide a slow tail; the 75th percentile forces you to care about people on slower phones and networks.</p></details>
+<details class="ask"><summary>What is a "long task" and why 50 ms?</summary><p>A task is one uninterrupted run of JavaScript (plus what the browser must do for it) on the main thread. While it runs, a click waits. Over 50 ms it counts as long: the budget leaves room to respond to input within about 100 ms, which feels instant (<a href="https://web.dev/articles/rail">web.dev: RAIL model</a>). See <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>.</p></details>
+<details class="ask"><summary>What is "hydration", and why does it hurt LCP and INP?</summary><p>With server-side rendering the server sends ready-made HTML; <strong>hydration</strong> is the framework then attaching event listeners and state to that existing DOM. The content is visible early (good for LCP) but hydration itself is JavaScript on the main thread, so early clicks can wait (bad for INP). Remedies: ship less JS, hydrate parts later (<code>@defer</code> with <code>hydrate on …</code>), and replay early events. If the app has <em>no</em> SSR, nothing is visible until JS builds it. More in <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>.</p></details>
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 250" width="100%" role="img" aria-label="Core Web Vitals thresholds at the 75th percentile: LCP good up to 2.5 seconds, poor above 4 seconds; INP good up to 200 milliseconds, poor above 500; CLS good up to 0.1, poor above 0.25.">
+  <g style="fill:var(--fg)" font-size="15" font-weight="700">
+    <text x="10" y="58">LCP</text><text x="10" y="128">INP</text><text x="10" y="198">CLS</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12">
+    <text x="10" y="76">loading</text><text x="10" y="146">responsiveness</text><text x="10" y="216">visual stability</text>
+  </g>
+  <g>
+    <rect x="130" y="40" width="250" height="30" style="fill:var(--ok)" opacity=".8"/><rect x="380" y="40" width="150" height="30" style="fill:var(--muted)" opacity=".5"/><rect x="530" y="40" width="220" height="30" style="fill:var(--bad)" opacity=".8"/>
+    <rect x="130" y="110" width="250" height="30" style="fill:var(--ok)" opacity=".8"/><rect x="380" y="110" width="150" height="30" style="fill:var(--muted)" opacity=".5"/><rect x="530" y="110" width="220" height="30" style="fill:var(--bad)" opacity=".8"/>
+    <rect x="130" y="180" width="250" height="30" style="fill:var(--ok)" opacity=".8"/><rect x="380" y="180" width="150" height="30" style="fill:var(--muted)" opacity=".5"/><rect x="530" y="180" width="220" height="30" style="fill:var(--bad)" opacity=".8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="13" text-anchor="middle">
+    <text x="380" y="34">2.5 s</text><text x="530" y="34">4 s</text>
+    <text x="380" y="104">200 ms</text><text x="530" y="104">500 ms</text>
+    <text x="380" y="174">0.1</text><text x="530" y="174">0.25</text>
+  </g>
+  <g font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--bg)">
+    <text x="255" y="60">good</text><text x="640" y="60">poor</text>
+    <text x="255" y="130">good</text><text x="640" y="130">poor</text>
+    <text x="255" y="200">good</text><text x="640" y="200">poor</text>
+  </g>
+  <g style="fill:var(--fg)" font-size="12" text-anchor="middle">
+    <text x="455" y="60">needs work</text><text x="455" y="130">needs work</text><text x="455" y="200">needs work</text>
+  </g>
+  <text x="130" y="240" font-size="12" style="fill:var(--muted)">75th percentile of page loads, mobile and desktop separately; all three must be good.</text>
+</svg></div>
+<figcaption>Thresholds from <a href="https://web.dev/articles/lcp">web.dev: LCP</a>, <a href="https://web.dev/articles/inp">INP</a> and <a href="https://web.dev/articles/cls">CLS</a>. Bars are not to scale.</figcaption>
+</figure>
+<p>Each metric breaks into parts, and the fix depends on which part is big. This is what separates a senior answer from a list of tips:</p>
+<table>
+<tr><th>Metric</th><th>Sub-parts</th><th>Typical culprit per part</th></tr>
+<tr><td>LCP</td><td>TTFB (~40%) → resource load <em>delay</em> (&lt;10%) → resource load <em>duration</em> (~40%) → element render delay (&lt;10%)</td><td>Slow server / no CDN · LCP image discovered late (CSS background, JS-rendered, lazy-loaded) · huge unoptimised image · render-blocking CSS/JS or client-side rendering</td></tr>
+<tr><td>INP</td><td>input delay → processing duration → presentation delay</td><td>Main thread busy with another long task · heavy event handler / re-render · large DOM, expensive style/layout after the update</td></tr>
+<tr><td>CLS</td><td>each unexpected shift: impact fraction × distance fraction</td><td>Images/iframes/ads without dimensions · web fonts swapping with different metrics · content injected above existing content · animating layout properties</td></tr>
+</table>
+<p>LCP proportions are web.dev's guidance (<a href="https://web.dev/articles/optimize-lcp">Optimize LCP</a>); INP phases from <a href="https://web.dev/articles/optimize-inp">Optimize INP</a>; CLS causes from <a href="https://web.dev/articles/optimize-cls">Optimize CLS</a>.</p>
+
+<h3 id="lcp-trace">Worked trace: where does a 4.2 s LCP go?</h3>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 130" width="100%" role="img" aria-label="LCP of 4.2 seconds split into TTFB 0.6 s, resource load delay 2.1 s, resource load duration 1.2 s and element render delay 0.3 s. Load delay is the largest part.">
+  <rect x="20" y="30" width="103" height="40" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <rect x="123" y="30" width="360" height="40" style="fill:var(--bad)" opacity=".8"/>
+  <rect x="483" y="30" width="206" height="40" style="fill:var(--accent)" opacity=".7"/>
+  <rect x="689" y="30" width="51" height="40" style="fill:var(--muted)" opacity=".6"/>
+  <g style="fill:var(--fg)" font-size="12" text-anchor="middle">
+    <text x="71" y="90">TTFB 0.6 s</text><text x="303" y="90">load delay 2.1 s</text><text x="586" y="90">load duration 1.2 s</text><text x="714" y="108">render 0.3 s</text>
+    <text x="20" y="22">0</text><text x="728" y="22">4.2 s</text>
+  </g>
+</svg></div>
+<figcaption>Invented numbers for practice. The four parts add up to LCP, so the biggest block is where the fix is.</figcaption>
+</figure>
+<table>
+<tr><th>Part</th><th>Question it answers</th><th>Reading of this trace</th></tr>
+<tr><td>TTFB</td><td>How long until the first byte of HTML arrived?</td><td>0.6 s: acceptable (≤ 0.8 s is good)</td></tr>
+<tr><td>Load delay</td><td>Once HTML arrived, how long until the browser <em>started</em> fetching the image?</td><td><strong>2.1 s: the problem.</strong> The browser did not know about the image (inserted by JS, CSS background, or lazy)</td></tr>
+<tr><td>Load duration</td><td>How long did the download take?</td><td>1.2 s: second target (smaller format and <code>srcset</code>)</td></tr>
+<tr><td>Render delay</td><td>Image is there; why is it not painted yet?</td><td>0.3 s: blocked by CSS or JS; fine for now</td></tr>
+</table>
+<p>Compressing the image alone would only shrink the 1.2 s part. Putting a real <code>&lt;img fetchpriority="high"&gt;</code> in the HTML removes most of the 2.1 s.</p>
+<details class="ask"><summary>Which elements can be the LCP element?</summary><p>Images, SVG <code>&lt;image&gt;</code>, videos (poster or first frame), elements with a <code>url()</code> background image, and block-level text. Fully transparent (<code>opacity: 0</code>) elements are ignored. The browser stops reporting new candidates once the user taps, scrolls or presses a key (<a href="https://web.dev/articles/lcp">web.dev: LCP</a>).</p></details>
+<details class="ask"><summary>The LCP element is text, not an image. What changes?</summary><p>There is no resource to download, so there is no load delay or load duration: only TTFB and render delay. Look at render-blocking CSS and JS, client-side rendering, and web fonts that hide text while loading (<code>font-display: block</code>).</p></details>
+<details class="ask"><summary>Why not just preload everything?</summary><p>Priority is relative. If ten files are "high", none is. Extra preloads compete for the same bandwidth as the LCP image and can make it later. Preload only what is needed now and discovered late.</p></details>
+
+<h2 id="fixes"><span class="secno">3. </span>Causes and fixes, metric by metric</h2>
+<h3 id="lcp">LCP</h3>
+<p class="note"><strong>Reminder:</strong> <strong>SSR</strong> (server-side rendering) sends ready HTML; the strategies are compared later, in<a href="0028-frontend-architecture-at-scale.html#rendering">lesson <span data-ln="0028">33</span></a>. <strong>Render-blocking</strong> and <code>defer</code> are in <a href="0010-rendering-pipeline.html#scripts">lesson <span data-ln="0010">11</span></a>.</p>
+<ul>
+<li><strong>TTFB:</strong> CDN and edge caching of HTML (lesson <span data-ln="0012">17</span>), fewer redirects, server-side caching, streaming SSR. A client-rendered SPA pays TTFB plus JS download plus execution plus API calls before the LCP element even exists.</li>
+<li><strong>Load delay:</strong> make the LCP resource discoverable in the initial HTML (a real <code>&lt;img&gt;</code>, not a CSS background or JS-inserted image), never <code>loading="lazy"</code> on it, add <code>fetchpriority="high"</code>, <code>&lt;link rel="preload"&gt;</code> if it is only referenced from CSS/JS (<a href="https://web.dev/articles/fetch-priority">web.dev: Fetch Priority</a>).</li>
+<li><strong>Load duration:</strong> modern formats (AVIF/WebP), responsive <code>srcset</code>/<code>sizes</code>, compression, image CDN, <code>preconnect</code> to the image origin.</li>
+<li><strong>Render delay:</strong> small, early CSS; no synchronous scripts in the head; SSR/prerender so the element is in the HTML; avoid hiding content until JS runs (A/B testing snippets are a classic cause).</li>
+</ul>
+<h3 id="inp">INP</h3>
+<details class="ask example"><summary>debounce: run once after typing stops</summary><pre><code>let timer;
+input.addEventListener('input', () =&gt; {
+  clearTimeout(timer);
+  timer = setTimeout(() =&gt; filter(input.value), 200);   // typing "card" quickly: one call
+});</code></pre></details>
+<ul>
+<li><strong>Input delay:</strong> break up long tasks everywhere (startup, timers, third-party scripts), not just in the handler; yield with <code>scheduler.yield()</code> or <code>setTimeout</code> (<a href="0001-event-loop.html#tiers">lesson <span data-ln="0001">7</span></a>); move heavy computation to a Web Worker.</li>
+<li><strong>Processing:</strong> do the minimum in the handler (update visible UI first, defer analytics, saving, recomputation); debounce/throttle high-frequency input (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>); avoid re-rendering huge trees (OnPush/signals in Angular, memoisation in React).</li>
+<li><strong>Presentation delay:</strong> smaller DOM, virtualised lists, <code>content-visibility</code>, avoid layout thrashing (<a href="0010-rendering-pipeline.html#tiers">lesson <span data-ln="0010">11</span></a>).</li>
+</ul>
+<h3 id="inp-trace">Worked trace: one slow click, three parts</h3>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 120" width="100%" role="img" aria-label="An interaction of 390 milliseconds: input delay 120 ms while another task runs, processing 210 ms in the click handler, presentation delay 60 ms for style, layout and paint.">
+  <rect x="20" y="30" width="222" height="40" style="fill:var(--muted)" opacity=".5"/>
+  <rect x="242" y="30" width="388" height="40" style="fill:var(--bad)" opacity=".8"/>
+  <rect x="630" y="30" width="110" height="40" style="fill:var(--accent)" opacity=".7"/>
+  <g style="fill:var(--fg)" font-size="12" text-anchor="middle">
+    <text x="20" y="22">click</text><text x="722" y="22">next paint</text>
+    <text x="131" y="90">input delay 120 ms</text><text x="436" y="90">processing 210 ms</text><text x="685" y="90">presentation 60 ms</text>
+    <text x="131" y="108" style="fill:var(--muted)">someone else's task</text><text x="436" y="108" style="fill:var(--muted)">your handler</text><text x="685" y="108" style="fill:var(--muted)">style, layout, paint</text>
+  </g>
+</svg></div>
+<figcaption>Invented numbers. Total 390 ms is above the 200 ms "good" line.</figcaption>
+</figure>
+<details class="ask"><summary>Would <code>await</code> in the handler fix this?</summary><p>Only if what you await really gives the browser a chance to paint. <code>await Promise.resolve()</code> queues a <strong>microtask</strong>, which runs before the next frame, so nothing is painted. You need a new task (<code>setTimeout</code>, <code>scheduler.yield()</code>) or a worker. And yielding does not reduce input delay caused by <em>other</em> tasks: those must be broken up too.</p></details>
+<details class="ask"><summary>Debounce or yield: which one improves INP?</summary><p>They solve different things. <strong>Debounce</strong> runs the heavy work less often (once after typing stops). <strong>Yield</strong> lets the browser paint the keystroke before the work starts. A search box usually wants both: paint the typed character, then run a debounced filter (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>).</p></details>
+
+<h3 id="cls">CLS</h3>
+<ul>
+<li>Always set <code>width</code>/<code>height</code> (or <code>aspect-ratio</code>) on images, video, iframes and ad slots; reserve space for late content with <code>min-height</code> skeletons.</li>
+<li>Fonts: <code>font-display: optional</code> (no swap after first render) or <code>swap</code> plus a metric-matched fallback using <code>size-adjust</code>/<code>ascent-override</code>; preload the main font (<a href="https://web.dev/articles/font-best-practices">web.dev: font best practices</a>).</li>
+<li>Insert new content below the viewport or in response to user input (shifts within 500 ms of input are excluded); animate with <code>transform</code>, not <code>top</code>/<code>height</code>.</li>
+<li>Back/forward cache (bfcache) eligibility gives instant, shift-free back navigations; avoid <code>unload</code> handlers and <code>Cache-Control: no-store</code> on HTML when you can (<a href="https://web.dev/articles/bfcache">web.dev: bfcache</a>).</li>
+</ul>
+
+<details class="ask example"><summary>reserving space</summary><pre><code>&lt;img src="a.jpg" width="800" height="450" style="width: 100%; height: auto"&gt;
+&lt;!-- a 16:9 box is reserved before the file arrives --&gt;
+&lt;style&gt; .ad-slot { min-height: 250px; } &lt;/style&gt;   &lt;!-- the ad fills a box already there --&gt;</code></pre></details>
+<h3 id="cls-score">Worked trace: scoring one layout shift</h3>
+<p>A banner loads late and pushes a block that fills the top half of the screen down by a quarter of the screen height:</p>
+<table>
+<tr><th>Step</th><th>Value</th></tr>
+<tr><td>Impact fraction: area covered before <em>and</em> after the move</td><td>50% + 25% = 0.75</td></tr>
+<tr><td>Distance fraction: how far it moved, relative to the viewport</td><td>0.25</td></tr>
+<tr><td>Shift score</td><td>0.75 × 0.25 = <strong>0.1875</strong>, already above the 0.1 "good" line</td></tr>
+</table>
+<details class="ask"><summary>Does every movement count towards CLS?</summary><p>No. Shifts within 500 ms of user input are expected (the user opened an accordion). Animating with <code>transform</code> does not count, because it does not change layout positions (<a href="https://web.dev/articles/cls">web.dev: CLS</a>). And a brand-new element appearing is not a shift by itself; it is what it <em>pushes</em> that is scored.</p></details>
+<details class="ask"><summary>The page fetches data after a click, and content jumps 1.5 s later. Excluded?</summary><p>No: the 500 ms window has passed. Reserve the space at click time (a skeleton of the final height) so the arriving data does not move anything.</p></details>
+
+<p>For optimising the JavaScript itself (data structures, loops, caching), see <a href="0017-big-o-arrays-hashmaps.html#optimise">common optimisation techniques</a> in lesson <span data-ln="0017">22</span> (covered later).</p>
+
+<h2 id="tools"><span class="secno">4. </span>Measuring: lab vs field</h2>
+<table>
+<tr><th>Tool</th><th>Type</th><th>Use it to</th></tr>
+<tr><td>PageSpeed Insights / Search Console</td><td>Field (CrUX) + lab (Lighthouse)</td><td>See whether real users pass CWV, per URL or origin; first stop in an interview answer</td></tr>
+<tr><td><code>web-vitals</code> library → your analytics (RUM)</td><td>Field</td><td>Per-route, per-device numbers with attribution (which element was LCP, which interaction was slow)</td></tr>
+<tr><td>Lighthouse (DevTools, CI)</td><td>Lab</td><td>Regression checks, audits, TBT as an INP proxy; never the final word</td></tr>
+<tr><td>DevTools Performance panel</td><td>Lab, your machine</td><td>Flame chart, long tasks, layout/paint, LCP and INP markers, CPU/network throttling (<a href="https://developer.chrome.com/docs/devtools/performance">Chrome: Performance panel</a>)</td></tr>
+<tr><td>WebPageTest</td><td>Lab, real devices/locations</td><td>Waterfalls, filmstrips, comparing before/after</td></tr>
+<tr><td>Bundle analyser (<code>source-map-explorer</code>, esbuild metafile, webpack-bundle-analyzer)</td><td>Build</td><td>Who owns the kilobytes</td></tr>
+</table>
+<p class="note">Lab and field disagree for good reasons: your laptop is fast, the lab run has a cold cache and no interactions, and CrUX is the 75th percentile of a 28-day window. Fix with lab, judge with field.</p>
+
+<details class="ask"><summary>Lab says LCP is 1.9 s, field says 3.8 s. Which do you believe?</summary><p>The field value: it is what users experience. Then find why they differ: slower devices and networks, cache misses on a far CDN edge, a different LCP element (cookie banner, personalised hero, logged-in view), redirects from ads or emails. Set the lab throttling to resemble your p75 user and use RUM attribution to learn which element they saw.</p></details>
+<details class="ask"><summary>You shipped a fix. Why has PageSpeed Insights not changed?</summary><p>CrUX is a rolling 28-day window, so old slow loads stay in the number for up to four weeks. Watch your own RUM for the same-day signal.</p></details>
+
+<details class="ask example"><summary>seeing long tasks yourself (Chromium)</summary><pre><code>new PerformanceObserver((list) =&gt; {
+  for (const task of list.getEntries()) console.log(Math.round(task.duration));   // e.g. 120
+}).observe({ type: 'longtask' });
+
+setTimeout(() =&gt; { const end = performance.now() + 120; while (performance.now() &lt; end); });</code></pre></details>
+<h2 id="tiers"><span class="secno">5. </span>Code, from trivial to advanced</h2>
+<p class="note"><strong>Reminder:</strong> an <code>import()</code> call returns a promise (<a href="0002-promises-async-await.html#model">lesson <span data-ln="0002">8</span></a>); a <strong>chunk</strong> is one of the separate files the build produces.</p>
+<h3><span class="tier t1">Trivial</span>The LCP hero image, done right</h3>
+<pre><code>&lt;head&gt;
+  &lt;link rel="preconnect" href="https://img.example-cdn.com"&gt;        &lt;!-- DNS+TCP+TLS early --&gt;
+&lt;/head&gt;
+&lt;!-- LCP image: real &lt;img&gt; in the HTML, dimensions reserve space (no CLS),
+     high fetch priority, and NOT loading="lazy" --&gt;
+&lt;img
+  src="/hero-800.avif"
+  srcset="/hero-400.avif 400w, /hero-800.avif 800w, /hero-1600.avif 1600w"
+  sizes="(max-width: 600px) 100vw, 800px"
+  width="800" height="450"
+  fetchpriority="high"
+  alt="Card on a phone"&gt;
+
+&lt;img src="/below-fold.webp" loading="lazy" decoding="async" width="400" height="300" alt="…"&gt;</code></pre>
+<p><code>fetchpriority</code> is a hint; set it on one or two images at most (<a href="https://web.dev/articles/optimize-lcp">web.dev</a>). Native <code>loading="lazy"</code> is for below-the-fold images only (<a href="https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/Lazy_loading">MDN: lazy loading</a>).</p>
+
+<h3><span class="tier t1">Trivial</span>Measure in the field</h3>
+<pre><code>import { onCLS, onINP, onLCP } from 'web-vitals/attribution';
+
+function send(metric: { name: string; value: number; rating: string; attribution: unknown }) {
+  navigator.sendBeacon('/rum', JSON.stringify(metric));   // survives page unload
+}
+onLCP(send);   // attribution: LCP element, TTFB / load delay / load time / render delay
+onINP(send);   // attribution: interaction target, input delay / processing / presentation
+onCLS(send);   // attribution: largest shift target</code></pre>
+<p>API from the <a href="https://github.com/GoogleChrome/web-vitals">web-vitals README</a>. The attribution build costs a little more but tells you <em>why</em>.</p>
+
+<h3><span class="tier t2">Intermediate</span>Code splitting: ship less JavaScript up front</h3>
+<div class="plain"><p><strong>Code splitting</strong> cuts the app into several files and downloads each only when needed. <strong>Tree shaking</strong> deletes exported code that nothing imports. <strong>Lazy loading</strong> is the "only when needed" part.</p></div>
+<pre><code>// Plain TS: load a heavy, rarely used feature on demand
+exportBtn.addEventListener('click', async () =&gt; {
+  const { exportToXlsx } = await import('./export-xlsx');  // separate chunk, fetched on first click
+  await exportToXlsx(rows);
+});
+
+// Angular router: lazy route
+export const routes: Routes = [
+  { path: 'statements', loadComponent: () =&gt; import('./statements/statements.component').then((m) =&gt; m.StatementsComponent) },
+  { path: 'admin', loadChildren: () =&gt; import('./admin/admin.routes').then((m) =&gt; m.ADMIN_ROUTES) },
+];</code></pre>
+<p>Split by route first, then by heavy widget (charts, editors, PDF, xlsx). Tree shaking only removes what ESM static analysis can prove unused: avoid side-effectful barrel imports and CommonJS dependencies. Compare <code>moment</code> (no tree shaking, locales) with <code>date-fns</code> or <code>Intl</code> as the classic interview example.</p>
+
+<details class="ask"><summary>Can code splitting make things slower?</summary><p>Yes. Each chunk discovered only after the previous one runs creates a <strong>waterfall</strong>: request, wait, parse, request again. A click that waits for a download also hurts perceived speed. Split at route and heavy-widget level, not per small component, and prefetch the likely next chunk when the browser is idle.</p></details>
+<details class="ask"><summary>A deploy happens and a user with an old tab clicks a lazy route. What breaks?</summary><p>The old HTML asks for a chunk name that no longer exists, so the <code>import()</code> promise rejects. Keep old chunks on the CDN for a while, and handle the error by offering a reload (in Angular, via the router's navigation error handling). Caching headers: <a href="0012-networking-storage.html#caching">lesson <span data-ln="0012">17</span></a>.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Fonts without layout shift</h3>
+<pre><code>&lt;link rel="preload" href="/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin&gt;
+&lt;style&gt;
+  @font-face {
+    font-family: 'Inter';
+    src: url('/fonts/inter-var.woff2') format('woff2');
+    font-display: swap;            /* text visible immediately in fallback */
+  }
+  @font-face {                     /* fallback tuned to Inter's metrics: the swap barely moves text */
+    font-family: 'Inter-fallback';
+    src: local('Arial');
+    size-adjust: 107%;             /* illustrative value; generate per font with a tool */
+  }
+  body { font-family: 'Inter', 'Inter-fallback', sans-serif; }
+&lt;/style&gt;</code></pre>
+<p>Font preloads need <code>crossorigin</code> even same-origin, because fonts are fetched in CORS mode (<a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/rel/preload">MDN: preload</a>). <code>font-display</code> values: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@font-face/font-display">MDN</a>.</p>
+
+<h3><span class="tier t2">Intermediate</span>An INP-friendly handler</h3>
+<pre><code>filterInput.addEventListener('input', async () =&gt; {
+  spinner.hidden = false;                  // 1. cheap visual feedback first
+  await yieldToMain();                     // 2. let the browser paint that frame (lesson <span data-ln="0001">7</span>'s helper)
+  const _rows = applyFilter(allRows, filterInput.value);   // 3. heavy work in a later task
+  renderRows(_rows);
+  spinner.hidden = true;
+});</code></pre>
+<p>INP ends at the <em>next paint</em>, so painting feedback before the heavy work directly shortens the measured interaction; the heavy part becomes a separate task. Pattern from <a href="https://web.dev/articles/optimize-inp">web.dev: Optimize INP</a>. If <code>applyFilter</code> itself takes 300 ms, chunk it or move it to a worker (next tier).</p>
+<details class="ask example"><summary>the yieldToMain helper</summary><pre><code>const yieldToMain = () =&gt;
+  globalThis.scheduler?.yield?.() ?? new Promise((resolve) =&gt; setTimeout(resolve));
+
+console.log('paint feedback');
+await yieldToMain();            // ends this task; the browser may paint now
+console.log('heavy work');</code></pre></details>
+
+<details class="ask"><summary><code>font-display: swap</code>, <code>block</code> or <code>optional</code>?</summary><p><code>block</code>: text is invisible for a while, then appears in the web font (risks LCP). <code>swap</code>: fallback text immediately, swapped later (risks CLS unless metrics match). <code>optional</code>: use the web font only if it is there almost at once, otherwise keep the fallback for this page view (no shift, but first visitors may not see the brand font).</p></details>
+
+<h3><span class="tier t3">Advanced</span>Move CPU work off the main thread</h3>
+<pre><code>// risk.worker.ts
+self.onmessage = (e: MessageEvent&lt;Tx[]&gt;) =&gt; {
+  const _scores = e.data.map(scoreTransaction);     // 400 ms of maths, none of it on the UI thread
+  self.postMessage(_scores);
+};
+
+// component / service
+const worker = new Worker(new URL('./risk.worker', import.meta.url), { type: 'module' });
+function scoreAll(txs: Tx[]): Promise&lt;number[]&gt; {
+  return new Promise((resolve) =&gt; {
+    worker.addEventListener('message', (e) =&gt; resolve(e.data), { once: true });
+    worker.postMessage(txs);                         // structured clone: copying cost for big payloads
+  });
+}</code></pre>
+<p>Workers have no DOM; data is copied (structured clone) unless you transfer <code>ArrayBuffer</code>s. Good for parsing, sorting/filtering large datasets, crypto, image processing. The Angular CLI has <code>ng generate web-worker</code>. A production version would correlate requests with ids instead of <code>once</code> listeners, to support concurrent calls.</p>
+
+<details class="ask"><summary>Does a Web Worker make the work faster?</summary><p>No. It takes the same time or slightly longer (copying data both ways), but the main thread stays free to respond. It does not help when the slow part is DOM work, because workers cannot touch the DOM.</p></details>
+
+<details class="ask example"><summary>transferring a buffer instead of copying it</summary><pre><code>const buffer = new ArrayBuffer(1024);
+worker.postMessage(buffer, [buffer]);   // ownership moves to the worker
+buffer.byteLength;                      // 0: the page can no longer use it</code></pre></details>
+<h3><span class="tier t3">Advanced</span>Virtualise long lists</h3>
+<pre><code>&lt;!-- Angular CDK: only ~visible rows exist in the DOM --&gt;
+&lt;cdk-virtual-scroll-viewport itemSize="56" class="tx-list"&gt;
+  &lt;app-tx-row *cdkVirtualFor="let tx of transactions; trackBy: trackById" [tx]="tx" /&gt;
+&lt;/cdk-virtual-scroll-viewport&gt;</code></pre>
+<p>10&nbsp;000 rows × a dozen nodes each is a DOM that makes every style recalc and layout slow, hurting INP. Virtualisation renders only the visible window (<a href="https://material.angular.dev/cdk/scrolling/overview">Angular CDK scrolling</a>). Trade-offs: find-in-page and screen readers cannot see off-screen rows, variable row heights are harder, and scroll restoration needs care. React equivalents (TanStack Virtual, react-window) are in the <a href="../React/reference/syllabus.html">React course, Day 20 (profiling and virtualisation)</a>.</p>
+
+<figure id="virtual-list-window">
+<svg viewBox="0 0 420 284" width="100%" style="display:block;max-width:480px;margin:0 auto" role="img" aria-label="A list of 10,000 rows. Only rows 100 to 109 in the viewport, plus two buffer rows on each side, exist in the DOM. The rest of the scroll height is empty space.">
+  <defs><marker id="vl-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="60" y="24" width="170" height="250" rx="4" style="fill:none;stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="145" y="16" font-size="11" text-anchor="middle" style="fill:var(--muted)">full scroll height</text>
+  <text x="145" y="56" font-size="12" text-anchor="middle" style="fill:var(--muted)">rows 0–97</text>
+  <text x="145" y="74" font-size="11" text-anchor="middle" style="fill:var(--muted)">empty space, no nodes</text>
+  <text x="145" y="240" font-size="12" text-anchor="middle" style="fill:var(--muted)">rows 112–9999</text>
+  <text x="145" y="258" font-size="11" text-anchor="middle" style="fill:var(--muted)">empty space, no nodes</text>
+  <rect x="70" y="92" width="150" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="145" y="108" font-size="11" text-anchor="middle" style="fill:var(--fg)">buffer: rows 98–99</text>
+  <rect x="52" y="118" width="186" height="72" rx="4" style="fill:none;stroke:var(--accent)" stroke-width="1.5"/>
+  <rect x="70" y="124" width="150" height="60" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="145" y="158" font-size="12" text-anchor="middle" style="fill:var(--fg)">rows 100–109</text>
+  <rect x="70" y="192" width="150" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="145" y="208" font-size="11" text-anchor="middle" style="fill:var(--fg)">buffer: rows 110–111</text>
+  <path d="M282,154 L242,154" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#vl-ar)"/>
+  <text x="288" y="150" font-size="12" text-anchor="start" style="fill:var(--fg)">viewport 560px</text>
+  <text x="288" y="168" font-size="12" text-anchor="start" style="fill:var(--fg)">scrollTop 5600</text>
+  <text x="288" y="206" font-size="12" text-anchor="start" style="fill:var(--accent)">only rows 98–111</text>
+  <text x="288" y="224" font-size="12" text-anchor="start" style="fill:var(--accent)">are in the DOM</text>
+</svg>
+<figcaption>The scrollbar behaves as if all 10,000 rows were there, but the DOM holds only the window plus a small buffer (two rows each side here; the size is configurable).</figcaption>
+</figure>
+<details class="ask example"><summary>which rows a virtual list renders</summary><pre><code>// rows are 56px high, the viewport is 560px, scrollTop is 5600
+const first = Math.floor(5600 / 56);     // 100
+const visible = Math.ceil(560 / 56);     // 10: rows 100 to 109, plus a small buffer</code></pre></details>
+<h3><span class="tier t3">Advanced</span>Enforce a budget in CI</h3>
+<pre><code>// angular.json → projects.app.architect.build.configurations.production
+"budgets": [
+  { "type": "initial", "maximumWarning": "500kB", "maximumError": "1MB" },
+  { "type": "anyComponentStyle", "maximumWarning": "4kB", "maximumError": "8kB" }
+]</code></pre>
+<p>The build fails when the initial bundle exceeds the error threshold (<a href="https://angular.dev/tools/cli/build#configuring-size-budgets">Angular: size budgets</a>). Add Lighthouse CI assertions on LCP/TBT for key pages and alert on RUM p75 regressions; budgets catch regressions at PR time, RUM catches what lab misses.</p>
+
+<div class="angular"><p><strong>Angular ↔ performance toolkit.</strong> <code>@defer</code> blocks split components out of the initial bundle and load them <code>on idle</code> (default), <code>on viewport</code>, <code>on interaction</code>, <code>on hover</code>, <code>on timer</code> or <code>when</code> a condition holds, with <code>prefetch on …</code> separately; on the server only the placeholder renders, unless incremental hydration with <code>hydrate on …</code> triggers is enabled (<a href="https://angular.dev/guide/templates/defer">Angular: @defer</a>). <code>NgOptimizedImage</code> (<code>ngSrc</code>) enforces <code>width</code>/<code>height</code>, lazy-loads by default, generates <code>srcset</code>, and its <code>priority</code> attribute sets <code>fetchpriority="high"</code>, eager loading and an SSR preload link for the LCP image (<a href="https://angular.dev/guide/image-optimization">Angular: image optimisation</a>). SSR plus hydration (with event replay so early clicks aren't lost) improves LCP for content pages (<a href="https://angular.dev/guide/hydration">Angular: hydration</a>). For INP: <code>OnPush</code>/signals/zoneless to shrink change-detection work, <code>trackBy</code>/<code>track</code> in loops, <code>runOutsideAngular</code> for high-frequency listeners (<a href="0009-dom-events.html#tiers">lesson <span data-ln="0009">13</span></a>). React's equivalents (<code>lazy</code> + Suspense, memo, transitions) are in the <a href="../React/lessons/0005-render-commit-and-rerenders.html">React course, Day 5 (re-renders)</a>.</p></div>
+<pre><code>&lt;!-- Above the fold: rendered immediately, LCP image prioritised --&gt;
+&lt;img ngSrc="/hero.avif" width="800" height="450" priority alt="Card on a phone" /&gt;
+
+&lt;!-- Below the fold: separate chunk, fetched when the browser is idle, rendered on scroll --&gt;
+@defer (on viewport; prefetch on idle) {
+  &lt;app-spending-chart [data]="spending()" /&gt;
+} @placeholder (minimum 300ms) {
+  &lt;div class="chart-skeleton" style="height: 320px"&gt;&lt;/div&gt;   &lt;!-- fixed height: no CLS --&gt;
+} @error {
+  &lt;p&gt;Chart unavailable.&lt;/p&gt;
+}</code></pre>
+
+<details class="ask"><summary>What is <code>ng build</code> actually measuring in a budget, and is it what users download?</summary><p>The budget checks the size of build output before transfer compression. Users download Brotli or gzip bytes, which are smaller, but the device still parses and executes the uncompressed code. Treat the budget as a guardrail for that CPU cost, not as download size.</p></details>
+<details class="ask"><summary>What is a CDN, and which metric does it help?</summary><p>A <strong>content delivery network</strong> is a set of servers around the world that keep copies of your files close to users. Shorter distance means lower TTFB and faster downloads, so mainly LCP. It does nothing for a slow click handler. Caching rules: <a href="0012-networking-storage.html#caching">lesson <span data-ln="0012">17</span></a>.</p></details>
+
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which set gives the "good" Core Web Vitals thresholds?</p>
+<button>LCP 4 s, INP 500 ms, CLS 0.25, at the 50th percentile</button>
+<button data-correct>LCP 2.5 s, INP 200 ms, CLS 0.1, at the 75th percentile</button>
+<button>LCP 1.8 s, INP 100 ms, CLS 0.05, at the 95th percentile</button>
+<button>LCP 2.5 s, FID 100 ms, CLS 0.1, at the 90th percentile</button>
+<div class="why">Good: LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1, at p75 per device type. FID was replaced by INP in March 2024; 4 s / 500 ms / 0.25 are the "poor" boundaries.</div></div>
+
+<div class="q"><p>2. The LCP image is preloaded and small, yet "resource load delay" is huge. Likely cause?</p>
+<button>The origin server's time to first byte is slow</button>
+<button>The image is encoded as AVIF instead of JPEG</button>
+<button data-correct>Script only inserts the image after the app hydrates</button>
+<button>The page sets explicit width and height on it</button>
+<div class="why">Load delay is time between TTFB and the browser starting the LCP fetch. An image that only exists after JS runs is invisible to the preload scanner. (A preload would help, unless it is also injected late.)</div></div>
+
+<div class="q"><p>3. Lighthouse shows a great score, but CrUX says INP is poor. Most plausible reason?</p>
+<button>Lighthouse measures INP far more strictly than real Chrome</button>
+<button data-correct>Lab runs lack real interactions, so INP isn't measured</button>
+<button>CrUX only reports data that comes from desktop computers</button>
+<button>INP is computed solely from each page's first input</button>
+<div class="why">A Lighthouse navigation run has no user interactions; it reports TBT as a proxy. Real users click on slow devices with busy main threads. Fix with RUM attribution, then reproduce in the Performance panel.</div></div>
+
+<div class="q"><p>4. Which change most directly reduces CLS?</p>
+<button>Adding fetchpriority high to the hero image tag itself</button>
+<button>Moving analytics into an async script in the head</button>
+<button>Code splitting each route into its own lazy chunk</button>
+<button data-correct>Setting width and height on images and ad slots</button>
+<div class="why">Reserving space means nothing moves when content arrives. The others help LCP or INP.</div></div>
+
+<div class="q"><p>5. A click handler does 300 ms of filtering. Best first move for INP?</p>
+<button data-correct>Paint feedback, yield, then filter in chunks or workers</button>
+<button>Wrap the filtering logic in a resolved promise's then</button>
+<button>Add passive true to the click listener's options object</button>
+<button>Debounce the click handler by a few hundred milliseconds</button>
+<div class="why">INP ends at the next paint. Painting feedback first, then moving the work to later tasks or a worker, shortens the measured interaction. A promise callback is a microtask and still blocks the paint.</div></div>
+
+<div class="q"><p>6. In Angular, what does the <code>priority</code> attribute on <code>NgOptimizedImage</code> do?</p>
+<button>Lazy-loads the image and shows a blurred placeholder first</button>
+<button>Inlines the image as base64 into the server HTML</button>
+<button data-correct>Sets high fetch priority, eager loading and SSR preload</button>
+<button>Moves the image into a deferred chunk loaded later</button>
+<div class="why">Mark your LCP image with <code>priority</code>: it sets <code>fetchpriority="high"</code>, <code>loading="eager"</code>, and emits a preload link during SSR.</div></div>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answers (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<p><strong>"This page is slow. How would you make it fast?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="perf-slow-page">
+<p>"First I'd pin down 'slow': slow to load, slow to respond, or janky? I'd look at field data, CrUX in PageSpeed Insights or our RUM with the <code>web-vitals</code> library, to see which Core Web Vital fails, on which pages and devices, at the 75th percentile. Then I reproduce in the lab with the Performance panel on a throttled mobile profile.</p>
+<p>If <strong>LCP</strong> is bad I break it into TTFB, load delay, load time and render delay. TTFB: CDN, caching, SSR or prerendering. Load delay: make the LCP image a real <code>&lt;img&gt;</code> in the HTML with <code>fetchpriority="high"</code>, never lazy. Load time: AVIF/WebP, responsive <code>srcset</code>, image CDN. Render delay: less render-blocking CSS and JS. If <strong>INP</strong> is bad I find the slow interactions with attribution and LoAF, then break up long tasks, yield after painting feedback, move heavy work to a worker, shrink re-render scope and DOM size with OnPush or signals and virtualisation. If <strong>CLS</strong> is bad: dimensions on media and ad slots, font fallbacks with matched metrics, no content injected above the fold.</p>
+<p>Across all of them: ship less JavaScript (route-level splitting, <code>@defer</code>, dropping heavy dependencies, auditing third-party scripts), cache aggressively with hashed assets, and lock in the gains with bundle budgets in CI and RUM alerts, so it doesn't regress next quarter."</p>
+</div></details>
+
+<p><strong>"Explain Core Web Vitals."</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="perf-cwv">
+<p>"They're Google's three user-centric metrics, measured on real users at the 75th percentile, mobile and desktop separately. <strong>LCP</strong>, Largest Contentful Paint, is when the biggest image or text block in the viewport renders; good is under 2.5 seconds. <strong>INP</strong>, Interaction to Next Paint, replaced First Input Delay in March 2024: it measures the latency from clicks, taps and key presses to the next frame across the whole visit, effectively the worst one, and good is under 200 milliseconds. Unlike FID it includes handler time and rendering, not just the input delay. <strong>CLS</strong>, Cumulative Layout Shift, scores unexpected movement of visible content in the worst burst of shifts; good is under 0.1. TTFB and FCP are supporting diagnostics. In the lab you can't measure INP without interactions, so Lighthouse uses Total Blocking Time as a proxy. They matter because they track real user frustration, feed into Google Search ranking signals, and give the team shared targets."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Why did INP replace FID?"</summary>
+<p>FID measured only the <em>input delay</em> of the <em>first</em> interaction: not the handler's runtime, not the rendering, not later interactions. Most sites passed FID while still feeling sluggish. INP covers all click/tap/key interactions and the full latency to the next paint (<a href="https://web.dev/articles/inp">web.dev: INP</a>).</p></details>
+<details><summary>"SPA route changes: are they measured?"</summary>
+<p>Core Web Vitals are per page load. Soft navigations in an SPA do not reset LCP/CLS in CrUX; interactions after a route change still count towards the page's INP, and layout shifts keep accumulating into session windows. Chrome has been experimenting with soft-navigation measurement; check its status before claiming it. For SPAs, add your own route-change timing in RUM.</p></details>
+<details><summary>"Preload vs preconnect vs prefetch?"</summary>
+<p><code>preconnect</code>: open the connection (DNS, TCP, TLS) to an origin you will use soon. <code>preload</code>: fetch a specific resource needed by <em>this</em> page now, at high priority (fonts, LCP image hidden in CSS). <code>prefetch</code>: low-priority fetch of something the <em>next</em> navigation will probably need. Over-preloading steals bandwidth from the LCP resource (<a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/rel/preconnect">MDN: preconnect</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/rel/preload">preload</a>).</p>
+<details class="ask example"><summary>the three hints side by side</summary><pre><code>&lt;link rel="preconnect" href="https://img.bank.com"&gt;   &lt;!-- open the connection, fetch nothing --&gt;
+&lt;link rel="preload" href="/hero.avif" as="image"&gt;     &lt;!-- this page needs it now --&gt;
+&lt;link rel="prefetch" href="/statements.js"&gt;           &lt;!-- the next page probably will --&gt;</code></pre></details>
+</details>
+<details><summary>"How do you handle third-party scripts (tag managers, chat widgets)?"</summary>
+<p>Inventory and measure their cost (Performance panel "3rd parties" grouping, Lighthouse third-party audit), load them <code>async</code>/deferred, after interaction or on idle (facades: a fake chat button that loads the real widget on click), self-host where licensing allows, set a budget per vendor, and remove those nobody owns. In fintech, also a security question: lesson <span data-ln="0013">18</span> (SRI, CSP).</p></details>
+<details><summary>"Memoisation: when does it help performance and when not?"</summary>
+<p>It helps when a computation or render is expensive and its inputs rarely change: Angular pure pipes and <code>computed()</code> signals, Reselect selectors, React <code>useMemo</code>/<code>memo</code>. It costs memory and comparison time, and it is wasted when inputs change every time (new object literals each render). Profile first. Closure-based <code>memoize</code> is in <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>; selector memoisation in <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source again: <a href="https://web.dev/articles/vitals">web.dev: Web Vitals</a>, then <a href="https://web.dev/articles/optimize-lcp">Optimize LCP</a>, <a href="https://web.dev/articles/optimize-inp">Optimize INP</a>, <a href="https://web.dev/articles/optimize-cls">Optimize CLS</a>.</li>
+<li>Hands-on: run PageSpeed Insights on an app you know, then record it in the DevTools Performance panel with 4× CPU throttling and find the LCP element and the longest task.</li>
+<li>Related: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (long tasks, yielding)</a>, <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span> (rendering)</a>, <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (caching, CDNs, HTTP/2–3)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span> (SSR, SSG, streaming, islands)</a>.</li>
+<li>Next lesson: <a href="0016-mock-2-browser.html"><span data-ln="0016">21</span> · Mock interview 2: browser</a>. Part cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a Lighthouse report to diagnose" or "role-play a performance interview with follow-ups".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

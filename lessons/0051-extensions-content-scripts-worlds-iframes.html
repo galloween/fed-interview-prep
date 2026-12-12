@@ -1,0 +1,390 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>53 · Content scripts, injection timing, worlds and iframes</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 53</span><!--/crumbs--> · answers e4 (script injection and timing), e5 (isolated vs main world), e8 (iframes)</p>
+<h1>Content scripts, injection timing, worlds and iframes</h1>
+<p><strong>Today's win:</strong> given a requirement ("intercept the page's fetch, in every frame, before the page runs") you can name the manifest keys or API call, the world, the bridge and the security checks.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">Chrome: content scripts</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>. Runnable code: <a href="../examples/mv3-demo/README.md">the MV3 demo</a> (<a href="../examples/mv3-demo/manifest.json">manifest</a>, <a href="../examples/mv3-demo/content-main.js">MAIN script</a>, <a href="../examples/mv3-demo/content-isolated.js">isolated script</a>, <a href="../examples/mv3-demo/service-worker.js">worker</a>).</p>
+
+<div class="plain"><p>A <strong>content script</strong> is a JavaScript file of yours that the browser runs inside someone else's web page. This lesson is about three choices: <em>when</em> it runs, <em>which JavaScript environment</em> ("world") it runs in, and <em>which frames</em> of the page get a copy. A <strong>frame</strong> is a document: the page itself is the top frame, and each <code>&lt;iframe&gt;</code> inside it is another.</p></div>
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Static content script</dt><dd>Listed under <code>content_scripts</code> in the manifest; injected automatically on matching URLs (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts">keys</a>).</dd>
+<dt>Dynamic registration</dt><dd><code>chrome.scripting.registerContentScripts()</code> (Chrome 96+): the same, decided at run time (<a href="https://developer.chrome.com/docs/extensions/reference/api/scripting">scripting API</a>).</dd>
+<dt>Programmatic injection</dt><dd><code>chrome.scripting.executeScript()</code>: once, now, into a chosen tab and frames.</dd>
+<dt>Isolated world</dt><dd>A separate JavaScript environment over the same DOM; the default for content scripts.</dd>
+<dt>Main world</dt><dd>The page's own JavaScript environment (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/ExecutionWorld">ExecutionWorld</a>).<details class="ask example"><summary>the same global, two answers</summary><pre><code>// page script sets window.answer = 42
+// isolated content script:  window.answer  -&gt; undefined
+// MAIN world script:        window.answer  -&gt; 42</code></pre></details></dd>
+<dt>Same-origin policy</dt><dd>Scripts may only reach into documents with the same scheme, host and port; otherwise only <code>postMessage</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/postMessage">MDN</a>).<p class="muted">Reminder: <strong>CORS</strong> is the server's opt-in that lets another origin read its response (<a href="0012-networking-storage.html#cors">lesson <span data-ln="0012">17</span></a>).</p></dd>
+<dt>Opaque origin</dt><dd>An origin equal to nothing but itself, serialised as the string <code>"null"</code>, for example a sandboxed iframe without <code>allow-same-origin</code>.<details class="ask example"><summary>a sandboxed frame reports "null"</summary><pre><code>&lt;iframe sandbox="allow-scripts"
+        srcdoc="&lt;script&gt;parent.postMessage(origin, '*')&lt;/script&gt;"&gt;&lt;/iframe&gt;
+&lt;script&gt;
+  addEventListener('message', (e) =&gt; console.log(e.origin, e.data));   // "null" "null"
+&lt;/script&gt;</code></pre></details></dd>
+</dl>
+
+<h2 id="inject"><span class="secno">2. </span>Three ways to inject</h2>
+<div class="plain"><p>"Inject" just means "get my code running in that page". Either declare it in advance (manifest), register it while running (for sites the user picks), or push it into one tab right now.</p></div>
+<table>
+<tr><th></th><th>Manifest</th><th>registerContentScripts</th><th>executeScript</th></tr>
+<tr><td>When</td><td>Every matching navigation</td><td>Every matching navigation after registering</td><td>Once, when you call it</td></tr>
+<tr><td>Needs</td><td>The matches themselves (they produce the warning)</td><td><code>scripting</code> + host permission</td><td><code>scripting</code> + host permission or <code>activeTab</code></td></tr>
+<tr><td>Use for</td><td>Core behaviour on known sites</td><td>User-chosen sites, feature toggles</td><td>"Do it on this tab now"; re-injection after update</td></tr>
+<tr><td>Persists</td><td>With the extension</td><td><code>persistAcrossSessions</code>, default true</td><td>No</td></tr>
+</table>
+<p>Within each timing stage, <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">static scripts run before other registrations</a>, in manifest order; CSS goes before JavaScript.</p>
+<details class="ask example"><summary>what one match pattern covers</summary><pre><code>"matches": ["https://*.example.com/*"]
+// yes: https://example.com/a        (*. also covers the bare domain)
+// yes: https://shop.example.com/a
+// no:  http://shop.example.com/a    (other scheme)
+// no:  https://example.org/a</code></pre></details>
+
+<h3><span class="tier t1">Trivial</span>Static</h3>
+<pre><code>"content_scripts": [{
+  "matches": ["https://*.example.com/*"],
+  "exclude_matches": ["https://admin.example.com/*"],
+  "css": ["banner.css"],
+  "js": ["content.js"],
+  "run_at": "document_end"
+}]</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Dynamic: after the user grants a site</h3>
+<pre><code>// Call permissions.request from a click in an extension page (user gesture).
+export async function enableFor(origin: string): Promise&lt;void&gt; {
+  const granted = await chrome.permissions.request({ origins: [`${origin}/*`] });
+  if (!granted) return;
+  const id = `site-${new URL(origin).hostname}`;
+  await chrome.scripting.unregisterContentScripts({ ids: [id] }).catch(() =&gt; {});
+  await chrome.scripting.registerContentScripts([{
+    id, matches: [`${origin}/*`], js: ['content.js'],
+    runAt: 'document_idle', allFrames: true,
+  }]);
+}
+
+// One-off, with a result from every frame
+const results = await chrome.scripting.executeScript({
+  target: { tabId, allFrames: true },          // or frameIds: [0, 7]; never both
+  func: () =&gt; ({ href: location.href, inputs: document.querySelectorAll('input').length }),
+});
+results.forEach((r) =&gt; console.log(r.frameId, r.documentId, r.result));</code></pre>
+<p><code>func</code> is serialised, so it cannot see your closure; pass JSON-serialisable <code>args</code>. A returned promise is awaited. By default it runs at <code>document_idle</code>; <code>injectImmediately</code> (Chrome 102+) asks for sooner but does not guarantee "before page load".</p>
+
+<details class="ask"><summary>Which injection method would you choose, and why?</summary><table><tr><th>Requirement</th><th>Choice</th></tr><tr><td>Always run on our own two sites</td><td>Manifest <code>content_scripts</code></td></tr><tr><td>User adds sites in settings</td><td><code>registerContentScripts</code> after <code>permissions.request</code></td></tr><tr><td>"Summarise this page" button</td><td><code>activeTab</code> + <code>executeScript</code></td></tr></table><p>Prefer the narrowest: it decides the install warning (<a href="0052-extensions-messaging-permissions-security.html#permissions"><span data-ln="0052">54</span></a>).</p></details>
+<details class="ask"><summary>Why does func lose my variables?</summary><p>The function is turned into source text and rebuilt in the tab, a different program, so the closure does not travel (<a href="0003-scope-closures.html">closures</a>).</p><pre><code>const selector = 'a';
+func: () =&gt; document.querySelectorAll(selector).length        // ReferenceError in the tab
+func: (s) =&gt; document.querySelectorAll(s).length, args: [selector] // works</code></pre></details>
+<details class="ask"><summary>What happens if the same script is injected twice?</summary><p>With <code>executeScript</code> it simply runs again, so you can get duplicate listeners and two panels. Make it idempotent: set a flag on <code>window</code> in the isolated world and return early if it is already set.</p></details>
+<details class="ask example"><summary>a run-once guard</summary><pre><code>// content.js
+if (!window.__panelLoaded) {
+  window.__panelLoaded = true;   // isolated world: the page cannot see it
+  mountPanel();
+}</code></pre></details>
+<h2 id="timing"><span class="secno">3. </span>run_at: what exists when your code runs</h2>
+<div class="plain"><p><code>run_at</code> answers "how much of the page exists when my first line runs?" Nothing yet, the whole HTML, or "whenever the browser is not busy".</p></div>
+<figure>
+<svg viewBox="0 0 760 150" width="100%" role="img" aria-label="Page load timeline: document_start before parsing and page scripts, parsing with parser scripts, DOMContentLoaded around document_end, then images finish and load fires; document_idle falls between document_end and just after load.">
+<path d="M20,70H740" style="stroke:var(--fg);fill:none" stroke-width="1.5"/>
+<g style="stroke:var(--accent)" stroke-width="3"><path d="M50,55V85"/><path d="M370,55V85"/><path d="M640,55V85"/></g>
+<g style="fill:var(--fg)" font-size="12.5" text-anchor="middle"><text x="70" y="42">document_start</text><text x="370" y="42">document_end</text><text x="640" y="42">load event</text></g>
+<g style="fill:var(--muted)" font-size="12" text-anchor="middle"><text x="210" y="62">HTML parsed, page scripts run</text><text x="505" y="62">images and frames finish</text></g>
+<path d="M375,100H690" style="stroke:var(--ok);fill:none" stroke-width="6"/>
+<text x="532" y="124" font-size="12.5" text-anchor="middle" style="fill:var(--fg)">document_idle: somewhere in this range</text>
+</svg>
+<figcaption>Only the first two points are fixed; idle is a window.</figcaption>
+</figure>
+<table>
+<tr><th><code>run_at</code></th><th>Guarantee</th><th>DOM you see</th><th>Use for</th></tr>
+<tr><td><code>document_start</code></td><td>After the CSS from <code>css</code>, before other DOM is built or page scripts run</td><td>Essentially only <code>&lt;html&gt;</code>: <code>head</code> and <code>body</code> are <code>null</code></td><td>Patching globals, hiding content without a flash</td></tr>
+<tr><td><code>document_end</code></td><td>Right after the DOM is complete, before images and frames finish</td><td>Full parsed DOM; like <code>DOMContentLoaded</code></td><td>Reading and editing server-rendered markup</td></tr>
+<tr><td><code>document_idle</code> (default)</td><td>Some time between <code>document_end</code> and just after <code>load</code></td><td>Complete, but <code>load</code> may or may not have fired</td><td>Everything else</td></tr>
+</table>
+<p>At <code>document_start</code> observe the document instead of querying it (<a href="0047-dom-traversal-mutationobserver.html">MutationObserver</a>). At <code>idle</code>, check <code>document.readyState</code> before waiting for <code>load</code>: it might already have happened, or not. In a test run of this lesson (Chrome 158, slow image) the idle script saw <code>readyState === 'interactive'</code>. No stage means a client-rendered SPA has painted its content.</p>
+
+<div class="predict" data-answer="cs-start page-head page-body cs-end load"><pre><code>// content script, document_start:  console.log('cs-start')
+// content script, document_end:    console.log('cs-end')
+// content script, document_start:  addEventListener('load', () =&gt; console.log('load'))
+
+&lt;head&gt;&lt;script&gt;console.log('page-head')&lt;/script&gt;&lt;/head&gt;
+&lt;body&gt;
+  &lt;img src="slow-image.png"&gt;
+  &lt;script&gt;console.log('page-body')&lt;/script&gt;
+&lt;/body&gt;</code></pre>
+<div class="why">start runs before any page script; both parser scripts run while the DOM is being built; end needs the complete DOM but does not wait for images; <code>load</code> does.</div></div>
+
+<details class="ask"><summary>Why not always use document_start?</summary><p>Your code runs before there is a <code>body</code>, so you must wait or observe, and it adds work to the start of every matching page load. Use it only when being first matters: patching a global, adding capture listeners, hiding content before it flashes.</p></details>
+<details class="ask example"><summary>how little exists at the start</summary><pre><code>// run_at: "document_start"
+document.documentElement;         // &lt;html&gt;
+document.body;                    // null
+document.querySelector('form');   // null: observe, do not query</code></pre></details>
+<details class="ask"><summary>My script runs at idle but the element is not there. Why?</summary><p>A single-page app may render it later, after data arrives, or re-render and replace it. No <code>run_at</code> value covers that; watch with a <a href="0047-dom-traversal-mutationobserver.html">MutationObserver</a> and handle the element whenever it appears.</p></details>
+<h2 id="worlds"><span class="secno">4. </span>Isolated world vs main world</h2>
+<div class="plain"><p>Picture two people looking at the same whiteboard (the DOM) who each have a private notebook (variables, <code>window</code>, prototypes). Both can read and draw on the board; neither can read the other's notebook. The page writes in one notebook, your content script in the other.</p></div>
+<p class="muted">Reminder: a <strong>prototype</strong> is the object others inherit methods from; each world has its own <code>Array.prototype</code> (<a href="0005-prototypes-classes.html">lesson <span data-ln="0005">4</span></a>).</p>
+<pre><code>// page script                          // isolated content script
+window.user = 'ada';                    console.log(window.user);               // undefined
+document.body.dataset.user = 'ada';     console.log(document.body.dataset.user); // "ada" (attribute: shared DOM)
+document.body.secret = 1;               console.log(document.body.secret);      // undefined (JS property)</code></pre>
+<figure>
+<svg viewBox="0 0 760 300" width="100%" role="img" aria-label="One DOM shared by two JavaScript worlds: the page's main world with page scripts and MAIN-world extension code, and the extension's isolated world. They communicate through postMessage or DOM events; only the isolated world reaches the service worker.">
+  <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+    <rect x="20" y="20" width="250" height="150" rx="10"/>
+    <rect x="360" y="20" width="250" height="150" rx="10" style="stroke:var(--accent)"/>
+    <rect x="20" y="215" width="590" height="65" rx="10"/>
+    <rect x="650" y="60" width="100" height="70" rx="10"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="145" y="48">Main world</text><text x="485" y="48">Isolated world</text>
+    <text x="315" y="244">One shared DOM</text><text x="700" y="92">Service</text><text x="700" y="110">worker</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle">
+    <text x="145" y="76">page scripts</text><text x="145" y="96">your MAIN-world script</text><text x="145" y="122">window.fetch, app globals</text><text x="145" y="142">page prototypes</text>
+    <text x="485" y="76">your content script</text><text x="485" y="96">its own window.fetch</text><text x="485" y="122">its own globals, prototypes</text><text x="485" y="142">chrome.runtime, storage</text>
+    <text x="315" y="266">elements, attributes, events (not JS expando properties)</text>
+    <text x="315" y="88">postMessage</text><text x="315" y="106">CustomEvent</text>
+  </g>
+  <g style="stroke:var(--muted);fill:none" stroke-width="1.5">
+    <path d="M272,120 L358,120" marker-start="url(#a2)" marker-end="url(#a2)"/>
+    <path d="M145,172 L145,213" marker-start="url(#a2)" marker-end="url(#a2)"/>
+    <path d="M485,172 L485,213" marker-start="url(#a2)" marker-end="url(#a2)"/>
+    <path d="M612,95 L648,95" marker-start="url(#a2)" marker-end="url(#a2)"/>
+  </g>
+</svg>
+<figcaption>The DOM is shared; the JavaScript heap, globals and built-in prototypes are not.</figcaption>
+</figure>
+<table>
+<tr><th>Question</th><th>Isolated content script</th><th>MAIN-world script</th></tr>
+<tr><td>Read <code>window.__APP_STATE__</code>?</td><td>No</td><td>Yes</td></tr>
+<tr><td>Patch the page's <code>fetch</code> or <code>history.pushState</code>?</td><td>No (patches only its own)</td><td>Yes (<a href="0048-shadow-dom-forms-native-overrides.html">overriding natives</a>)</td></tr>
+<tr><td>Use <code>chrome.runtime</code>?</td><td>Yes, plus <code>storage</code>, <code>i18n</code>, <code>dom</code></td><td>No extension APIs</td></tr>
+<tr><td>Can the page tamper with it?</td><td>Not its JavaScript; yes, its DOM</td><td>Yes, everything</td></tr>
+</table>
+<p>Ways into the main world: <code>"world": "MAIN"</code> in the manifest; <code>world: 'MAIN'</code> in <code>executeScript</code> (Chrome 95+) or <code>registerContentScripts</code> (102+); Firefox supports it from <a href="https://blog.mozilla.org/addons/2024/07/10/manifest-v3-updates-landed-in-firefox-128/">128</a>. Firefox's isolation is called Xray vision and also gives content scripts <code>wrappedJSObject</code>-style access helpers (<code>cloneInto</code>, <code>exportFunction</code>; <a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts">MDN</a>).</p>
+<p><strong>The older script-tag technique:</strong> an isolated script appends <code>&lt;script src=chrome.runtime.getURL('inj.js')&gt;</code>, with the file listed in <code>web_accessible_resources</code>. An <em>inline</em> <code>textContent</code> script does not run in MV3. The tag loads asynchronously, so it can lose the race against page scripts, and it advertises your extension. In our Chrome 158 test the extension URL loaded despite a page <code>script-src 'self'</code>, while inline did not; do not assume the same elsewhere. Prefer <code>world: "MAIN"</code>; note that code there is subject to the <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">page's CSP</a> for things like <code>eval</code>.</p>
+
+<details class="ask"><summary>Why does Chrome isolate content scripts at all?</summary><p>Two reasons: no accidental clashes (your <code>$</code> or your patched prototype cannot collide with the page's), and the page cannot simply read your variables or swap functions you rely on to steal what your extension can do.</p></details>
+<details class="ask"><summary>Is an isolated content script therefore secure?</summary><p>No. It is protected from the page's JavaScript, not from everything: the page controls the DOM you read, and a compromised renderer process can take over content scripts, so Chrome calls them less trustworthy (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/messaging">messaging security</a>, <a href="https://developer.chrome.com/docs/extensions/develop/security-privacy/stay-secure">stay secure</a>). Keep secrets and decisions in the worker.</p></details>
+<details class="ask"><summary>When must I use the main world?</summary><p>Only to touch the page's JavaScript: read an app global, wrap <code>fetch</code>, XHR or <code>history.pushState</code>. For reading or changing elements, stay isolated.</p></details>
+<h2 id="bridge"><span class="secno">5. </span>Bridging the worlds safely</h2>
+<div class="plain"><p>The main-world script has page access but no extension powers; the isolated script has extension messaging but no page variables. So they pass notes across the shared window. The page can read and write those notes too.</p></div>
+<figure>
+<svg viewBox="0 0 760 306" width="100%" role="img" aria-label="Sequence: the main-world script posts a message to the window, the isolated script validates it and forwards copied fields to the service worker, which validates again.">
+<defs><marker id="s51a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="8" width="241" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="127" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Page + MAIN script</text>
+<path d="M127,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="259" y="8" width="241" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="380" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Isolated script</text>
+<path d="M380,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="513" y="8" width="241" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="633" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Service worker</text>
+<path d="M633,38V300" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<path d="M127,76H378" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s51a)"/>
+<text x="253" y="70" font-size="12" text-anchor="middle" style="fill:var(--fg)">postMessage({channel, type})</text>
+<text x="380" y="110" font-size="12" text-anchor="middle" style="fill:var(--accent)">check source, origin, shape, size</text>
+<path d="M380,152H631" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s51a)"/>
+<text x="507" y="146" font-size="12" text-anchor="middle" style="fill:var(--fg)">runtime.sendMessage(copied fields)</text>
+<text x="752" y="186" font-size="12" text-anchor="end" style="fill:var(--accent)">validate again; read sender</text>
+<path d="M633,228H382" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s51a)"/>
+<text x="507" y="222" font-size="12" text-anchor="middle" style="fill:var(--fg)">reply</text>
+<text x="8" y="262" font-size="12" text-anchor="start" style="fill:var(--accent)">post back only non-secret data</text>
+</svg>
+<figcaption>Two checkpoints between the page and anything powerful.</figcaption>
+</figure>
+<p>Both channels go through the shared window or DOM, so <strong>the page can listen to them and forge them</strong>. No tag or nonce makes a MAIN-world message trustworthy.</p>
+
+<h3><span class="tier t1">Trivial</span>postMessage (asynchronous, structured clone)</h3>
+<pre><code>// main world
+window.postMessage({ channel: 'ext', type: 'ready' }, window.origin);
+// isolated world
+addEventListener('message', (e) =&gt; {
+  if (e.source !== window || e.data?.channel !== 'ext') return;
+});</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>CustomEvent (synchronous dispatch)</h3>
+<pre><code>// Send strings: object detail does not cross the world boundary reliably across browsers.
+document.dispatchEvent(new CustomEvent('ext:data', { detail: JSON.stringify(payload) }));
+
+document.addEventListener('ext:data', (e) =&gt; {
+  const raw = (e as CustomEvent&lt;unknown&gt;).detail;
+  if (typeof raw !== 'string' || raw.length &gt; 10_000) return;
+  // parse inside try/catch, then validate the shape
+});</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Typed, validated relay with an allow-list</h3>
+<pre><code>type PageMessage = { channel: 'ext'; type: 'price'; amount: number; currency: string };
+
+function isPrice(d: unknown): d is PageMessage {
+  const m = d as Partial&lt;PageMessage&gt; | null;
+  return !!m &amp;&amp; m.channel === 'ext' &amp;&amp; m.type === 'price'
+    &amp;&amp; Number.isFinite(m.amount) &amp;&amp; /^[A-Z]{3}$/.test(String(m.currency));
+}
+
+window.addEventListener('message', (e: MessageEvent&lt;unknown&gt;) =&gt; {
+  if (e.source !== window || e.origin !== window.origin || !isPrice(e.data)) return;
+  const { amount, currency } = e.data;        // copy fields, never forward the object
+  chrome.runtime.sendMessage({ type: 'price', amount, currency });
+});</code></pre>
+<p>Never let a page message name an action ("fetch this URL", "read this key"): that turns your content script into a confused deputy. The worker validates again and uses the browser-provided <code>sender</code>. Details in <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">54</span></a>; see also <a href="0013-frontend-security.html">front-end security</a>.</p>
+<p><code>window.origin</code>, not <code>location.origin</code>: in an <code>about:srcdoc</code> frame the latter is <code>"null"</code> although the document inherits its parent's origin.</p>
+
+<div class="predict" data-answer="A ping B micro message"><pre><code>// same window; listeners registered first
+addEventListener('message', () =&gt; console.log('message'));
+addEventListener('ping', () =&gt; console.log('ping'));
+
+console.log('A');
+postMessage('x', '*');
+dispatchEvent(new CustomEvent('ping'));
+Promise.resolve().then(() =&gt; console.log('micro'));
+console.log('B');</code></pre>
+<div class="why"><code>dispatchEvent</code> calls listeners synchronously; <code>postMessage</code> queues a task, which runs after the script and its microtasks (<a href="0001-event-loop.html">event loop</a>).</div></div>
+
+<details class="ask"><summary>What does confused deputy mean here?</summary><p>A party with power is tricked into using it for someone without. The page cannot fetch your bank API with your extension's permissions, but if your relay accepts <code>{ fetch: url }</code>, the page just asks and your extension does it (<a href="0052-extensions-messaging-permissions-security.html#confused-deputy"><span data-ln="0052">54</span></a>).</p></details>
+<details class="ask"><summary>postMessage or CustomEvent?</summary><table><tr><th></th><th>postMessage</th><th>CustomEvent</th></tr><tr><td>Delivery</td><td>Later, as a task</td><td>Immediately, inside <code>dispatchEvent</code></td></tr><tr><td>Data</td><td>Structured clone</td><td>Send a string</td></tr><tr><td>Sender check</td><td><code>source</code>, <code>origin</code></td><td>None available</td></tr></table><p>Neither is private.</p></details>
+<h2 id="iframes"><span class="secno">6. </span>Iframes</h2>
+<div class="plain"><p>A page is often several documents nested like boxes: an advert, a video player, a payment form, each possibly from a different company. Your content script is not one program for the tab: it is one copy per document it was allowed into.</p></div>
+<details class="ask example"><summary>top frame or child</summary><pre><code>window === window.top;   // true in the top frame, false inside an &lt;iframe&gt;
+location.origin;         // each frame reports its own document's origin</code></pre></details>
+<figure>
+<svg viewBox="0 0 760 310" width="100%" role="img" aria-label="A tab with a top frame (frameId 0) containing a same-origin frame, a cross-origin frame, an about:srcdoc frame and a sandboxed frame, each needing its own content script instance.">
+  <g style="fill:none;stroke:var(--rule)" stroke-width="1.5"><rect x="10" y="10" width="740" height="290" rx="12"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+    <rect x="30" y="90" width="160" height="130" rx="8"/>
+    <rect x="210" y="90" width="160" height="130" rx="8" style="stroke:var(--bad)"/>
+    <rect x="390" y="90" width="160" height="130" rx="8"/>
+    <rect x="570" y="90" width="160" height="130" rx="8" style="stroke:var(--bad)"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="380" y="40">Top frame, frameId 0, https://shop.example</text>
+    <text x="110" y="118">Same origin</text><text x="290" y="118">Cross origin</text><text x="470" y="118">about:srcdoc</text><text x="650" y="118">sandbox</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle">
+    <text x="380" y="64">all_frames: false injects only here</text>
+    <text x="110" y="148">parent may use</text><text x="110" y="166">contentDocument</text><text x="110" y="200">needs all_frames</text>
+    <text x="290" y="148">parent blocked;</text><text x="290" y="166">postMessage only</text><text x="290" y="200">needs a match too</text>
+    <text x="470" y="148">inherits origin</text><text x="470" y="166">URL does not match</text><text x="470" y="200">needs fallback key</text>
+    <text x="650" y="148">opaque origin,</text><text x="650" y="166">origin "null"</text><text x="650" y="200">check e.source</text>
+    <text x="380" y="262">Each injected frame runs its own, independent copy of your script.</text>
+    <text x="380" y="282">sender.tab.id + sender.frameId identify which copy is talking.</text>
+  </g>
+</svg>
+<figcaption>Red borders: frames that script in the parent cannot read.</figcaption>
+</figure>
+<table>
+<tr><th>Manifest key</th><th>Effect (<a href="https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts">reference</a>)</th></tr>
+<tr><td><code>all_frames</code> (default false)</td><td>Also inject into child frames; each frame's URL is matched on its own</td></tr>
+<tr><td><code>match_about_blank</code></td><td>Also <code>about:blank</code> frames whose parent or opener matches</td></tr>
+<tr><td><code>match_origin_as_fallback</code></td><td>Also <code>about:</code>, <code>data:</code>, <code>blob:</code>, <code>filesystem:</code> frames created by a matching origin; match patterns must have the path <code>/*</code>; takes priority over the previous key. In <code>registerContentScripts</code>: <code>matchOriginAsFallback</code>, Chrome 119+</td></tr>
+</table>
+<p>The permission follows the frame: a cross-origin iframe is only injected if <em>its</em> URL is matched and permitted, even though the user sees one page. That is how a payment field from another origin stays out of reach unless you ask for it.</p>
+
+<h3><span class="tier t1">Trivial</span>What the page itself may touch</h3>
+<pre><code>const frame = document.querySelector('iframe')!;
+frame.contentDocument; // same origin: a Document; cross origin: null
+frame.contentWindow!.postMessage({ type: 'init' }, 'https://widget.example'); // exact target</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Target one frame from the worker</h3>
+<pre><code>chrome.runtime.onMessage.addListener((msg, sender) =&gt; {
+  if (msg?.type === 'field-found' &amp;&amp; sender.tab?.id != null) {
+    chrome.tabs.sendMessage(sender.tab.id, { type: 'highlight' }, { frameId: sender.frameId });
+  }
+});</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Cross-origin parent and child handshake</h3>
+<pre><code>// Parent: trust a specific window AND a specific origin.
+const WIDGET = 'https://widget.example';
+addEventListener('message', (e) =&gt; {
+  if (e.origin !== WIDGET || e.source !== frame.contentWindow) return;
+  if (e.data?.type === 'resize' &amp;&amp; Number.isFinite(e.data.height)) {
+    frame.style.height = `${Math.min(e.data.height, 2000)}px`;
+  }
+});
+
+// Sandboxed child without allow-same-origin: e.origin is "null" and cannot be
+// used as targetOrigin, so identity comes from e.source and the data stays non-secret.
+sandboxed.contentWindow!.postMessage({ type: 'init' }, '*');</code></pre>
+<p><a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe">Sandbox warning</a>: <code>allow-scripts</code> plus <code>allow-same-origin</code> on same-origin content lets the frame remove its own sandbox. Extension pages may also use a <code>sandbox</code> manifest key to run <code>eval</code> in an isolated page without extension APIs.</p>
+<p>Seen in the demo run (Chrome 158): with both keys set, the script ran in the same-origin, cross-origin, <code>srcdoc</code> and sandboxed frames, and also once in the initial <code>about:blank</code> of a frame whose <code>src</code> was assigned later. Do not assume one injection per <code>&lt;iframe&gt;</code> element.</p>
+
+<div class="angular"><p>To put Angular UI into a page, create a host element, attach a shadow root and bootstrap into it with <code>createApplication()</code> plus <code>createCustomElement()</code> (or <code>appRef.bootstrap(Cmp, el)</code>). Use <code>ViewEncapsulation.ShadowDom</code> so styles stay inside and page CSS mostly stays out (inherited properties still cross: reset them). Run zoneless: the content script has no need to patch timers and events. With <code>all_frames</code>, guard with <code>window === window.top</code> or you get one app per frame. An alternative with stronger isolation is an iframe pointing at a web accessible extension page.</p></div>
+<p class="muted">Reminder: a <strong>shadow root</strong> is a private DOM subtree whose styles are scoped (<a href="0048-shadow-dom-forms-native-overrides.html#shadow">lesson <span data-ln="0048">15</span></a>).</p>
+
+<p><strong>Worked trace.</strong> Manifest matches only <code>https://shop.example/*</code>; the page at that address holds four iframes. Where does the script run?</p>
+<table>
+<tr><th>Frame</th><th>Defaults</th><th><code>all_frames</code></th><th>plus <code>match_origin_as_fallback</code></th></tr>
+<tr><td>Top page</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td><code>shop.example/cart</code></td><td>No</td><td>Yes</td><td>Yes</td></tr>
+<tr><td><code>pay.other.example</code></td><td>No</td><td>No (URL not matched)</td><td>No</td></tr>
+<tr><td><code>srcdoc</code> created by the shop</td><td>No</td><td>No</td><td>Yes (with <code>all_frames</code>)</td></tr>
+</table>
+<details class="ask"><summary>Why can the content script not just read the iframe from the parent page?</summary><p>For a cross-origin frame the <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy">same-origin policy</a> makes <code>contentDocument</code> <code>null</code>. The extension way is to be injected <em>into</em> that frame and report from there.</p></details>
+<details class="ask"><summary>What is frameId, and what is documentId?</summary><p><code>frameId</code> identifies a frame slot in a tab (0 is the top). <code>documentId</code> identifies one particular document: navigate the frame and the new page gets a new one. Use <code>documentId</code> when a reply must not land in a page that has since replaced the sender.</p></details>
+<details class="ask"><summary>How do you know which frame should show your UI?</summary><p>Guard with <code>window === window.top</code> for a single panel; let child frames only detect and report to the worker, which forwards to <code>frameId: 0</code>.</p></details>
+<h2 id="drills"><span class="secno">7. </span>Quick questions</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>Which setup lets you wrap the page's own <code>fetch</code> before page code runs?</p>
+<button data-correct>MAIN world at document_start</button>
+<button>Isolated world at document_start</button>
+<button>MAIN world at document_idle</button>
+<button>Isolated world at document_end</button>
+<div class="why">You need the page's globals (MAIN) and you need to be first (start). Code that captured a reference earlier keeps the original.</div></div>
+<div class="q"><p>What does an isolated content script share with the page?</p>
+<button>Global variables and functions</button>
+<button>Prototypes of built-in objects</button>
+<button data-correct>DOM and its elements</button>
+<button>The whole JavaScript heap</button>
+<div class="why">Same DOM, separate JavaScript. A property you set on a DOM node object is not visible to the other world; an attribute is.</div></div>
+<div class="q"><p>A content script misses an <code>about:srcdoc</code> frame. What helps?</p>
+<button>Moving the injection to document_start</button>
+<button>Declaring the tabs API permission</button>
+<button>Listing a web accessible resource</button>
+<button data-correct>Enabling all_frames with origin fallback</button>
+<div class="why"><code>all_frames</code> reaches child frames; <code>match_origin_as_fallback</code> handles URLs that match patterns cannot describe.</div></div>
+<div class="q"><p>How should the isolated script treat a MAIN-world message?</p>
+<button>Trusted, since you wrote both</button>
+<button data-correct>Untrusted input from the page</button>
+<button>Trusted if a nonce matches</button>
+<button>Safe once the source matches</button>
+<div class="why">The page shares the main world and the window, so it can read any nonce and send the same shape. Validate and limit what the message can cause.</div></div>
+<div class="q"><p>What can a parent do with a cross-origin iframe?</p>
+<button>Read its DOM through contentDocument</button>
+<button>Call its functions through contentWindow</button>
+<button data-correct>Exchange messages through postMessage calls</button>
+<button>Observe its nodes with MutationObserver</button>
+<div class="why">The same-origin policy blocks DOM and most window access. Extension host permissions change what the <em>extension</em> can inject, not what page scripts can reach.</div></div>
+<div class="q"><p>Is <code>window.onload</code> safe to await in a <code>document_idle</code> script?</p>
+<button data-correct>No, it may have fired</button>
+<button>Yes, idle always precedes it</button>
+<button>Yes, idle always follows it</button>
+<button>No, content lacks that event</button>
+<div class="why">Idle falls anywhere between DOM complete and just after load. Check <code>readyState === 'complete'</code> first.</div></div>
+
+<h2 id="answers"><span class="secno">8. </span>Your spoken answers</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer: injection and timing</summary>
+<div class="answer" id="e4"><p>Three routes: manifest content scripts for known sites, <code>registerContentScripts</code> for sites or features decided at run time, and <code>executeScript</code> for a one-off action, usually with <code>activeTab</code> after a click. Timing is <code>document_start</code> (only the root element exists; use it to patch globals or prevent flashes), <code>document_end</code> (DOM parsed, images may not be), and the default <code>document_idle</code> (between end and just after load). Because no stage covers client-rendered content, I pair it with a MutationObserver, make injection idempotent, and handle orphaned scripts after an update.</p></div></details>
+<details><summary>Show the model answer: isolated vs main world</summary>
+<div class="answer" id="e5"><p>Both see one DOM, but each has its own JavaScript globals and prototypes. Content scripts are isolated by default, so page code cannot read or break them and they cannot see page variables; they get a few extension APIs. When I must touch page JavaScript, such as wrapping <code>fetch</code> or reading an app global, I put a small script in the MAIN world with <code>world: "MAIN"</code>. It has no extension APIs and the page can tamper with it, so it relays through <code>postMessage</code> or a CustomEvent to the isolated script, which checks source and origin, validates the shape and size, and forwards only named fields. I treat all of it as page input.</p></div></details>
+<details><summary>Show the model answer: working with iframes</summary>
+<div class="answer" id="e8"><p>A content script runs in the top frame only unless <code>all_frames</code> is set; each frame is matched by its own URL, so cross-origin frames need their own match and permission. <code>about:blank</code>, <code>srcdoc</code>, <code>data:</code> and <code>blob:</code> frames need <code>match_about_blank</code> or <code>match_origin_as_fallback</code>. Every frame has a separate script instance; I identify them by <code>sender.frameId</code> and can target one with <code>tabs.sendMessage</code> or <code>executeScript</code>. In page terms, the same-origin policy means cross-origin frames talk only by <code>postMessage</code>, with an exact target origin and checks on <code>origin</code> and <code>source</code>. Sandboxed frames without <code>allow-same-origin</code> report origin <code>"null"</code>, so the window reference is the identity.</p></div></details>
+
+<h2 id="followups"><span class="secno">9. </span>Follow-ups to rehearse</h2>
+<details><summary>The page saved a reference to fetch before your patch. Now what?</summary><p>Only injection at <code>document_start</code> in the MAIN world beats it. A service worker of the page, other frames or XHR also bypass a window-level wrapper; for network-level needs consider <code>webRequest</code> observation or DNR.</p></details>
+<details><summary>How do you make a wrapper invisible and harmless?</summary><p>You cannot make it invisible. Keep it harmless: preserve <code>this</code> and arguments, return the same value or rejection, never consume the body (use <code>response.clone()</code> if you must read), never throw from reporting.</p></details>
+<details><summary>How would you coordinate data across frames?</summary><p>Each frame reports to the worker, which groups by <code>tab.id</code> and uses <code>frameId</code>. This needs no frame-to-frame trust, unlike <code>postMessage</code> chains.</p></details>
+<details><summary>Why do isolated content script fetches behave like page fetches?</summary><p>In MV3 they are subject to the page origin's CORS rules; cross-origin calls belong in the service worker with host permissions.</p></details>
+
+<h2 id="what-next"><span class="secno">10. </span>What next</h2>
+<ul>
+<li>Do the "experiments to try" in <a href="../examples/mv3-demo/README.md">the demo README</a>.</li>
+<li>Re-read <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">Chrome's content script guide</a>; cheat sheet: <a href="../reference/browser-extensions.html">browser extensions</a>.</li>
+<li>Previous: <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">52</span>: architecture and MV3</a>. Next: <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">54</span>: messaging, permissions and security</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat, for example "give me three injection-timing puzzles".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

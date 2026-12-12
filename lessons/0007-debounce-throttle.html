@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>9 · Debounce and throttle</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 9</span><!--/crumbs--> · answers question 9 ("Explain debouncing and throttling")</p>
+<h1>Debounce and throttle</h1>
+<p><strong>Today's win:</strong> you can draw the difference between debounce and throttle on a timeline, implement both in TypeScript from memory (leading/trailing edges, <code>this</code> and argument forwarding, <code>cancel</code>/<code>flush</code>), pick the right one for search, resize, scroll, autosave and drag, and map them to RxJS <code>debounceTime</code>, <code>throttleTime</code> and <code>auditTime</code>. This is one of the most common live-coding tasks in front-end interviews.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://lodash.com/docs/4.17.15#debounce">lodash: debounce</a> / <a href="https://lodash.com/docs/4.17.15#throttle">throttle</a> (the reference semantics) and the RxJS docs for <a href="https://rxjs.dev/api/operators/debounceTime">debounceTime</a>, <a href="https://rxjs.dev/api/operators/throttleTime">throttleTime</a>, <a href="https://rxjs.dev/api/operators/auditTime">auditTime</a>. Cheat sheet: <a href="../reference/javascript-core.html#debounce">JavaScript core reference</a>. Uses closures (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>), <code>this</code> (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>) and timers (<a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>).</p>
+
+<div class="plain"><p><strong>Debounce</strong> is a lift door: every new person restarts the closing delay, and the lift leaves only when people stop arriving. <strong>Throttle</strong> is a turnstile with a timer: however hard the crowd pushes, one passes per interval.</p><p>Both are wrappers: you give them a function and get back a new function that decides <em>when</em> to really call yours.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<p class="note">Reminder: both rely on a <em>closure</em> (a function that remembers variables between calls, <a href="0003-scope-closures.html#tiers">lesson <span data-ln="0003">2</span></a>) and on <code>setTimeout</code>, which runs a function later as a task (<a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>).</p>
+<dl class="vocab">
+<dt>Debounce</dt><dd>Run the function only after the calls have <em>stopped</em> for <code>wait</code> ms. Every new call restarts the timer. A burst of 50 calls becomes 1 (<a href="https://lodash.com/docs/4.17.15#debounce">lodash</a>).</dd>
+<dt>Throttle</dt><dd>Run the function at most once per <code>wait</code> ms while calls keep coming. A 2-second burst with <code>wait = 200</code> becomes about 10 calls, evenly spaced (<a href="https://lodash.com/docs/4.17.15#throttle">lodash</a>).</dd>
+<dt>Leading edge / trailing edge</dt><dd>Whether the call fires at the <em>start</em> of a burst or window (immediate feedback) and/or at the <em>end</em> (with the latest arguments). lodash defaults: debounce <code>{ leading: false, trailing: true }</code>, throttle <code>{ leading: true, trailing: true }</code>.</dd>
+<dt><code>maxWait</code></dt><dd>A debounce option: the longest a call may be postponed. lodash implements <code>throttle</code> as <code>debounce(fn, wait, { leading, trailing, maxWait: wait })</code> (verified in lodash 4 source).</dd>
+<dt><code>cancel</code> / <code>flush</code></dt><dd><code>cancel()</code> drops a pending trailing call (component destroyed, navigation). <code>flush()</code> runs it now (save on blur or before unload).</dd>
+<dt>rAF throttle</dt><dd>Throttling to the display's frame rate with <code>requestAnimationFrame</code>: at most one call per frame, timed just before paint (<a href="0001-event-loop.html#model">lesson <span data-ln="0001">7</span></a>).</dd>
+<dt><code>debounceTime</code> / <code>throttleTime</code> / <code>auditTime</code></dt><dd>The RxJS operators: trailing debounce; leading throttle by default; trailing-only throttle ("emit the last value of each window").</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<figure>
+<svg viewBox="0 0 400 350" role="img" aria-label="Timeline comparing raw events with debounced and throttled calls over 1100 ms with a 200 ms wait. Raw events at 0, 60, 120, 180, 240, 300, 700, 760 and 820 ms. Trailing debounce fires at 500 and 1020 ms. Leading debounce fires at 0 and 700 ms. Throttle with leading and trailing edges fires at 0, 200, 400, 700 and 900 ms." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <text x="8" y="18" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">Raw events</text>
+  <path d="M14,52 H388" stroke-width="1" style="stroke:var(--rule);fill:none"/>
+  <text x="8" y="90" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">debounce: trailing (default)</text>
+  <path d="M14,124 H388" stroke-width="1" style="stroke:var(--rule);fill:none"/>
+  <text x="8" y="162" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">debounce: leading only</text>
+  <path d="M14,196 H388" stroke-width="1" style="stroke:var(--rule);fill:none"/>
+  <text x="8" y="234" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">throttle: leading + trailing</text>
+  <path d="M14,268 H388" stroke-width="1" style="stroke:var(--rule);fill:none"/>
+  <rect x="113.0" y="113" width="66.0" height="22" rx="4" style="fill:var(--accent);fill-opacity:.15;stroke:var(--accent);stroke-opacity:.5"/>
+  <rect x="284.6" y="113" width="66.0" height="22" rx="4" style="fill:var(--accent);fill-opacity:.15;stroke:var(--accent);stroke-opacity:.5"/>
+  <rect x="14.0" y="185" width="165.0" height="22" rx="4" style="fill:var(--ok);fill-opacity:.15;stroke:var(--ok);stroke-opacity:.5"/>
+  <rect x="245.0" y="185" width="105.6" height="22" rx="4" style="fill:var(--ok);fill-opacity:.15;stroke:var(--ok);stroke-opacity:.5"/>
+  <rect x="14.0" y="257" width="66.0" height="22" rx="4" style="fill:var(--bad);fill-opacity:.15;stroke:var(--bad);stroke-opacity:.5"/>
+  <rect x="80.0" y="257" width="66.0" height="22" rx="4" style="fill:var(--bad);fill-opacity:.15;stroke:var(--bad);stroke-opacity:.5"/>
+  <rect x="146.0" y="257" width="66.0" height="22" rx="4" style="fill:var(--bad);fill-opacity:.15;stroke:var(--bad);stroke-opacity:.5"/>
+  <rect x="245.0" y="257" width="66.0" height="22" rx="4" style="fill:var(--bad);fill-opacity:.15;stroke:var(--bad);stroke-opacity:.5"/>
+  <rect x="311.0" y="257" width="66.0" height="22" rx="4" style="fill:var(--bad);fill-opacity:.15;stroke:var(--bad);stroke-opacity:.5"/>
+  <circle cx="14.0" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="33.8" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="53.6" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="73.4" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="93.2" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="113.0" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="245.0" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="264.8" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="284.6" cy="52" r="4.5" style="fill:var(--fg)"/>
+  <circle cx="179.0" cy="124" r="7" style="fill:var(--accent)"/>
+  <circle cx="350.6" cy="124" r="7" style="fill:var(--accent)"/>
+  <circle cx="14.0" cy="196" r="7" style="fill:var(--ok)"/>
+  <circle cx="245.0" cy="196" r="7" style="fill:var(--ok)"/>
+  <circle cx="14.0" cy="268" r="7" style="fill:var(--bad)"/>
+  <circle cx="80.0" cy="268" r="7" style="fill:var(--bad)"/>
+  <circle cx="146.0" cy="268" r="7" style="fill:var(--bad)"/>
+  <circle cx="245.0" cy="268" r="7" style="fill:var(--bad)"/>
+  <circle cx="311.0" cy="268" r="7" style="fill:var(--bad)"/>
+  <text x="179.0" y="108" font-size="12" text-anchor="middle" style="fill:var(--muted)">300's args</text>
+  <text x="344.0" y="108" font-size="12" text-anchor="middle" style="fill:var(--muted)">820's args</text>
+  <text x="80.0" y="252" font-size="12" text-anchor="middle" style="fill:var(--muted)">180's</text>
+  <text x="146.0" y="252" font-size="12" text-anchor="middle" style="fill:var(--muted)">300's</text>
+  <text x="311.0" y="252" font-size="12" text-anchor="middle" style="fill:var(--muted)">820's</text>
+  <path d="M14,306 H388" stroke-width="1" style="stroke:var(--muted);fill:none"/>
+  <path d="M14.0,302 V310" style="stroke:var(--muted);fill:none"/>
+  <text x="14.0" y="326" font-size="12" text-anchor="middle" style="fill:var(--muted)">0</text>
+  <path d="M80.0,302 V310" style="stroke:var(--muted);fill:none"/>
+  <text x="80.0" y="326" font-size="12" text-anchor="middle" style="fill:var(--muted)">200</text>
+  <path d="M146.0,302 V310" style="stroke:var(--muted);fill:none"/>
+  <text x="146.0" y="326" font-size="12" text-anchor="middle" style="fill:var(--muted)">400</text>
+  <path d="M212.0,302 V310" style="stroke:var(--muted);fill:none"/>
+  <text x="212.0" y="326" font-size="12" text-anchor="middle" style="fill:var(--muted)">600</text>
+  <path d="M278.0,302 V310" style="stroke:var(--muted);fill:none"/>
+  <text x="278.0" y="326" font-size="12" text-anchor="middle" style="fill:var(--muted)">800</text>
+  <path d="M344.0,302 V310" style="stroke:var(--muted);fill:none"/>
+  <text x="344.0" y="326" font-size="12" text-anchor="middle" style="fill:var(--muted)">1000</text>
+  <text x="388" y="345" font-size="12" text-anchor="end" style="fill:var(--muted)">ms</text>
+</svg>
+<figcaption>Two bursts of events (the dots in the top row), <code>wait = 200</code> ms. <strong>Trailing debounce</strong> (blue) fires once per burst, 200 ms after the <em>last</em> event, with its arguments: 500 ms and 1020 ms. <strong>Leading debounce</strong> (green) fires on the first event and then stays locked until 200 ms of quiet. <strong>Throttle</strong> (red, lodash defaults) fires immediately, then at most once per 200 ms window with the latest arguments, so it keeps reporting <em>during</em> the burst. Timings measured by running this lesson's implementations in Node.</figcaption>
+</figure>
+<p>One-line rules:</p>
+<ol>
+<li><strong>Debounce</strong> when you care about the <em>final</em> state after the user pauses: search-as-you-type, validation, autosave, "resize finished".</li>
+<li><strong>Throttle</strong> when you need <em>regular</em> updates during continuous activity: scroll position, progress, drag, telemetry, rate-limiting a button.</li>
+<li><strong>rAF</strong> when the work is visual: anything that reads or writes layout on scroll/pointer move should run at most once per frame.</li>
+</ol>
+<details class="ask example"><summary>what each wrapper does with one burst</summary><pre><code>// calls a, b, c, 30 ms apart; wait = 100; debounce and throttle from the tiers below
+const d = debounce(console.log, 100);   // logs: c
+const t = throttle(console.log, 100);   // logs: a (at once), then c (at 100 ms)</code></pre></details>
+
+<h3 id="trace">Worked trace: the same four calls through both</h3>
+<p><code>wait = 100</code>; calls <code>a</code> at 0 ms, <code>b</code> at 50, <code>c</code> at 120, <code>d</code> at 300 (times rounded; run in Node).</p>
+<table>
+<tr><th>Time</th><th>Event</th><th>Trailing debounce</th><th>Throttle (both edges)</th></tr>
+<tr><td>0</td><td>call <code>a</code></td><td>start timer, due 100</td><td><strong>runs a</strong></td></tr>
+<tr><td>50</td><td>call <code>b</code></td><td>restart, due 150</td><td>remember b, trailing timer due 100</td></tr>
+<tr><td>100</td><td>timer</td><td></td><td><strong>runs b</strong></td></tr>
+<tr><td>120</td><td>call <code>c</code></td><td>restart, due 220</td><td>remember c, due 200</td></tr>
+<tr><td>200</td><td>timer</td><td></td><td><strong>runs c</strong></td></tr>
+<tr><td>220</td><td>timer</td><td><strong>runs c</strong></td><td></td></tr>
+<tr><td>300</td><td>call <code>d</code></td><td>start timer, due 400</td><td><strong>runs d</strong> (100 ms since the last run)</td></tr>
+<tr><td>400</td><td>timer</td><td><strong>runs d</strong></td><td></td></tr>
+</table>
+
+<h2 id="compare"><span class="secno">3. </span>Side by side</h2>
+<table>
+<tr><th></th><th>Debounce</th><th>Throttle</th></tr>
+<tr><td>Fires</td><td>After <code>wait</code> ms of silence</td><td>At most once every <code>wait</code> ms</td></tr>
+<tr><td>Under continuous input</td><td>Never (until it stops), unless <code>maxWait</code></td><td>Steadily, every <code>wait</code> ms</td></tr>
+<tr><td>Timer handling</td><td>Every call clears and restarts the timer</td><td>Calls inside the window are ignored or just remember the latest args</td></tr>
+<tr><td>Typical waits</td><td>250–500 ms for typing, 1–2 s for autosave</td><td>100–250 ms, or one frame (~16.7 ms at 60 Hz)</td></tr>
+<tr><td>Risk</td><td>Feels laggy if <code>wait</code> is too long; lost trailing call if the component dies (use <code>flush</code>)</td><td>Drops intermediate values (fine for positions, not for keystrokes you must keep)</td></tr>
+<tr><td>RxJS</td><td><code>debounceTime</code>, <code>debounce</code></td><td><code>throttleTime</code>, <code>auditTime</code>, <code>sampleTime</code></td></tr>
+</table>
+<p class="note">Neither reduces the <em>number of events</em> the browser dispatches; they reduce how often <em>your handler's expensive part</em> runs. For scroll and resize, first ask whether a platform API removes the need entirely: <code>IntersectionObserver</code> for infinite scroll and lazy loading, <code>ResizeObserver</code> for element size, CSS container queries for layout, and <code>{ passive: true }</code> listeners so scrolling never waits for your handler (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>, <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>).</p>
+
+<h2 id="tiers"><span class="secno">4. </span>Implementations, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Five-line debounce (what you write first in an interview)</h3>
+<pre><code>function debounce&lt;A extends unknown[]&gt;(fn: (...args: A) =&gt; void, wait: number) {
+  let timer: ReturnType&lt;typeof setTimeout&gt; | undefined;
+  return (...args: A) =&gt; {
+    clearTimeout(timer);                          // every call restarts the countdown
+    timer = setTimeout(() =&gt; fn(...args), wait);  // closure keeps `timer` between calls
+  };
+}
+const onInput = debounce((q: string) =&gt; search(q), 300);</code></pre>
+<p>Then say the gaps yourself before the interviewer does: <code>this</code> is not forwarded (an arrow function has no own <code>this</code>, and <code>fn(...args)</code> is a plain call, see <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>), there is no way to cancel or flush, and no leading edge. The closure over <code>timer</code> is the point of the question (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p>
+
+<details class="ask"><summary>Why must the timer variable live in a closure, not inside the returned function?</summary><p>A variable declared inside the returned function is new on every call, so <code>clearTimeout</code> would have nothing to clear and every call would fire. The outer variable is the memory shared between calls (<a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>).</p></details>
+<details class="ask"><summary>My debounced handler never debounces. What is the usual reason?</summary><p>A new wrapper is created for each event, so each has its own timer: <code>(input)="debounce(search, 300)($event)"</code>, or calling <code>debounce(…)</code> inside a React component body. Create it once (a class field; <code>useMemo</code> or <code>useRef</code> in React).</p></details>
+<details class="ask example"><summary>a new wrapper per event against one wrapper</summary><pre><code>input.addEventListener('input', () =&gt; debounce(search, 300)());   // wrong: every call runs, only delayed
+
+const debounced = debounce(search, 300);                          // right: one shared timer
+input.addEventListener('input', () =&gt; debounced());</code></pre></details>
+<details class="ask"><summary>Is the function guaranteed to run exactly <code>wait</code> ms later?</summary><p>No, <code>setTimeout</code> gives a minimum delay. A busy main thread postpones it, nested timers are clamped to 4 ms, and background tabs are throttled, often to once a second or less (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout#reasons_for_delays_longer_than_specified">MDN: setTimeout delays</a>).</p></details>
+
+<h3><span class="tier t1">Trivial</span>Timestamp throttle (leading edge only)</h3>
+<pre><code>function throttle&lt;A extends unknown[]&gt;(fn: (...args: A) =&gt; void, wait: number) {
+  let last = -Infinity;
+  return (...args: A) =&gt; {
+    const now = Date.now();
+    if (now - last &gt;= wait) {   // outside the window: run and open a new one
+      last = now;
+      fn(...args);
+    }                           // inside the window: dropped
+  };
+}</code></pre>
+<p>Drawback: the <em>last</em> event of a burst is often dropped, so a scroll handler may never see the final position. That is what the trailing edge fixes.</p>
+<details class="ask example"><summary>the lost final value</summary><pre><code>const t = throttle((y) =&gt; console.log(y), 100);   // the leading-only version above
+t(10); t(20); t(30);      // within one window
+// logs 10 only: 30, the final position, is never seen</code></pre></details>
+
+<h3><span class="tier t2">Intermediate</span>Debounce with options, <code>this</code>, <code>cancel</code>, <code>flush</code></h3>
+<p class="note">Reminder: <code>fn.apply(ctx, args)</code> calls <code>fn</code> with <code>ctx</code> as <code>this</code> (<a href="0004-this-binding.html#tiers">lesson <span data-ln="0004">3</span></a>). <code>this: This</code> is a TypeScript-only annotation, not a real argument.</p>
+<pre><code>type Timer = ReturnType&lt;typeof setTimeout&gt;;
+interface EdgeOptions { leading?: boolean; trailing?: boolean }
+
+export function debounce&lt;This, A extends unknown[]&gt;(
+  fn: (this: This, ...args: A) =&gt; void,
+  wait: number,
+  { leading = false, trailing = true }: EdgeOptions = {},
+) {
+  let timer: Timer | undefined;
+  let lastArgs: A | undefined;
+  let lastThis: This | undefined;
+
+  const invoke = () =&gt; {
+    const args = lastArgs!;
+    const ctx = lastThis!;
+    lastArgs = lastThis = undefined;   // consumed: the trailing edge will not repeat it
+    fn.apply(ctx, args);
+  };
+
+  const onQuiet = () =&gt; {
+    timer = undefined;
+    if (trailing &amp;&amp; lastArgs) invoke(); // only if there was a call after the leading one
+    lastArgs = lastThis = undefined;
+  };
+
+  function debounced(this: This, ...args: A): void {
+    const startsBurst = timer === undefined;
+    lastArgs = args;
+    lastThis = this;                    // a `function`, so callers' `this` is forwarded
+    clearTimeout(timer);
+    timer = setTimeout(onQuiet, wait);
+    if (leading &amp;&amp; startsBurst) invoke();
+  }
+
+  debounced.cancel = (): void =&gt; {
+    clearTimeout(timer);
+    timer = lastArgs = lastThis = undefined;
+  };
+  debounced.flush = (): void =&gt; {
+    if (timer === undefined) return;
+    clearTimeout(timer);
+    onQuiet();
+  };
+  debounced.pending = (): boolean =&gt; timer !== undefined;
+  return debounced;
+}</code></pre>
+<p>Behaviour with <code>leading: true, trailing: true</code>: a single call fires once (leading only); a burst fires at the start and at the end. That matches lodash's documented rule that the trailing call happens "only if the debounced function is invoked more than once during the wait timeout".</p>
+<details class="ask example"><summary><code>this</code>, <code>flush</code> and <code>cancel</code></summary><pre><code>const form = {
+  id: 'f1',
+  save: debounce(function (v) { console.log(this.id, v); }, 1000),
+};
+form.save('draft');
+form.save.flush();    // logs at once: f1 draft
+form.save('x');
+form.save.cancel();   // nothing is ever logged for x</code></pre></details>
+
+<h3><span class="tier t2">Intermediate</span>Throttle with leading and trailing edges</h3>
+<pre><code>export function throttle&lt;This, A extends unknown[]&gt;(
+  fn: (this: This, ...args: A) =&gt; void,
+  wait: number,
+  { leading = true, trailing = true }: EdgeOptions = {},
+) {
+  let timer: Timer | undefined;
+  let lastCall = 0;                     // when fn last ran (0 = never / reset)
+  let lastArgs: A | undefined;
+  let lastThis: This | undefined;
+
+  const invoke = (now: number) =&gt; {
+    lastCall = now;
+    const args = lastArgs!;
+    const ctx = lastThis!;
+    lastArgs = lastThis = undefined;
+    fn.apply(ctx, args);
+  };
+
+  function throttled(this: This, ...args: A): void {
+    const now = Date.now();
+    if (lastCall === 0 &amp;&amp; !leading) lastCall = now;   // suppress the leading call
+    lastArgs = args;
+    lastThis = this;
+    const remaining = wait - (now - lastCall);
+    if (remaining &lt;= 0) {                             // window over: run now
+      clearTimeout(timer);
+      timer = undefined;
+      invoke(now);
+    } else if (timer === undefined &amp;&amp; trailing) {     // schedule ONE trailing call for this window
+      timer = setTimeout(() =&gt; {
+        timer = undefined;
+        if (lastArgs) invoke(leading ? Date.now() : 0);
+      }, remaining);
+    }                                                 // else: just remember the latest args
+  }
+
+  throttled.cancel = (): void =&gt; {
+    clearTimeout(timer);
+    timer = lastArgs = lastThis = undefined;
+    lastCall = 0;
+  };
+  return throttled;
+}
+// Same algorithm as underscore's throttle. Verified outputs for calls at 0/30/60/150/400 ms, wait 100:
+// defaults → a c d e · { trailing: false } → a d e · { leading: false } → c d e</code></pre>
+<p>Complexity: O(1) time and space per call. Say this out loud too; interviewers ask.</p>
+
+<details class="ask"><summary>What does the debounced function return? Can I <code>await</code> it?</summary><p>These versions return <code>void</code>: your function has not run yet when the wrapper returns. A promise-returning debounce is possible but must decide what superseded callers get (share the final result, or reject), so say which you would choose. An <code>async</code> callback that throws inside the timer becomes an unhandled rejection, so handle errors inside it.</p></details>
+<details class="ask"><summary>What does <code>maxWait</code> solve?</summary><p>A plain debounce can be postponed for ever by someone who never pauses. <code>maxWait</code> puts a ceiling on the delay: "save 1 s after typing stops, and at least every 10 s while typing".</p></details>
+
+<h3><span class="tier t3">Advanced</span>rAF throttle for visual work</h3>
+<pre><code>export function rafThrottle&lt;A extends unknown[]&gt;(fn: (...args: A) =&gt; void) {
+  let frame = 0;
+  let lastArgs: A;
+  const throttled = (...args: A): void =&gt; {
+    lastArgs = args;                    // always keep the newest value
+    if (frame) return;                  // a frame is already booked
+    frame = requestAnimationFrame(() =&gt; {
+      frame = 0;
+      fn(...lastArgs);
+    });
+  };
+  throttled.cancel = (): void =&gt; { cancelAnimationFrame(frame); frame = 0; };
+  return throttled;
+}
+
+const onPointerMove = rafThrottle((e: PointerEvent) =&gt; {
+  handle.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`; // compositor-friendly
+});
+el.addEventListener('pointermove', onPointerMove, { passive: true });</code></pre>
+<p>Adapts to the screen's refresh rate, pauses in background tabs, and runs right before style/layout/paint, so reads and writes land in the right phase (<a href="0001-event-loop.html#tiers">lesson <span data-ln="0001">7</span></a>; layout thrashing in <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>).</p>
+
+<h3><span class="tier t3">Advanced</span>Debounced search that also drops stale responses</h3>
+<p class="note">Reminder: <code>AbortController</code> cancels a <code>fetch</code>, which then rejects with an <code>AbortError</code> (<a href="0002-promises-async-await.html#tiers">lesson <span data-ln="0002">8</span></a>). A <em>stale</em> response is an answer to a question the user has already changed.</p>
+<pre><code>function createSearch(
+  fetchResults: (q: string, signal: AbortSignal) =&gt; Promise&lt;Result[]&gt;,
+  render: (r: Result[]) =&gt; void,
+) {
+  let controller: AbortController | undefined;
+  return debounce(async (q: string) =&gt; {
+    controller?.abort();                         // debounce limits requests; abort kills the stale one
+    controller = new AbortController();
+    try {
+      render(await fetchResults(q, controller.signal));
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') throw e;
+    }
+  }, 300);
+}
+// Verified: typing "a", "an", "ang" (slow response) then "angular" renders only ANGULAR.</code></pre>
+<p>Debounce alone is not enough: a slow response for an old query can arrive after a fast one for the new query and overwrite it. That is the second half of question 10, answered for React in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a> and for promises in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>.</p>
+<figure id="stale-picture">
+<svg viewBox="0 0 400 450" role="img" aria-label="Two timelines. Without abort, the request for ang is sent, then the request for angular. The angular response arrives first and is rendered, then the slow ang response arrives and overwrites it. With abort, sending angular aborts ang, so only the angular response is rendered." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="st7-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
+  <text x="200" y="18" font-size="13" text-anchor="middle" style="fill:var(--muted)">time →</text>
+  <text x="8" y="50" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">Debounce only</text>
+  <text x="8" y="90" font-size="13" text-anchor="start" style="fill:var(--fg)">"ang"</text>
+  <text x="8" y="130" font-size="13" text-anchor="start" style="fill:var(--fg)">"angular"</text>
+  <path d="M80,86 H352" fill="none" stroke-width="3" style="stroke:var(--accent)" marker-end="url(#st7-accent)"/>
+  <text x="290" y="78" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">slow response</text>
+  <path d="M160,126 H262" fill="none" stroke-width="3" style="stroke:var(--accent)" marker-end="url(#st7-accent)"/>
+  <text x="212" y="118" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">fast</text>
+  <text x="262" y="152" font-size="12.5" text-anchor="middle" style="fill:var(--ok)">renders "angular"</text>
+  <text x="352" y="171" font-size="12.5" text-anchor="middle" style="fill:var(--bad)">then "ang"</text>
+  <text x="200" y="198" font-size="14" text-anchor="middle" style="fill:var(--bad)">Screen ends with results for "ang": wrong.</text>
+  <text x="8" y="260" font-size="14" text-anchor="start" font-weight="700" style="fill:var(--fg)">Debounce + abort</text>
+  <text x="8" y="300" font-size="13" text-anchor="start" style="fill:var(--fg)">"ang"</text>
+  <text x="8" y="340" font-size="13" text-anchor="start" style="fill:var(--fg)">"angular"</text>
+  <path d="M80,296 H160" fill="none" stroke-width="3" style="stroke:var(--accent)"/>
+  <path d="M153,289 L167,303 M167,289 L153,303" fill="none" stroke-width="2.5" style="stroke:var(--bad)"/>
+  <text x="176" y="301" font-size="13" text-anchor="start" style="fill:var(--bad)">aborted</text>
+  <path d="M160,336 H262" fill="none" stroke-width="3" style="stroke:var(--accent)" marker-end="url(#st7-accent)"/>
+  <text x="212" y="328" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">fast</text>
+  <text x="262" y="362" font-size="12.5" text-anchor="middle" style="fill:var(--ok)">renders "angular"</text>
+  <text x="200" y="400" font-size="14" text-anchor="middle" style="fill:var(--ok)">Screen ends with results for "angular".</text>
+</svg>
+<figcaption>Compare the two endings. Responses can arrive in a different order from the requests; aborting the older request removes the late one.</figcaption>
+</figure>
+
+<details class="ask"><summary>The component is destroyed while a call is pending. What can go wrong?</summary><p>The timer still fires and the closure keeps the component alive until then; it may update a destroyed view or send a request for a screen the user left. Call <code>cancel()</code> (or <code>flush()</code> for saves) in <code>ngOnDestroy</code> / <code>DestroyRef.onDestroy</code>, or an effect cleanup in React.</p></details>
+
+<h2 id="usecases"><span class="secno">5. </span>Which one for which event?</h2>
+<table>
+<tr><th>Situation</th><th>Choice</th><th>Notes</th></tr>
+<tr><td>Search-as-you-type, async validation</td><td>Debounce, trailing, 250–400 ms</td><td>Plus cancel stale requests (<code>switchMap</code> / <code>AbortController</code>) and skip unchanged queries.</td></tr>
+<tr><td>Autosave a draft</td><td>Debounce 1–2 s with <code>maxWait</code> (e.g. 10 s)</td><td><code>flush()</code> on blur, route change and <code>visibilitychange</code> to hidden, so nothing is lost.</td></tr>
+<tr><td>Window resize → recompute a chart</td><td>Debounce trailing (~150 ms), or rAF</td><td>Prefer <code>ResizeObserver</code> on the container; CSS for pure layout.</td></tr>
+<tr><td>Scroll: sticky header, progress bar, "back to top"</td><td>rAF throttle, or throttle 100 ms</td><td>Passive listener; for visibility use <code>IntersectionObserver</code> instead.</td></tr>
+<tr><td>Infinite scroll</td><td>Neither</td><td><code>IntersectionObserver</code> on a sentinel element.</td></tr>
+<tr><td>Drag, pointermove, live cursor</td><td>rAF throttle</td><td>Write with <code>transform</code>; read layout once per frame.</td></tr>
+<tr><td>"Pay" / "Submit" double-click</td><td>Leading debounce, or better: disable while pending</td><td>In fintech, the real protection is a server-side idempotency key (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>).</td></tr>
+<tr><td>Analytics, telemetry, WebSocket cursor sync</td><td>Throttle</td><td>Regular sampling; batch sends.</td></tr>
+</table>
+
+<h2 id="rxjs"><span class="secno">6. </span>RxJS and Angular mapping</h2>
+<p class="note">Reminder: an RxJS <em>observable</em> is a stream of values over time, and an <em>operator</em> such as <code>debounceTime</code> transforms that stream; observables are compared with promises in <a href="0002-promises-async-await.html#async">lesson <span data-ln="0002">8</span></a>.</p>
+<table>
+<tr><th>RxJS operator</th><th>Equivalent</th><th>Emits</th></tr>
+<tr><td><code>debounceTime(ms)</code></td><td>debounce, trailing</td><td>The latest value after <code>ms</code> of silence. On completion it emits the pending value immediately, then completes.</td></tr>
+<tr><td><code>throttleTime(ms)</code></td><td>throttle <code>{ trailing: false }</code></td><td>First value, then ignores the source for <code>ms</code>. Default config <code>{ leading: true, trailing: false }</code>.</td></tr>
+<tr><td><code>throttleTime(ms, asyncScheduler, { leading: true, trailing: true })</code></td><td>lodash <code>throttle</code> defaults</td><td>First and last value of each window.</td></tr>
+<tr><td><code>auditTime(ms)</code></td><td>throttle <code>{ leading: false }</code></td><td>Starts a window on a value, emits the <em>most recent</em> value when the window ends. "Similar to throttleTime, but emits the last value from the silenced time window."</td></tr>
+<tr><td><code>sampleTime(ms)</code></td><td>Periodic sampling</td><td>On a fixed clock, the latest value if a new one arrived since the last tick.</td></tr>
+<tr><td><code>debounce(v =&gt; timer(f(v)))</code>, <code>throttle(…)</code>, <code>audit(…)</code></td><td>Dynamic durations</td><td>The duration comes from an observable per value.</td></tr>
+<tr><td><code>auditTime(0, animationFrameScheduler)</code></td><td>rAF throttle</td><td>Latest value once per frame (a zero delay on the animation-frame scheduler uses <code>requestAnimationFrame</code>).</td></tr>
+</table>
+<p>Defaults and wording checked against the RxJS 7.8 source doc comments (<a href="https://rxjs.dev/api/operators/throttleTime">throttleTime</a>, <a href="https://rxjs.dev/api/operators/auditTime">auditTime</a>, <a href="https://rxjs.dev/api/operators/debounceTime">debounceTime</a>); outputs below were run with <code>rxjs@7.8.2</code>.</p>
+<div class="angular"><p><strong>The Angular search box</strong> is the canonical answer, and it covers both halves of the problem: rate limiting and stale responses.</p>
+<pre><code>@Component({ selector: 'app-search', templateUrl: './search.html', changeDetection: ChangeDetectionStrategy.OnPush })
+export class SearchComponent {
+  private readonly api = inject(SearchApi);
+  readonly query = new FormControl('', { nonNullable: true });
+
+  readonly results = toSignal(
+    this.query.valueChanges.pipe(
+      map((q) =&gt; q.trim()),
+      debounceTime(300),                       // wait for the user to pause
+      distinctUntilChanged(),                  // "abc" → "abcd" → "abc" sends nothing new
+      filter((q) =&gt; q.length &gt;= 2),
+      switchMap((q) =&gt;                         // unsubscribes the previous HTTP call = cancels it
+        this.api.search(q).pipe(catchError(() =&gt; of([] as Result[]))),
+      ),
+    ),
+    { initialValue: [] as Result[] },
+  );
+}</code></pre>
+<p>For scroll or pointer streams, avoid running change detection on every event in zone-based apps: subscribe inside <code>NgZone.runOutsideAngular</code> with <code>fromEvent(window, 'scroll', { passive: true }).pipe(auditTime(0, animationFrameScheduler))</code>, and re-enter (<code>zone.run</code>) or set a signal only when the derived value actually changes. In React the same ideas appear as a <code>useDebouncedValue</code> hook or <code>useDeferredValue</code>: see <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a> and the <a href="../React/reference/syllabus.html">React course</a> (Day 17, concurrent rendering).</p></div>
+
+<h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
+<p>All drills use the implementations from section <span data-sec="tiers">4</span> and <code>const at = (ms, f) =&gt; setTimeout(f, ms);</code>. Type the logged values in order. Every answer was verified by running it in Node 24 (RxJS 7.8.2 for the last two).</p>
+<div class="predict" data-answer="c d">
+<pre><code>const d = debounce(console.log, 100);           // trailing only
+at(0, () =&gt; d('a')); at(50, () =&gt; d('b')); at(120, () =&gt; d('c')); at(300, () =&gt; d('d'));</code></pre>
+<div class="why">a, b and c are one burst (gaps under 100 ms): it fires 100 ms after c, with c. d is alone and fires at 400 ms.</div></div>
+
+<div class="predict" data-answer="a d">
+<pre><code>const d = debounce(console.log, 100, { leading: true, trailing: false });
+at(0, () =&gt; d('a')); at(50, () =&gt; d('b')); at(120, () =&gt; d('c')); at(300, () =&gt; d('d'));</code></pre>
+<div class="why">Leading fires on the first call of each burst. The first burst (a, b, c) ends at 220 ms of quiet; d at 300 ms starts a new burst.</div></div>
+
+<div class="predict" data-answer="a c d">
+<pre><code>const d = debounce(console.log, 100, { leading: true, trailing: true });
+at(0, () =&gt; d('a')); at(50, () =&gt; d('b')); at(120, () =&gt; d('c')); at(300, () =&gt; d('d'));</code></pre>
+<div class="why">Burst 1: leading a, trailing c (there were further calls). Burst 2 is a single call: leading d only; the trailing edge does not repeat it.</div></div>
+
+<div class="predict" data-answer="a c d e">
+<pre><code>const t = throttle(console.log, 100);           // leading + trailing
+at(0, () =&gt; t('a')); at(30, () =&gt; t('b')); at(60, () =&gt; t('c'));
+at(150, () =&gt; t('d')); at(400, () =&gt; t('e'));</code></pre>
+<div class="why">a at 0; b and c fall in the window, c (latest) fires at 100. d at 150 is inside the window that opened at 100, so it fires as the trailing call at 200. e at 400 is outside any window: immediate.</div></div>
+
+<div class="predict" data-answer="a d e">
+<pre><code>const t = throttle(console.log, 100, { trailing: false });
+at(0, () =&gt; t('a')); at(30, () =&gt; t('b')); at(60, () =&gt; t('c'));
+at(150, () =&gt; t('d')); at(400, () =&gt; t('e'));</code></pre>
+<div class="why">Leading-only: anything inside a window is dropped. d at 150 is 150 ms after a, so it opens a new window.</div></div>
+
+<div class="predict" data-answer="d e">
+<pre><code>import { Subject, debounceTime } from 'rxjs';
+const s = new Subject&lt;string&gt;();
+s.pipe(debounceTime(100)).subscribe(console.log);
+at(0, () =&gt; s.next('a')); at(30, () =&gt; s.next('b')); at(60, () =&gt; s.next('c'));
+at(150, () =&gt; s.next('d')); at(400, () =&gt; s.next('e'));</code></pre>
+<div class="why">c is followed by d after 90 ms, under the 100 ms silence, so c is dropped. d is followed by 250 ms of silence: emitted. e is emitted 100 ms after it arrives.</div></div>
+
+<div class="predict" data-answer="c d e">
+<pre><code>import { Subject, auditTime } from 'rxjs';
+const s = new Subject&lt;string&gt;();
+s.pipe(auditTime(100)).subscribe(console.log);
+at(0, () =&gt; s.next('a')); at(30, () =&gt; s.next('b')); at(60, () =&gt; s.next('c'));
+at(150, () =&gt; s.next('d')); at(400, () =&gt; s.next('e'));</code></pre>
+<div class="why">a opens a window (0–100); at its end the latest value, c, is emitted. d opens a new window (150–250) and is emitted at its end, as is e. <code>throttleTime(100)</code> on the same input gives <code>a d e</code>.</div></div>
+
+<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A user types continuously for five seconds into a field with a 300 ms trailing debounce. How many calls happen during typing?</p>
+<button>About seventeen, one per 300 ms window</button>
+<button data-correct>None until typing pauses for 300 ms</button>
+<button>Exactly one, on the very first keystroke</button>
+<button>One per keystroke, each delayed 300 ms</button>
+<div class="why">Each keystroke restarts the timer, so a trailing debounce stays silent during continuous input. Use <code>maxWait</code> (or throttle) if you need updates during the burst.</div></div>
+
+<div class="q"><p>2. Which is the best fit for updating a reading-progress bar while scrolling?</p>
+<button>A trailing debounce of five hundred milliseconds</button>
+<button>A leading debounce ignoring later scroll events</button>
+<button data-correct>A requestAnimationFrame throttle on a passive listener</button>
+<button>A setInterval polling scrollY every single millisecond</button>
+<div class="why">The bar should move during scrolling (throttle, not debounce) and it is visual, so once per frame is ideal.</div></div>
+
+<div class="q"><p>3. Your debounced handler is <code>(...args) =&gt; fn(...args)</code> inside <code>setTimeout</code>. Called as <code>obj.save()</code>, what is <code>this</code> inside <code>fn</code>?</p>
+<button>obj, as arrow wrappers capture their caller</button>
+<button data-correct>Undefined, because fn gets a plain call</button>
+<button>The timer handle setTimeout gave back earlier</button>
+<button>The debounced wrapper function that was called</button>
+<div class="why">The wrapper is an arrow, so it cannot receive <code>obj</code>, and <code>fn(...args)</code> is a plain call: <code>undefined</code> in strict code. Use a <code>function</code> wrapper and <code>fn.apply(this, args)</code>.</div></div>
+
+<div class="q"><p>4. Which RxJS operator emits the <em>last</em> value of each time window started by an emission?</p>
+<button>throttleTime with its default leading configuration object</button>
+<button>debounceTime given an identical duration in milliseconds</button>
+<button>distinctUntilChanged combined with a separate timer observable</button>
+<button data-correct>auditTime given an identical duration in milliseconds</button>
+<div class="why"><code>auditTime</code> is throttle with a trailing edge only. <code>throttleTime</code> defaults to leading only; <code>debounceTime</code> waits for silence instead of fixed windows.</div></div>
+
+<div class="q"><p>5. An autosave uses a 2 s trailing debounce. The user types, then immediately navigates away. What should happen?</p>
+<button>Nothing, since debounce guarantees the call runs later</button>
+<button>Cancel the pending call, since the component unmounted</button>
+<button data-correct>Flush the pending call on navigation, saving drafts</button>
+<button>Switch to throttle, since debounce cannot survive navigation</button>
+<div class="why">Destroying the component should not lose data. Call <code>flush()</code> on route change, blur or <code>visibilitychange</code>; use <code>cancel()</code> only when the pending work is genuinely obsolete.</div></div>
+
+<div class="q"><p>6. Search uses <code>debounceTime(300)</code> but users still see results for an older query. Most likely cause?</p>
+<button>The debounce duration is far too short for typing</button>
+<button data-correct>Responses arrive out of order and nobody cancels them</button>
+<button>The distinct operator keeps dropping the newest query value</button>
+<button>The HTTP client caches old responses and replays them</button>
+<div class="why">Debounce reduces requests but cannot order responses. Use <code>switchMap</code> (or <code>AbortController</code>, or an "ignore if not latest" check).</div></div>
+
+<h2 id="answer"><span class="secno">9. </span>Your spoken answer (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="q9">
+<p>"Both limit how often a function runs in response to a stream of events, and both are closures around a timer. <strong>Debounce</strong> waits until the events stop: every call resets a timer, and the function runs once, <code>wait</code> ms after the last call, with the latest arguments. It is for 'final value' cases: search-as-you-type, validation, autosave, resize-end. <strong>Throttle</strong> guarantees at most one run per interval while events keep coming, so you get steady updates: scroll position, drag, progress, telemetry. For anything visual I throttle to animation frames with <code>requestAnimationFrame</code>.</p>
+<p>Both have leading and trailing variants: leading gives immediate feedback, trailing makes sure the last value is handled. A production implementation forwards <code>this</code> and arguments, and exposes <code>cancel</code> for teardown and <code>flush</code> so an autosave is not lost on navigation; lodash adds <code>maxWait</code>, and its throttle is literally a debounce with <code>maxWait</code> equal to <code>wait</code>. In Angular I use RxJS: <code>debounceTime</code> plus <code>distinctUntilChanged</code> and <code>switchMap</code> for search, so stale HTTP calls are cancelled too, and <code>throttleTime</code> or <code>auditTime</code> for streams where I want regular samples. And before reaching for either on scroll or resize, I check whether <code>IntersectionObserver</code>, <code>ResizeObserver</code> or CSS solves it without a handler at all."</p>
+</div></details>
+
+<h3 id="followups">Follow-ups to rehearse</h3>
+<details><summary>"Implement it with leading and trailing options." (live coding)</summary>
+<p>Write the trivial version first (two minutes), state its gaps, then upgrade: remember <code>lastArgs</code>/<code>lastThis</code>, a <code>startsBurst</code> flag for the leading edge, and fire the trailing edge only if there were calls after the leading one. Test aloud with a timeline: calls at 0, 50, 120, 300 ms, wait 100.</p></details>
+<details><summary>"How would you test a debounced function?"</summary>
+<p>Fake timers: Jasmine <code>jasmine.clock().install()</code> + <code>tick(ms)</code>, Angular <code>fakeAsync</code> + <code>tick()</code>, Jest/Vitest <code>useFakeTimers()</code> + <code>advanceTimersByTime</code>. For RxJS, marble tests with <code>TestScheduler.run</code>, e.g. input <code>a 50ms b 200ms c</code>. Never <code>await</code> real time in unit tests.</p></details>
+<details><summary>"What's the difference between throttleTime, auditTime and sampleTime?"</summary>
+<p>All emit at most once per period. <code>throttleTime</code> (default) emits the <em>first</em> value and mutes the window. <code>auditTime</code> emits the <em>last</em> value at the end of a window that an emission started. <code>sampleTime</code> runs on a fixed clock regardless of when values arrive and emits the latest value if a new one came in.</p></details>
+<details><summary>"Why not just use setInterval to poll?"</summary>
+<p>Polling runs even when nothing happens, wastes battery, and samples out of phase with frames. Event-driven throttling does work only when events arrive; rAF aligns with paint and pauses in background tabs.</p></details>
+<details><summary>"Debounce on the client vs rate limiting on the server?"</summary>
+<p>Client debounce is a UX and cost optimisation that a malicious or buggy client can bypass. Real protection is server-side: rate limits per user/IP (token bucket), and idempotency keys for money-moving requests so a double submit cannot double-charge (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>).</p></details>
+
+<details class="ask"><summary>Can I rely on <code>flush()</code> when the tab is being closed?</summary><p>Flush on <code>visibilitychange</code> to hidden rather than hoping for <code>unload</code>, which is unreliable, especially on mobile. A normal request may be cut off; use <code>navigator.sendBeacon</code> or <code>fetch</code> with <code>keepalive: true</code> for the final save, both limited to small payloads (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Navigator/sendBeacon">MDN: sendBeacon</a>).</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://lodash.com/docs/4.17.15#debounce">lodash debounce</a> and <a href="https://lodash.com/docs/4.17.15#throttle">throttle</a> docs; RxJS <a href="https://rxjs.dev/api/operators/debounceTime">debounceTime</a>, <a href="https://rxjs.dev/api/operators/throttleTime">throttleTime</a>, <a href="https://rxjs.dev/api/operators/auditTime">auditTime</a>. Visual playground: <a href="https://rxmarbles.com/#debounceTime">RxMarbles</a>.</li>
+<li>Extra practice: <a href="https://javascript.info/task/debounce">javascript.info: debounce decorator</a> and <a href="https://javascript.info/task/throttle">throttle decorator</a>.</li>
+<li>Previous: <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span>, promises and async/await</a>. Next: <a href="0008-mock-1-javascript.html">mock interview 1: JavaScript</a>. Forward links: search with stale-response handling (Q10) in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a>; a debounce recap among build-it-yourself utilities in <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>. Cheat sheet: <a href="../reference/javascript-core.html#debounce">JavaScript core reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "time me writing throttle with leading and trailing" or "give me three marble diagrams to predict".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

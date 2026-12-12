@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>51 · Mock interview: TypeScript, architecture and frameworks</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 51</span><!--/crumbs--> · mock interview covering TypeScript, architecture, React and GraphQL</p>
+<h1>Mock interview: TypeScript, architecture and frameworks</h1>
+<p><strong>Today's win:</strong> a timed, out-loud rehearsal of the "framework round": TypeScript, SOLID and patterns, front-end architecture, testing, React answers, Redux Toolkit, GraphQL/Apollo and the multi-CMS design. You leave with a list of the topics you were shaky on, each linked back to its lesson.</p>
+<p class="muted">Time: 60–75 minutes. How to run it: start the timer, read a question, answer <strong>out loud</strong> (or type the code in an editor) before opening the model answer, then rate yourself honestly. Aim for about 2 minutes on concept questions, 5–8 minutes on coding tasks, 4–5 minutes on design questions. The summary at the bottom collects your shaky and missed topics. Cheat sheets: <a href="../reference/typescript.html">TypeScript</a>, <a href="../reference/principles-patterns.html">principles, patterns, architecture, testing</a>, <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL</a>.</p>
+
+<h2 id="rubric">What the interviewer is scoring</h2>
+<div class="plain"><p>Words used below: <strong>Staff</strong> and <strong>Senior</strong> are seniority levels; a "framework round" is the interview part about the libraries you build with. Open the "Interviewer asks" follow-up only after you have answered the main question.</p></div>
+<table>
+<tr><th>Signal</th><th>Senior</th><th>Staff</th></tr>
+<tr><td>Precision</td><td>Correct terms (narrowing, normalisation, referential equality, tags), correct defaults</td><td>Also knows where the defaults bite and why they were chosen</td></tr>
+<tr><td>Trade-offs</td><td>Names at least one alternative and when it wins</td><td>Frames choices by team size, change rate, failure cost, and migration path</td></tr>
+<tr><td>Code</td><td>Typed, compiles in your head, handles the edge case (cancellation, empty, error)</td><td>Same, plus testability and how it scales across a codebase</td></tr>
+<tr><td>Angular bridge</td><td>Maps the React/Redux/Apollo idea to its Angular equivalent unprompted</td><td>Uses the comparison to explain a design decision, not as trivia</td></tr>
+</table>
+
+<p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
+
+<div class="mq" data-topic="Generics" data-link="0023-typescript-generics.html#q21">
+<p class="qtext">1. (Live coding, 6 min) "Explain how you use generics for reusability." Then write a typed <code>groupBy</code> that takes an array and a key selector and returns a record of arrays, so that <code>groupBy(accounts, a =&gt; a.currency)</code> is typed as <code>Record&lt;string, Account[]&gt;</code>, and with a literal-union key returns a record keyed by that union.</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0023-typescript-generics.html#model">lesson <span data-ln="0023">28</span></a>).</p>
+<details><summary>Model answer</summary>
+<p>"Generics let one function, class or component work over many types while keeping the relationship between input and output types, instead of falling back to <code>any</code>. I constrain them with <code>extends</code> so the body can rely on a shape, let inference do the work at call sites, and stop when a generic parameter appears only once, which means it adds nothing."</p>
+<pre><code>export function groupBy&lt;T, K extends PropertyKey&gt;(items: readonly T[], keyOf: (item: T) =&gt; K): Partial&lt;Record&lt;K, T[]&gt;&gt; {
+  const out: Partial&lt;Record&lt;K, T[]&gt;&gt; = {};
+  for (const item of items) {
+    const k = keyOf(item);
+    (out[k] ??= []).push(item);
+  }
+  return out;
+}
+
+type Ccy = 'EUR' | 'GBP' | 'USD';
+declare const accounts: { id: string; currency: Ccy }[];
+const byCcy = groupBy(accounts, (a) =&gt; a.currency);   // Partial&lt;Record&lt;Ccy, {…}[]&gt;&gt;
+byCcy.GBP?.length;                                     // keys are checked: byCcy.JPY is an error</code></pre>
+<p><code>Partial</code> is the honest type: not every key has a group. O(n) time and space. Angular parallel: a generic <code>ApiClient&lt;T&gt;</code> service or a generic <code>Repository&lt;T, Id&gt;</code>; React parallel: a generic <code>&lt;List&lt;T&gt;&gt;</code> component with <code>renderItem</code>. Same <code>Object.groupBy</code> exists natively in ES2024 but returns a null-prototype object typed as <code>Partial&lt;Record&lt;K, T[]&gt;&gt;</code>.</p>
+</details>
+<details class="ask"><summary>Why <code>K extends PropertyKey</code>?</summary><p>Object keys may only be strings, numbers or symbols. The constraint rejects a selector that returns, say, an object, which would silently become <code>"[object Object]"</code>.</p></details>
+<details class="ask example"><summary>an object used as a key</summary><pre><code>const out = {};
+out[{ a: 1 }] = 1;
+console.log(Object.keys(out));   // ["[object Object]"]</code></pre></details>
+</div>
+
+<div class="mq" data-topic="Discriminated unions and typed APIs" data-link="0024-discriminated-unions-typed-apis.html#q23">
+<p class="qtext">2. (Coding + concept, 6 min) Model the state of a transfer request as a discriminated union (idle, submitting, succeeded with a transfer id, failed with an error code), write an exhaustive render function, and explain how you make the API response that feeds it strongly typed at runtime as well as compile time.</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0024-discriminated-unions-typed-apis.html#narrowing">lesson <span data-ln="0024">29</span></a>).</p>
+<details><summary>Model answer</summary>
+<pre><code>type TransferState =
+  | { status: 'idle' }
+  | { status: 'submitting'; startedAt: number }
+  | { status: 'succeeded'; transferId: string }
+  | { status: 'failed'; code: 'INSUFFICIENT_FUNDS' | 'LIMIT_EXCEEDED' | 'NETWORK' };
+
+function label(s: TransferState): string {
+  switch (s.status) {
+    case 'idle':       return 'Send';
+    case 'submitting': return 'Sending…';
+    case 'succeeded':  return `Sent (${s.transferId})`;     // narrowed: transferId exists here only
+    case 'failed':     return `Failed: ${s.code}`;
+    default: {
+      const never: never = s;                                // adding a variant breaks the build here
+      return never;
+    }
+  }
+}
+
+// Boundary: unknown in, validated domain type out
+import { z } from 'zod';
+const TransferResponse = z.object({ id: z.string(), status: z.enum(['PENDING', 'COMPLETED']) });
+type TransferResponse = z.infer&lt;typeof TransferResponse&gt;;
+const data: unknown = await res.json();
+const parsed = TransferResponse.safeParse(data);           // never `as TransferResponse`</code></pre>
+<p>"Impossible states become unrepresentable: no <code>transferId</code> while submitting, no 'loading and error at once' booleans. For API responses I generate types from the contract (OpenAPI or GraphQL codegen) so front and back end cannot drift silently, and I validate at the boundary with Zod, treating the raw response as <code>unknown</code>, because TypeScript types vanish at runtime. Branded types like <code>MinorUnits</code> or <code>CurrencyCode</code> stop me mixing up plain numbers and strings."</p>
+<p>See also <a href="0024-discriminated-unions-typed-apis.html#q22">lesson <span data-ln="0024">29</span>, Q22</a>.</p>
+</details>
+<details class="ask"><summary>What does the <code>never</code> line do in plain words?</summary><p>After all cases are handled, nothing should be left. If a new status is added, something is left, it cannot be assigned to <code>never</code>, and the build fails at that line.</p></details>
+</div>
+
+<div class="mq" data-topic="Utility, mapped and conditional types" data-link="0025-utility-mapped-conditional-types.html#q24">
+<p class="qtext">3. (Predict the types, then code, 5 min) What are <code>A</code>, <code>B</code> and <code>C</code>? Then implement <code>DeepReadonly&lt;T&gt;</code>.</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">30</span></a>).</p>
+<pre><code>type A = Exclude&lt;'EUR' | 'GBP' | 'USD', 'GBP'&gt;;
+type B = Awaited&lt;ReturnType&lt;() =&gt; Promise&lt;{ id: string }[]&gt;&gt;&gt;;
+type C = Omit&lt;{ id: string; iban: string; name: string }, 'iban'&gt; &amp; Partial&lt;Pick&lt;{ name: string }, 'name'&gt;&gt;;</code></pre>
+<details><summary>Model answer</summary>
+<p><code>A</code> = <code>'EUR' | 'USD'</code> (conditional type distributing over the union). <code>B</code> = <code>{ id: string }[]</code>. <code>C</code> = <code>{ id: string; name: string }</code> intersected with <code>{ name?: string }</code>, which still requires <code>name</code> (an intersection keeps the stricter member).</p>
+<pre><code>type DeepReadonly&lt;T&gt; =
+  T extends (...args: any[]) =&gt; unknown ? T                           // leave functions alone
+  : T extends ReadonlyMap&lt;infer K, infer V&gt; ? ReadonlyMap&lt;DeepReadonly&lt;K&gt;, DeepReadonly&lt;V&gt;&gt;
+  : T extends readonly (infer U)[] ? readonly DeepReadonly&lt;U&gt;[]
+  : T extends object ? { readonly [P in keyof T]: DeepReadonly&lt;T[P]&gt; }
+  : T;                                                                 // primitives</code></pre>
+<p>"Utility types are mapped and conditional types the standard library ships. I use <code>Pick</code>/<code>Omit</code> to derive DTO and form types from one source of truth, <code>Partial</code> for patches, <code>Record</code> for lookups, <code>ReturnType</code>/<code>Awaited</code> to type things I do not own, like a store's state." Also mention it is compile-time only: pair with <code>Object.freeze</code> if you need runtime immutability (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>).</p>
+</details>
+<details class="ask"><summary>Is <code>readonly</code> enforced while the program runs?</summary><p>No. It is checked by the compiler only; code that casts, or plain JavaScript, can still mutate.</p></details>
+<details class="ask example"><summary>getting past readonly</summary><pre><code>const cfg: { readonly limit: number } = { limit: 5 };
+(cfg as { limit: number }).limit = 10;   // compiles
+console.log(cfg.limit);                  // 10</code></pre></details>
+</div>
+
+<div class="mq" data-topic="SOLID and principles" data-link="0026-solid-and-principles.html#solid">
+<p class="qtext">4. (Explain like a senior, 3 min) "Give me a concrete example of how you have applied SOLID in a front-end codebase."</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0026-solid-and-principles.html#solid">lesson <span data-ln="0026">31</span></a>).</p>
+<details><summary>Model answer</summary>
+<p>Pick one or two principles with a real story rather than reciting five definitions. Example structure: "In our payments app, components were calling <code>HttpClient</code> directly and mixing formatting, validation and API logic (SRP and DIP violations). I introduced a <code>PaymentsApi</code> interface provided through an <code>InjectionToken</code>, with an HTTP implementation and an in-memory one for Storybook and tests: components depend on the abstraction, not the transport (Dependency Inversion). Formatting moved to pure pipes, validation to a schema (Single Responsibility). New payment methods are added as new strategy classes registered as multi-providers, without touching the checkout component (Open/Closed). The result was faster tests and a migration from REST to GraphQL that touched one adapter." Mention when you would not apply it: no interface for a thing with exactly one implementation and no test seam needed (YAGNI). React flavour: custom hooks as the seam, props for dependency injection.</p>
+</details>
+<details class="ask"><summary>When is following SOLID a mistake?</summary><p>When it adds layers for change that never comes: an interface, a factory and a token around one small function make it harder to read. Introduce the seam when a second implementation or a test needs it.</p></details>
+</div>
+
+<div class="mq" data-topic="Design patterns" data-link="0027-design-patterns.html#patterns">
+<p class="qtext">5. (Concept + short code, 4 min) "Which design patterns do you use daily in Angular and React? Show one in code." Name at least four with where they appear.</p>
+<details><summary>Model answer</summary>
+<p><strong>Observer</strong> (RxJS, signals, Redux <code>subscribe</code>, <code>useSyncExternalStore</code>); <strong>Dependency Injection</strong> (Angular injector; React context as a light version); <strong>Decorator / HOC</strong> (Angular decorators are metadata, HOCs and interceptors wrap behaviour); <strong>Strategy</strong> (pluggable validators, payment methods, block renderers in <a href="0034-multi-cms-frontend.html#domain">lesson <span data-ln="0034">35</span></a>); <strong>Adapter</strong> (one per CMS or per broker API); <strong>Facade</strong> (a feature service hiding store + API, NgRx facades); <strong>Command</strong> (Redux actions, undo/redo); <strong>State machine</strong> (order or transfer lifecycle); <strong>container/presentational</strong> and <strong>compound components</strong> in React.</p>
+<pre><code>// Strategy: fee calculation chosen at runtime, open for extension
+interface FeeStrategy { fee(amountMinor: number): number }
+const strategies: Record&lt;'standard' | 'premium' | 'metal', FeeStrategy&gt; = {
+  standard: { fee: (a) =&gt; Math.max(30, Math.round(a * 0.005)) },
+  premium:  { fee: (a) =&gt; Math.round(a * 0.0025) },
+  metal:    { fee: () =&gt; 0 },
+};
+const fee = strategies[user.plan].fee(amountMinor);</code></pre>
+</details>
+<details class="ask"><summary>Adapter versus Facade?</summary><p>An <strong>adapter</strong> changes one interface into the one you expect. A <strong>facade</strong> puts a simpler interface in front of several things.</p></details>
+<details class="ask example"><summary>both in two lines</summary><pre><code>// Adapter: one thing, reshaped into the interface you expect
+const toArticle = (entry) =&gt; ({ title: entry.fields.headline });
+// Facade: one simple call in front of several things
+const loadHome = async () =&gt; ({ user: await api.user(), news: await cms.news() });</code></pre></details>
+</div>
+
+<div class="mq" data-topic="Architecture at scale" data-link="0028-frontend-architecture-at-scale.html#arch">
+<p class="qtext">6. (Design discussion, 4 min) "Five teams work on one banking web app. Would you use micro-frontends? How do you keep the codebase healthy?"</p>
+<details><summary>Model answer</summary>
+<p>"Not by default. Micro-frontends (Module Federation, or route-level composition) buy independent deployment and tech autonomy at the cost of duplicated dependencies, runtime integration bugs, harder shared state, design consistency and performance budgets. For five teams on one product I would start with a <strong>modular monolith in a monorepo</strong> (Nx or Turborepo): libraries per domain (payments, cards, FX), enforced module boundaries with lint rules and tags, a shared design system, affected-only builds and tests in CI, CODEOWNERS per library. I would move to micro-frontends only when deploy coupling is the real bottleneck, for example teams blocked on each other's release trains, or an acquired product on another stack. Other health measures: ADRs for decisions, feature flags for trunk-based development, performance budgets in CI, error tracking and RUM per team-owned area. Rendering: SSR or static for public marketing, CSR for the authenticated app."</p>
+</details>
+<details class="ask"><summary>What is a "micro-frontend" in plain words?</summary><p>One web app assembled from parts that different teams build and deploy separately. You gain independent releases and pay with integration work at run time.</p></details>
+</div>
+
+<div class="mq" data-topic="testing and Storybook" data-link="0029-testing-strategy-storybook.html#q16">
+<p class="qtext">7. (Explain + code sketch, 4 min) "How do you test a reusable component with Storybook?" Use an <code>AmountInput</code> (currency selector + formatted amount) as the example.</p>
+<details><summary>Model answer</summary>
+<p>"Stories are the test cases. I write CSF stories for each meaningful state (empty, filled, error, disabled, long currency list, RTL locale) with <code>args</code> so they are controllable. Interaction tests go in <code>play</code> functions using Testing Library queries and user events, asserting behaviour the way a user experiences it. The a11y addon runs axe on every story; visual regression (Chromatic or Playwright screenshots) catches styling regressions; and the same stories are reused in unit tests via portable stories (<code>composeStories</code>), so there is one source of fixtures. Network is mocked with MSW. Above that, a few E2E tests for critical flows."</p>
+<pre><code>export const InvalidAmount: Story = {
+  args: { currency: 'GBP', max: 100_00 },
+  play: async ({ canvas, userEvent, args }) =&gt; {
+    await userEvent.type(canvas.getByLabelText(/amount/i), '250');
+    await expect(canvas.getByRole('alert')).toHaveTextContent(/maximum is £100\.00/i);
+    await expect(args.onChange).not.toHaveBeenCalledWith(expect.objectContaining({ valid: true }));
+  },
+};</code></pre>
+<p>Angular bridge: Storybook supports Angular too; Jasmine/Karma ↔ Jest/Vitest is a syntax mapping, and Testing Library exists for both.</p>
+</details>
+<details class="ask"><summary>Unit test, story or E2E: which catches what?</summary><p>Unit: logic. Story with a <code>play</code> function: one component's behaviour and looks in a real browser. E2E: whether the parts work together with the real flow. Fewer of the last, because they are slow and flaky.</p></details>
+</div>
+
+<div class="mq" data-topic="Search without stale responses (Q10)" data-link="0030-react-answers-1.html#q10">
+<p class="qtext">8. (Live coding, 7 min) Write a React hook <code>useSearch(query)</code> that debounces input by 300 ms, cancels in-flight requests when the query changes, never shows results for an outdated query, and skips empty queries. Then say what you would use in production instead.</p>
+<details><summary>Model answer</summary>
+<pre><code>function useSearch(query: string) {
+  const [state, setState] = useState&lt;{ status: 'idle' | 'loading' | 'done' | 'error'; items: Item[] }&gt;({ status: 'idle', items: [] });
+
+  useEffect(() =&gt; {
+    const q = query.trim();
+    if (!q) { setState({ status: 'idle', items: [] }); return; }
+    const ctrl = new AbortController();
+    const t = setTimeout(async () =&gt; {
+      setState((s) =&gt; ({ ...s, status: 'loading' }));
+      try {
+        const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        setState({ status: 'done', items: await res.json() });
+      } catch (e) {
+        if (!ctrl.signal.aborted) setState({ status: 'error', items: [] });   // ignore our own aborts
+      }
+    }, 300);
+    return () =&gt; { clearTimeout(t); ctrl.abort(); };   // new keystroke: cancel timer AND request
+  }, [query]);
+
+  return state;
+}</code></pre>
+<p>"The cleanup is what prevents stale results: every query change clears the pending timer and aborts the previous request, so a slow response for 'rev' can never overwrite results for 'revolut'. In production I would use TanStack Query (or RTK Query) with the query in the key, a debounced value as input, <code>enabled: q.length &gt; 0</code> and <code>placeholderData: keepPreviousData</code>; it gives caching, dedup and cancellation via its <code>signal</code>. <code>useDeferredValue</code> helps rendering cost, not network. Angular equivalent: <code>debounceTime</code>, <code>distinctUntilChanged</code>, <code>switchMap</code>." Complexity is irrelevant here; correctness under races is the point.</p>
+</details>
+<details class="ask"><summary>The interviewer asks: "why is <code>setState</code> with <code>loading</code> inside the timeout?"</summary><p>So the old results stay on screen while the user is still typing and the spinner appears only once a request really starts. A cost: for 300 ms the list belongs to the previous query. Deriving loading from "which query produced these results" (lesson <span data-ln="0030">46</span>) avoids that. Also note that the automatic abort through <code>signal</code> mentioned above is TanStack Query's behaviour; do not claim it for RTK Query (<a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">49</span></a>).</p></details>
+</div>
+
+<div class="mq" data-topic="Prop drilling and re-renders (Q11)" data-link="0030-react-answers-1.html#q11">
+<p class="qtext">9. (Explain like a senior, 3 min) "How do you avoid prop drilling and unnecessary re-renders?"</p>
+<details><summary>Model answer</summary>
+<p>"Prop drilling first: composition with <code>children</code> and slot props often removes it entirely; then context for low-frequency values such as theme, locale or the current user; then a store with selector subscriptions (Redux, Zustand) for frequently changing shared state. Re-renders: a parent render re-renders its children by default, so I move state down to where it is used, lift expensive subtrees out as <code>children</code>, split contexts by change frequency and memoise the context value, use <code>React.memo</code> with stable props (<code>useCallback</code>/<code>useMemo</code> only where it actually feeds a memoised child or an effect), and use selectors that return the minimal value. With the React Compiler much of the manual memoisation becomes automatic. I always measure with the React Profiler before optimising. Angular analogy: <code>OnPush</code> plus signals gives similar fine-grained updates."</p>
+</details>
+<details class="ask"><summary>What is the single cheapest fix for a slow re-render?</summary><p>Move the changing state into the smallest component that uses it. No memoisation, nothing to keep correct.</p></details>
+</div>
+
+<div class="mq" data-topic="Listener leaks (Q13)" data-link="0030-react-answers-1.html#q13">
+<p class="qtext">10. (Spot the bug, 3 min) What leaks here, and how do you fix it?</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0009-dom-events.html#tiers">lesson <span data-ln="0009">13</span></a>).</p>
+<pre><code>function PriceTicker({ pair }: { pair: string }) {
+  const [price, setPrice] = useState&lt;number&gt;();
+  useEffect(() =&gt; {
+    const ws = new WebSocket(`wss://prices.example/${pair}`);
+    ws.addEventListener('message', (e) =&gt; setPrice(JSON.parse(e.data).price));
+    window.addEventListener('resize', () =&gt; console.log(window.innerWidth));
+  }, [pair]);
+  return &lt;span&gt;{price}&lt;/span&gt;;
+}</code></pre>
+<details><summary>Model answer</summary>
+<p>No cleanup: every <code>pair</code> change (and every mount in Strict Mode's double-invoke) opens another socket and adds another resize listener; old sockets keep calling <code>setPrice</code> with prices for the wrong pair, and closures keep the component's scope alive after unmount.</p>
+<pre><code>useEffect(() =&gt; {
+  const ctrl = new AbortController();
+  const ws = new WebSocket(`wss://prices.example/${pair}`);
+  ws.addEventListener('message', (e) =&gt; setPrice(JSON.parse(e.data).price), { signal: ctrl.signal });
+  window.addEventListener('resize', onResize, { signal: ctrl.signal });   // one abort removes both
+  return () =&gt; { ctrl.abort(); ws.close(); };
+}, [pair]);</code></pre>
+<p>Also: share one socket across components via a store or <code>useSyncExternalStore</code> subscription instead of one per ticker. Find leaks with a DevTools heap snapshot (detached nodes, growing listener counts). Angular: <code>takeUntilDestroyed</code>, <code>DestroyRef.onDestroy</code>.</p>
+</details>
+<details class="ask"><summary>Is <code>ws.close()</code> needed if the listener was removed through the signal?</summary><p>Yes. The signal removes your listener; the connection itself stays open until closed. Adding listeners and opening a socket are two resources, each with its own cleanup.</p></details>
+</div>
+
+<div class="mq" data-topic="State across navigation (Q12)" data-link="0031-react-answers-2-state-across-navigation.html#q12">
+<p class="qtext">11. (Explain + trade-offs, 3 min) "A user filters the transactions list, opens a transaction, and presses back. The filters and a half-filled dispute form are gone. How do you preserve them?"</p>
+<details><summary>Model answer</summary>
+<p>"Choose the storage by what the state is. Filters, sort and page are <strong>URL search params</strong>: shareable, bookmarkable, survive reload and back/forward for free, and the list query key derives from them. The half-filled form is a <strong>draft</strong>: keep it in a store or context above the route (survives navigation), or persist it to <code>sessionStorage</code> keyed by form id with a debounce (survives reload, scoped to the tab), and clear it on submit. Never persist sensitive fields. Scroll position: the router's scroll restoration. If the list should stay mounted, a keep-alive pattern such as React's <code>&lt;Activity mode="hidden"&gt;</code> preserves component state without unmounting. Form libraries like React Hook Form can be reset from the saved draft. Angular equivalents: query params via the router, a component store or service above the route, <code>RouteReuseStrategy</code> for keep-alive."</p>
+</details>
+<details class="ask"><summary>Why not keep the half-filled dispute form in the URL too?</summary><p>It may hold personal or financial data, and URLs end up in history, server logs and shared links.</p></details>
+</div>
+
+<div class="mq" data-topic="Redux selectors, RTK, persistence (Q17–Q20)" data-link="0032-redux-toolkit.html#q17">
+<p class="qtext">12. (Rapid fire, 5 min) (a) Why does <code>useSelector(s =&gt; s.accounts.filter(a =&gt; a.active))</code> hurt, and what is the fix? (b) What does Reselect 5 change about memoisation? (c) Thunk, listener middleware or RTK Query: pick one for a debounced FX quote, for submitting a transfer, for the accounts list. (d) What does Redux Persist do on startup, and what must never be persisted?</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0032-redux-toolkit.html#async">lesson <span data-ln="0032">49</span></a>).</p>
+<details><summary>Model answer</summary>
+<p>(a) <code>useSelector</code> compares results with <code>===</code> after every dispatch; <code>filter</code> returns a new array each time, so the component re-renders on every action in the app. Fix: <code>createSelector</code> so the same reference comes back until inputs change, or select a primitive. (b) The default memoiser is <code>weakMapMemoize</code>: one cache entry per argument set, held in WeakMaps, so one parameterised selector serves many components without factories (Reselect 4's <code>lruMemoize</code> had size 1). (c) Debounced quote: listener middleware with <code>cancelActiveListeners</code> + <code>delay</code>. Submitting a transfer: <code>createAsyncThunk</code> or an RTK Query mutation, pessimistic, idempotency key. Accounts list: RTK Query with <code>providesTags</code>. (d) <code>persistStore</code> dispatches <code>PERSIST</code>, reads storage, runs migrations by <code>version</code>, dispatches <code>REHYDRATE</code>, merges one level deep by default, and <code>PersistGate</code> waits for it; afterwards changes are written back through the whitelist. Never persist tokens or PII in <code>localStorage</code>, server data such as balances, the RTK Query slice, or loading flags. Mention the maintenance status: v6 stable and long dormant, v7 in beta in 2026. Full answers: <a href="0032-redux-toolkit.html#q17">Q17</a>, <a href="0032-redux-toolkit.html#q18">Q18</a>, <a href="0032-redux-toolkit.html#q19">Q19</a>, <a href="0032-redux-toolkit.html#q20">Q20</a>.</p>
+</details>
+<details class="ask"><summary>Explain (a) to someone new in one sentence.</summary><code>filter</code> hands back a brand-new list every time, and the hook treats a new list as news, even if it holds the same items.</details>
+</div>
+
+<div class="mq" data-topic="Apollo cache and partial data (Q25–Q27)" data-link="0033-graphql-apollo.html#q26">
+<p class="qtext">13. (Debugging scenario, 5 min) After a user adds a payee, the payee list does not show it. After renaming an account, the header shows the new name but the account card shows the old one. On the dashboard, when the rewards service is down, the whole page shows an error. Diagnose all three and fix them.</p>
+<p class="muted">Stuck on a term? Revise after answering (<a href="0033-graphql-apollo.html#cache">lesson <span data-ln="0033">50</span></a>).</p>
+<details><summary>Model answer</summary>
+<p><strong>1. Missing payee:</strong> Apollo caches the new <code>Payee:id</code> but never adds new objects to list fields. Fix: <code>update</code> with <code>cache.modify</code> appending a ref built with <code>writeFragment</code> (idempotent), or <code>refetchQueries: ['Payees']</code>.</p>
+<p><strong>2. Two names:</strong> the card's query did not select <code>id</code> (or the type is keyed by something else), so its account was not normalised and is a separate embedded copy. Fix: select <code>id</code> + <code>__typename</code> everywhere (fragments help), or set <code>keyFields</code>. Also make sure the mutation returns <code>id</code> and <code>name</code>.</p>
+<p><strong>3. Whole page fails:</strong> default <code>errorPolicy: 'none'</code> discards partial data, and possibly a non-null <code>rewards: Rewards!</code> bubbles the null up to the root. Fix: <code>errorPolicy: 'all'</code>, render sections that arrived, map errors by <code>path</code> to a section-level fallback; on the schema side make fields backed by flaky services nullable. In Apollo Client 4, check <code>CombinedGraphQLErrors.is(error)</code> vs network errors.</p>
+<p>And for Q25: one query replaces the REST waterfall; the server resolves fields from several services with DataLoader per request to avoid N+1 (<a href="0033-graphql-apollo.html#q25">lesson <span data-ln="0033">50</span></a>).</p>
+</details>
+<details class="ask"><summary>How would you confirm diagnosis 2 before changing code?</summary><p>Open the cache in Apollo DevTools or run <code>client.cache.extract()</code>: a correctly normalised account appears once as <code>Account:id</code>; a broken one is nested inside a query result.</p></details>
+</div>
+
+<div class="mq" data-topic="Multi-CMS design (Q28, Q29)" data-link="0034-multi-cms-frontend.html#q28">
+<p class="qtext">14. (Design, 6 min) "Marketing uses Contentful, support uses Strapi, legal uses Sanity. Design the React front end that shows all three, and tell me what happens when Strapi is down."</p>
+<details><summary>Model answer</summary>
+<p>"A vendor-neutral content domain model (pages as a discriminated union of blocks, a rich-text AST), one adapter per CMS implementing a <code>ContentSource</code> interface that fetches, validates with Zod and maps; a config-driven router for ownership by path or type; a typed block registry with an error boundary per block. Adapters run server-side (BFF, server components, or a GraphQL gateway if mobile apps need the same content) so tokens stay secret. Caching in layers: CDN with <code>stale-while-revalidate</code> and <code>stale-if-error</code>, SSG/ISR pages, server cache keyed by source, locale, slug, client cache with stale times; keys include locale and preview; webhooks trigger tag-based purges via a queue, idempotently. When Strapi is down: per-call timeouts, a circuit breaker opens after repeated failures, the help pages are served from stale caches, mixed pages use <code>Promise.allSettled</code> and hide the help widget, monitoring alerts on breaker state and stale-served counts. Legal copy has a bundled fallback." Full answers: <a href="0034-multi-cms-frontend.html#q28">Q28</a>, <a href="0034-multi-cms-frontend.html#q29">Q29</a>.</p>
+</details>
+<details class="ask"><summary>"Strapi is down" and the cache is empty too. What then?</summary><p>There is nothing stale to serve: show a friendly unavailable section for help content, keep the rest of the site working, use bundled copy for anything legally required, and alert.</p></details>
+</div>
+
+<div class="mq" data-topic="Previous value (R1)" data-link="0046-react-trade-offs.html#r1">
+<p class="qtext">15. How do you track the previous value of a prop, and why is <code>useEffect</code> + <code>useState</code> the wrong way?</p>
+<details><summary>Model answer</summary><p>If you only need it for display or comparison, keep the previous value in state and update it <em>during render</em> when the prop changes (the react.dev "storing information from previous renders" pattern): React re-runs the component body immediately, before children render, so nothing stale reaches the screen. The Effect version commits a frame with the stale value, then sets state, then renders again: one extra render and a visible stale frame. A ref-based <code>usePrevious</code> avoids re-renders but must not be read during render under the rules of refs. Angular parallel: <code>linkedSignal</code>'s <code>previous</code>.</p></details>
+<details class="ask"><summary>Why does React not simply offer a <code>previousValue</code>?</summary><p>A component is a function that receives only the current inputs; anything about the past has to be stored explicitly.</p></details>
+</div>
+<div class="mq" data-topic="Server data vs Redux (R4, R5)" data-link="0046-react-trade-offs.html#r4">
+<p class="qtext">16. Where should server data live, and when would you move shared client state from Context to Redux?</p>
+<details><summary>Model answer</summary><p>Server data is a cache of someone else's truth: keep it in a server-cache layer (TanStack Query or RTK Query) that owns staleness, dedup, refetch and invalidation. Copying it into a Redux slice creates a second source of truth you must keep in sync by hand. Context is fine for rarely changing values; once many components read <em>parts</em> of frequently changing state, every consumer re-renders on any change, so you want a store with selector subscriptions (Redux, Zustand), plus devtools and middleware.</p></details>
+<details class="ask"><summary>Give one sign that Context has stopped being enough.</summary><p>The Profiler shows many components re-rendering for changes they do not display.</p></details>
+</div>
+<div class="mq" data-topic="10,000 rows lag (R7, R8, R9)" data-link="0046-react-trade-offs.html#r7">
+<p class="qtext">17. A 10,000-row list lags while typing in a filter box. Walk me through diagnosis, the fix, and how you prove it worked.</p>
+<details><summary>Model answer</summary><p>Profile first (React Profiler + Performance panel): is it render cost of all rows, the filter computation, or DOM size? Typical fixes in order: keep the input state local so typing doesn't re-render the list's parent; memoise rows with stable keys and props; <code>useDeferredValue</code> for the filter value so the input stays responsive (expensive <em>render</em>), debounce only if each change triggers <em>network</em>; virtualise so only visible rows exist. Prove it with the same recorded interaction before and after: commit durations, long tasks, INP in the lab, then field INP at p75.</p></details>
+<details class="ask"><summary>What if virtualisation is not allowed (users need browser find)?</summary><p>Paginate or load more, filter on the server, use CSS <code>content-visibility</code> to skip painting off-screen rows, and keep rows cheap.</p></details>
+</div>
+<div class="mq" data-topic="Waterfalls and failure states (R10, R12)" data-link="0046-react-trade-offs.html#r12">
+<p class="qtext">18. A dashboard makes four API calls and feels slow; one endpoint sometimes times out. What do you change?</p>
+<details><summary>Model answer</summary><p>Remove the waterfall: start independent requests together (<code>Promise.all</code>/<code>allSettled</code>, parallel queries, route loaders or prefetch) instead of each nested component fetching after its parent renders; only truly dependent calls run in sequence; consider a BFF/GraphQL aggregate. Model each panel's state as a union (loading, empty, error, timeout, offline, stale) so one slow endpoint degrades its own panel: <code>AbortSignal.timeout</code>, a retry with backoff, show cached data marked stale, and a clear retry action. Use <code>allSettled</code> so one failure does not blank the page.</p></details>
+<details class="ask"><summary><code>Promise.all</code> or <code>allSettled</code> for this dashboard?</summary><code>allSettled</code>: each panel should succeed or fail on its own.</details>
+</div>
+<div id="mock-summary"></div>
+
+<h2 id="after">After the mock</h2>
+<ul>
+<li>For every shaky or missed item, reopen the linked lesson section, re-read the model answer, then answer the question again out loud tomorrow without looking (spaced retrieval beats re-reading).</li>
+<li>Do the coding items (1, 2, 3, 8) again in a blank editor with a 5-minute limit each, compiling with <code>tsc --strict</code>.</li>
+<li>Next, if the job needs it: the optional browser-extensions track, from <a href="0050-extensions-architecture-mv3.html">lesson <span data-ln="0050">52</span></a>. React depth for anything shaky in items 8–11: the <a href="../React/reference/syllabus.html">React course syllabus</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "run this mock with me as a live interviewer and push back on my answers" or "give me three harder Apollo cache scenarios".</p>
+
+<script src="../assets/mock.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

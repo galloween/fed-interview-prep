@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser and platform cheat sheet</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · Part 2 · from lessons <a href="../lessons/0009-dom-events.html"><span data-ln="0009">13</span></a> · <a href="../lessons/0010-rendering-pipeline.html"><span data-ln="0010">11</span></a> · <a href="../lessons/0011-web-performance.html"><span data-ln="0011">20</span></a> · <a href="../lessons/0012-networking-storage.html"><span data-ln="0012">17</span></a> · <a href="../lessons/0013-frontend-security.html"><span data-ln="0013">18</span></a> · <a href="../lessons/0014-accessibility.html"><span data-ln="0014">16</span></a> · <a href="../lessons/0015-css-layout.html"><span data-ln="0015">12</span></a> · mock <a href="../lessons/0016-mock-2-browser.html"><span data-ln="0016">21</span></a></p>
+<h1>Browser and platform cheat sheet</h1>
+
+<div class="plain"><p>One page for revision. If a line here does not make sense, open the lesson linked in its heading: each has an "In plain words" box and likely interviewer questions. Term definitions: <a href="glossary.html">glossary</a>.</p></div>
+
+<h2 id="events">DOM events (<a href="../lessons/0009-dom-events.html">lesson <span data-ln="0009">13</span></a>)</h2>
+<ul>
+<li>Phases: <strong>capture</strong> (window → target's parent) → <strong>target</strong> → <strong>bubble</strong> (back up). <code>focus/blur</code>, <code>mouseenter/leave</code>, <code>load</code> do not bubble; use <code>focusin/focusout</code>.</li>
+<li><code>stopPropagation()</code> stops travel; <code>stopImmediatePropagation()</code> also skips other listeners on the same node; <code>preventDefault()</code> cancels the default action (independent).</li>
+<li>Delegation: one listener on the container, <code>(e.target as Element).closest('[data-id]')</code>.</li>
+<li>Options: <code>{ capture, once, passive, signal }</code>. <code>passive: true</code> for scroll/touch/wheel (cannot <code>preventDefault</code>). <code>signal</code> + <code>AbortController.abort()</code> removes many listeners at once.</li>
+<li>Custom: <code>el.dispatchEvent(new CustomEvent('saved', { detail, bubbles: true, composed: true }))</code> (<code>composed</code> crosses shadow roots).</li>
+<li>Leaks: listener on a long-lived target keeps the closure and detached DOM alive. Find with heap snapshot → filter "Detached" → retainers.</li>
+</ul>
+
+<h2 id="pipeline">Pixel pipeline (<a href="../lessons/0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>)</h2>
+<p>HTML → DOM, CSS → CSSOM → render tree → <strong>style → layout → paint → composite</strong>.</p>
+<table>
+<tr><th>Change</th><th>Reruns</th><th>Examples</th></tr>
+<tr><td>Geometry</td><td>layout + paint + composite</td><td><code>width</code>, <code>height</code>, <code>top</code>, <code>margin</code>, <code>font-size</code>, adding DOM</td></tr>
+<tr><td>Paint only</td><td>paint + composite</td><td><code>color</code>, <code>background</code>, <code>box-shadow</code>, <code>visibility</code></td></tr>
+<tr><td>Compositor only</td><td>composite</td><td><code>transform</code>, <code>opacity</code> (on its own layer), some <code>filter</code></td></tr>
+</table>
+<ul>
+<li>Forced synchronous layout: reading <code>offsetHeight</code>, <code>getBoundingClientRect()</code>, <code>scrollTop</code> after a write. Batch reads, then writes; rAF for visual writes.</li>
+<li>Scripts: classic blocks the parser; <code>defer</code> runs after parsing, in order; <code>async</code> runs when loaded, any order; <code>type="module"</code> defers by default. CSS is render-blocking.</li>
+<li><code>content-visibility: auto</code> + <code>contain-intrinsic-size</code> skips rendering off-screen sections. <code>will-change</code> sparingly.</li>
+</ul>
+
+<h2 id="cwv">Core Web Vitals (<a href="../lessons/0011-web-performance.html">lesson <span data-ln="0011">20</span></a>)</h2>
+<table>
+<tr><th>Metric</th><th>Good</th><th>Poor</th><th>Usual causes</th><th>Fixes</th></tr>
+<tr><td><strong>LCP</strong> loading</td><td>≤ 2.5 s</td><td>&gt; 4 s</td><td>Slow TTFB, render-blocking resources, late-discovered or lazy hero image</td><td>CDN, SSR, preload / <code>fetchpriority="high"</code> on hero, AVIF/WebP + <code>srcset</code>, inline critical CSS</td></tr>
+<tr><td><strong>INP</strong> responsiveness</td><td>≤ 200 ms</td><td>&gt; 500 ms</td><td>Long tasks, heavy handlers, big re-renders</td><td>Yield (<code>scheduler.yield</code>/<code>setTimeout</code>), debounce, workers, virtualise, OnPush/signals</td></tr>
+<tr><td><strong>CLS</strong> visual stability</td><td>≤ 0.1</td><td>&gt; 0.25</td><td>Media without size, injected banners, web-font swap</td><td><code>width</code>/<code>height</code> or <code>aspect-ratio</code>, reserved slots, <code>font-display</code> + size-adjusted fallback</td></tr>
+</table>
+<p class="muted">Assessed at the 75th percentile of field data; INP replaced FID in March 2024 (<a href="https://web.dev/articles/vitals">web.dev: Web Vitals</a>). Lab: Lighthouse, DevTools. Field: CrUX, <code>web-vitals</code> library into RUM. Long task = &gt; 50 ms.</p>
+
+<h3 id="ref-parts">Diagnose by sub-part</h3>
+<table>
+<tr><th>Metric</th><th>Parts</th><th>If this part is big</th></tr>
+<tr><td>LCP</td><td>TTFB · load delay · load duration · render delay</td><td>Server/CDN · make the resource discoverable · make it smaller · unblock CSS/JS</td></tr>
+<tr><td>INP</td><td>input delay · processing · presentation</td><td>Break up other tasks · do less in the handler · smaller DOM and re-render</td></tr>
+<tr><td>CLS</td><td>impact fraction × distance fraction</td><td>Reserve space; animate with <code>transform</code></td></tr>
+</table>
+<h2 id="caching">HTTP caching (<a href="../lessons/0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>)</h2>
+<table>
+<tr><th>Resource</th><th>Header</th></tr>
+<tr><td>Hashed JS/CSS/fonts</td><td><code>Cache-Control: public, max-age=31536000, immutable</code></td></tr>
+<tr><td><code>index.html</code></td><td><code>Cache-Control: no-cache</code> + <code>ETag</code> (revalidate every time, cheap 304)</td></tr>
+<tr><td>Personal/sensitive API data</td><td><code>Cache-Control: private, no-store</code> (or <code>private, no-cache</code> + ETag)</td></tr>
+<tr><td>Public, tolerant of staleness</td><td><code>max-age=60, stale-while-revalidate=300</code>; CDN-only TTL via <code>s-maxage</code></td></tr>
+</table>
+<ul>
+<li><code>no-cache</code> = store but revalidate; <code>no-store</code> = never store. Validators: <code>ETag</code>/<code>If-None-Match</code> (preferred), <code>Last-Modified</code>/<code>If-Modified-Since</code> → <code>304</code>.</li>
+<li>Source: <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching">MDN: HTTP caching</a>.</li>
+</ul>
+
+<h3 id="ref-http">HTTP versions</h3>
+<table>
+<tr><th></th><th>HTTP/1.1</th><th>HTTP/2</th><th>HTTP/3</th></tr>
+<tr><td>Requests per connection</td><td>One at a time</td><td>Multiplexed over TCP</td><td>Multiplexed over QUIC</td></tr>
+<tr><td>One lost packet stalls</td><td>That connection</td><td>All streams on it</td><td>Only its stream</td></tr>
+</table>
+<h3 id="ref-origin">Origin vs site</h3>
+<p><strong>Origin</strong> = scheme + host + port (CORS, storage, same-origin policy). <strong>Site</strong> = scheme + registrable domain (<code>SameSite</code>). <code>app.bank.com</code> → <code>api.bank.com</code>: cross-origin, same-site.</p>
+<h2 id="cors">CORS (<a href="../lessons/0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>)</h2>
+<ul>
+<li><strong>Simple</strong> (no preflight): GET/HEAD/POST, only safelisted headers (<code>Accept</code>, <code>Accept-Language</code>, <code>Content-Language</code>, <code>Content-Type</code>, <code>Range</code>), <code>Content-Type</code> ∈ form-urlencoded, multipart/form-data, text/plain.</li>
+<li>Anything else (JSON body, <code>Authorization</code>, PUT/DELETE) → <code>OPTIONS</code> preflight with <code>Access-Control-Request-Method/-Headers</code>; server replies <code>Allow-Origin/-Methods/-Headers</code>, <code>Max-Age</code>.</li>
+<li>Credentials: client <code>credentials: 'include'</code>; server <code>Access-Control-Allow-Credentials: true</code> and an <strong>explicit</strong> origin (no <code>*</code>), plus <code>Vary: Origin</code>.</li>
+<li>Enforced by the browser on <em>reading</em> responses. The server still receives requests. Not a CSRF defence on its own. Source: <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">MDN: CORS</a>.</li>
+</ul>
+
+<h2 id="cookies">Cookie attributes</h2>
+<table>
+<tr><th>Attribute</th><th>Effect</th></tr>
+<tr><td><code>HttpOnly</code></td><td>Not readable by JS (<code>document.cookie</code>); still sent with <code>fetch</code>. Stops XSS exfiltration, not XSS abuse.</td></tr>
+<tr><td><code>Secure</code></td><td>HTTPS only. Required for <code>SameSite=None</code> and <code>Partitioned</code>.</td></tr>
+<tr><td><code>SameSite=Strict</code></td><td>Same-site requests only.</td></tr>
+<tr><td><code>SameSite=Lax</code></td><td>Plus cross-site top-level navigations with safe methods (GET). Chromium's default when unset; set it explicitly.</td></tr>
+<tr><td><code>SameSite=None</code></td><td>Always sent (third-party contexts); must be <code>Secure</code>.</td></tr>
+<tr><td><code>__Host-</code> prefix</td><td>Must be <code>Secure</code>, <code>Path=/</code>, no <code>Domain</code>: locked to one host. Best for session cookies.</td></tr>
+<tr><td><code>Partitioned</code></td><td>CHIPS: third-party cookie stored per top-level site.</td></tr>
+</table>
+<p class="muted">Source: <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie">MDN: Set-Cookie</a>.</p>
+
+<h2 id="storage">Client storage</h2>
+<table>
+<tr><th>Store</th><th>Size (approx.)</th><th>API</th><th>Lifetime / scope</th><th>Use for</th></tr>
+<tr><td>Cookie</td><td>~4 KB each</td><td>Header / <code>document.cookie</code></td><td>Expiry; sent with requests</td><td>Session (HttpOnly)</td></tr>
+<tr><td><code>localStorage</code></td><td>~5 MB / origin</td><td>Sync, strings</td><td>Persistent, all tabs</td><td>Non-sensitive prefs (theme). Never tokens.</td></tr>
+<tr><td><code>sessionStorage</code></td><td>~5 MB / origin</td><td>Sync, strings</td><td>Per tab, survives reload</td><td>Drafts, filters across navigation</td></tr>
+<tr><td>IndexedDB</td><td>Large (quota-based)</td><td>Async, structured, workers</td><td>Persistent (evictable)</td><td>Offline data, big caches</td></tr>
+<tr><td>Cache API</td><td>Quota-based</td><td>Async, Request/Response</td><td>Persistent (evictable)</td><td>Service-worker offline shell and responses</td></tr>
+</table>
+
+<h2 id="realtime">Real-time (<a href="../lessons/0012-networking-storage.html#realtime">lesson <span data-ln="0012">17</span></a>)</h2>
+<table>
+<tr><th>Choose</th><th>When</th><th>Watch out</th></tr>
+<tr><td>Polling</td><td>Updates are rare; simplicity wins</td><td>Delay up to the interval</td></tr>
+<tr><td>SSE</td><td>Server → client only</td><td>Connection limit on HTTP/1.1</td></tr>
+<tr><td>WebSocket</td><td>Both directions, frequent</td><td>Reconnect, resync, check <code>Origin</code></td></tr>
+</table>
+<p>Service worker: install → waiting → activate. Strategies: cache first, network first, stale-while-revalidate, network only (payments).</p>
+
+<h2 id="security">Security (<a href="../lessons/0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>)</h2>
+<table>
+<tr><th>Attack</th><th>Primary defence</th><th>Depth</th></tr>
+<tr><td>XSS (stored, reflected, DOM)</td><td>Contextual escaping (framework templates); sanitise rich HTML (DOMPurify / Angular sanitiser); safe sinks (<code>textContent</code>)</td><td>Strict CSP, Trusted Types, HttpOnly cookies</td></tr>
+<tr><td>CSRF</td><td>Synchronizer or signed double-submit token; custom header; <code>Sec-Fetch-Site</code> + Origin check</td><td>SameSite, no state change on GET</td></tr>
+<tr><td>Clickjacking</td><td>CSP <code>frame-ancestors 'none'</code></td><td><code>X-Frame-Options: DENY</code> (legacy)</td></tr>
+<tr><td>Compromised CDN script</td><td>SRI <code>integrity</code> + <code>crossorigin</code>, or self-host</td><td>CSP <code>connect-src</code> limits exfiltration</td></tr>
+<tr><td>Token theft</td><td>HttpOnly <code>__Host-</code> cookie or BFF; access token in memory</td><td>Short lifetimes, rotation</td></tr>
+</table>
+<table>
+<tr><th>Header</th><th>Recommended value</th></tr>
+<tr><td><code>Content-Security-Policy</code></td><td><code>script-src 'nonce-{RANDOM}' 'strict-dynamic'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'</code> (roll out with <code>-Report-Only</code>)</td></tr>
+<tr><td>Trusted Types (in CSP)</td><td><code>require-trusted-types-for 'script'; trusted-types app-policy angular</code></td></tr>
+<tr><td><code>Strict-Transport-Security</code></td><td><code>max-age=63072000; includeSubDomains; preload</code></td></tr>
+<tr><td><code>X-Content-Type-Options</code></td><td><code>nosniff</code></td></tr>
+<tr><td><code>Referrer-Policy</code></td><td><code>strict-origin-when-cross-origin</code> (or <code>no-referrer</code>)</td></tr>
+<tr><td><code>Cross-Origin-Opener-Policy</code></td><td><code>same-origin</code></td></tr>
+<tr><td><code>Permissions-Policy</code></td><td>Disable unused: <code>camera=(), geolocation=()</code></td></tr>
+<tr><td>Sensitive pages</td><td><code>Cache-Control: no-store</code></td></tr>
+</table>
+<p><strong>Angular</strong>: sanitises HTML/Style/URL contexts, cannot sanitise Resource URL; <code>bypassSecurityTrust{Html,Style,Script,Url,ResourceUrl}</code> = review red flag; <code>HttpClient</code> sends <code>X-XSRF-TOKEN</code> from cookie <code>XSRF-TOKEN</code> on mutating same-origin/relative requests (<code>withXsrfConfiguration</code>, <code>withNoXsrfProtection</code>); CSP nonce via <code>ngCspNonce</code> or <code>CSP_NONCE</code>; <code>autoCsp</code> for static hosting. <strong>React</strong>: JSX escapes; <code>dangerouslySetInnerHTML</code> needs DOMPurify. Sources: <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html">OWASP XSS</a> · <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a> · <a href="https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html">OWASP CSP</a> · <a href="https://angular.dev/best-practices/security">Angular security</a>.</p>
+
+<h3 id="ref-attacks">The three attacks in one line each</h3>
+<ul>
+<li><strong>XSS</strong>: untrusted data runs as code in your origin. Cookie flags do not stop it using the session.</li>
+<li><strong>CSRF</strong>: another site makes the browser send your cookies with a forged change. CORS does not stop a form post.</li>
+<li><strong>Clickjacking</strong>: your page is framed invisibly. CSRF tokens do not help; <code>frame-ancestors</code> does.</li>
+</ul>
+
+<h2 id="a11y">Accessibility checklist (<a href="../lessons/0014-accessibility.html">lesson <span data-ln="0014">16</span></a>)</h2>
+<ul>
+<li><strong>Semantics first</strong>: <code>button</code>, <code>a href</code>, <code>label for</code>, <code>fieldset/legend</code>, headings, landmarks, <code>dialog</code>. ARIA rules: native first; do not override semantics; ARIA widgets must be keyboard operable; no <code>aria-hidden</code> on focusable things. No ARIA is better than bad ARIA.</li>
+<li><strong>Name</strong>: <code>aria-labelledby</code> &gt; <code>aria-label</code> &gt; native label/alt &gt; content &gt; title. Icon buttons need one; decorative images <code>alt=""</code>.</li>
+<li><strong>Keyboard</strong>: everything reachable and operable; no traps; no positive tabindex; DOM order = visual order; visible <code>:focus-visible</code>; composite widgets = one tab stop + arrows (roving tabindex or <code>aria-activedescendant</code>).</li>
+<li><strong>Focus management</strong>: modal → focus in, trap, Esc, restore to trigger; route change → update title, focus <code>h1</code>; removed element → move focus first.</li>
+<li><strong>Live regions</strong>: <code>role="status"</code> (polite) / <code>role="alert"</code> (assertive); region exists before text changes; debounce.</li>
+<li><strong>Forms</strong>: labels, <code>aria-describedby</code> for hint/error, <code>aria-invalid</code> after validation, text errors with fixes, error summary on submit, <code>autocomplete</code> tokens.</li>
+<li><strong>WCAG 2.2 AA numbers</strong>: text contrast 4.5:1 (large 3:1); non-text/focus 3:1; target 24 × 24 CSS px (2.5.8, new); reflow at 320 px; 200% text resize; no colour-only meaning; Focus Not Obscured (2.4.11, new); Dragging alternatives (2.5.7, new); Accessible Authentication (3.3.8, new). 4.1.1 Parsing removed.</li>
+<li><strong>Angular CDK</strong>: <code>cdkTrapFocus</code> (+ <code>cdkTrapFocusAutoCapture</code>, <code>cdkFocusInitial</code>), <code>LiveAnnouncer.announce()</code>, <code>FocusKeyManager</code>/<code>ActiveDescendantKeyManager</code> (<code>withWrap</code>, <code>withTypeAhead</code>), <code>FocusMonitor</code>, <code>cdk-visually-hidden</code>.</li>
+<li><strong>Test</strong>: axe/Lighthouse/Storybook a11y addon (partial), role-based queries, keyboard-only pass, 200–400% zoom, VoiceOver/NVDA.</li>
+</ul>
+<p class="muted">Sources: <a href="https://www.w3.org/WAI/ARIA/apg/">ARIA APG</a> · <a href="https://www.w3.org/TR/using-aria/">Using ARIA</a> · <a href="https://www.w3.org/WAI/standards-guidelines/wcag/new-in-22/">What's new in WCAG 2.2</a> · <a href="https://github.com/angular/components/blob/main/src/cdk/a11y/a11y.md">CDK a11y</a>.</p>
+
+<h2 id="layout">Layout: Flexbox vs Grid (<a href="../lessons/0015-css-layout.html">lesson <span data-ln="0015">12</span></a>)</h2>
+<table>
+<tr><th>Flexbox</th><th>Grid</th></tr>
+<tr><td>1-D, content-out; toolbars, chips, centring, media object</td><td>2-D, layout-in; shells, galleries, dashboards, aligned forms</td></tr>
+</table>
+<pre><code>/* Toolbar, last item pushed right */
+.bar { display: flex; align-items: center; gap: .5rem; }  .bar &gt; .end { margin-inline-start: auto; }
+/* Wrapping cluster */
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+/* Centre anything */
+.center { display: grid; place-items: center; }
+/* Gallery, no media queries */
+.gallery { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+/* Shell with areas, mobile first, collapses by container */
+.slot { container: slot / inline-size; }
+.shell { display: grid; gap: 1rem; grid-template-areas: "head" "main" "side" "foot"; }
+@container slot (width &gt;= 40rem) {
+  .shell { grid-template-columns: 14rem minmax(0, 1fr); grid-template-areas: "head head" "side main" "foot foot"; }
+}
+/* Q15: aligned dynamic form with subgrid */
+.form  { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; }
+.field { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.field &gt; label { grid-column: 1; }  .field &gt; :not(label) { grid-column: 2; }
+/* Cards whose title/body/footer rows align */
+.card { display: grid; grid-row: span 3; grid-template-rows: subgrid; }
+/* Fluid type that respects zoom */
+h1 { font-size: clamp(1.75rem, 1.4rem + 1.5vw, 2.5rem); }</code></pre>
+<ul>
+<li>Gotchas: flex item overflow → <code>min-width: 0</code>; grid track overflow → <code>minmax(0, 1fr)</code>; <code>auto-fit</code> stretches items, <code>auto-fill</code> keeps empty tracks; <code>order</code> does not change tab order.</li>
+<li>Media queries for page-level and user preferences (<code>prefers-reduced-motion</code>, <code>prefers-color-scheme</code>, <code>pointer</code>, <code>forced-colors</code>); container queries for components. Breakpoints in rem, mobile-first <code>min-width</code>.</li>
+<li>Stacking context: <code>z-index</code> on positioned/flex/grid items, <code>opacity &lt; 1</code>, <code>transform</code>, <code>filter</code>, <code>isolation: isolate</code>, fixed/sticky. Escape with portals or the top layer (<code>dialog</code>, popover).</li>
+<li>Specificity (IDs, classes, elements); <code>:is()</code>/<code>:not()</code> = most specific arg; <code>:where()</code> = 0. Cascade: origin/importance → <code>@layer</code> (later wins; unlayered beats layered; <code>!important</code> reverses) → specificity → order.</li>
+<li>Angular: <code>ViewEncapsulation.Emulated</code> (default, attribute scoping) / <code>ShadowDom</code> / <code>None</code>; <code>:host</code>, <code>:host(.x)</code>, <code>:host-context(.dark)</code>; theme children with CSS custom properties, avoid <code>::ng-deep</code>.</li>
+</ul>
+<p class="muted">Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Subgrid">MDN: Subgrid</a> (Baseline Sept 2023) · <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@container">MDN: @container</a> (Baseline Feb 2023) · <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@layer">MDN: @layer</a> · <a href="https://angular.dev/guide/components/styling">Angular: styling components</a>.</p>
+
+<script src="../assets/nav.js"></script>
+</main></body></html>

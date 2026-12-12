@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>50 · GraphQL and Apollo Client</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-and-friends">Track: React and friends</a> · Lesson 50</span><!--/crumbs--> · answers questions 25, 26 and 27</p>
+<h1>GraphQL and Apollo Client: one query, one cache, partial data</h1>
+<p><strong>Today's win:</strong> you can explain how one GraphQL query replaces a waterfall of REST calls (and what the server must do to avoid N+1), draw Apollo Client's normalised cache from a response, diagnose the five classic cache inconsistencies and fix each with the right tool (<code>keyFields</code>, merge functions, <code>cache.modify</code>, <code>refetchQueries</code>), and render a page that has both <code>data</code> and <code>errors</code> without throwing the good half away.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://graphql.org/learn/">graphql.org: Learn</a> and <a href="https://www.apollographql.com/docs/react/caching/overview">Apollo Client: caching overview</a>. Version note: the current major is <strong>Apollo Client 4</strong> (<code>@apollo/client</code> 4.3 on 2026-12-06). Many blog posts and codebases are still on 3.x; this lesson flags where 4 differs (<a href="https://www.apollographql.com/docs/react/migrating/apollo-client-4-migration">migration guide</a>). Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL cheat sheet</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Schema / SDL</dt><dd>The typed contract of a GraphQL API, written in Schema Definition Language: object types, scalars, enums, interfaces, unions, input types, and the root <code>Query</code>, <code>Mutation</code>, <code>Subscription</code> types (<a href="https://graphql.org/learn/schema/">graphql.org: schemas and types</a>).<details class="ask example"><summary>a schema and a matching query</summary><pre><code>type Query { me: User! }
+type User { id: ID! name: String! nickname: String }
+# query { me { name } }  -&gt;  { "data": { "me": { "name": "Ana" } } }</code></pre></details></dd>
+<dt>Resolver</dt><dd>A server function that produces the value of one field: <code>(parent, args, context, info)</code>. Each field can come from a different source (REST, DB, another service), which is how one query aggregates many back ends (<a href="https://graphql.org/learn/execution/">graphql.org: execution</a>).</dd>
+<dt>Operation</dt><dd>A <code>query</code> (read; top-level fields may execute in parallel), <code>mutation</code> (write; "mutation fields run in series"), or <code>subscription</code> (a stream, usually over WebSocket) (<a href="https://graphql.org/learn/mutations/">graphql.org: mutations</a>).<p class="muted">Reminder: a <strong>WebSocket</strong> is one long-lived connection on which both sides can send at any time (<a href="0012-networking-storage.html#realtime">lesson <span data-ln="0012">17</span></a>).</p></dd>
+<dt>Fragment</dt><dd>A reusable selection set on a type (<code>fragment AccountFields on Account { … }</code>). Inline fragments (<code>… on Card</code>) select type-specific fields on interfaces and unions (<a href="https://graphql.org/learn/queries/">graphql.org: queries</a>).<details class="ask example"><summary>a fragment reused</summary><pre><code>fragment Money on Account { currency balanceMinor }
+query { main: account(id: "a1") { ...Money }  savings: account(id: "a2") { ...Money } }</code></pre></details></dd>
+<dt>Alias</dt><dd>Renames a result key so the same field can be requested twice with different arguments: <code>eur: account(currency: EUR) { … }</code>.</dd>
+<dt>N+1 problem / DataLoader</dt><dd>A list resolver that fetches 1 parent list and then 1 request per item. <a href="https://github.com/graphql/dataloader">DataLoader</a> coalesces all loads made in the same frame of execution into one batch call and memoises per request.</dd>
+<dt>Normalised cache</dt><dd>Apollo's <code>InMemoryCache</code> splits responses into a flat map of objects keyed by a cache ID, by default <code>__typename:id</code> (or <code>_id</code>), with references between them, so each entity exists once (<a href="https://www.apollographql.com/docs/react/caching/overview">Apollo: caching overview</a>).</dd>
+<dt>Type and field policies</dt><dd><code>typePolicies</code> configure per-type cache IDs (<code>keyFields</code>) and per-field <code>read</code>/<code>merge</code> functions and <code>keyArgs</code> (<a href="https://www.apollographql.com/docs/react/caching/cache-configuration">configuring the cache</a>, <a href="https://www.apollographql.com/docs/react/caching/cache-field-behavior">field behaviour</a>).</dd>
+<dt>Fetch policy</dt><dd>How a query uses the cache vs the network: <code>cache-first</code> (default), <code>cache-and-network</code>, <code>network-only</code>, <code>no-cache</code>, <code>cache-only</code>, <code>standby</code> (<a href="https://www.apollographql.com/docs/react/data/queries">Apollo: queries</a>).</dd>
+<dt>Error policy / partial data</dt><dd>A GraphQL response may contain both <code>data</code> and <code>errors</code> (a "partial response"); <code>errorPolicy</code> (<code>none</code>, <code>ignore</code>, <code>all</code>) decides what Apollo exposes (<a href="https://graphql.org/learn/response/">graphql.org: response</a>, <a href="https://www.apollographql.com/docs/react/data/error-handling">Apollo: error handling</a>).</dd>
+</dl>
+
+<div class="plain"><p>With REST the server decides what each address returns. With GraphQL there is one address, and the client sends a description of the data it wants; the reply has the same shape. A <strong>resolver</strong> is the server function that fetches one part of that description.</p></div>
+<table>
+<tr><th></th><th>REST</th><th>GraphQL</th></tr>
+<tr><td>Who picks the fields</td><td>server</td><td>client</td></tr>
+<tr><td>Related data</td><td>several requests</td><td>one nested query</td></tr>
+<tr><td>Read / write</td><td>GET / POST, PUT…</td><td>query / mutation</td></tr>
+<tr><td>Failure signal</td><td>HTTP status</td><td><code>errors</code> array (plus status)</td></tr>
+<tr><td>Caching by default</td><td>HTTP cache by URL</td><td>client's normalised cache</td></tr>
+</table>
+<h2 id="basics"><span class="secno">2. </span>GraphQL in five minutes (for a REST person)</h2>
+<p>One endpoint (<code>POST /graphql</code>), a typed schema, and the client chooses the exact shape it needs: no over-fetching, no under-fetching, no client-side waterfall. The price: HTTP caching is harder (everything is a POST to one URL, unless you use persisted queries over GET), errors that happen while fields are being resolved arrive inside a 200 response (a request that fails to parse or validate should get a 4xx status when the server uses the <code>application/graphql-response+json</code> media type: <a href="https://http-spec.graphql.org/draft/#sec-Status-Codes">GraphQL over HTTP draft</a>), and the server must guard against expensive queries (depth/complexity limits, persisted queries). Compare with REST in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</p>
+<p class="muted">Reminder: HTTP and CDN caches key on the URL and cache GET, not POST (<a href="0012-networking-storage.html#caching">lesson <span data-ln="0012">17</span></a>).</p>
+<div class="plain"><p>In the schema, <code>!</code> means "never null". <code>[Account!]!</code> is a list that is never null and contains no nulls. A field without <code>!</code> may come back as <code>null</code>.</p></div>
+<h3><span class="tier t1">Trivial</span>Schema, query, variables, fragment</h3>
+<pre><code># schema (server)
+type Query {
+  me: User!
+  account(id: ID!): Account          # nullable: may be null if not found or failed
+}
+type User { id: ID! name: String! accounts: [Account!]! }
+type Account { id: ID! currency: String! balanceMinor: Int! transactions(first: Int = 20, after: String): TransactionConnection! }
+type Mutation { renameAccount(id: ID!, name: String!): Account! }
+
+# operation (client): named, typed variables, a fragment
+query Dashboard($first: Int!) {
+  me {
+    id
+    name
+    accounts { ...AccountSummary }
+  }
+}
+fragment AccountSummary on Account {
+  id
+  currency
+  balanceMinor
+  transactions(first: $first) { edges { node { id amountMinor merchant { id name } } } }
+}
+# variables: { "first": 5 }</code></pre>
+<p>Always name operations (logging, persisted queries, codegen), always use variables rather than string interpolation (injection and caching), and colocate fragments with the components that use them so each component declares its own data needs (<a href="https://graphql.org/learn/best-practices/">graphql.org: best practices</a>).</p>
+<details class="ask example"><summary>aliases in the query and the reply</summary><pre><code>query Rates {
+  eur: rate(pair: "EURGBP") { value }
+  usd: rate(pair: "USDGBP") { value }
+}
+# reply: { "data": { "eur": { "value": 0.86 }, "usd": { "value": 0.79 } } }</code></pre></details>
+
+<details class="ask"><summary>Query versus mutation: what actually differs?</summary><p>Syntax and execution. Top-level query fields may run in parallel; top-level mutation fields run one after another, in order (<a href="https://graphql.org/learn/mutations/">graphql.org</a>). Clients also treat them differently: queries can be cached, de-duplicated and safely retried; mutations cannot be assumed safe.</p></details>
+<details class="ask"><summary>What is a selection set, and why does <code>__typename</code> matter?</summary><p>The braces listing the fields you want. <code>__typename</code> is a built-in field that returns the object's type name; Apollo adds it for you and uses it in cache ids and union handling.</p></details>
+<h2 id="combine"><span class="secno">3. </span>Combining many API calls into one query (Q25)</h2>
+<div class="plain"><p>A <strong>BFF</strong> ("back end for front end") is a small server owned by the front-end team that gathers data from other services and hands the screen exactly what it needs.</p></div>
+<p>The dashboard above would be <code>GET /me</code>, <code>GET /accounts</code>, then <code>GET /accounts/:id/transactions</code> per account, then <code>GET /merchants/:id</code> per transaction: a waterfall the browser pays for in round trips. With GraphQL the <strong>client sends one request</strong>; the <strong>server</strong> (a BFF or gateway) fans out to the REST services in its resolvers, close to the data, in parallel where possible.</p>
+<figure>
+<svg viewBox="0 0 760 312" width="100%" role="img" aria-label="One GraphQL request fans out to REST services in the BFF">
+<defs><marker id="cl1-699" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Browser</text><path d="M95.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="200.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">BFF (resolvers)</text><path d="M285.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="390.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="475.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Accounts REST</text><path d="M475.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="580.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="665.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Merchants REST</text><path d="M665.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M95.0,71 H282.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-699)" style="stroke:var(--muted)"/><text x="190.0" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">query Dashboard (one request)</text><path d="M285.0,105 H472.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-699)" style="stroke:var(--muted)"/><text x="380.0" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">GET /me, then /accounts</text><path d="M475.0,139 H288.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-699)" style="stroke:var(--muted)"/><text x="380.0" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">accounts + transactions</text><rect x="157" y="154" width="255" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="169" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">merchant(id) x 20: DataLoader collects</text><path d="M285.0,207 H662.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-699)" style="stroke:var(--muted)"/><text x="475.0" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">GET /merchants?ids=… (once)</text><path d="M665.0,241 H288.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-699)" style="stroke:var(--muted)"/><text x="475.0" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">20 merchants</text><path d="M285.0,275 H98.0" fill="none" stroke-width="1.6" marker-end="url(#cl1-699)" style="stroke:var(--ok)"/><text x="190.0" y="270" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">one JSON, same shape as the query</text>
+</svg>
+<figcaption>One trip from the browser; the fan-out happens on the server side, where trips are short.</figcaption>
+</figure>
+<table>
+<tr><th>Technique</th><th>Where</th><th>What it solves</th></tr>
+<tr><td>Nested selection</td><td>Client query</td><td>Parent → children → grandchildren in one round trip</td></tr>
+<tr><td>Aliases</td><td>Client query</td><td>Same field twice with different args: <code>eur: rate(pair: "EURGBP")</code>, <code>usd: rate(pair: "USDGBP")</code></td></tr>
+<tr><td>Multiple root fields</td><td>Client query</td><td><code>me</code>, <code>rates</code>, <code>notifications</code> side by side; the server resolves them in parallel</td></tr>
+<tr><td>Resolvers over REST (BFF)</td><td>Server</td><td>Aggregation, auth forwarding, field-level shaping for the front end</td></tr>
+<tr><td>DataLoader</td><td>Server, per request</td><td>N+1: 20 <code>merchant(id)</code> loads become one <code>GET /merchants?ids=…</code></td></tr>
+<tr><td><code>@defer</code> / streaming</td><td>Server + client</td><td>Send the fast part first, the slow part later (supported by Apollo Client 4 via incremental delivery; check your server)</td></tr>
+<tr><td>Query batching (<code>BatchHttpLink</code>)</td><td>Client link</td><td>Several separate operations sent in one HTTP request; a transport tweak, not a substitute for a good query</td></tr>
+<tr><td>Federation / schema stitching</td><td>Gateway</td><td>One graph over many teams' subgraphs (Apollo Federation, GraphQL Mesh)</td></tr>
+</table>
+
+<h3><span class="tier t2">Intermediate</span>A BFF resolver over REST, with DataLoader</h3>
+<pre><code>import DataLoader from 'dataloader';
+
+interface Ctx { token: string; merchants: DataLoader&lt;string, Merchant&gt;; rest: RestClient }
+
+// Create loaders PER REQUEST: the cache must never leak between users
+export function makeContext(req: Request): Ctx {
+  const token = req.headers.get('authorization') ?? '';
+  const rest = new RestClient(token);
+  return {
+    token,
+    rest,
+    merchants: new DataLoader(async (ids: readonly string[]) =&gt; {
+      const list = await rest.get&lt;Merchant[]&gt;(`/merchants?ids=${ids.join(',')}`);
+      const byId = new Map(list.map((m) =&gt; [m.id, m]));
+      // contract: same length and order as ids; an Error for a missing key, not a rejected batch
+      return ids.map((id) =&gt; byId.get(id) ?? new Error(`Merchant ${id} not found`));
+    }),
+  };
+}
+
+export const resolvers = {
+  Query: {
+    me: (_: unknown, __: unknown, ctx: Ctx) =&gt; ctx.rest.get('/me'),
+  },
+  User: {
+    accounts: (user: User, _: unknown, ctx: Ctx) =&gt; ctx.rest.get(`/users/${user.id}/accounts`),
+  },
+  Transaction: {
+    // called once per transaction, but DataLoader batches all calls in this tick into ONE request
+    merchant: (txn: TxnDto, _: unknown, ctx: Ctx) =&gt; ctx.merchants.load(txn.merchantId),
+  },
+};</code></pre>
+<p>The DataLoader contract (<a href="https://github.com/graphql/dataloader">README</a>): the batch function receives an array of keys and must return a promise of an array of values "the same length as the Array of keys", in the same order; return an <code>Error</code> instance per failed key. Its cache is a per-request memoisation cache; it "does not replace Redis, Memcache, or any other shared application-level cache".</p>
+<p class="muted">Reminder: "the same tick" means before the current run of JavaScript and its microtasks finish (<a href="0001-event-loop.html#model">lesson <span data-ln="0001">7</span></a>).</p>
+<details class="ask"><summary>Where does N+1 come from, concretely?</summary><p>One query fetches 20 transactions (1 call). The <code>merchant</code> resolver then runs once per transaction (20 calls). DataLoader waits until all 20 have asked in the same tick, then makes one call.</p></details>
+<details class="ask example"><summary>counting the calls</summary><pre><code>let calls = 0;
+const getMerchant = (id) =&gt; { calls++; return { id }; };   // one back-end call each
+[{ m: 'm1' }, { m: 'm2' }, { m: 'm1' }].map((t) =&gt; getMerchant(t.m));
+console.log(calls);   // 3. DataLoader would make 1 call, with ['m1', 'm2']</code></pre></details>
+<details class="ask"><summary>Does DataLoader help if two resolvers ask for the same merchant?</summary><p>Yes: within one request it remembers each key, so the second ask reuses the first. That memory must not outlive the request, or one user could be served another's data.</p></details>
+<details class="ask"><summary>Is one GraphQL request always faster?</summary><p>No. The reply waits for its slowest field (unless parts are deferred), one big POST is not HTTP-cached by default, and a badly written resolver can make more back-end calls than REST did. Measure.</p></details>
+<div class="angular"><p>In Angular you would solve the waterfall client-side with RxJS: <code>forkJoin</code> for parallel calls, <code>switchMap</code>/<code>mergeMap</code> for dependent ones, maybe a facade service (<a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span>, Facade</a>). That still costs round trips from the browser. GraphQL moves the same orchestration to a server near the data. In Angular apps you consume it with <a href="https://the-guild.dev/graphql/apollo-angular/docs/data/queries">Apollo Angular</a>: <code>provideApollo(() =&gt; ({ link: inject(HttpLink).create({ uri: '/graphql' }), cache: new InMemoryCache() }))</code>, then <code>apollo.watchQuery({ query, variables }).valueChanges</code> returns an Observable that re-emits whenever the cache changes (use <code>async</code> pipe or <code>toSignal</code>). GraphQL Code Generator's Apollo Angular plugin generates injectable typed services per operation. Angular <code>HttpClient</code> interceptors map to Apollo <strong>links</strong>: an auth interceptor is a <code>SetContextLink</code>, a retry interceptor is a <code>RetryLink</code> (<a href="https://www.apollographql.com/docs/react/api/link/apollo-link-retry">Apollo: RetryLink</a>), a global error interceptor is an <code>ErrorLink</code>.</p></div>
+
+<h2 id="cache"><span class="secno">4. </span>The normalised cache in one picture</h2>
+<div class="plain"><p><strong>Normalising</strong> = splitting the nested reply into separate records, one per object, and leaving a pointer (<code>__ref</code>) where the object was. It works like database rows with foreign keys.</p></div>
+<details class="ask example"><summary>what the cache holds</summary><pre><code>client.cache.extract();
+// {
+//   "ROOT_QUERY": { __typename: "Query", accounts: [{ __ref: "Account:a1" }] },
+//   "Account:a1": { __typename: "Account", id: "a1", name: "Main" }
+// }</code></pre></details>
+<figure>
+<svg viewBox="0 0 760 360" width="100%" role="img" aria-label="Apollo normalisation: a nested query response on the left is split into flat cache entries on the right, each keyed by typename and id, with references replacing nested objects. ROOT_QUERY.me points to User:u1, which points to Account:a1 and Account:a2; Account:a1 points to Transaction:t7, which points to Merchant:m3.">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="15" y="30" width="250" height="300" rx="10"/>
+    <rect x="360" y="30" width="180" height="56" rx="8"/>
+    <rect x="360" y="110" width="180" height="56" rx="8"/>
+    <rect x="575" y="70" width="170" height="56" rx="8"/>
+    <rect x="575" y="150" width="170" height="56" rx="8"/>
+    <rect x="360" y="230" width="180" height="56" rx="8"/>
+    <rect x="575" y="270" width="170" height="56" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700">
+    <text x="30" y="55">Network response (tree)</text>
+    <text x="372" y="53">ROOT_QUERY</text>
+    <text x="372" y="133">User:u1</text>
+    <text x="587" y="93">Account:a1</text>
+    <text x="587" y="173">Account:a2</text>
+    <text x="372" y="253">Transaction:t7</text>
+    <text x="587" y="293">Merchant:m3</text>
+  </g>
+  <g style="fill:var(--muted)" font-family="ui-monospace,Menlo,monospace" font-size="11.5">
+    <text x="30" y="82">{ me: {</text>
+    <text x="42" y="100">__typename: "User", id: "u1",</text>
+    <text x="42" y="118">accounts: [</text>
+    <text x="54" y="136">{ __typename: "Account", id: "a1",</text>
+    <text x="66" y="154">balanceMinor: 1250,</text>
+    <text x="66" y="172">transactions: [{</text>
+    <text x="78" y="190">__typename: "Transaction",</text>
+    <text x="78" y="208">id: "t7", merchant: {</text>
+    <text x="90" y="226">__typename: "Merchant",</text>
+    <text x="90" y="244">id: "m3", name: "Tesco" }</text>
+    <text x="66" y="262">}] },</text>
+    <text x="54" y="280">{ __typename: "Account", id: "a2", … }</text>
+    <text x="42" y="298">] } }</text>
+    <text x="372" y="74">me: { __ref: "User:u1" }</text>
+    <text x="372" y="154">accounts: [refs a1, a2]</text>
+    <text x="587" y="114">balanceMinor: 1250, txns</text>
+    <text x="587" y="194">balanceMinor: 900</text>
+    <text x="372" y="274">merchant: { __ref }</text>
+    <text x="587" y="314">name: "Tesco"</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="1.8" fill="none" marker-end="url(#ar)">
+    <path d="M450,86 V105"/>
+    <path d="M540,130 H560 V100 H570"/>
+    <path d="M540,145 H560 V178 H570"/>
+    <path d="M745,98 H754 V218 H470 V226"/>
+    <path d="M540,262 H560 V298 H570"/>
+  </g>
+  <path d="M268,180 H352" style="stroke:var(--accent)" stroke-width="3" fill="none" marker-end="url(#ar)"/>
+  <text x="275" y="170" style="fill:var(--accent)" font-size="12" font-weight="700">normalise</text>
+</svg>
+<figcaption>Apollo walks the response, computes an ID for every object that has one (<code>__typename</code> + <code>id</code> by default, or your <code>keyFields</code>), stores it once in a flat map, and replaces nested copies with <code>{ __ref }</code>. Any later query or mutation that returns <code>Account:a1</code> merges into the same entry, so every component showing that account updates together. Objects without an ID are stored <em>inside</em> their parent and can be overwritten rather than merged (<a href="https://www.apollographql.com/docs/react/caching/overview">Apollo: caching overview</a>).</figcaption>
+</figure>
+<details class="ask"><summary>If I query <code>account(currency: EUR)</code> and then <code>account(currency: GBP)</code>, does the second overwrite the first?</summary><p>No. By default every argument is part of the field's cache key, so each combination is stored separately (<a href="https://www.apollographql.com/docs/react/caching/cache-field-behavior#specifying-key-arguments">Apollo: key arguments</a>). The overwrite problem appears with pagination only when you narrow <code>keyArgs</code> and do not write a <code>merge</code>.</p></details>
+<details class="ask"><summary>While new variables load, <code>data</code> is <code>undefined</code> and the screen flickers. Fix?</summary><p>Render <code>data ?? previousData</code>: <code>useQuery</code> also returns the previous execution's result (<a href="https://www.apollographql.com/docs/react/api/react/useQuery">useQuery</a>). Mark it as loading so the user knows it is old.</p></details>
+<p>Inspect it yourself: <code>client.cache.extract()</code> in the console, or the Apollo Client DevTools cache tab. NgRx entity state and RTK's <code>createEntityAdapter</code> are the same idea done by hand (<a href="0032-redux-toolkit.html#arch">lesson <span data-ln="0032">49</span></a>); Apollo does it automatically for every type.</p>
+
+<h2 id="consistency"><span class="secno">5. </span>Cache inconsistencies and how to fix them (Q26)</h2>
+<table>
+<tr><th>Symptom</th><th>Root cause</th><th>Fix</th></tr>
+<tr><td>Same entity shows different values in two places</td><td>No <code>id</code> (or <code>__typename</code>) selected in one query, or the type's real key is not <code>id</code>, so it was not normalised</td><td>Always select <code>id</code>; set <code>keyFields</code> for types keyed by something else (<code>['iban']</code>, <code>['currency', 'accountId']</code>)</td></tr>
+<tr><td>Console warns "Cache data may be lost when replacing the X field"</td><td>A non-normalised nested object (no ID) arrives with a different field selection and replaces the old one</td><td><code>merge: true</code> on the field or type (shorthand for <code>mergeObjects(existing, incoming)</code>), or give the type a key</td></tr>
+<tr><td>Created item does not appear in the list</td><td>"a newly cached object isn't automatically added to any list fields" (<a href="https://www.apollographql.com/docs/react/data/mutations">Apollo: mutations</a>)</td><td><code>update</code> with <code>cache.modify</code> to append a ref, or <code>refetchQueries</code></td></tr>
+<tr><td>Deleted item still shows</td><td>The entity and refs to it remain</td><td><code>cache.evict({ id: cache.identify(obj) })</code> then <code>cache.gc()</code>; dangling refs are filtered from lists on read</td></tr>
+<tr><td>Mutation succeeded but UI is stale</td><td>The mutation response did not return the changed fields (or returned a different type)</td><td>Return the modified object with its <code>id</code> and every changed field; otherwise <code>refetchQueries</code> or <code>update</code></td></tr>
+<tr><td>Pagination pages overwrite each other, or duplicate</td><td>Default: every argument is a key arg, so each page is a separate entry; or a <code>merge</code> that concatenates blindly</td><td>Field policy with <code>keyArgs</code> (e.g. <code>['filter']</code>) and a <code>merge</code> that places pages by cursor/offset (or helpers like <code>relayStylePagination</code> from <code>@apollo/client/utilities</code>: <a href="https://www.apollographql.com/docs/react/pagination/cursor-based">Apollo: cursor-based pagination</a>)</td></tr>
+<tr><td>Data changed by someone else / on the server</td><td><code>cache-first</code> never asks again</td><td><code>cache-and-network</code>, polling, subscriptions, or <code>refetch</code> on focus/route entry; <code>nextFetchPolicy</code> to avoid repeated network after the first load</td></tr>
+<tr><td>Unions/interfaces read as incomplete</td><td>Cache does not know which concrete types implement an interface</td><td><code>possibleTypes</code> (generate it with codegen)</td></tr>
+</table>
+
+<figure>
+<svg viewBox="0 0 760 278" width="100%" role="img" aria-label="Why a created item does not appear in a list">
+<defs><marker id="cl2-263" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="41.66666666666667" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="126.66666666666667" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Component</text><path d="M126.66666666666667,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="295.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Apollo cache</text><path d="M380.0,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="548.3333333333334" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633.3333333333334" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Server</text><path d="M633.3333333333334,38 V272" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M126.66666666666667,71 H630.3333333333334" fill="none" stroke-width="1.6" marker-end="url(#cl2-263)" style="stroke:var(--muted)"/><text x="380.0" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">mutation addPayee</text><path d="M633.3333333333334,105 H129.66666666666669" fill="none" stroke-width="1.6" marker-end="url(#cl2-263)" style="stroke:var(--muted)"/><text x="380.0" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">{ id: "p9", name: "Sam" }</text><path d="M126.66666666666667,139 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl2-263)" style="stroke:var(--ok)"/><text x="253.33333333333334" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">stores record Payee:p9</text><rect x="281" y="154" width="199" height="21" rx="4" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380.0" y="169" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">User.payees is still [p1, p2]</text><path d="M126.66666666666667,207 H377.0" fill="none" stroke-width="1.6" marker-end="url(#cl2-263)" style="stroke:var(--accent)"/><text x="253.33333333333334" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--accent)">update(): cache.modify adds ref p9</text><path d="M380.0,241 H129.66666666666669" fill="none" stroke-width="1.6" marker-end="url(#cl2-263)" style="stroke:var(--ok)"/><text x="253.33333333333334" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">list query re-renders: p1, p2, p9</text>
+</svg>
+<figcaption>Updating an existing record propagates; creating one does not join any list by itself.</figcaption>
+</figure>
+<div class="plain"><p>Apollo can tell that <code>Payee:p9</code> exists. It cannot guess whether it belongs in "all payees", "favourite payees" or "payees matching Jo": that rule lives on your server.</p></div>
+<h3><span class="tier t1">Trivial</span>Cache configuration</h3>
+<pre><code>import { ApolloClient, HttpLink, InMemoryCache } from '@apollo/client';
+import { relayStylePagination } from '@apollo/client/utilities';
+
+const cache = new InMemoryCache({
+  possibleTypes: { PaymentMethod: ['Card', 'BankAccount'] },   // from codegen's fragment matcher output
+  typePolicies: {
+    Payee: { keyFields: ['iban'] },                           // cache ID: Payee:{"iban":"GB33…"}
+    FxRate: { keyFields: ['base', 'quote'] },
+    Money: { merge: true },                                   // embedded value object: merge, do not replace
+    Account: {
+      fields: {
+        transactions: relayStylePagination(),                 // cursor pages merged into one list
+      },
+    },
+  },
+});
+
+export const client = new ApolloClient({ link: new HttpLink({ uri: '/graphql' }), cache });</code></pre>
+
+<details class="ask"><summary>What happens with <code>keyFields: false</code>, or a type with no id?</summary><p>The object is not normalised: it lives inside its parent. Right for values such as <code>Money</code> or an address; wrong for things that are shown in several places.</p></details>
+<h3><span class="tier t2">Intermediate</span>After a mutation: add, remove, or refetch</h3>
+<pre><code>import { gql } from '@apollo/client';
+import { useMutation } from '@apollo/client/react';            // Apollo Client 4: hooks live here
+
+const ADD_PAYEE = gql`
+  mutation AddPayee($input: PayeeInput!) {
+    addPayee(input: $input) { id name iban }
+  }
+`;
+
+const [addPayee] = useMutation(ADD_PAYEE, {
+  update(cache, { data }) {
+    if (!data) return;
+    cache.modify({
+      id: cache.identify({ __typename: 'User', id: userId }),
+      fields: {
+        payees(existingRefs = [], { readField }) {
+          const ref = cache.writeFragment({
+            data: data.addPayee,
+            fragment: gql`fragment NewPayee on Payee { id name iban }`,
+          });
+          // idempotent: do not add twice if a refetch already brought it in
+          return existingRefs.some((r: any) =&gt; readField('id', r) === data.addPayee.id)
+            ? existingRefs
+            : [...existingRefs, ref];
+        },
+      },
+    });
+  },
+});
+
+// delete: evict and garbage-collect
+const [removePayee] = useMutation(REMOVE_PAYEE, {
+  update(cache, _result, { variables }) {
+    cache.evict({ id: cache.identify({ __typename: 'Payee', id: variables!.id }) });
+    cache.gc();
+  },
+});
+
+// when the effect is too wide to patch by hand (e.g. a transfer changes balances, limits, history)
+const [sendTransfer] = useMutation(SEND_TRANSFER, {
+  refetchQueries: ['Dashboard', 'Limits'],                    // by operation name, or 'active'
+});</code></pre>
+<p>Notes from the docs: <code>cache.modify</code> modifier functions bypass <code>merge</code> functions and cannot create fields that do not already exist (<a href="https://www.apollographql.com/docs/react/caching/cache-interaction">cache interaction</a>); <code>refetchQueries</code> accepts names, documents, <code>'active'</code> or <code>'all'</code>, and <code>onQueryUpdated</code> is the modern hook to decide per query whether to refetch (<a href="https://www.apollographql.com/docs/react/data/mutations">mutations</a>).</p>
+
+<details class="ask"><summary><code>update</code> with <code>cache.modify</code> or <code>refetchQueries</code>: which would you pick?</summary><table>
+<tr><th></th><th><code>update</code></th><th><code>refetchQueries</code></th></tr>
+<tr><td>Network</td><td>none extra</td><td>one request per query</td></tr>
+<tr><td>Code</td><td>more, and can get the rules wrong</td><td>one line</td></tr>
+<tr><td>Use for</td><td>a simple add/remove in a known list</td><td>server-side side effects: balances, limits, sorting, totals</td></tr>
+</table>
+</details>
+<h3><span class="tier t3">Advanced</span>Optimistic response that reconciles itself</h3>
+<pre><code>const [rename] = useMutation(RENAME_ACCOUNT, {
+  optimisticResponse: ({ id, name }) =&gt; ({
+    renameAccount: { __typename: 'Account', id, name },      // must include __typename + key fields
+  }),
+});
+// Apollo writes the optimistic result into a separate layer, renders it, then replaces the layer
+// with the real response (or discards it on error). Because Account:id is normalised, every
+// component showing that account updates twice: instantly, then with server truth.
+// For money movement prefer a "pending" UI driven by server status, not optimistic balances.</code></pre>
+
+<figure>
+<svg viewBox="0 0 760 312" width="100%" role="img" aria-label="Optimistic mutation layer in Apollo">
+<defs><marker id="cl3-2525" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Component</text><path d="M95.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="200.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="285.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Base cache</text><path d="M285.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="390.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="475.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Optimistic layer</text><path d="M475.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><rect x="580.0" y="8" width="170" height="30" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="665.0" y="27.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Server</text><path d="M665.0,38 V306" stroke-dasharray="3 4" style="stroke:var(--rule)"/><path d="M95.0,71 H472.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-2525)" style="stroke:var(--muted)"/><text x="285.0" y="66" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">write guessed name "Rent"</text><path d="M475.0,105 H98.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-2525)" style="stroke:var(--accent)"/><text x="285.0" y="100" font-size="11.5" text-anchor="middle" style="fill:var(--accent)">screen shows "Rent"</text><path d="M95.0,139 H662.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-2525)" style="stroke:var(--muted)"/><text x="380.0" y="134" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">mutation renameAccount</text><path d="M665.0,173 H288.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-2525)" style="stroke:var(--ok)"/><text x="475.0" y="168" font-size="11.5" text-anchor="middle" style="fill:var(--ok)">success: write real result</text><path d="M285.0,207 H472.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-2525)" style="stroke:var(--muted)"/><text x="380.0" y="202" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">drop the layer</text><path d="M665.0,241 H478.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-2525)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="570.0" y="236" font-size="11.5" text-anchor="middle" style="fill:var(--bad)">on error: drop the layer only</text><path d="M285.0,275 H98.0" fill="none" stroke-width="1.6" marker-end="url(#cl3-2525)" style="stroke:var(--muted)"/><text x="190.0" y="270" font-size="11.5" text-anchor="middle" style="fill:var(--fg)">screen shows the old name again</text>
+</svg>
+<figcaption>Success replaces the temporary layer; failure removes it.</figcaption>
+</figure>
+<h3>Fetch policies</h3>
+<table>
+<tr><th>Policy</th><th>Behaviour</th><th>Use for</th></tr>
+<tr><td><code>cache-first</code> (default)</td><td>Cache if complete, else network</td><td>Data that rarely changes: profile, reference data</td></tr>
+<tr><td><code>cache-and-network</code></td><td>Return cached data immediately and also fetch; update when it arrives</td><td>Dashboards: instant paint plus freshness</td></tr>
+<tr><td><code>network-only</code></td><td>Always fetch, still write to the cache</td><td>Balances on entering a payment screen</td></tr>
+<tr><td><code>no-cache</code></td><td>Always fetch, do not write to the cache</td><td>One-off sensitive reads, exports</td></tr>
+<tr><td><code>cache-only</code></td><td>Never fetch; error/empty if missing</td><td>Data you know was primed</td></tr>
+<tr><td><code>standby</code></td><td>Like <code>cache-first</code> but does not auto-update on cache changes</td><td>Rare; manual refetch only</td></tr>
+</table>
+<p>Source: <a href="https://www.apollographql.com/docs/react/data/queries">Apollo: queries</a>. <code>nextFetchPolicy</code> sets the policy for later executions, e.g. <code>fetchPolicy: 'network-only', nextFetchPolicy: 'cache-first'</code>.</p>
+<details class="ask example"><summary>one change on the server, three policies</summary><pre><code>// the cache says name "Main"; the server now says "Savings"
+// cache-first:        renders "Main", sends no request
+// cache-and-network:  renders "Main", then "Savings" when the reply lands
+// network-only:       shows loading, then "Savings"</code></pre></details>
+
+<details class="ask"><summary><code>cache-first</code> shows stale data after someone else changed it. Is that a bug?</summary><p>No, it is the policy: if the cache can answer, no request is sent. Choose freshness per screen: <code>cache-and-network</code>, polling or a subscription.</p></details>
+<h2 id="partial"><span class="secno">6. </span>Partial data with errors (Q27)</h2>
+<p>A GraphQL response can carry <strong>both</strong> keys: "At least one of <code>data</code> or <code>errors</code> will be present on the response (when it contains both it is a 'partial response')" (<a href="https://graphql.org/learn/response/">graphql.org: response</a>). Three kinds of failure:</p>
+<div class="plain"><p>REST is usually all or nothing: 200 or an error. GraphQL can succeed partly: the balances arrive, the rewards fail, and the reply says which part failed and why.</p></div>
+<ul>
+<li><strong>Request errors</strong> (syntax, validation, bad variable types): nothing executes, so there is no <code>data</code> key at all.</li>
+<li><strong>Field errors</strong> (a resolver throws or times out): execution continues for other fields; the failing field becomes <code>null</code> and an entry with <code>message</code>, <code>locations</code>, <code>path</code> and optional <code>extensions</code> (e.g. <code>{ code: 'UPSTREAM_TIMEOUT' }</code>) goes into <code>errors</code>.</li>
+<li><strong>Network/transport errors</strong> (timeout, 5xx, offline): outside GraphQL; there is no GraphQL body to read.</li>
+</ul>
+<details class="ask example"><summary>a partial response</summary><pre><code>{
+  "data":   { "me": { "name": "Ana", "rewards": null } },
+  "errors": [{ "message": "Timed out", "path": ["me", "rewards"],
+               "extensions": { "code": "UPSTREAM_TIMEOUT" } }]
+}</code></pre></details>
+<p><strong>Null propagation</strong> is the subtle part (<a href="https://spec.graphql.org/October2021/#sec-Handling-Field-Errors">GraphQL spec: handling field errors</a>): if a field declared non-null (<code>String!</code>) errors, it cannot be null, so the null "bubbles" to the nearest <em>nullable</em> parent. If it bubbles all the way to a non-null root field, the whole <code>data</code> becomes <code>null</code>. This is why schema designers keep fields that depend on flaky services nullable: nullability decides how much of the page survives a failure (<a href="https://graphql.org/learn/best-practices/">graphql.org: best practices</a>).</p>
+
+<figure>
+<svg viewBox="0 0 760 200" width="100%" role="img" aria-label="Null bubbling: points fails, it is non-null so rewards becomes null; rewards is nullable so it stops there and me and name survive">
+<defs><marker id="cl4-9641" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="20" y="70" width="150" height="50" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="95.0" y="91.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">data</text><text x="95.0" y="107.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">root</text><rect x="210" y="70" width="150" height="50" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="285.0" y="91.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">me: User!</text><text x="285.0" y="107.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">survives</text><rect x="400" y="20" width="160" height="50" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="480.0" y="41.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">name: String!</text><text x="480.0" y="57.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">"Ana"</text><rect x="400" y="120" width="160" height="50" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/><text x="480.0" y="141.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">rewards: Rewards</text><text x="480.0" y="157.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">becomes null</text><rect x="600" y="120" width="140" height="50" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--bad)"/><text x="670.0" y="141.0" font-size="12" text-anchor="middle" font-weight="700" style="fill:var(--fg)">points: Int!</text><text x="670.0" y="157.0" font-size="11" text-anchor="middle" style="fill:var(--muted)">resolver throws</text><path d="M170,95 H205" fill="none" stroke-width="1.6" marker-end="url(#cl4-9641)" style="stroke:var(--muted)"/><path d="M360,85 H380 V45 H395" fill="none" stroke-width="1.6" marker-end="url(#cl4-9641)" style="stroke:var(--muted)"/><path d="M360,105 H380 V145 H395" fill="none" stroke-width="1.6" marker-end="url(#cl4-9641)" style="stroke:var(--muted)"/><path d="M560,145 H595" fill="none" stroke-width="1.6" marker-end="url(#cl4-9641)" style="stroke:var(--muted)"/><path d="M670,170 V182 H480 V175" fill="none" stroke-width="1.6" marker-end="url(#cl4-9641)" style="stroke:var(--bad)" stroke-dasharray="5 4"/><text x="580" y="197" font-size="11" text-anchor="middle" style="fill:var(--bad)">null bubbles up</text>
+</svg>
+<figcaption>The null climbs until it reaches a field allowed to be null (no <code>!</code>). Everything outside that branch is kept.</figcaption>
+</figure>
+<h3>Predict the <code>data</code></h3>
+<p>The <code>rewards</code> service times out, so the <code>points</code> resolver throws. Type the value of <code>data.me.rewards</code> then <code>data.me.name</code> as tokens (use <code>null</code>, the string, or <code>gone</code> if <code>data.me</code> itself is null).</p>
+<div class="predict" data-answer="null Ana">
+<pre><code>type Query { me: User! }
+type User { name: String!  rewards: Rewards }      # rewards is nullable
+type Rewards { points: Int! }                       # points is non-null
+
+query { me { name rewards { points } } }       # the user's name is "Ana"</code></pre>
+<div class="why"><code>points</code> is non-null, so its null bubbles to <code>rewards</code>, which is nullable and stops it: <code>data.me.rewards === null</code>, <code>name</code> is intact. One entry in <code>errors</code> with <code>path: ["me", "rewards", "points"]</code>.</div></div>
+<div class="predict" data-answer="gone gone">
+<pre><code>type Query { me: User! }
+type User { name: String!  rewards: Rewards! }     # now non-null
+type Rewards { points: Int! }
+
+query { me { name rewards { points } } }</code></pre>
+<div class="why">Now <code>rewards</code> is non-null too, so the null bubbles to <code>me</code>, which is non-null as well, so it bubbles to the root: <code>data</code> is <code>null</code>. The name was fetched fine and is lost anyway. Over-using <code>!</code> makes the whole page fragile.</div></div>
+
+<h3>What Apollo gives you, per <code>errorPolicy</code></h3>
+<table>
+<tr><th><code>errorPolicy</code></th><th><code>data</code></th><th><code>error</code></th><th>Use when</th></tr>
+<tr><td><code>none</code> (default)</td><td><code>undefined</code>, even if the server sent partial data</td><td>Set</td><td>All-or-nothing screens (confirm a payment)</td></tr>
+<tr><td><code>ignore</code></td><td>Partial data, cached and rendered as if fine</td><td>Not set</td><td>Truly optional decorations; risky because you lose the signal</td></tr>
+<tr><td><code>all</code></td><td>Partial data, cached</td><td>Set</td><td>Dashboards: render what arrived, show per-section errors</td></tr>
+</table>
+<p>Source: <a href="https://www.apollographql.com/docs/react/data/error-handling">Apollo: error handling</a>. In <strong>Apollo Client 4</strong> the <code>ApolloError</code> wrapper is gone: <code>error</code> is the error itself, and you branch with static checks such as <code>CombinedGraphQLErrors.is(error)</code> (GraphQL errors from the response), <code>ServerError.is(error)</code> (non-2xx), <code>ServerParseError</code>, <code>CombinedProtocolErrors</code>; the <code>onError</code> link became the <code>ErrorLink</code> class with a single <code>error</code> property (<a href="https://www.apollographql.com/docs/react/migrating/apollo-client-4-migration">migration guide</a>). In 3.x you would read <code>error.graphQLErrors</code> and <code>error.networkError</code> instead.</p>
+
+<details class="ask"><summary>With <code>errorPolicy: 'ignore'</code> or <code>'all'</code>, why is caching partial data a risk?</summary><p>The <code>null</code> that stands for "failed" is stored like any other value, and another screen can read it as "there is none". Show failure explicitly and offer a retry that refetches from the network.</p></details>
+<h3><span class="tier t2">Intermediate</span>Rendering a partial dashboard</h3>
+<pre><code>import { CombinedGraphQLErrors } from '@apollo/client';
+import { useQuery } from '@apollo/client/react';
+
+function Dashboard() {
+  const { data, error, loading } = useQuery(DASHBOARD, { errorPolicy: 'all' });
+  if (loading &amp;&amp; !data) return &lt;Skeleton /&gt;;
+  if (!data) return &lt;FullPageError error={error} /&gt;;          // network error or data: null
+
+  // map field errors to sections by their path
+  const failed = new Set(
+    CombinedGraphQLErrors.is(error) ? error.errors.map((e) =&gt; e.path?.[1]) : [],
+  );
+  return (
+    &lt;&gt;
+      &lt;Balances accounts={data.me.accounts} /&gt;
+      {failed.has('rewards') || !data.me.rewards
+        ? &lt;SectionError title="Rewards are unavailable right now" retry /&gt;
+        : &lt;Rewards points={data.me.rewards.points} /&gt;}
+    &lt;/&gt;
+  );
+}</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Global handling in a link (the Angular interceptor equivalent)</h3>
+<div class="plain"><p>A <strong>link</strong> is one step in the chain every Apollo operation passes through on its way to the server, like an Angular HTTP interceptor. Order matters: the first link sees the request first and the response last.</p></div>
+<p class="muted">Reminder: an <strong>interceptor</strong> or link wraps every request: it can change it going out and inspect the reply coming back (<a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>).</p>
+<pre><code>import { ApolloLink, CombinedGraphQLErrors } from '@apollo/client';
+import { ErrorLink } from '@apollo/client/link/error';
+import { RetryLink } from '@apollo/client/link/retry';
+import { getMainDefinition } from '@apollo/client/utilities';
+import type { DocumentNode, OperationDefinitionNode } from 'graphql';
+
+const errorLink = new ErrorLink(({ error, operation, forward }) =&gt; {
+  if (CombinedGraphQLErrors.is(error)) {
+    if (error.errors.some((e) =&gt; e.extensions?.code === 'UNAUTHENTICATED')) {
+      // refresh the session, then retry once: return forward(operation) after refreshing
+      redirectToLogin();
+    }
+    error.errors.forEach((e) =&gt; reportToSentry(e.message, { op: operation.operationName, path: e.path }));
+  } else {
+    reportToSentry(error.message, { op: operation.operationName });
+  }
+});
+
+// retry only network failures, with backoff; never blindly retry non-idempotent mutations
+const isQuery = (op: { query: DocumentNode }) =&gt;
+  (getMainDefinition(op.query) as OperationDefinitionNode).operation === 'query';
+const retryLink = new RetryLink({ attempts: { max: 3, retryIf: (err, op) =&gt; !!err &amp;&amp; isQuery(op) } });
+
+const link = ApolloLink.from([errorLink, retryLink, new HttpLink({ uri: '/graphql' })]);</code></pre>
+<details class="ask"><summary>Does <code>RetryLink</code> retry GraphQL errors such as <code>UPSTREAM_TIMEOUT</code> in the response?</summary><p>No. It retries operations that fail because of network errors; Apollo's docs say to use <code>ErrorLink</code> to retry after a GraphQL error (<a href="https://www.apollographql.com/docs/react/api/link/apollo-link-retry">RetryLink</a>).</p></details>
+<p>Server side, put a stable machine-readable <code>extensions.code</code> on every error (<code>UNAUTHENTICATED</code>, <code>FORBIDDEN</code>, <code>UPSTREAM_TIMEOUT</code>) so clients branch on codes, never on message text. For expected business outcomes ("insufficient funds") many teams model errors as data instead: a union result type <code>TransferResult = TransferSuccess | InsufficientFunds | LimitExceeded</code>, which is the GraphQL version of the discriminated unions in <a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">29</span></a>.</p>
+
+<h2 id="codegen"><span class="secno">7. </span>Types end to end: codegen</h2>
+<p><a href="https://the-guild.dev/graphql/codegen">GraphQL Code Generator</a> reads the schema plus your operations and emits TypeScript types (and typed documents, hooks, or Apollo Angular services). With the <code>client</code> preset you get <code>TypedDocumentNode</code>s, so <code>useQuery(DashboardDocument)</code> infers <code>data</code> and <code>variables</code> without manual generics. It is the GraphQL analogue of generating clients from OpenAPI, covered with runtime validation in <a href="0024-discriminated-unions-typed-apis.html#q22">lesson <span data-ln="0024">29</span> (Q22)</a>. Nullability in the schema becomes <code>| null</code> in the types, which forces the UI to handle the partial-data cases above.</p>
+
+<details class="ask"><summary>What does codegen protect you from, and what not?</summary><p>It catches drift between your queries and the schema at build time: a renamed field, a newly nullable one. It does not check the live response, and it cannot tell you that a resolver is slow or returns wrong values.</p></details>
+<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What is Apollo InMemoryCache's default cache ID for an object?</p>
+<button>The full query string hashed with its variables</button>
+<button data-correct>The __typename joined to its id or _id</button>
+<button>The response path from the root query field</button>
+<button>A random identifier assigned on its first write</button>
+<div class="why">Default identification is <code>__typename</code> plus <code>id</code> (or <code>_id</code>), e.g. <code>Account:a1</code>. Override per type with <code>keyFields</code>.</div></div>
+
+<div class="q"><p>2. A mutation creates a payee and returns it with id. The payee list does not update. Why?</p>
+<button>The mutation response was not written into the cache</button>
+<button>Apollo ignores all mutation results unless refetchQueries is set</button>
+<button data-correct>New objects are cached but not added to lists</button>
+<button>The list query uses cache-first, which blocks all writes</button>
+<div class="why">The new <code>Payee:id</code> entry exists, but Apollo cannot know which lists it belongs to. Append a ref with <code>cache.modify</code> in <code>update</code>, or refetch the list.</div></div>
+
+<div class="q"><p>3. With the default errorPolicy, the server returns data plus one field error. What does useQuery expose?</p>
+<button>The partial data with no error object set</button>
+<button data-correct>The error, with data set to undefined entirely</button>
+<button>The partial data together with the error object</button>
+<button>Nothing, because the hook retries the query automatically</button>
+<div class="why"><code>errorPolicy: 'none'</code> discards the data even if the server sent some. <code>'all'</code> exposes both; <code>'ignore'</code> exposes only the data.</div></div>
+
+<div class="q"><p>4. A non-null field's resolver throws. Where does the resulting null end up?</p>
+<button>In that exact field, which is simply set null</button>
+<button>Nowhere: the whole response turns into a request error</button>
+<button>In the root of data, which always becomes null</button>
+<button data-correct>In the nearest nullable ancestor field, which becomes null</button>
+<div class="why">Non-null fields cannot hold null, so it propagates up to the nearest nullable parent; if none exists up to the root, <code>data</code> itself is null.</div></div>
+
+<div class="q"><p>5. Why must DataLoader instances be created per request on the server?</p>
+<button>Because batching only works for the very first request</button>
+<button data-correct>Because its memoised cache would leak data between users</button>
+<button>Because GraphQL resolvers can never share module level objects</button>
+<button>Because the batch function must receive the HTTP headers</button>
+<div class="why">DataLoader memoises every loaded key. A shared instance would serve one user's cached records to another and never expire. Per-request instances scope the cache to one request.</div></div>
+
+<div class="q"><p>6. Which fetch policy paints cached data instantly and also refreshes it?</p>
+<button>cache-first, which is the default for all queries</button>
+<button>network-only, which still writes results to the cache</button>
+<button data-correct>cache-and-network, which returns cache then updates it</button>
+<button>no-cache, which skips the cache for that query</button>
+<div class="why"><code>cache-and-network</code> returns what the cache has and fires a request, then updates when the response arrives.</div></div>
+
+<h2 id="answer"><span class="secno">9. </span>Your spoken answers</h2>
+<p>Say yours out loud first, timed, then compare.</p>
+<details><summary>Show the model answer: Q25 combine multiple API requests into one query</summary>
+<div class="answer" id="q25">
+<p>"With REST, a screen like a dashboard becomes a waterfall: user, then accounts, then transactions per account, then merchants per transaction, each a round trip from the browser. With GraphQL the client sends one named query with variables that describes the whole tree, using nested selections, fragments colocated with components, and aliases when it needs the same field twice with different arguments, like two currency pairs. The aggregation moves to the server: a BFF or gateway whose resolvers call the underlying REST services or databases close to the data, in parallel for sibling fields. The classic trap is N+1, where a list resolver triggers one call per item; I fix it with DataLoader, created per request, which batches all loads in the same tick into one call and dedupes keys, and I make sure the batch function returns results in the same order as the keys. I would add query depth or complexity limits and persisted queries to protect the server, and consider <code>@defer</code> for slow sections. If there is no GraphQL server and we cannot add one, the fallback is client-side orchestration with <code>Promise.all</code> or RxJS <code>forkJoin</code> behind a facade, or a thin REST BFF endpoint for that screen. Coming from Angular, Apollo Angular gives the same thing as Observables, and links play the role of HttpClient interceptors."</p>
+</div></details>
+<details><summary>Show the model answer: Q26 resolve Apollo cache inconsistencies</summary>
+<div class="answer" id="q26">
+<p>"Apollo's InMemoryCache normalises responses into a flat map keyed by <code>__typename</code> plus <code>id</code>, with references between objects, so one entity exists once and every query that shows it stays in sync. Inconsistencies almost always mean normalisation or list membership went wrong. I check, in order: first, is <code>id</code> selected everywhere, and does the type's real key need <code>keyFields</code>, like an IBAN or a composite key? Second, nested objects without IDs get replaced rather than merged, which Apollo warns about; I add <code>merge: true</code> for value objects or give them a key. Third, after mutations: Apollo updates existing entities automatically if the response returns the changed fields with the id, but it never adds new objects to lists or removes deleted ones, so I use an <code>update</code> function with <code>cache.modify</code> to append a reference, <code>cache.evict</code> plus <code>gc</code> for deletes, or <code>refetchQueries</code> when the side effects are too broad, like a transfer changing balances and limits. Fourth, pagination: field policies with <code>keyArgs</code> and a merge function so pages combine correctly. Fifth, staleness from other actors: <code>cache-and-network</code>, polling or subscriptions. I debug with Apollo DevTools and <code>cache.extract()</code>, and for money I prefer refetching server truth over clever optimistic cache edits."</p>
+</div></details>
+<details><summary>Show the model answer: Q27 partial data with errors</summary>
+<div class="answer" id="q27">
+<p>"GraphQL can return <code>data</code> and <code>errors</code> together. A request error such as a validation failure returns no data, but a field error only nulls that field and adds an entry with a message, a path and extensions like an error code, while the rest of the query still resolves. Because non-null fields cannot be null, the null bubbles to the nearest nullable parent, so schema nullability decides how much of a page survives; I keep fields backed by flaky services nullable. On the client, Apollo's default <code>errorPolicy: 'none'</code> throws the partial data away, so for composite screens I use <code>'all'</code>: I get both, render the sections that arrived, and map errors to sections by their <code>path</code> to show a local error with retry, with a full-page error only if <code>data</code> is missing. In Apollo Client 4 I branch on error types with <code>CombinedGraphQLErrors.is</code> versus network errors like <code>ServerError</code>. Global concerns live in links: an <code>ErrorLink</code> for logging and re-authentication on <code>UNAUTHENTICATED</code>, a <code>RetryLink</code> for network failures on queries only. For expected business failures, like insufficient funds, I prefer modelling them in the schema as union result types instead of errors, so they are typed and exhaustive. And for anything involving money, partial data must never be presented as a complete truth: a missing balance shows as unavailable, not zero."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"GraphQL vs REST: when would you not choose GraphQL?"</summary>
+<p>Simple CRUD with few clients, heavy reliance on HTTP/CDN caching of public GETs, file uploads/streams, or a team without capacity to run the server side well (query cost limits, N+1, observability per field). GraphQL shines with many clients needing different shapes, many back ends to aggregate, and fast-moving UIs. See <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</p></details>
+<details><summary>"How do you cache GraphQL at the HTTP/CDN level?"</summary>
+<p>Persisted queries (a hash instead of the query text) sent over GET make responses cacheable by URL; add <code>Cache-Control</code> per operation (Apollo Server derives it from <code>@cacheControl</code> hints). Most personalised data is not CDN-cacheable anyway, so the normalised client cache does the heavy lifting.</p></details>
+<details><summary>"Apollo cache vs Redux: do you need both?"</summary>
+<p>Usually not. Apollo's cache is your server-state store; local UI state can live in React state, URL, or Apollo reactive variables. Redux on top of Apollo duplicates server data and creates two sources of truth. Keep Redux only for genuinely complex client-side state (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>).</p></details>
+<details><summary>"How do subscriptions work and when would you use them?"</summary>
+<p>A long-lived connection (usually <code>graphql-ws</code> over WebSocket, or SSE) where the server pushes results of a subscription operation; Apollo routes them with a split link and writes payloads into the normalised cache, so normalised entities update everywhere. Use for live prices, transfer status; for low-frequency updates polling is simpler. Compare transports in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</p></details>
+<details><summary>"How do you secure a GraphQL API against expensive queries?"</summary>
+<p>Depth and complexity limits, pagination caps (<code>first ≤ 100</code>), persisted/allow-listed queries in production, per-field auth in resolvers (not only at the gateway), timeouts per resolver, and disabling introspection publicly if policy requires it. See <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://graphql.org/learn/">graphql.org: Learn</a> (queries, schema, execution, response, best practices) and <a href="https://www.apollographql.com/docs/react/caching/overview">Apollo Client caching docs</a>; for Apollo 4 specifics, the <a href="https://www.apollographql.com/docs/react/migrating/apollo-client-4-migration">migration guide</a>.</li>
+<li>Server side: <a href="https://github.com/graphql/dataloader">DataLoader README</a>.</li>
+<li>Related: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span> (REST vs GraphQL, caching)</a>, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span> (typed APIs, codegen)</a>, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span> (Facade, Adapter)</a>, <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span> (Redux Toolkit)</a>; React course Day 22 and 34 (Suspense, TanStack Query) in the <a href="../React/reference/syllabus.html">React syllabus</a>.</li>
+<li>Next: <a href="0035-mock-4-frameworks.html">lesson <span data-ln="0035">51</span>, the React and frameworks mock</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me three more cache-bug scenarios to diagnose" or "show the Apollo Angular version of the partial dashboard".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

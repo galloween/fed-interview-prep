@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 3: State as a snapshot, batching and immutability</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Day 3 of 30 · Week 1: The mental model · builds on <a href="0003-props-and-purity.html">Day 2</a></p>
+<h1>State is a snapshot, not a variable</h1>
+<p><strong>Today's win:</strong> you can predict exactly what a handler with several <code>setState</code> calls does, explain stale-looking values, and update objects and arrays immutably without thinking. This is the most failed topic in React interviews, and the place where Angular instincts (signals) mislead you the most.</p>
+
+<h2 id="usestate">1. useState basics</h2>
+<h3><span class="tier t1">Trivial</span>A counter</h3>
+<pre><code>import { useState } from 'react';
+
+function Counter() {
+  const [count, setCount] = useState(0);        // [current value, setter]
+  return &lt;button onClick={() =&gt; setCount(count + 1)}&gt;Clicked {count} times&lt;/button&gt;;
+}</code></pre>
+<p><code>useState(0)</code> returns the state <em>for this render</em> and a setter. Calling the setter asks React to re-render the component with a new value. Hooks must be called at the top level of a component, never in conditions or loops (<a href="../reference/vocabulary.html">why: Day 16</a>).</p>
+<div class="angular"><p>Closest Angular thing: <code>count = signal(0)</code>. But signals are <em>mutable cells</em>: <code>count.set(1); count()</code> immediately gives <code>1</code>. React's <code>count</code> is a plain <code>const</code> number inside one function call. It can never change; the setter schedules a <em>new call</em> of your function with a new number. Everything in this lesson follows from that.</p></div>
+
+<h3><span class="tier t1">Trivial</span>Typing state</h3>
+<pre><code>const [user, setUser] = useState&lt;User | null&gt;(null);
+const [tags, setTags] = useState&lt;string[]&gt;([]);          // without the generic, [] is never[]
+const [filter, setFilter] = useState&lt;'all' | 'open'&gt;('all');</code></pre>
+
+<h2 id="snapshot">2. Each render is a snapshot</h2>
+<pre><code>function Counter() {
+  const [number, setNumber] = useState(0);
+  return (
+    &lt;button onClick={() =&gt; {
+      setNumber(number + 1);
+      setNumber(number + 1);
+      setNumber(number + 1);
+      alert(number);                  // ?
+    }}&gt;+3&lt;/button&gt;
+  );
+}</code></pre>
+<p>Click once: the alert shows <strong>0</strong> and the number becomes <strong>1</strong>, not 3. In this render, <code>number</code> is literally <code>0</code>; the handler is <code>setNumber(0 + 1)</code> three times. React documents this "substitution" way of reading handlers (<a href="https://react.dev/learn/state-as-a-snapshot">react.dev: State as a Snapshot</a>). The values captured by a handler belong to the render that created it, even if you use them 5 seconds later in a <code>setTimeout</code>.</p>
+<pre><code>setNumber(number + 5);
+setTimeout(() =&gt; alert(number), 3000);   // still the OLD number, 3 seconds later</code></pre>
+<div class="angular"><p>In Angular you would write <code>this.count.update(...)</code> then read <code>this.count()</code> and see the new value, and a delayed callback would see the latest value, because it reads through <code>this</code>. In React, a callback closes over <em>that render's</em> constants. This is the "stale closure" family of bugs (<a href="../reference/syllabus.html" title="planned lesson">Day 9</a>) and it is a feature, not a flaw: each render is internally consistent.</p></div>
+
+<h2 id="batching">3. Batching and updater functions</h2>
+<p>React waits until all code in an event handler has run, then processes the queued updates and re-renders <strong>once</strong>. Since React 18, this batching also applies inside <code>setTimeout</code>, promises and native handlers (<a href="https://react.dev/blog/2022/03/08/react-18-upgrade-guide">upgrade guide</a>); before 18 it only happened inside React events. Use <code>flushSync</code> only if you must force the DOM to update immediately.</p>
+<p>To compute from the <em>pending</em> state instead of the snapshot, pass an <strong>updater function</strong>:</p>
+<pre><code>setNumber(n =&gt; n + 1);
+setNumber(n =&gt; n + 1);
+setNumber(n =&gt; n + 1);        // result: 3</code></pre>
+<p>Rules (<a href="https://react.dev/learn/queueing-a-series-of-state-updates">react.dev: Queueing a Series of State Updates</a>): a plain value means "replace with this"; a function means "apply this calculation". Updaters must be pure, and Strict Mode runs them twice. Experiment: reproduce the react.dev cases below and predict before reading the result.</p>
+<div class="sim" data-sim="queue"></div>
+<ol>
+<li>Queue <code>setNumber(number + 5)</code> then <code>setNumber(n =&gt; n + 1)</code>: result 6.</li>
+<li>Add <code>setNumber(42)</code> at the end: the last replacement wins, result 42.</li>
+<li>Queue three <code>setNumber(number + 1)</code>: result 1. Then replace them with three <code>n =&gt; n + 1</code>: result 3.</li>
+</ol>
+<p><strong>Rule of thumb:</strong> if the next value depends on the previous value, use an updater (<code>setCount(c =&gt; c + 1)</code>). If it comes from the event or props, pass a value.</p>
+
+<h3><span class="tier t2">Intermediate</span>Lazy initial state and the same-value bail-out</h3>
+<pre><code>const [todos, setTodos] = useState(createInitialTodos);     // runs once on mount
+const [todos, setTodos] = useState(createInitialTodos());    // BUG: runs every render, result ignored
+
+setCount(count);          // same value (Object.is): React skips the re-render and children</code></pre>
+<p>Pass the <em>function</em>, not its result, for expensive initial values. Setting an <code>Object.is</code>-equal value is a no-op, which is exactly why mutating an object and passing it back does nothing (<a href="https://react.dev/reference/react/useState">useState reference</a>).</p>
+<p><strong>Gotcha:</strong> to store a function in state, wrap it, because a function passed to the setter is taken to be an updater: <code>setFn(() =&gt; myFunction)</code>.</p>
+
+<h2 id="immutability">4. Treat state as immutable</h2>
+<h3><span class="tier t1">Trivial</span>Objects</h3>
+<pre><code>const [person, setPerson] = useState({ name: 'Ada', address: { city: 'London' } });
+
+person.name = 'Grace';                     // BUG: same reference, no re-render, UI stale
+setPerson({ ...person, name: 'Grace' });   // new object: re-render
+
+// spread is SHALLOW: copy every level down to the change
+setPerson({ ...person, address: { ...person.address, city: 'Paris' } });</code></pre>
+<h3><span class="tier t2">Intermediate</span>Arrays</h3>
+<pre><code>setTodos([...todos, newTodo]);                                  // add
+setTodos(todos.filter((t) =&gt; t.id !== id));                     // remove
+setTodos(todos.map((t) =&gt; (t.id === id ? { ...t, done: !t.done } : t)));   // update one
+setTodos(todos.toSorted((a, b) =&gt; a.text.localeCompare(b.text)));          // sort a copy
+// avoid: push, pop, splice, sort, reverse, todos[i] = x</code></pre>
+<h3><span class="tier t3">Advanced</span>Updater form and Immer</h3>
+<pre><code>// when several updates can interleave, use the updater form so you never lose one
+setTodos((prev) =&gt; prev.map((t) =&gt; (t.id === id ? { ...t, done: true } : t)));
+
+// deep structures: Immer lets you write "mutating" code that produces a new object
+import { useImmer } from 'use-immer';
+const [person, update] = useImmer({ address: { city: 'London' } });
+update((draft) =&gt; { draft.address.city = 'Paris'; });</code></pre>
+<p>Why immutability? React compares references (<code>Object.is</code>) to decide whether anything changed: for the bail-out above, for <code>memo</code>, and for dependency arrays. Reasons listed by react.dev: accurate debugging logs, <code>memo</code> optimisations, and undo/redo (<a href="https://react.dev/learn/updating-objects-in-state">Updating Objects in State</a>). Redux Toolkit uses Immer internally for the same reason (Track B, Day 32).</p>
+<div class="angular"><p>Signals with <code>.update(v =&gt; ({...v, x: 1}))</code> require the same discipline (default equality is <code>Object.is</code>), and NgRx demands immutable reducers. If you are comfortable with OnPush plus immutable inputs, you already live in this world.</p></div>
+
+<h2 id="lifting">5. Lifting state up, controlled inputs</h2>
+<pre><code>function FilterableList({ items }: { items: Item[] }) {
+  const [query, setQuery] = useState('');                       // state owned by the common parent
+  const visible = items.filter((i) =&gt; i.name.includes(query));  // derived, NOT stored in state
+  return (
+    &lt;&gt;
+      &lt;SearchBox value={query} onChange={setQuery} /&gt;           {/* controlled: value + onChange */}
+      &lt;ResultList items={visible} /&gt;
+      &lt;p&gt;{visible.length} of {items.length}&lt;/p&gt;                  {/* sibling uses the same state */}
+    &lt;/&gt;
+  );
+}</code></pre>
+<ul>
+<li><strong>Lifting state up:</strong> when two components must change together, move the state to their closest common parent and pass it down (<a href="https://react.dev/learn/sharing-state-between-components">react.dev</a>). Each piece of state has one owner: the <em>single source of truth</em>.</li>
+<li><strong>Controlled input:</strong> the input's <code>value</code> comes from state and <code>onChange</code> updates it; React is the source of truth. An <em>uncontrolled</em> input keeps its value in the DOM (read through a ref; <a href="../reference/syllabus.html" title="planned lesson">Day 8</a>). Note that react.dev also uses "controlled/uncontrolled" for any component driven by props vs its own state.</li>
+<li><strong>Derive, don't duplicate:</strong> <code>visible</code> is computed in render. Storing it in state creates two sources of truth that drift (<a href="0007-effects-as-synchronisation.html#no-effect">Day 6</a>).</li>
+</ul>
+
+<h2>6. Retrieval practice (8 questions)</h2>
+<div class="q"><p>1. With <code>number = 0</code>, a handler runs <code>setNumber(number + 1)</code> three times. Final state?</p>
+<button>Three, because updates stack up</button>
+<button data-correct>One, because each call replaces</button>
+<button>Zero, because batching cancels them</button>
+<button>Two, because the first is skipped</button>
+<div class="why">Each call queues "replace with 1" (the snapshot's <code>number</code> is 0). Last replacement wins: 1.</div></div>
+
+<div class="q"><p>2. Three <code>setNumber(n =&gt; n + 1)</code> calls run from 0. Final state?</p>
+<button>One, since it is the snapshot</button>
+<button>Zero, since updaters are lazy</button>
+<button>Two, since the last is dropped</button>
+<button data-correct>Three, since updaters chain results</button>
+<div class="why">Each updater receives the previous updater's result: 0→1→2→3.</div></div>
+
+<div class="q"><p>3. Queue: <code>setN(n + 5)</code>, <code>setN(x =&gt; x + 1)</code>, <code>setN(42)</code>. Result?</p>
+<button>Forty-eight, everything is added up</button>
+<button>Six, updaters beat replacements</button>
+<button>Zero, mixed queues are ignored</button>
+<button data-correct>Forty-two, last replacement wins</button>
+<div class="why">Replace with 5, then +1 gives 6, then replace with 42 gives 42.</div></div>
+
+<div class="q"><p>4. After <code>setCount(count + 1)</code>, <code>console.log(count)</code> in the same handler prints:</p>
+<button>The new incremented value now</button>
+<button>Undefined until the next render</button>
+<button data-correct>The old value from this render</button>
+<button>A pending promise for the value</button>
+<div class="why"><code>count</code> is a constant in this render's closure. The setter only schedules the next render.</div></div>
+
+<div class="q"><p>5. Why does <code>person.name = 'Grace'; setPerson(person)</code> not update the UI?</p>
+<button>Setters only accept primitive values</button>
+<button>Strings cannot be mutated here</button>
+<button data-correct>Same reference means no change</button>
+<button>Spread syntax is required by TypeScript</button>
+<div class="why">React compares with <code>Object.is</code>; the reference is identical, so it bails out.</div></div>
+
+<div class="q"><p>6. Which line is the correct lazy initialiser?</p>
+<button><code>useState(load())</code> calls it on mount only</button>
+<button><code>useState(load)</code> calls it every render</button>
+<button data-correct><code>useState(load)</code> calls it on mount only</button>
+<button><code>useState(load())</code> calls it every render</button>
+<div class="why">Pass the function itself. <code>useState(load())</code> executes <code>load</code> on every render (result ignored after the first).</div></div>
+
+<div class="q"><p>7. Why prefer deriving <code>visible</code> in render over storing it in state?</p>
+<button>State cannot hold arrays of objects</button>
+<button data-correct>Two sources of truth can drift</button>
+<button>Derived values render before state does</button>
+<button>Hooks forbid more than three states</button>
+<div class="why">If <code>items</code> or <code>query</code> change, a stored copy can go stale. A computed value is always consistent.</div></div>
+
+<div class="q"><p>8. What is different about <code>count</code> versus an Angular signal?</p>
+<button>Signals are slower than hooks</button>
+<button>Signals cannot hold numbers</button>
+<button>Hooks update synchronously on set</button>
+<button data-correct>It is a constant per render</button>
+<div class="why">A signal is a mutable cell you read through a function. A React state variable is an immutable value for that render; the setter triggers a fresh render with a new value.</div></div>
+<p class="score" id="score"></p>
+
+<h2>7. Interview drills</h2>
+<ol>
+<li><strong>Predict (2 min).</strong> <code>count = 0</code>. Handler: <code>setCount(count + 1); setCount(c =&gt; c + 1); setCount(count + 10); setCount(c =&gt; c * 2);</code>. Final value? (Use the simulator to verify.)</li>
+<li><strong>Fix the bug (3 min).</strong> The "Add" button sometimes loses items when clicked twice quickly inside an <code>async</code> function after <code>await</code>:
+<pre><code>async function add() {
+  const item = await api.create();
+  setItems([...items, item]);
+}</code></pre>
+Why can it lose items, and what is the fix?</li>
+<li><strong>Build (8 min).</strong> A <code>Todos</code> component with add, toggle and delete, typed, using only immutable updates, plus a "show only open" filter that is derived, not stored.</li>
+<li><strong>Speak (60 s).</strong> "Explain 'state is a snapshot' to a developer coming from signals."</li>
+</ol>
+<details><summary>Check drills 1 and 2</summary>
+<p>1: queue is replace 1; +1 → 2; replace 10; ×2 → <strong>20</strong>.</p>
+<p>2: <code>items</code> is captured when the handler's render ran, before the <code>await</code>. Two overlapping calls both spread the same stale array and the second overwrites the first. Fix: <code>setItems(prev =&gt; [...prev, item])</code>. This captured-snapshot behaviour returns in <a href="../reference/syllabus.html" title="planned lesson">Day 9</a> (stale closures in effects).</p></details>
+
+<h2>Read next (primary sources)</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/learn/state-as-a-snapshot">State as a Snapshot</a>, <a href="https://react.dev/learn/queueing-a-series-of-state-updates">Queueing a Series of State Updates</a>, <a href="https://react.dev/learn/updating-objects-in-state">Updating Objects in State</a>.</li>
+<li>Next lesson: <a href="0005-render-commit-and-rerenders.html">Day 4: Render and commit, and what triggers a re-render</a>.</li>
+</ul>
+<p class="note">Questions? Ask me. If the queue simulator did not click, tell me which case surprised you and I will build a variant.</p>
+</main>
+<script src="../assets/quiz.js"></script><script src="../assets/sims.js"></script><script src="../assets/nav.js"></script>
+</body></html>

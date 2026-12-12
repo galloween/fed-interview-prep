@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>12 · CSS layout: Flexbox, Grid, subgrid, responsive</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script>
+<style>
+/* Demo-only styles, scoped under .demo */
+.demo{font:.9rem/1.4 system-ui,sans-serif;border:1px dashed var(--rule);border-radius:8px;padding:1rem;margin:1rem 0}
+.demo::before{content:"Live demo";display:block;font:600 .7rem system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin-bottom:.6em}
+.demo .box{background:var(--code-bg);border:1px solid var(--rule);border-radius:6px;padding:.5rem .7rem}
+.demo input{font:inherit;padding:.35rem .5rem;border:1px solid var(--rule);border-radius:4px;background:var(--bg);color:var(--fg);width:100%}
+.demo .err{color:var(--bad);font-size:.8rem;margin:0}
+.demo .hint{color:var(--muted);font-size:.8rem;margin:0}
+.demo label{font-weight:600}
+/* 1. Flexbox toolbar + wrapping chips */
+.demo-flex .bar{display:flex;align-items:center;gap:.5rem}
+.demo-flex .bar .spacer{margin-inline-start:auto}
+.demo-flex .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.8rem}
+.demo-flex .chips .box{flex:0 1 auto;padding:.2rem .6rem;border-radius:99px}
+/* 2. Grid auto-fit cards */
+.demo-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.6rem}
+/* 3. Resizable container + container query + named areas */
+.demo-resize{resize:horizontal;overflow:auto;min-width:14rem;max-width:100%;container:shell / inline-size}
+.demo-shell{display:grid;gap:.5rem;grid-template-areas:"head" "main" "side" "foot"}
+.demo-shell>.h{grid-area:head}.demo-shell>.m{grid-area:main;min-height:4rem}.demo-shell>.s{grid-area:side}.demo-shell>.f{grid-area:foot}
+@container shell (width >= 34rem){
+  .demo-shell{grid-template-columns:10rem minmax(0,1fr);grid-template-areas:"head head" "side main" "foot foot"}
+}
+.demo-shell .w::after{content:" (narrow: stacked)"}
+@container shell (width >= 34rem){.demo-shell .w::after{content:" (wide: sidebar)"}}
+/* 4. Subgrid form: labels, inputs and errors aligned across rows */
+.sg-wrap{container:sgform / inline-size}
+.sg-form{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.35rem 1rem}
+.sg-field{grid-column:1 / -1;display:grid;grid-template-columns:subgrid;align-items:baseline}
+.sg-field>label{grid-column:1}
+.sg-field>input,.sg-field>.err,.sg-field>.hint{grid-column:2}
+@container sgform (width < 26rem){
+  .sg-form{grid-template-columns:minmax(0,1fr)}
+  .sg-field>label,.sg-field>input,.sg-field>.err,.sg-field>.hint{grid-column:1}
+}
+/* 5. Subgrid cards: title, body, footer rows line up across siblings */
+.sg-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.8rem}
+.sg-card{display:grid;grid-row:span 3;grid-template-rows:subgrid;gap:.4rem}
+.sg-card h4{margin:0;font-size:.95rem}.sg-card p{margin:0}
+.sg-card .foot{border-top:1px solid var(--rule);padding-top:.3rem;color:var(--muted)}
+/* 6. Without subgrid, for comparison */
+.nosg-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.8rem}
+.nosg-cards .sg-card{grid-row:auto;grid-template-rows:auto auto auto}
+</style>
+</head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 12</span><!--/crumbs--> · answers Q14 ("responsive layouts with Flexbox and Grid") and Q15 ("alignment in dynamic forms")</p>
+<h1>CSS layout: Flexbox, Grid, subgrid and responsive design</h1>
+<p><strong>Today's win:</strong> you can say in one sentence when to reach for Flexbox and when for Grid, write the five layouts interviewers ask for from memory (toolbar, card grid, holy grail, sidebar that collapses, aligned form), and solve "labels, inputs and error messages in a dynamic form never line up" with <strong>subgrid</strong> and container queries. Bonus: the cascade questions (specificity, <code>@layer</code>, stacking contexts) and Angular's <code>ViewEncapsulation</code>.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Relationship_of_grid_layout_with_other_layout_methods">MDN: Grid and other layout methods</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Subgrid">MDN: Subgrid</a>; watch <a href="https://www.youtube.com/@KevinPowell">Kevin Powell</a> for layout videos. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform reference</a>.</p>
+
+<div class="plain"><p><strong>Flexbox</strong> arranges things in a line and lets their content decide how big they are. <strong>Grid</strong> draws the rows and columns first and puts things into the cells. <strong>Subgrid</strong> lets a box inside a cell line its own children up with the outer rows or columns. Everything else here is about adapting to space and deciding which style wins.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Formatting context</dt><dd>The layout algorithm an element's children use: block/inline flow, flex, grid. <code>display: flex</code> or <code>grid</code> creates one; margins of flex/grid items do not collapse (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_display/Introduction_to_formatting_contexts">MDN</a>).</dd>
+<dt>Flexbox <span class="d">(one-dimensional, content-out)</span></dt><dd>Lays items along one axis; item sizes come from their content plus <code>flex-grow/shrink/basis</code>. Wrapping creates independent lines that do not align with each other (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_flexible_box_layout/Basic_concepts_of_flexbox">MDN</a>).</dd>
+<dt>Grid <span class="d">(two-dimensional, layout-in)</span></dt><dd>You define tracks on the container (<code>grid-template-columns/rows</code>, <code>fr</code>, <code>minmax()</code>, <code>repeat(auto-fit, …)</code>, named areas) and place items into cells; rows and columns align across items.</dd>
+<dt>Subgrid</dt><dd><code>grid-template-columns: subgrid</code> (or rows) makes a nested grid reuse its parent's tracks, so descendants of different children align to the same lines. Gaps and line names are inherited; a subgridded axis cannot create implicit tracks. Baseline widely available since September 2023 (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Subgrid">MDN: Subgrid</a>).</dd>
+<dt>Container queries</dt><dd><code>container-type: inline-size</code> on an ancestor, then <code>@container (width &gt;= 30rem)</code> styles descendants by the <em>container's</em> size instead of the viewport; units <code>cqi</code> (1% of the container's inline size), <code>cqw</code> (1% of its width) etc. (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_queries#container_query_length_units">MDN: container query length units</a>). Baseline widely available since February 2023 for size queries; style queries (<code>style(--x: y)</code>) work on custom properties only (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_size_and_style_queries">MDN</a>).</dd>
+<dt>Mobile-first</dt><dd>Base styles for the narrowest screen, then enhance with <code>min-width</code> queries. Smaller CSS for phones and simpler overrides.</dd>
+<dt>Fluid type</dt><dd><code>font-size: clamp(min, preferred, max)</code> with a preferred value mixing <code>rem</code> and <code>vw</code>/<code>cqi</code>, so text scales smoothly and still respects user zoom.</dd>
+<dt>Stacking context</dt><dd>A group painted as a unit in z-order. Created by e.g. positioned elements with <code>z-index</code> not <code>auto</code>, <code>opacity &lt; 1</code>, <code>transform</code>, <code>filter</code>, <code>isolation: isolate</code>, <code>position: fixed/sticky</code>, flex/grid items with <code>z-index</code>. A child can never escape its parent's context, which is why <code>z-index: 9999</code> "does not work" (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_positioned_layout/Stacking_context">MDN</a>).</dd>
+<dt>Cascade layers</dt><dd><code>@layer reset, base, components, utilities;</code> Later layers beat earlier ones regardless of specificity; unlayered styles beat all layers; <code>!important</code> reverses the layer order. Baseline since March 2022 (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@layer">MDN: @layer</a>).</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> <em>layout</em> (reflow) computes where boxes go and <em>paint</em> draws them (<a href="0010-rendering-pipeline.html#model">lesson <span data-ln="0010">11</span></a>); the <em>DOM</em> is the page as a tree of elements (covered later in <a href="0047-dom-traversal-mutationobserver.html#node-tree">lesson <span data-ln="0047">14</span></a>).</p>
+
+<h3 id="flex-words">Words used below, in plain terms</h3>
+<table>
+<tr><th>Word</th><th>Plain meaning</th></tr>
+<tr><td>Main axis / cross axis</td><td>The direction flex items run in (row by default) / the direction across it. <code>justify-content</code> works on the main axis, <code>align-items</code> on the cross axis.</td></tr>
+<tr><td>Free space</td><td>What is left in the container after the items' starting sizes.</td></tr>
+<tr><td>Track</td><td>One grid column or row.</td></tr>
+<tr><td><code>fr</code></td><td>A share of the free space in a grid: <code>1fr 2fr</code> splits it one third and two thirds.</td></tr>
+<tr><td>Intrinsic size</td><td>The size the content would like (longest word = min-content; no wrapping at all = max-content).</td></tr>
+<tr><td>Implicit tracks</td><td>Rows or columns Grid adds by itself when items do not fit the ones you defined.</td></tr>
+</table>
+
+<h2 id="model"><span class="secno">2. </span>The model: Flexbox vs Grid in one picture</h2>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 230" width="100%" role="img" aria-label="Left: flexbox lays items in a line, sizes from content, wrapped lines do not align. Right: grid defines rows and columns first, items snap to tracks and align in both directions.">
+  <g style="fill:var(--fg)" font-size="15" font-weight="700" text-anchor="middle">
+    <text x="190" y="24">Flexbox: content decides, one axis</text><text x="570" y="24">Grid: tracks decide, two axes</text>
+  </g>
+  <g style="stroke:var(--rule);fill:none" stroke-width="1.5"><rect x="20" y="40" width="340" height="150" rx="8"/><rect x="400" y="40" width="340" height="150" rx="8"/></g>
+  <g style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5">
+    <rect x="35" y="55" width="60" height="50" rx="4"/><rect x="103" y="55" width="130" height="50" rx="4"/><rect x="241" y="55" width="104" height="50" rx="4"/>
+    <rect x="35" y="120" width="150" height="50" rx="4"/><rect x="193" y="120" width="80" height="50" rx="4"/>
+  </g>
+  <g style="stroke:var(--muted)" stroke-dasharray="4 4" stroke-width="1">
+    <path d="M513,45 V185 M627,45 V185 M405,112 H735"/>
+  </g>
+  <g style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5">
+    <rect x="410" y="55" width="96" height="50" rx="4"/><rect x="520" y="55" width="100" height="50" rx="4"/><rect x="634" y="55" width="96" height="50" rx="4"/>
+    <rect x="410" y="120" width="96" height="50" rx="4"/><rect x="520" y="120" width="210" height="50" rx="4"/>
+  </g>
+  <g style="fill:var(--muted)" font-size="12" text-anchor="middle">
+    <text x="190" y="210">wrapped line 2 ignores line 1's column edges</text>
+    <text x="570" y="210">every cell snaps to shared column and row lines</text>
+  </g>
+</svg></div>
+<figcaption>Rule of thumb from <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Relationship_of_grid_layout_with_other_layout_methods">MDN</a>: do you need to control layout by row <em>or</em> column (Flexbox) or by row <em>and</em> column (Grid)? And: is the content driving the size (Flexbox), or the layout (Grid)?</figcaption>
+</figure>
+<table>
+<tr><th>Use Flexbox for</th><th>Use Grid for</th></tr>
+<tr><td>Toolbars, nav bars, button groups, tag lists, centring one thing, "push the last item right", media object (icon + text)</td><td>Page shells, card galleries, dashboards, forms with aligned columns, anything with overlapping items (same cell), magazine layouts</td></tr>
+<tr><td>Unknown number of items whose size comes from content</td><td>Known structure; items should align across rows</td></tr>
+</table>
+<p>They compose: a Grid page shell whose header is a Flexbox toolbar and whose cards are Grid items with Flexbox inside. Saying "I use both, at different levels" is the senior answer.</p>
+
+<h2 id="flex"><span class="secno">3. </span>Flexbox essentials and gotchas</h2>
+<p class="note"><strong>Reminder:</strong> <strong>tab order</strong> is the order in which the Tab key visits controls; it follows the DOM, not what you see (covered later in <a href="0014-accessibility.html#keyboard">lesson <span data-ln="0014">16</span></a>).</p>
+<div class="demo demo-flex">
+  <div class="bar"><span class="box">Logo</span><span class="box">Accounts</span><span class="box">Cards</span><span class="box spacer">Profile</span></div>
+  <div class="chips"><span class="box">EUR</span><span class="box">GBP</span><span class="box">USD</span><span class="box">Swiss franc</span><span class="box">JPY</span><span class="box">Singapore dollar</span><span class="box">PLN</span><span class="box">Czech koruna</span></div>
+</div>
+<pre><code>.bar    { display: flex; align-items: center; gap: .5rem; }
+.spacer { margin-inline-start: auto; }        /* auto margin eats free space: pushes Profile right */
+.chips  { display: flex; flex-wrap: wrap; gap: .4rem; }</code></pre>
+<ul>
+<li><code>flex: 1</code> means <code>1 1 0%</code> (grow, shrink, zero basis): equal widths regardless of content. <code>flex: auto</code> is <code>1 1 auto</code>: content-sized then share the rest.</li>
+<li><strong>The overflow gotcha</strong>: flex items default to <code>min-width: auto</code>, so a long word or a <code>&lt;pre&gt;</code> refuses to shrink and overflows. Fix with <code>min-width: 0</code> (or <code>overflow: hidden</code>) on the item.</li>
+<li>Use <code>gap</code>, not margins on children.</li>
+<li><code>order</code> and <code>flex-direction: row-reverse</code> change visual order only; tab and reading order still follow the DOM (WCAG 1.3.2 Meaningful Sequence, 2.4.3 Focus Order; covered later in <a href="0014-accessibility.html#keyboard">lesson <span data-ln="0014">16</span></a>).</li>
+</ul>
+
+<h3 id="flex-math">Worked example: how <code>flex-grow</code> shares space</h3>
+<p>Container 600 px, two items whose content is 100 px and 200 px wide, no gap.</p>
+<table>
+<tr><th>Declaration</th><th>Start (basis)</th><th>Free space shared</th><th>Result</th></tr>
+<tr><td><code>flex: 1</code> on both (<code>1 1 0%</code>)</td><td>0 and 0</td><td>600 → 300 each</td><td>300 / 300</td></tr>
+<tr><td><code>flex: auto</code> on both (<code>1 1 auto</code>)</td><td>100 and 200</td><td>300 → 150 each</td><td>250 / 350</td></tr>
+<tr><td><code>flex: none</code> (<code>0 0 auto</code>)</td><td>100 and 200</td><td>not shared</td><td>100 / 200</td></tr>
+</table>
+<details class="ask"><summary>How does <code>flex-shrink</code> differ from grow?</summary><p>Grow divides spare space by the grow factors. Shrink divides the overflow weighted by factor <em>times basis</em>, so a large item gives up more than a small one. Items do not shrink below their minimum size.</p></details>
+<details class="ask example"><summary>shrinking two items into too little room</summary><pre><code>.row { display: flex; width: 300px; }
+.a   { flex: 0 1 200px; }
+.b   { flex: 0 1 400px; }
+/* overflow 300px, shared 200:400, so .a ends at 100px and .b at 200px */</code></pre></details>
+<details class="ask"><summary>Why does my long text push the layout wider in Flexbox?</summary><p>A flex item's default minimum is its content (<code>min-width: auto</code>), so it refuses to shrink below the longest unbreakable string. <code>min-width: 0</code> allows it; then add <code>overflow: hidden; text-overflow: ellipsis</code> or <code>overflow-wrap: anywhere</code>.</p></details>
+<details class="ask example"><summary>truncating a long payee name</summary><pre><code>.row  { display: flex; width: 200px; }
+.name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* without these lines a long name pushes the row past 200px;
+   with them it ends in "…" and its neighbours stay visible */</code></pre></details>
+
+<h2 id="grid"><span class="secno">4. </span>Grid essentials: the layouts to know by heart</h2>
+<details class="ask example"><summary>fr shares what is left over</summary><pre><code>.page { display: grid; width: 600px; grid-template-columns: 150px 1fr 2fr; }
+/* 600 - 150 = 450 left: the columns are 150px, 150px and 300px (short content) */</code></pre></details>
+<details class="ask example"><summary>an implicit row</summary><pre><code>.two-by-one { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 50px; }
+/* a third child does not fit: Grid adds a second row by itself, sized to its content */</code></pre></details>
+<h3><span class="tier t1">Trivial</span>Responsive card grid with zero media queries</h3>
+<div class="demo"><div class="demo-cards"><div class="box">Card 1</div><div class="box">Card 2</div><div class="box">Card 3</div><div class="box">Card 4</div><div class="box">Card 5</div></div></div>
+<pre><code>.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .6rem; }</code></pre>
+<p><code>auto-fit</code> collapses empty tracks so items stretch to fill the row; <code>auto-fill</code> keeps empty tracks, so a few items stay card-sized. Make the min safe on tiny screens with <code>minmax(min(9rem, 100%), 1fr)</code>.</p>
+<details class="ask example"><summary>two cards in a 500px grid with no gap</summary><pre><code>grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+/* 5 tracks of 100px, 3 stay empty: each card is 100px wide */
+grid-template-columns: repeat(auto-fit,  minmax(100px, 1fr));
+/* empty tracks collapse: each card is 250px wide */</code></pre></details>
+
+<h3><span class="tier t2">Intermediate</span>Page shell with named areas that collapses (container query)</h3>
+<p>Drag the bottom-right corner of the dashed box to resize it. The layout responds to <em>its container's</em> width, not the window.</p>
+<div class="demo demo-resize">
+  <div class="demo-shell">
+    <div class="box h w">Header</div>
+    <div class="box s">Sidebar</div>
+    <div class="box m">Main content</div>
+    <div class="box f">Footer</div>
+  </div>
+</div>
+<pre><code>.resizable { container: shell / inline-size; }        /* name / type */
+.shell {
+  display: grid; gap: .5rem;
+  grid-template-areas: "head" "main" "side" "foot";   /* mobile first: one column */
+}
+@container shell (width &gt;= 34rem) {
+  .shell {
+    grid-template-columns: 10rem minmax(0, 1fr);
+    grid-template-areas: "head head" "side main" "foot foot";
+  }
+}</code></pre>
+<p><code>minmax(0, 1fr)</code> instead of <code>1fr</code>: plain <code>1fr</code> is <code>minmax(auto, 1fr)</code>, so a wide table or code block inside blows the track out (the Grid version of the flex <code>min-width</code> gotcha).</p>
+
+<details class="ask"><summary>When Flexbox with wrapping and when <code>auto-fit</code> Grid for cards?</summary><p>With <code>flex-wrap</code> and <code>flex: 1 1 16rem</code>, a lonely item on the last line stretches to the full row, because each line is laid out on its own. With Grid it keeps the same column width as the others. Cards that should look alike: Grid.</p></details>
+
+<h2 id="responsive"><span class="secno">5. </span>Responsive design: media queries, container queries, fluid values</h2>
+<p class="note"><strong>Reminder:</strong> a <strong>breakpoint</strong> is the width at which the layout changes. <strong>CLS</strong> (content jumping while the page loads) is covered later in <a href="0011-web-performance.html#cls">lesson <span data-ln="0011">20</span></a>.</p>
+<details class="ask example"><summary>a component that follows its slot</summary><pre><code>.slot { container-type: inline-size; }
+@container (width &gt;= 30rem) { .card { display: flex; } }
+/* wide slot: image beside text; narrow sidebar: stacked, on the same screen */</code></pre></details>
+<table>
+<tr><th>Tool</th><th>Responds to</th><th>Use for</th></tr>
+<tr><td><code>@media (width &gt;= 48rem)</code></td><td>Viewport (and user prefs: <code>prefers-reduced-motion</code>, <code>prefers-color-scheme</code>, <code>pointer: coarse</code>, <code>forced-colors</code>)</td><td>Page-level layout: shell, navigation pattern</td></tr>
+<tr><td><code>@container (width &gt;= 30rem)</code></td><td>Nearest ancestor with <code>container-type</code></td><td>Reusable components that live in sidebars, modals, dashboards: a card that is a row in a wide slot and a stack in a narrow one</td></tr>
+<tr><td>Intrinsic: <code>auto-fit/minmax</code>, <code>flex-wrap</code></td><td>Available space</td><td>Most of the time: no breakpoints needed at all</td></tr>
+<tr><td><code>clamp()</code>, <code>min()</code>, <code>max()</code></td><td>Continuous</td><td>Fluid type and spacing: <code>font-size: clamp(1rem, .9rem + .5vw, 1.25rem)</code></td></tr>
+</table>
+<ul>
+<li>Mobile-first with <code>min-width</code>; breakpoints in <code>rem</code> (or <code>em</code>) so they follow user font size; choose them where the <em>content</em> breaks, not at device widths.</li>
+<li>Fluid type must keep a <code>rem</code> term: pure <code>vw</code> text ignores browser zoom and fails WCAG 1.4.4 Resize Text.</li>
+<li>Logical properties (<code>margin-inline-start</code>, <code>padding-block</code>, <code>inset-inline</code>) make RTL locales work for free.</li>
+<li>Responsive images (<code>srcset</code>, <code>sizes</code>, <code>&lt;picture&gt;</code>, <code>aspect-ratio</code> to prevent CLS) are covered later in <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>; layout cost of resizing is in <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>.</li>
+</ul>
+<details class="ask example"><summary>mobile-first navigation</summary><pre><code>.nav { display: flex; flex-direction: column; }   /* phones: stacked */
+@media (width &gt;= 48rem) {
+  .nav { flex-direction: row; }                   /* 768px and wider: one line */
+}</code></pre></details>
+<div class="angular"><p><strong>Angular ↔ responsive.</strong> Prefer CSS (media/container queries) over JS for layout. When logic must branch (render a bottom sheet on mobile, a dialog on desktop), the CDK's <code>BreakpointObserver.observe([Breakpoints.Handset])</code> gives an observable of <code>matchMedia</code> results; wrap it with <code>toSignal</code>. Avoid <code>window.innerWidth</code> checks in templates: they do not update and break SSR.</p></div>
+
+<details class="ask"><summary>What exactly is a media query compared with a container query?</summary><p>Both are "apply these rules only when…". A <strong>media query</strong> asks about the whole window or user settings; a <strong>container query</strong> asks about the size of a particular ancestor you have marked with <code>container-type</code>.</p></details>
+<details class="ask"><summary>What does <code>clamp(1rem, .9rem + .5vw, 1.25rem)</code> give at different widths?</summary><p>With a 16 px root: the middle value is 14.4 px + 0.5% of viewport width. At 320 px that is 16 px (the minimum), at 800 px it is 18.4 px, and from 1120 px upwards it stays at 20 px.</p></details>
+
+<h2 id="subgrid"><span class="secno">6. </span>Q15: aligning dynamic forms with subgrid</h2>
+<p>The problem: a form is generated from config (fields appear and disappear, labels are translated, some fields have hints, some have errors). Each field is its own component (<code>&lt;app-field&gt;</code>), so its label, input and error are wrapped in an element. With a plain per-field Flexbox or grid, label widths differ per row, inputs start at different x positions, and an error appearing in one row shifts things. Subgrid lets each wrapper <strong>participate in the parent's columns</strong>.</p>
+<figure id="subgrid-before-after">
+<svg viewBox="0 0 440 300" width="100%" style="display:block;max-width:500px;margin:0 auto" role="img" aria-label="Before subgrid the three inputs start at three different horizontal positions, each just after its own label. With subgrid all three inputs start on one shared column line set by the longest label.">
+  <text x="10" y="18" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">Before: each field sizes its own columns</text>
+  <text x="20" y="47" font-size="12" text-anchor="start" style="fill:var(--fg)">Name</text>
+  <rect x="64" y="30" width="356" height="26" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="20" y="81" font-size="12" text-anchor="start" style="fill:var(--fg)">Payment reference</text>
+  <rect x="140" y="64" width="280" height="26" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="20" y="115" font-size="12" text-anchor="start" style="fill:var(--fg)">Amount</text>
+  <rect x="80" y="98" width="340" height="26" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="10" y="160" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">After: every field uses the parent's columns (subgrid)</text>
+  <text x="20" y="189" font-size="12" text-anchor="start" style="fill:var(--fg)">Name</text>
+  <rect x="140" y="172" width="280" height="26" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="20" y="223" font-size="12" text-anchor="start" style="fill:var(--fg)">Payment reference</text>
+  <rect x="140" y="206" width="280" height="26" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <text x="20" y="257" font-size="12" text-anchor="start" style="fill:var(--fg)">Amount</text>
+  <rect x="140" y="240" width="280" height="26" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+  <path d="M134,166 L134,274" style="stroke:var(--accent);fill:none" stroke-width="2" stroke-dasharray="4 3"/>
+  <text x="134" y="292" font-size="11" text-anchor="middle" style="fill:var(--accent)">one column line, set by the longest label</text>
+</svg>
+<figcaption>Compare the left edges of the inputs. A per-field layout follows each label; with subgrid the longest label sets one column for all rows.</figcaption>
+</figure>
+<div class="demo sg-wrap">
+<form class="sg-form" novalidate onsubmit="return false">
+  <div class="sg-field"><label for="d-name">Name</label><input id="d-name" value="Ada Lovelace"></div>
+  <div class="sg-field"><label for="d-iban">IBAN</label><input id="d-iban" aria-invalid="true" aria-describedby="d-iban-err" value="GB00 1234"><p class="err" id="d-iban-err">IBAN is too short for a UK account</p></div>
+  <div class="sg-field"><label for="d-ref">Payment reference (optional)</label><input id="d-ref" aria-describedby="d-ref-hint"><p class="hint" id="d-ref-hint">Up to 18 characters, shown to the payee</p></div>
+  <div class="sg-field"><label for="d-amt">Amount</label><input id="d-amt" inputmode="decimal" value="250.00"></div>
+</form>
+</div>
+<pre><code>.form  { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem 1rem; }
+.field { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }  /* reuse BOTH parent columns */
+.field &gt; label                         { grid-column: 1; }
+.field &gt; input, .field &gt; .err, .field &gt; .hint { grid-column: 2; }      /* error sits under its input */
+
+/* Narrow container: one column, labels above inputs */
+.form-wrap { container: sgform / inline-size; }
+@container sgform (width &lt; 26rem) {
+  .form { grid-template-columns: minmax(0, 1fr); }
+  .field &gt; * { grid-column: 1; }
+}</code></pre>
+<p>Why it works: the label column is <code>max-content</code> of <strong>all</strong> labels across all fields, because the fields' children are placed on the parent's tracks. The longest label ("Payment reference (optional)") sets the width for every row; adding or translating a field re-aligns everything automatically. The error and hint wrap inside column 2 under their input, and each field's rows are its own, so an error only pushes its own field down (no jumping neighbours). Before subgrid, people used <code>display: contents</code> on the wrapper (which historically broke the wrapper's accessibility semantics, e.g. for <code>fieldset</code>) or hard-coded label widths.</p>
+
+<h3><span class="tier t2">Intermediate</span>The same trick on rows: card parts that line up</h3>
+<p>Each card spans 3 parent rows and subgrids them, so titles, bodies and footers align across a row of cards even when text lengths differ. Compare with the version without subgrid below it.</p>
+<div class="demo">
+<div class="sg-cards">
+  <article class="sg-card box"><h4>Euro</h4><p>Spend in the eurozone with no fees.</p><div class="foot">€1,204.50</div></article>
+  <article class="sg-card box"><h4>British pound sterling (main account)</h4><p>Salary lands here.</p><div class="foot">£3,880.00</div></article>
+  <article class="sg-card box"><h4>US dollar</h4><p>Hold dollars for trips and online shopping, converted at the interbank rate on weekdays.</p><div class="foot">$96.12</div></article>
+</div>
+<p class="hint" style="margin:.8rem 0 .4rem">Without subgrid (footers and bodies drift):</p>
+<div class="nosg-cards">
+  <article class="sg-card box"><h4>Euro</h4><p>Spend in the eurozone with no fees.</p><div class="foot">€1,204.50</div></article>
+  <article class="sg-card box"><h4>British pound sterling (main account)</h4><p>Salary lands here.</p><div class="foot">£3,880.00</div></article>
+  <article class="sg-card box"><h4>US dollar</h4><p>Hold dollars for trips and online shopping, converted at the interbank rate on weekdays.</p><div class="foot">$96.12</div></article>
+</div>
+</div>
+<pre><code>.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem; }
+.card  { display: grid; grid-row: span 3; grid-template-rows: subgrid; gap: .4rem; }</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Dynamic form component in Angular with subgrid and accessible errors</h3>
+<pre><code>@Component({
+  selector: 'app-field',
+  host: { class: 'field' },                       // the host element IS the subgrid item
+  template: `
+    &lt;label [for]="id()"&gt;{{ label() }}&lt;/label&gt;
+    &lt;ng-content select="input,select,textarea" /&gt;
+    @if (hint()) { &lt;p class="hint" [id]="id() + '-hint'"&gt;{{ hint() }}&lt;/p&gt; }
+    @if (error()) { &lt;p class="err" [id]="id() + '-err'"&gt;{{ error() }}&lt;/p&gt; }
+  `,
+  styles: `
+    :host { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+    label { grid-column: 1; }
+    .hint, .err { grid-column: 2; }
+    /* the projected input is placed from the parent stylesheet: see note (2) */
+  `,
+})
+export class FieldComponent {
+  id = input.required&lt;string&gt;();
+  label = input.required&lt;string&gt;();
+  hint = input&lt;string&gt;();
+  error = input&lt;string | null&gt;(null);
+}</code></pre>
+<p>Notes for the interview: (1) the <strong>host element</strong> must be the grid item, which is why <code>:host</code> carries <code>grid-template-columns: subgrid</code>; a wrapper div inside the template would add a level and break the chain. (2) With the default emulated encapsulation, projected <code>&lt;input&gt;</code> elements belong to the <em>parent's</em> styles, so either place them from the parent stylesheet (<code>app-field &gt; input { grid-column: 2 }</code>) or use <code>ViewEncapsulation.None</code> for this layout primitive. (<code>::slotted</code> only applies with <code>ViewEncapsulation.ShadowDom</code>.) (3) The input still needs <code>aria-describedby</code> and <code>aria-invalid</code> wired up (covered later in <a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span></a>). React version of the dynamic form (React Hook Form + Zod, field arrays): <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">47</span></a>.</p>
+
+<details class="ask"><summary>What if the browser or design needs more than two nesting levels aligned?</summary><p>Each level in between must also be a grid with <code>subgrid</code> on the axis you want to pass through, or be removed from layout. One ordinary block in the chain breaks alignment.</p></details>
+<details class="ask"><summary>Where do the label column width and the error go if a label is extremely long?</summary><p><code>max-content</code> would widen the column for every row and squeeze the inputs. Cap it, for example <code>grid-template-columns: fit-content(40%) minmax(0, 1fr)</code>, so long translations wrap.</p></details>
+
+<h2 id="boxmodel"><span class="secno">7. </span>Box model, stacking and the cascade</h2>
+<p class="note"><strong>Reminder:</strong> <code>transform</code> and <code>opacity</code> also give an element its own stacking context; why they are cheap to animate is in <a href="0010-rendering-pipeline.html#layers">lesson <span data-ln="0010">11</span></a>.</p>
+<ul>
+<li><strong>Box model</strong>: content + padding + border + margin. <code>box-sizing: border-box</code> makes <code>width</code> include padding and border (set it globally). Vertical margins collapse between blocks in normal flow, never inside flex or grid containers.</li>
+<li><strong>Stacking</strong>: the "my dropdown is under the header despite <code>z-index: 9999</code>" bug is always an ancestor creating a stacking context (a <code>transform</code>, <code>opacity</code>, <code>filter</code>, <code>will-change</code>). Fixes: render overlays at the document root (CDK <code>Overlay</code>, portals), use the <strong>top layer</strong> (<code>&lt;dialog&gt;</code>, the Popover API), or use <code>isolation: isolate</code> deliberately on components to contain their z-indices.</li>
+<li><strong>Specificity</strong> is compared as (IDs, classes/attributes/pseudo-classes, elements). <code>:is()</code> and <code>:not()</code> take their most specific argument; <code>:where()</code> is always zero (great for resets and library defaults). Inline styles beat selectors; <code>!important</code> beats all normal declarations.</li>
+<li><strong>Cascade order</strong> (simplified): origin and importance → <strong>layer</strong> → specificity → source order. Layers are why you can put a third-party library in <code>@layer vendor</code> and override it with low-specificity selectors.</li>
+</ul>
+
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 230" width="100%" role="img" aria-label="Left: the box model, content inside padding inside border inside margin. Right: a dropdown with z-index 9999 inside a parent context with z-index 1 is still painted under a header with z-index 10, because only the parent's 1 competes with 10.">
+  <rect x="20" y="20" width="300" height="190" style="fill:none;stroke:var(--muted)" stroke-dasharray="5 5"/>
+  <rect x="50" y="48" width="240" height="134" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="3"/>
+  <rect x="100" y="90" width="140" height="50" style="fill:none;stroke:var(--ok)" stroke-width="2"/>
+  <g style="fill:var(--fg)" font-size="12" text-anchor="middle"><text x="170" y="38">margin</text><text x="170" y="67">border, then padding</text><text x="170" y="120">content</text></g>
+  <rect x="380" y="70" width="240" height="140" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <rect x="420" y="100" width="200" height="90" style="fill:none;stroke:var(--bad)" stroke-width="2"/>
+  <rect x="440" y="30" width="300" height="100" style="fill:var(--bg);stroke:var(--ok)" stroke-width="2"/>
+  <g style="fill:var(--fg)" font-size="12"><text x="452" y="52">header, z-index: 10</text><text x="388" y="204">parent context, z-index: 1</text><text x="432" y="170">dropdown, z-index: 9999</text></g>
+</svg></div>
+<figcaption>Right: z-index values are compared only between siblings of the same stacking context. The header (10) beats the parent (1), and everything inside the parent goes with it.</figcaption>
+</figure>
+<details class="ask example"><summary>z-index 9999 still under the header</summary><pre><code>.header     { position: sticky; top: 0; z-index: 10; }
+.card       { position: relative; z-index: 1; }      /* new stacking context */
+.card .menu { position: absolute; z-index: 9999; }
+/* where they overlap the header wins: 9999 only competes inside .card */</code></pre></details>
+<div class="plain"><p><strong>Specificity</strong> is the score that decides between two rules hitting the same element: count IDs, then classes, then element names, and compare left to right. A <strong>stacking context</strong> is like a folder of layers: you can reorder items inside the folder, but the folder moves as one.</p></div>
+<details class="ask example"><summary>scoring three selectors (IDs, classes, elements)</summary><pre><code>#pay .btn          { }   /* (1,1,0): beats both below */
+.form .btn.primary { }   /* (0,3,0): beats the last */
+button:hover       { }   /* (0,1,1) */</code></pre></details>
+<details class="ask"><summary>What else creates a stacking context that people miss?</summary><p><code>container-type: size</code> or <code>inline-size</code>, <code>contain: layout</code> or <code>paint</code>, and <code>will-change</code> naming a property that would create one (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Positioned_layout/Stacking_context">MDN: stacking context</a>). So adding a container query to a card can change how its dropdown stacks.</p></details>
+<details class="ask"><summary>What is <code>box-sizing: border-box</code> in numbers?</summary><p><code>width: 200px; padding: 16px; border: 2px</code> renders 236 px wide with the default <code>content-box</code>, and exactly 200 px with <code>border-box</code>.</p></details>
+<details class="ask"><summary>How do margins collapse?</summary><p>In normal block flow, two touching vertical margins become one of the larger size: 24 px below a paragraph plus 16 px above the next gives a 24 px gap. <code>gap</code> in flex and grid never collapses.</p></details>
+
+<div class="predict" data-answer="red blue green green red" data-placeholder="Type the resulting colour of each element, in order">
+<p style="font:.9rem system-ui,sans-serif">The element is <code>&lt;p id="x" class="a b"&gt;</code>. Each numbered block is a separate stylesheet. Type the resulting colour for each, in order.</p>
+<pre><code>/* 1 */ #x { color: red; }  .a.b.a.b.a.b.a.b.a.b.a.b { color: blue; }
+/* 2 */ @layer base, theme;
+        @layer theme { .a { color: blue; } }
+        @layer base  { #x { color: red; } }
+/* 3 */ @layer theme { #x { color: red; } }
+        p { color: green; }                       /* unlayered */
+/* 4 */ :where(#x) { color: red; }  p { color: green; }
+/* 5 */ :is(#x, p) { color: red; }  .a.b { color: blue; }</code></pre>
+<div class="why">(1) One ID beats any number of classes: (1,0,0) vs (0,12,0). (2) Later-declared layer wins regardless of specificity. (3) Unlayered normal styles beat every layer. (4) <code>:where()</code> has zero specificity, so <code>p</code> (0,0,1) wins. (5) <code>:is()</code> takes its most specific argument, so it counts as an ID.</div></div>
+
+<details class="ask"><summary>How do you override a third-party style without <code>!important</code>?</summary><p>Import it into a layer (<code>@import url(vendor.css) layer(vendor);</code>) and write your rules unlayered or in a later layer; they win even with lower specificity.</p></details>
+
+<h2 id="arch"><span class="secno">8. </span>CSS architecture: BEM vs CSS Modules vs utility-first</h2>
+<p class="note"><strong>Reminder:</strong> <strong>encapsulation</strong> means styles written for one component do not affect others. Shadow DOM, the browser's built-in version, is covered later in <a href="0048-shadow-dom-forms-native-overrides.html#shadow">lesson <span data-ln="0048">15</span></a>.</p>
+<details class="ask example"><summary>one class name, two scoping styles</summary><pre><code>.card__title--active { }              /* BEM: unique because of the name */
+.title[_ngcontent-abc] { }            /* Angular emulated: unique because of the attribute */</code></pre></details>
+<table>
+<tr><th>Approach</th><th>How scoping works</th><th>Strengths</th><th>Weaknesses</th></tr>
+<tr><td>BEM (<code>.card__title--active</code>)</td><td>Naming convention only</td><td>No tooling, readable, flat specificity</td><td>Discipline-dependent, verbose, global namespace</td></tr>
+<tr><td>CSS Modules</td><td>Build tool hashes class names per file</td><td>Real local scope, plain CSS, good with React/Vite</td><td>Theming and overrides across modules need CSS variables</td></tr>
+<tr><td>Utility-first (Tailwind)</td><td>Single-purpose classes in markup</td><td>No naming, tiny CSS (only used utilities), consistent tokens</td><td>Noisy templates, design-system discipline moves to config</td></tr>
+<tr><td>CSS-in-JS (styled-components, Emotion)</td><td>Runtime or build-time generated classes</td><td>Co-location, dynamic props</td><td>Runtime cost, SSR complexity; trend is toward zero-runtime options</td></tr>
+<tr><td>Angular component styles</td><td>Compiler-added attributes (emulated encapsulation)</td><td>Scoping built in, no naming scheme needed</td><td>Overriding child component styles is awkward by design</td></tr>
+</table>
+<p>Whatever you choose, the scalable pieces are the same: <strong>design tokens as CSS custom properties</strong> (colour, spacing, radius), <strong>cascade layers</strong> to order reset / base / components / utilities, and layout primitives (stack, cluster, sidebar, grid) reused everywhere. Design systems at scale: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>.</p>
+<div class="angular"><p><strong>Angular ↔ CSS scoping.</strong> <code>ViewEncapsulation.Emulated</code> (default) rewrites component selectors with generated attributes (<code>_ngcontent-…</code> on elements, <code>_nghost-…</code> on the host), so styles stay local without Shadow DOM. <code>ShadowDom</code> uses real shadow roots (true isolation, <code>::slotted</code>, <code>::part</code>; global styles do not get in). <code>None</code> makes the component's styles global. <code>:host</code> styles the component element itself (e.g. <code>:host { display: block; }</code>, since custom elements default to <code>inline</code>), <code>:host(.compact)</code> reacts to a class on the host, <code>:host-context(.dark)</code> to an ancestor. <code>::ng-deep</code> pierces encapsulation but Angular strongly discourages new use; theme children through CSS custom properties instead, which inherit through any encapsulation (<a href="https://angular.dev/guide/components/styling">Angular: Styling components</a>). React has no built-in scoping: CSS Modules or a styling library fill that gap.</p></div>
+
+<details class="ask"><summary>What problem do all CSS architectures solve?</summary><p>CSS names are global and the winner depends on specificity and order, so in a large codebase a change in one place breaks another. BEM solves it by naming discipline, CSS Modules and Angular encapsulation by scoping, utilities by not writing new selectors at all.</p></details>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A row of filter chips should wrap; widths come from their text. Best tool?</p>
+<button data-correct>Flexbox with flex-wrap and gap on the container</button>
+<button>Grid with repeat auto-fit and fixed track minimums</button>
+<button>Floats on each chip plus a container clearfix</button>
+<button>Absolute positioning from all of the measured widths</button>
+<div class="why">Content-sized items in one direction that wrap: Flexbox. Grid would force them into equal tracks.</div></div>
+
+<div class="q"><p>2. A dashboard card grid must stay aligned in rows and columns. Best tool?</p>
+<button>Flexbox with flex-wrap and percentage widths per card</button>
+<button>Inline-block cards with their vertical-align set to top</button>
+<button data-correct>Grid with repeat(auto-fit, minmax()) for its column tracks</button>
+<button>A table element with cards placed inside cells</button>
+<div class="why">Two-dimensional alignment with intrinsic responsiveness is Grid's home turf.</div></div>
+
+<div class="q"><p>3. In a dynamic form, each field is a component wrapping label, input and error. How do labels share one column width?</p>
+<button>Give every label the same fixed width in pixels</button>
+<button data-correct>Make each field a subgrid of the form's columns</button>
+<button>Set flex-basis on all labels to the longest translation</button>
+<button>Measure labels in JavaScript and set a CSS variable</button>
+<div class="why">Subgrid places the wrapper's children on the parent's tracks, so <code>max-content</code> is computed across all fields and survives translation and dynamic fields.</div></div>
+
+<div class="q"><p>4. A card component sits in a narrow sidebar on one page and in main content on another. How should it adapt?</p>
+<button>A viewport media query keyed to the sidebar width</button>
+<button>A JavaScript resize listener that toggles a modifier class</button>
+<button>Two separate components, one for each of the placements</button>
+<button data-correct>A container query on an ancestor with inline-size type</button>
+<div class="why">The card's available width, not the viewport, decides. Container queries express exactly that, with no JS.</div></div>
+
+<div class="q"><p>5. A dropdown with <code>z-index: 9999</code> renders under a header with <code>z-index: 10</code>. Most likely cause?</p>
+<button>The z-index value exceeds the maximum that the browser allows</button>
+<button data-correct>An ancestor of the dropdown creates its own stacking context</button>
+<button>z-index only works on elements whose position is set fixed</button>
+<button>The header was declared later in the document source order</button>
+<div class="why">The dropdown's z-index only competes inside its ancestor's stacking context (from <code>transform</code>, <code>opacity</code>, a positioned <code>z-index</code>, etc.). Portal it or use the top layer.</div></div>
+
+<div class="q"><p>6. A grid column defined as <code>1fr</code> overflows when it contains a wide table. Fix?</p>
+<button>Replace 1fr with auto so the column measures content</button>
+<button>Set the grid container to display as inline-grid instead</button>
+<button data-correct>Use minmax(0, 1fr) so the track minimum is zero</button>
+<button>Add flex-shrink set to one on the wide table</button>
+<div class="why"><code>1fr</code> means <code>minmax(auto, 1fr)</code>; the auto minimum is the content's min-content width. A zero minimum lets the track shrink (then scroll the table inside).</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answers (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then compare.</p>
+<details><summary>Show the model answer: Q14, "How do you build responsive layouts with Flexbox and Grid?"</summary>
+<div class="answer" id="q14">
+<p>"I pick by dimension and by who drives the size. <strong>Flexbox</strong> is one-dimensional and content-out: toolbars, nav bars, button groups, wrapping tag lists, centring, pushing an item to the end with an auto margin. <strong>Grid</strong> is two-dimensional and layout-in: page shells with named areas, card galleries, dashboards, forms that align in columns. They nest: a Grid shell with Flexbox toolbars inside.</p>
+<p>For responsiveness I go <strong>intrinsic first</strong>, so most components need no breakpoints: <code>repeat(auto-fit, minmax(min(16rem, 100%), 1fr))</code> for galleries, <code>flex-wrap</code> with <code>gap</code> for clusters, <code>clamp()</code> for fluid type and spacing with a <code>rem</code> term so zoom still works. Then <strong>mobile-first media queries</strong> in rem for page-level changes like the navigation pattern, and <strong>container queries</strong> for reusable components, because a card in a sidebar and the same card in main content should respond to their slot, not the viewport. I watch the classic gotchas: <code>min-width: 0</code> on flex items and <code>minmax(0, 1fr)</code> in grids to stop overflow, logical properties for RTL, and never reordering visually with <code>order</code> in a way that breaks keyboard and reading order. I test at 320 px and 200–400% zoom for WCAG reflow."</p>
+</div></details>
+<details><summary>Show the model answer: Q15, "How do you handle alignment in dynamic forms?"</summary>
+<div class="answer" id="q15">
+<p>"The difficulty is that each field is its own component with a label, a control, an optional hint and an optional error, fields come and go from config, and labels get translated, so nothing can hard-code widths. I make the form a <strong>Grid</strong> with a label column of <code>max-content</code> (or <code>minmax(8rem, max-content)</code>) and an input column of <code>minmax(0, 1fr)</code>, and each field component's host element spans both columns with <code>grid-template-columns: subgrid</code>. Its label goes in column 1, the control, hint and error in column 2. Because the children sit on the parent's tracks, the longest label sizes the column for every row, new fields align automatically, and an error message only grows its own field instead of shifting neighbours. On narrow containers a <strong>container query</strong> switches to a single column with labels above inputs. For horizontal groups like card rows or address lines I use subgrid on rows the same way. Subgrid has been Baseline since 2023; the older fallback was <code>display: contents</code> or a fixed label width.</p>
+<p>Alignment is half the job: each control gets a real <code>&lt;label for&gt;</code>, hints and errors are linked with <code>aria-describedby</code>, <code>aria-invalid</code> is set only after validation, errors appear on blur or submit rather than on every keystroke so the layout does not jump while typing, and on submit focus moves to an error summary. In Angular that is a reusable <code>app-field</code> with reactive forms; in React, React Hook Form plus Zod with the same CSS."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"<code>auto-fit</code> vs <code>auto-fill</code>?"</summary>
+<p>Both create as many tracks as fit. <code>auto-fill</code> keeps empty tracks, so two items stay narrow and leave space; <code>auto-fit</code> collapses empty tracks to zero, so the existing items stretch to fill the row.</p></details>
+<details><summary>"When would you still use a media query instead of a container query?"</summary>
+<p>For page-level decisions (navigation pattern, shell layout) and for user preferences (<code>prefers-reduced-motion</code>, <code>prefers-color-scheme</code>, <code>pointer: coarse</code>, <code>forced-colors</code>), which container queries cannot see. Also, the container element itself cannot be styled by its own container query; only descendants can.</p></details>
+<details><summary>"Does <code>container-type</code> have side effects?"</summary>
+<p>Yes: it applies containment. <code>inline-size</code> means the container's inline size cannot depend on its content, so an <code>inline-size</code> container inside a shrink-to-fit parent (e.g. a flex item with <code>flex: none</code>) can collapse to zero width; MDN: a size container's size "has to be set by context" or explicitly, otherwise it collapses (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/container-type">MDN: container-type</a>). <code>size</code> also stops height depending on content, so you must give it a height.</p></details>
+<details><summary>"How do you centre a div?" (yes, they still ask)</summary>
+<p><code>display: grid; place-items: center;</code> on the parent, or Flexbox with <code>justify-content</code> and <code>align-items: center</code>. For a single block horizontally: <code>margin-inline: auto</code> with a width. Then mention the top layer for modals instead of fixed-position centring hacks.</p></details>
+<details><summary>"Why did layout thrash when the sidebar animated its width?"</summary>
+<p>Animating <code>width</code> or grid tracks triggers layout every frame for everything that depends on it. Prefer <code>transform</code> for movement, or animate once and let the grid snap; see compositor-only properties in <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span></a>.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout/Subgrid">MDN: Subgrid</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_containment/Container_size_and_style_queries">MDN: container queries</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/@layer">MDN: @layer</a>, <a href="https://angular.dev/guide/components/styling">Angular: Styling components</a>.</li>
+<li>Extra: <a href="https://web.dev/learn/css">web.dev: Learn CSS</a> (Flexbox, Grid, layout chapters), <a href="https://css-tricks.com/snippets/css/complete-guide-grid/">CSS-Tricks: A complete guide to Grid</a>.</li>
+<li>Previous: <a href="0010-rendering-pipeline.html">lesson <span data-ln="0010">11</span>, the rendering pipeline</a>. Next: <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span>, DOM events</a>. React-side forms (Q12, Q15 bridge): <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">47</span></a>. Cheat sheet: <a href="../reference/browser-platform.html#layout">browser and platform</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a layout to build in 10 minutes" or "review my subgrid CSS".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

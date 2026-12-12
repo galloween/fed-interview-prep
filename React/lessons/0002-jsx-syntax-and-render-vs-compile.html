@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 1 part 2: JSX syntax, and render vs compile vs commit</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Day 1, part 2 · Week 1: The mental model · <a href="0001-elements-and-ui-as-a-function.html">part 1</a> · <a href="../reference/syllabus.html">course map</a></p>
+<h1>Writing JSX fluently, and untangling "render"</h1>
+<p><strong>Today's win:</strong> you can read and write any everyday JSX without hesitation, and you can state, without mixing them up, what happens at <em>compile</em> time, <em>render</em> time and <em>commit</em> time. You mixed these up in part 1's quiz, so we fix that first, then build the syntax from trivial to advanced.</p>
+<p>Companions: <a href="../reference/jsx-syntax.html">JSX syntax cheat sheet</a> (print it) and <a href="../reference/vocabulary.html">vocabulary</a> (look up "fiber", "hydration" and friends any time).</p>
+
+<h2 id="three">1. Three words that are not the same thing</h2>
+<table>
+<tr><th>Word</th><th>When</th><th>What happens</th><th>Angular analogue</th></tr>
+<tr><td><strong>Compile</strong></td><td>Build time, in your bundler (Babel, SWC, <code>tsc</code>)</td><td>JSX tags become <code>jsx(...)</code> calls. Nothing more. There is no template compiler, no AOT of bindings.</td><td>AOT compiling templates into Ivy instructions</td></tr>
+<tr><td><strong>Render</strong></td><td>Runtime, on mount and on every update</td><td>React <em>calls your component functions</em> and gets back an element tree. Pure computation.</td><td>Roughly "evaluating the template's bindings", but you re-evaluate everything</td></tr>
+<tr><td><strong>Commit</strong></td><td>Runtime, right after render</td><td>React compares the new tree to the old one and applies the minimal DOM changes, then runs effects.</td><td>Change detection writing to the DOM</td></tr>
+</table>
+<div class="angular">
+<p>In Angular, the template compiler is a big deal: it understands your bindings and generates per-component update code, then change detection runs that code. React has no such step. The "compiler" step is a dumb syntax translation, and all the intelligence is at runtime: re-call the function, diff the result. (React Compiler, Day 19, is something different: an optional optimiser that adds memoization. It does not compile JSX bindings.)</p>
+</div>
+<p>One sentence to memorise: <strong>JSX compiles at build time; components render at run time; the DOM changes at commit time.</strong> Part 1's quiz Q3 asked what "rendering" means: it is the middle one.</p>
+
+<h2>2. JSX syntax, trivial to advanced</h2>
+
+<h3><span class="tier t1">Trivial</span>Markup and one expression</h3>
+<pre><code>function Hello() {
+  const name = 'Alex';
+  return &lt;h1 className="title"&gt;Hello, {name}!&lt;/h1&gt;;
+}</code></pre>
+<p><code>{name}</code> is a JavaScript expression slot, like <code>{{ name }}</code> in Angular. <code>className</code> because <code>class</code> is reserved in JS. Components are used like tags: <code>&lt;Hello /&gt;</code>.</p>
+
+<h3><span class="tier t1">Trivial</span>Attributes, expressions, one root</h3>
+<pre><code>function Avatar({ user }: { user: { name: string; url: string } }) {
+  return (
+    &lt;&gt;                                   {/* Fragment: one root, no extra DOM node */}
+      &lt;img src={user.url} alt={user.name} width={48} /&gt;
+      &lt;span style={{ fontWeight: 600 }}&gt;{user.name.toUpperCase()}&lt;/span&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<p><code>style={{ ... }}</code> is a pair of braces doing two jobs: the outer is "expression slot", the inner is an object literal. Sizes can be plain numbers (<code>width={48}</code>, pixels for style props).</p>
+
+<h3><span class="tier t1">Trivial</span>Events: pass the function, do not call it</h3>
+<pre><code>&lt;button onClick={save}&gt;Save&lt;/button&gt;          {/* correct: React calls save on click */}
+&lt;button onClick={save()}&gt;Save&lt;/button&gt;        {/* BUG: runs save() during render */}
+&lt;button onClick={() =&gt; remove(id)}&gt;Del&lt;/button&gt; {/* arrow wrapper when you need arguments */}</code></pre>
+<div class="angular"><p><code>(click)="save()"</code> in Angular is a string that Angular turns into a handler. In React, <code>onClick</code> takes a real function value, so <code>save()</code> means "call it now and hand over whatever it returned".</p></div>
+
+<h3><span class="tier t2">Intermediate</span>Conditionals</h3>
+<pre><code>function Inbox({ count, user }: { count: number; user?: string }) {
+  if (!user) return &lt;p&gt;Please sign in&lt;/p&gt;;            // early return: simplest form
+
+  return (
+    &lt;div&gt;
+      {count &gt; 0 ? &lt;Badge n={count} /&gt; : &lt;p&gt;No mail&lt;/p&gt;}  {/* ternary: either/or */}
+      {count &gt; 99 &amp;&amp; &lt;p&gt;Wow, busy.&lt;/p&gt;}               {/* &amp;&amp;: show-or-nothing */}
+    &lt;/div&gt;
+  );
+}</code></pre>
+<p>Never write <code>{count &amp;&amp; &lt;Badge /&gt;}</code> with a number on the left: <code>0</code> renders as text. Make the left side a boolean (<code>count &gt; 0</code>).</p>
+<div class="angular"><p><code>@if (...) {} @else {}</code> is template syntax; in React you reuse plain JavaScript control flow. Statements (<code>if</code>) go <em>above</em> the <code>return</code>; only expressions (ternary, <code>&amp;&amp;</code>) go inside <code>{ }</code>.</p></div>
+
+<h3><span class="tier t2">Intermediate</span>Lists and keys</h3>
+<pre><code>type Todo = { id: string; text: string; done: boolean };
+
+function TodoList({ todos }: { todos: Todo[] }) {
+  return (
+    &lt;ul&gt;
+      {todos.map((t) =&gt; (
+        &lt;li key={t.id} className={t.done ? 'done' : undefined}&gt;
+          {t.text}
+        &lt;/li&gt;
+      ))}
+    &lt;/ul&gt;
+  );
+}</code></pre>
+<p><code>key</code> goes on the outermost element returned inside the <code>map</code>, and must be stable and unique among siblings. Using the array index is a trap when items can be reordered or removed (Day 5).</p>
+<div class="angular"><p>This is exactly <code>@for (t of todos; track t.id)</code>. Angular makes <code>track</code> mandatory; React only warns in the console if you forget <code>key</code>. Same purpose: tell the framework which item is which.</p></div>
+
+<h3><span class="tier t2">Intermediate</span>Children and composition</h3>
+<pre><code>type CardProps = { title: string; footer?: ReactNode; children: ReactNode };
+
+function Card({ title, footer, children }: CardProps) {
+  return (
+    &lt;section className="card"&gt;
+      &lt;h2&gt;{title}&lt;/h2&gt;
+      {children}                 {/* whatever was nested between &lt;Card&gt;…&lt;/Card&gt; */}
+      {footer &amp;&amp; &lt;footer&gt;{footer}&lt;/footer&gt;}
+    &lt;/section&gt;
+  );
+}
+
+&lt;Card title="Profile" footer={&lt;a href="/edit"&gt;Edit&lt;/a&gt;}&gt;
+  &lt;Avatar user={me} /&gt;
+&lt;/Card&gt;</code></pre>
+<div class="angular"><p><code>children</code> is <code>&lt;ng-content&gt;</code>. Named slots (<code>&lt;ng-content select="[footer]"&gt;</code>) become ordinary props that happen to hold elements (<code>footer={...}</code>). It is more flexible because elements are just values you can pass, store in arrays, or return from functions.</p></div>
+
+<h3><span class="tier t2">Intermediate</span>Spreading props, defaults, and the rest pattern</h3>
+<pre><code>type BtnProps = ComponentProps&lt;'button'&gt; &amp; { variant?: 'primary' | 'ghost' };
+
+function Button({ variant = 'primary', className, ...rest }: BtnProps) {
+  return &lt;button className={`btn btn-${variant} ${className ?? ''}`} {...rest} /&gt;;
+}
+
+&lt;Button variant="ghost" onClick={close} disabled&gt;Close&lt;/Button&gt;</code></pre>
+<p>A wrapper that forwards everything unknown to the native element is the single most common reusable-component pattern. <code>disabled</code> with no value means <code>true</code>.</p>
+
+<h3><span class="tier t3">Advanced</span>Elements are values: store them, return them, pass them as props</h3>
+<pre><code>const icons = { ok: &lt;CheckIcon /&gt;, err: &lt;CrossIcon /&gt; };       // an element in a lookup table
+
+function Status({ kind }: { kind: 'ok' | 'err' }) {
+  return &lt;span&gt;{icons[kind]}&lt;/span&gt;;
+}
+
+function pick(row: Row): ReactNode {            // functions returning elements: not components
+  return row.admin ? &lt;b&gt;{row.name}&lt;/b&gt; : row.name;
+}</code></pre>
+<p>Because an element is just an object, none of this is special. This is why React feels like "just JavaScript" and Angular feels like "a framework with a template language".</p>
+
+<h3><span class="tier t3">Advanced</span>Render props and dynamic components</h3>
+<pre><code>// render prop: the child is a function, the parent calls it with data
+function DataList&lt;T&gt;({ items, children }: { items: T[]; children: (item: T) =&gt; ReactNode }) {
+  return &lt;ul&gt;{items.map((item, i) =&gt; &lt;li key={i}&gt;{children(item)}&lt;/li&gt;)}&lt;/ul&gt;;
+}
+&lt;DataList items={users}&gt;{(u) =&gt; &lt;strong&gt;{u.name}&lt;/strong&gt;}&lt;/DataList&gt;
+
+// polymorphic "as": choose the tag at runtime. The variable MUST be capitalised.
+function Box({ as: Tag = 'div', ...rest }: { as?: ElementType } &amp; Record&lt;string, unknown&gt;) {
+  return &lt;Tag {...rest} /&gt;;
+}
+&lt;Box as="section" id="top" /&gt;</code></pre>
+<div class="angular"><p>The render prop is the React cousin of <code>ng-template</code> + <code>ngTemplateOutlet</code> with a context object. The <code>as</code> pattern is the cousin of <code>ngComponentOutlet</code>, but cheaper because the "outlet" is just a variable in a tag.</p></div>
+
+<h3><span class="tier t3">Advanced</span>What the compiler actually emits</h3>
+<pre><code>&lt;Card title="Hi"&gt;&lt;p&gt;x&lt;/p&gt;&lt;/Card&gt;
+
+// modern automatic runtime (react/jsx-runtime):
+jsx(Card, { title: 'Hi', children: jsx('p', { children: 'x' }) })
+
+// several children → jsxs with an array:
+jsxs('ul', { children: [jsx('li', {}), jsx('li', {})] })
+
+// result of jsx(...): an element object
+{ type: Card, props: { title: 'Hi', children: { type: 'p', props: { children: 'x' } } }, key: null }</code></pre>
+<p>You do not need to <code>import React</code> in files that use JSX anymore; the build tool imports <code>jsx</code> automatically. Remember, this runs at <em>build</em> time. At runtime, only the <code>jsx(...)</code> calls remain.</p>
+
+<h2>3. Predict the output</h2>
+<p>Read, decide what renders, then open the answer.</p>
+<pre><code>function Demo() {
+  const items = ['a', 'b'];
+  const total = 0;
+  return (
+    &lt;div&gt;
+      {total &amp;&amp; &lt;p&gt;Has items&lt;/p&gt;}
+      {items.length &gt; 1 &amp;&amp; &lt;p&gt;Many&lt;/p&gt;}
+      {null}{false}{undefined}
+      {[1, 2, 3]}
+      {'  '}x
+    &lt;/div&gt;
+  );
+}</code></pre>
+<details><summary>Answer</summary><p>One <code>div</code> containing the text <code>0</code>, then a paragraph <code>Many</code>, then nothing for <code>null</code>/<code>false</code>/<code>undefined</code>, then <code>123</code> (arrays flatten into adjacent text), then spaces and <code>x</code>. The surprise is the leading <code>0</code>. <code>{[1,2,3]}</code> also triggers no key warning because the items are strings/numbers, not elements.</p></details>
+
+<h2>4. Retrieval practice (8 questions)</h2>
+<div class="q"><p>1. When does a component's function body run?</p>
+<button>Only once during initial application bootstrap</button>
+<button>Once for every JSX tag written</button>
+<button data-correct>Whenever React decides to render it</button>
+<button>Only when the DOM node changes</button>
+<div class="why">Render = React calling your function. It happens on mount and on each update that includes this component, as decided by React, not by you.</div></div>
+
+<div class="q"><p>2. Which line gives a valid CSS class in JSX?</p>
+<button><code>&lt;div class="box"&gt;</code> works as in HTML</button>
+<button data-correct><code>&lt;div className="box"&gt;</code> is the right name</button>
+<button><code>&lt;div cssClass="box"&gt;</code> is the right name</button>
+<button><code>&lt;div className=box&gt;</code> works as in HTML</button>
+<div class="why"><code>class</code> is a reserved word in JavaScript, so the DOM property name <code>className</code> is used. (React 19 does accept <code>class</code> with a warning in some builds, but write <code>className</code>.)</div></div>
+
+<div class="q"><p>3. What does <code>&lt;button onClick={save()}&gt;</code> do?</p>
+<button>Calls save when button clicks</button>
+<button>Throws a syntax error always</button>
+<button>Registers save as capture handler</button>
+<button data-correct>Calls save during every render</button>
+<div class="why"><code>save()</code> executes immediately while the JSX is being evaluated, and its return value becomes the handler. Pass <code>save</code> (the function), not <code>save()</code> (its result).</div></div>
+
+<div class="q"><p>4. In <code>style={{ color: 'red' }}</code>, what are the double braces?</p>
+<button data-correct>Outer is expression slot, inner is object</button>
+<button>Both together form one special syntax</button>
+<button>Inner braces escape the string value</button>
+<button>Outer braces create a template literal</button>
+<div class="why">The outer braces open a JavaScript expression; the inner pair is just an object literal. No double-brace syntax exists.</div></div>
+
+<div class="q"><p>5. Which of these is NOT allowed inside JSX curly braces?</p>
+<button>A ternary expression</button>
+<button data-correct>An if statement</button>
+<button>A mapped array</button>
+<button>A function call</button>
+<div class="why">Braces hold expressions. An <code>if</code> is a statement, so compute before the <code>return</code> or use a ternary / <code>&amp;&amp;</code>.</div></div>
+
+<div class="q"><p>6. Why do list items need a key?</p>
+<button>Browsers require unique DOM ids</button>
+<button>Keys sort the rendered array</button>
+<button>JSX forbids arrays without them</button>
+<button data-correct>React tracks items between renders</button>
+<div class="why">The key is item identity for reconciliation, like Angular's <code>track</code>. Without stable keys, React matches by position, which can mismatch state and DOM.</div></div>
+
+<div class="q"><p>7. What renders for <code>{count &amp;&amp; &lt;Badge /&gt;}</code> when count is 0?</p>
+<button data-correct>The number zero as text</button>
+<button>Nothing at all, like false</button>
+<button>A Badge with zero props</button>
+<button>A thrown rendering error occurs</button>
+<div class="why"><code>0 &amp;&amp; x</code> evaluates to <code>0</code>, which is a renderable number. Only <code>null</code>, <code>undefined</code> and booleans vanish.</div></div>
+
+<div class="q"><p>8. Elements are immutable. How does the UI change?</p>
+<button>Mutate the existing element's props directly</button>
+<button>Edit the DOM node through refs</button>
+<button data-correct>Render again with a new description</button>
+<button>Call setProps on the element object</button>
+<div class="why">You never edit an element. State changes cause a re-render that returns a fresh element tree; React diffs it against the previous one and commits the difference.</div></div>
+<p class="score" id="score"></p>
+
+<h2>5. Interview drills</h2>
+<ol>
+<li><em>Whiteboard (3 min):</em> Write a <code>Tabs</code> component that takes <code>tabs: { id: string; label: string; content: ReactNode }[]</code> and renders the buttons plus the active content. Do not use state yet: take <code>activeId</code> and <code>onChange</code> as props. (You are practising JSX, lists, keys, and the controlled-component pattern, which is Day 3's setup.)</li>
+<li><em>Speak (45 s):</em> "What is the difference between compile time, render time and commit time in React? How does that differ from Angular?"</li>
+<li><em>Spot the bugs:</em> <code>function list(props) { return props.items.map(i =&gt; &lt;li&gt;{i.name}&lt;/li&gt;) }</code> used as <code>&lt;list items={x} /&gt;</code>. (Four problems: the lowercase name makes React treat <code>&lt;list&gt;</code> as a DOM tag, not your component; the <code>&lt;li&gt;</code> elements have no <code>key</code>; <code>props</code> is untyped, which is an implicit <code>any</code> under strict TypeScript; and it returns a bare array of <code>&lt;li&gt;</code>, which is legal but almost certainly wants a <code>&lt;ul&gt;</code> wrapper.)</li>
+</ol>
+<details><summary>Check drill 1</summary>
+<pre><code>type Tab = { id: string; label: string; content: ReactNode };
+type TabsProps = { tabs: Tab[]; activeId: string; onChange: (id: string) =&gt; void };
+
+function Tabs({ tabs, activeId, onChange }: TabsProps) {
+  const active = tabs.find((t) =&gt; t.id === activeId);
+  return (
+    &lt;div&gt;
+      &lt;div role="tablist"&gt;
+        {tabs.map((t) =&gt; (
+          &lt;button key={t.id} role="tab" aria-selected={t.id === activeId}
+                  onClick={() =&gt; onChange(t.id)}&gt;{t.label}&lt;/button&gt;
+        ))}
+      &lt;/div&gt;
+      &lt;div role="tabpanel"&gt;{active?.content}&lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre></details>
+
+<h2>Read next (primary sources)</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/learn/writing-markup-with-jsx">Writing Markup with JSX</a> and <a href="https://react.dev/learn/javascript-in-jsx-with-curly-braces">JavaScript in JSX with Curly Braces</a>.</li>
+<li>react.dev: <a href="https://react.dev/learn/conditional-rendering">Conditional Rendering</a> and <a href="https://react.dev/learn/rendering-lists">Rendering Lists</a>.</li>
+<li>Optional deeper: Rodrigo Pombo's <a href="https://pomb.us/build-your-own-react/">Build your own React</a>, Steps 0 and I.</li>
+</ul>
+<p class="note">Stuck on anything, or want a different Angular comparison? Ask your teacher (me). Report your score and which questions you missed; Day 2 (props, purity, Strict Mode) is built from that.</p>
+<nav class="foot"><a href="0001-elements-and-ui-as-a-function.html">← Part 1</a> · <a href="../reference/jsx-syntax.html">JSX cheat sheet</a> · <a href="../reference/vocabulary.html">Vocabulary</a></nav>
+</main>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script></body></html>

@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>23 · Recursion, trees and deep diff</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 23</span><!--/crumbs--> · answers C1 ("compare two nested objects and identify changed properties")</p>
+<h1>Recursion, trees and deep diff</h1>
+<p><strong>Today's win:</strong> you can write a deep object diff live, out loud, that reports added, removed and changed paths through nested objects and arrays, treats <code>Date</code>, <code>NaN</code> and <code>-0</code> correctly and survives circular references. On the way you get the recursive toolkit the same round draws from: deep equal, deep clone, flatten, tree from a flat list, DFS/BFS, DOM walking, and when to swap recursion for an explicit stack.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Too_much_recursion">MDN: too much recursion</a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Recursion: base case + recursive case</dt><dd>A function that solves a problem by calling itself on a smaller piece. The base case stops it; the recursive case must move towards the base case. Missing or unreachable base case → stack overflow (<a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN</a>).<details class="ask example"><summary>both cases in four lines</summary><pre><code>const sum = (xs: number[]): number =&gt;
+  xs.length === 0 ? 0                   // base case
+  : xs[0] + sum(xs.slice(1));           // recursive case: a shorter list
+sum([1, 2, 3]); // 6</code></pre></details></dd>
+<dt>Call stack / stack frame</dt><dd>Each call pushes a frame (arguments, locals, return address). Recursion depth = stack depth, so recursive code costs O(depth) space even if it allocates nothing.<details class="ask example"><summary>frames going up and coming down</summary><pre><code>function f(n: number) {
+  if (n === 0) return;
+  console.log('in', n); f(n - 1); console.log('out', n);
+}
+f(2); // in 2, in 1, out 1, out 2</code></pre></details></dd>
+<dt>Stack overflow</dt><dd>Exceeding the engine's stack limit: <code>RangeError: Maximum call stack size exceeded</code> in Chrome and Safari, <code>InternalError: too much recursion</code> in Firefox (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Too_much_recursion">MDN</a>). The limit is engine-specific (typically around 10⁴ frames), so deep or untrusted input should use an explicit stack.<details class="ask example"><summary>a missing base case</summary><pre><code>function down(n: number): number { return down(n - 1); } // never stops
+try { down(10); } catch (e) { console.log((e as Error).name); }
+// 'RangeError' in Chrome, Node and Safari</code></pre></details></dd>
+<dt>Tail call</dt><dd>A call in return position. ES2015 specified proper tail calls, but only Safari's engine ships them; do not rely on them in V8 (Chrome, Node) or SpiderMonkey (<a href="https://compat-table.github.io/compat-table/es6/">ES6 compat table, "proper tail calls"</a>).<details class="ask example"><summary>tail position and not</summary><pre><code>const a = (n: number): number =&gt; (n === 0 ? 0 : a(n - 1));     // tail call
+const b = (n: number): number =&gt; (n === 0 ? 0 : 1 + b(n - 1)); // not: must add after
+// In Node both still throw RangeError for a huge n.</code></pre></details></dd>
+<dt>Tree, node, leaf, depth</dt><dd>A connected structure with no cycles where each node has one parent (except the root). JSON, the DOM, menus, file systems, org charts and component trees are all trees.</dd>
+<dt>DFS / BFS</dt><dd>Depth-first search goes down a branch before siblings (recursion or a stack: pre-order, post-order); breadth-first search visits level by level (a queue). Same O(n) time; different visit order and memory profile.</dd>
+<dt>Cycle / visited set</dt><dd>A reference back to an ancestor (<code>a.self = a</code>, parent pointers, DOM <code>parentNode</code>). Any recursive walk over arbitrary objects needs a visited set or it never terminates. Use a <code>WeakMap</code>/<code>WeakSet</code> so the bookkeeping does not keep objects alive.<details class="ask example"><summary>a cycle and what trips over it</summary><pre><code>const node: { self?: unknown } = {};
+node.self = node;
+JSON.stringify(node); // throws TypeError: Converting circular structure to JSON</code></pre></details></dd>
+<dt>Structural equality vs reference equality</dt><dd><code>===</code> compares references for objects; "deep equal" compares contents. <code>Object.is</code> differs from <code>===</code> only for <code>NaN</code> (equal) and <code>±0</code> (different) (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/is">MDN</a>). Full treatment in <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>.<details class="ask example"><summary>same contents, different references</summary><pre><code>const a = { x: 1 }, b = { x: 1 };
+console.log(a === b);      // false: two objects
+console.log(a === a);      // true: one object
+console.log(NaN === NaN, Object.is(NaN, NaN)); // false true</code></pre></details></dd>
+</dl>
+
+<h2 id="basics"><span class="secno">2. </span>Recursion and trees from zero</h2>
+<div class="plain"><p><strong>Recursion</strong> is a function that hands a smaller copy of its own problem to itself. Like counting the files in a folder: count the files you see, and for every sub-folder ask the same question again. The <strong>base case</strong> is the folder with no sub-folders, where the asking stops.</p></div>
+<pre><code>type Folder = { files: number; folders: Folder[] };
+
+function countFiles(folder: Folder): number {
+  let total = folder.files;                               // my own files
+  for (const sub of folder.folders) total += countFiles(sub); // same question, smaller folder
+  return total;                                           // no sub-folders: the loop does nothing
+}</code></pre>
+<p>What the call stack holds for a root (1 file) with sub-folder A (2 files) which contains B (3 files):</p>
+<table>
+<tr><th>Moment</th><th>Stack, newest call on the right</th><th>Note</th></tr>
+<tr><td>1</td><td><code>root</code></td><td>total = 1, asks about A</td></tr>
+<tr><td>2</td><td><code>root, A</code></td><td>total = 2, asks about B</td></tr>
+<tr><td>3</td><td><code>root, A, B</code></td><td>no sub-folders: returns 3</td></tr>
+<tr><td>4</td><td><code>root, A</code></td><td>2 + 3 = returns 5</td></tr>
+<tr><td>5</td><td><code>root</code></td><td>1 + 5 = returns 6</td></tr>
+</table>
+<p class="muted">Reminder: each call gets its own frame of local variables; see <a href="0054-execution-context-and-scope.html#contexts">execution contexts and the call stack, lesson <span data-ln="0054">1</span></a>.</p>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 640 220" width="100%" role="img" aria-label="Tree vocabulary: A is the root; B and C are its children and siblings of each other; D and E are children of B; C, D and E are leaves. Depth counts edges from the root; height of this tree is 2." style="min-width:440px">
+<g style="stroke:var(--muted)" stroke-width="1.5"><path d="M320,35 L200,105 M320,35 L440,105 M200,105 L130,180 M200,105 L270,180"/></g>
+<g stroke-width="2" style="fill:var(--code-bg);stroke:var(--fg)"><circle cx="320" cy="35" r="20"/><circle cx="200" cy="105" r="20"/><circle cx="440" cy="105" r="20"/><circle cx="130" cy="180" r="20"/><circle cx="270" cy="180" r="20"/></g>
+<g text-anchor="middle" font-size="15" style="fill:var(--fg)"><text x="320" y="40">A</text><text x="200" y="110">B</text><text x="440" y="110">C</text><text x="130" y="185">D</text><text x="270" y="185">E</text></g>
+<g font-size="13" style="fill:var(--muted)"><text x="350" y="40">root (depth 0)</text><text x="470" y="110">leaf (depth 1)</text><text x="300" y="185">leaves (depth 2)</text><text x="40" y="110">parent of D, E</text></g>
+</svg>
+</div>
+<figcaption>The <strong>height</strong> of this tree is 2: the longest path from the root down to a leaf. A subtree (B with D and E) is itself a tree, which is why recursion fits so well.</figcaption>
+</figure>
+<table>
+<tr><th>Order (on the tree above)</th><th>Rule</th><th>Visits</th><th>Typical use</th></tr>
+<tr><td>Pre-order (DFS)</td><td>node, then its children</td><td>A B D E C</td><td>copy a tree, print an outline</td></tr>
+<tr><td>Post-order (DFS)</td><td>children, then the node</td><td>D E B C A</td><td>delete, compute sizes, clean up components</td></tr>
+<tr><td>Level order (BFS)</td><td>one depth at a time</td><td>A B C D E</td><td>nearest match, render by level</td></tr>
+</table>
+<details class="ask"><summary>What makes a recursion terminate?</summary>
+<p>Two things together: a base case that returns without calling again, and every recursive call working on something strictly closer to that base case (a smaller array, a deeper node in a finite tree). Cyclic data breaks the second condition, which is why you need a visited set.</p></details>
+<details class="ask"><summary>Is recursion slower than a loop?</summary>
+<p>Each call costs a stack frame, so a tight loop is often somewhat faster and cannot overflow. For tree-shaped data the recursive version is shorter and the difference rarely matters. Choose by depth and clarity: <a href="#iterative">section <span data-sec="iterative">6</span></a>.</p></details>
+
+<h2 id="model"><span class="secno">3. </span>The model: a diff is a simultaneous walk of two trees</h2>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 300" width="100%" role="img" aria-label="Recursion tree of diff(before, after). Root splits into keys id, name, address, tags and manager. id is equal; name changed; address recurses into city (equal) and zip (removed); tags recurses into indexes 0 (equal), 1 (changed) and 2 (added); manager was added." style="min-width:570px">
+  <g style="stroke:var(--muted)" stroke-width="1.5" fill="none">
+    <path d="M380,50 L80,110"/><path d="M380,50 L220,110"/><path d="M380,50 L380,110"/><path d="M380,50 L540,110"/><path d="M380,50 L690,110"/>
+    <path d="M380,135 L320,200"/><path d="M380,135 L440,200"/>
+    <path d="M540,135 L500,250"/><path d="M540,135 L590,250"/><path d="M540,135 L680,250"/>
+  </g>
+  <g stroke-width="2">
+    <rect x="300" y="22" width="160" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--fg)"/>
+    <rect x="30" y="110" width="100" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+    <rect x="170" y="110" width="100" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--accent)"/>
+    <rect x="330" y="110" width="100" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--fg)"/>
+    <rect x="490" y="110" width="100" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--fg)"/>
+    <rect x="640" y="110" width="100" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--ok)"/>
+    <rect x="270" y="200" width="100" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+    <rect x="390" y="200" width="100" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--bad)"/>
+    <rect x="455" y="250" width="90" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+    <rect x="550" y="250" width="80" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--accent)"/>
+    <rect x="640" y="250" width="80" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--ok)"/>
+  </g>
+  <g font-size="13" text-anchor="middle" style="fill:var(--fg)" font-family="ui-monospace,monospace">
+    <text x="380" y="42">diff(before, after)</text>
+    <text x="80" y="129">id =</text><text x="220" y="129">name ~</text><text x="380" y="129">address ↓</text><text x="540" y="129">tags ↓</text><text x="690" y="129">manager +</text>
+    <text x="320" y="219">city =</text><text x="440" y="219">zip −</text>
+    <text x="500" y="269">[0] =</text><text x="590" y="269">[1] ~</text><text x="680" y="269">[2] +</text>
+  </g>
+  <g font-size="12" style="fill:var(--muted)">
+    <text x="20" y="190">= equal (leaf, no output)</text><text x="20" y="208">~ changed   − removed   + added</text><text x="20" y="226">↓ both sides are containers: recurse</text>
+  </g>
+</svg>
+</div>
+<figcaption>Each call compares one pair of values at one path. Primitives (or different types) are leaves: equal or "changed". Two objects or two arrays recurse over the union of their keys. A key on one side only is "added" or "removed" and the walk does not go deeper. Output: <code>name</code> changed, <code>address.zip</code> removed, <code>tags[1]</code> changed, <code>tags[2]</code> added, <code>manager</code> added.</figcaption>
+</figure>
+<p>Every recursive tree algorithm in this lesson has the same three-part shape. Learn the shape, and the problems become fill-in-the-blanks:</p>
+<ol>
+<li><strong>Base case:</strong> what is a leaf here? (Primitive, empty array, node with no children, <code>null</code>.)</li>
+<li><strong>Recursive case:</strong> how do I split into children, and how do I combine their results? (Concatenate lists, AND booleans, sum numbers, build a new object.)</li>
+<li><strong>State passed down:</strong> what does a child need to know? (The path so far, the depth, a visited set.)</li>
+</ol>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Flatten a nested array, recursively and with an explicit stack</h3>
+<pre><code>function flattenDeep(arr: readonly unknown[], depth = Infinity): unknown[] {
+  const out: unknown[] = [];
+  for (const item of arr) {
+    if (Array.isArray(item) &amp;&amp; depth &gt; 0) out.push(...flattenDeep(item, depth - 1)); // recursive case
+    else out.push(item);                                                            // base case: leaf
+  }
+  return out;
+}
+
+// Same result without recursion: no stack-overflow risk on very deep input.
+function flattenIterative(arr: readonly unknown[]): unknown[] {
+  const stack: unknown[] = [...arr];
+  const out: unknown[] = [];
+  while (stack.length) {
+    const item = stack.pop();
+    if (Array.isArray(item)) stack.push(...item); // expand in place
+    else out.push(item);
+  }
+  return out.reverse(); // we popped from the end, so restore order
+}
+// flattenDeep([1, [2, [3, [4]]], 5]) → [1, 2, 3, 4, 5]   built-in: arr.flat(Infinity)
+// O(total elements) time, O(depth) stack (recursive) or O(total) heap (iterative).</code></pre>
+<p>Know the built-in (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/flat"><code>Array.prototype.flat</code></a>) and say so, then implement it anyway: the interviewer wants the recursion. One caveat: <code>out.push(...bigArray)</code> spreads into function arguments, which has its own engine limit for huge arrays; a loop of <code>push</code> calls avoids it.</p>
+
+<p>Trace of <code>flattenIterative([1, [2, 3], 4])</code> (top of the stack on the right):</p>
+<table>
+<tr><th>Popped</th><th>Action</th><th><code>stack</code> after</th><th><code>out</code> after</th></tr>
+<tr><td>start</td><td>copy the input</td><td>1, [2,3], 4</td><td></td></tr>
+<tr><td>4</td><td>leaf</td><td>1, [2,3]</td><td>4</td></tr>
+<tr><td>[2,3]</td><td>push its items</td><td>1, 2, 3</td><td>4</td></tr>
+<tr><td>3</td><td>leaf</td><td>1, 2</td><td>4 3</td></tr>
+<tr><td>2</td><td>leaf</td><td>1</td><td>4 3 2</td></tr>
+<tr><td>1</td><td>leaf</td><td>empty</td><td>4 3 2 1 → reversed: 1 2 3 4</td></tr>
+</table>
+
+<h3><span class="tier t1">Trivial</span>Flatten an object to dotted paths (forms, i18n keys, query strings)</h3>
+<pre><code>function isPlainObject(v: unknown): v is Record&lt;string, unknown&gt; {
+  if (v === null || typeof v !== 'object') return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;   // excludes Date, Map, class instances
+}
+
+function flattenObject(obj: Record&lt;string, unknown&gt;, prefix = '', out: Record&lt;string, unknown&gt; = {}) {
+  for (const [key, value] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${key}` : key;
+    if (isPlainObject(value) &amp;&amp; Object.keys(value).length) flattenObject(value, path, out);
+    else out[path] = value;
+  }
+  return out;
+}
+// flattenObject({ a: 1, b: { c: 2, d: { e: 3 } } }) → { a: 1, 'b.c': 2, 'b.d.e': 3 }</code></pre>
+<details class="ask example"><summary>what a prototype check tells apart</summary><pre><code>Object.getPrototypeOf({}) === Object.prototype;          // true: plain
+Object.getPrototypeOf(new Date()) === Object.prototype;  // false
+Object.getPrototypeOf([]) === Object.prototype;          // false (Array.prototype)</code></pre></details>
+
+<h3><span class="tier t2">Intermediate</span>Deep equal (the boolean cousin of diff)</h3>
+<div class="plain"><p><strong>Deep equal</strong> asks "do these two look the same all the way down?". <code>===</code> only asks "are these the very same object?".</p></div>
+<pre><code>function deepEqual(a: unknown, b: unknown, seen = new WeakMap&lt;object, object&gt;()): boolean {
+  if (Object.is(a, b)) return true;                        // same ref, same primitive, NaN
+  if (a instanceof Date &amp;&amp; b instanceof Date) return a.getTime() === b.getTime();
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Object.getPrototypeOf(a) !== Object.getPrototypeOf(b)) return false;
+  if (seen.get(a) === b) return true;                       // already comparing this pair: cycle
+  seen.set(a, b);
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) =&gt; Object.hasOwn(b, k) &amp;&amp; deepEqual((a as any)[k], (b as any)[k], seen));
+}
+// Short-circuits on the first difference: O(n) worst case, often much less.</code></pre>
+<p>Why not <code>JSON.stringify(a) === JSON.stringify(b)</code>? Key order matters (<code>{a:1,b:2}</code> vs <code>{b:2,a:1}</code> are "different"), <code>undefined</code> and functions vanish, <code>NaN</code> becomes <code>null</code>, <code>Date</code> becomes a string, <code>Map</code>/<code>Set</code> become <code>{}</code>, and cycles throw. Say this list; it is a favourite follow-up (lesson <span data-ln="0006">6</span> covers the copy side).</p>
+<details class="ask example"><summary>what JSON.stringify loses</summary><pre><code>JSON.stringify({ u: undefined, n: NaN, m: new Map([[1, 2]]) });
+// '{"n":null,"m":{}}'   u vanished, NaN became null, the Map is empty
+JSON.stringify(new Date(0)); // '"1970-01-01T00:00:00.000Z"' (a string now)</code></pre></details>
+
+<details class="ask"><summary>Why does <code>deepEqual</code> compare prototypes and key counts?</summary>
+<p>Prototypes stop a class instance or <code>Date</code> passing as a plain object with the same keys. The key count stops <code>b</code> having extra keys that the loop over <code>a</code> would never look at.</p></details>
+<details class="ask"><summary>What does this <code>deepEqual</code> get wrong?</summary>
+<code>Map</code> and <code>Set</code> have no own enumerable keys, so two different Maps compare as <strong>equal</strong>. Symbol keys are ignored too. Say the limits out loud, or add the Map and Set branches from the follow-up at the end of the lesson.</details>
+
+<h3><span class="tier t2">Intermediate</span>Build a tree from a flat list (menus, comments, org charts, file trees)</h3>
+<p>APIs and databases return rows with <code>parentId</code>; the UI needs nested children. Naive: for each node, <code>filter</code> the whole list for its children: O(n²). Optimal: index by id in a <code>Map</code> first, then attach each node to its parent in one pass: O(n). Order of rows does not matter because every node exists in the map before any linking.</p>
+<pre><code>type Row = { id: number; parentId: number | null; label: string };
+type TreeNode = Row &amp; { children: TreeNode[] };
+
+function buildTree(rows: readonly Row[]): TreeNode[] {
+  const byId = new Map&lt;number, TreeNode&gt;();
+  for (const row of rows) byId.set(row.id, { ...row, children: [] });  // pass 1: index
+
+  const roots: TreeNode[] = [];
+  for (const node of byId.values()) {                                 // pass 2: link
+    const parent = node.parentId === null ? undefined : byId.get(node.parentId);
+    if (parent) parent.children.push(node);
+    else roots.push(node);           // real root, or orphan whose parent is missing
+  }
+  return roots;
+}
+// O(n) time, O(n) space. Clarify: what to do with orphans and with cycles (a → b → a)?</code></pre>
+<p>Clarifying questions here: can rows arrive in any order (yes, handled), what happens to orphans (here they become roots; alternatives: drop or throw), can data contain a cycle (then no node in the cycle is reachable from a root: detect with the colouring DFS covered later, in <a href="0019-stacks-queues-graphs.html#cycles">lesson <span data-ln="0019">24</span></a>), and should children be sorted (sort each <code>children</code> array afterwards by an <code>order</code> field).</p>
+
+<p>The two passes on three rows, given out of order:</p>
+<table>
+<tr><th>Step</th><th><code>byId</code> knows</th><th><code>roots</code></th></tr>
+<tr><td>pass 1: index <code>{3, parent 2}</code>, <code>{1, null}</code>, <code>{2, parent 1}</code></td><td>3, 1, 2 (no children yet)</td><td></td></tr>
+<tr><td>link 3</td><td>2 gets child 3</td><td></td></tr>
+<tr><td>link 1</td><td></td><td>1</td></tr>
+<tr><td>link 2</td><td>1 gets child 2 (which already holds 3)</td><td>1</td></tr>
+</table>
+
+<h3><span class="tier t2">Intermediate</span>Traverse it: DFS (recursive and iterative), BFS by level, path to a node</h3>
+<div class="plain"><p><strong>DFS</strong> finishes one branch before starting the next (a stack or recursion). <strong>BFS</strong> finishes one level before going deeper (a queue). Both containers are covered later, in <a href="0019-stacks-queues-graphs.html#three">lesson <span data-ln="0019">24</span></a>.</p></div>
+<pre><code>function dfsLabels(nodes: readonly TreeNode[]): string[] {
+  const out: string[] = [];
+  const visit = (n: TreeNode): void =&gt; {
+    out.push(n.label);            // pre-order: parent before children
+    n.children.forEach(visit);
+  };
+  nodes.forEach(visit);
+  return out;
+}
+
+function dfsIterative(nodes: readonly TreeNode[]): string[] {
+  const out: string[] = [];
+  const stack = [...nodes].reverse();          // reverse so the first root pops first
+  while (stack.length) {
+    const n = stack.pop()!;
+    out.push(n.label);
+    for (let i = n.children.length - 1; i &gt;= 0; i--) stack.push(n.children[i]);
+  }
+  return out;
+}
+
+function bfsLevels(nodes: readonly TreeNode[]): string[][] {
+  const levels: string[][] = [];
+  let level = [...nodes];
+  while (level.length) {
+    levels.push(level.map((n) =&gt; n.label));
+    level = level.flatMap((n) =&gt; n.children);   // next frontier
+  }
+  return levels;
+}
+
+// Breadcrumbs: the path of labels from a root to the node with this id.
+function findPath(nodes: readonly TreeNode[], id: number): string[] | null {
+  for (const n of nodes) {
+    if (n.id === id) return [n.label];
+    const sub = findPath(n.children, id);
+    if (sub) return [n.label, ...sub];
+  }
+  return null;
+}</code></pre>
+<table>
+<tr><th></th><th>DFS (stack / recursion)</th><th>BFS (queue / levels)</th></tr>
+<tr><td>Visit order</td><td>Down one branch first</td><td>Level by level</td></tr>
+<tr><td>Extra memory</td><td>O(height)</td><td>O(widest level)</td></tr>
+<tr><td>Use for</td><td>Serialise/clone/diff, path to a node, post-order cleanup (destroy children first)</td><td>Shortest path in unweighted graphs, "nearest" match, render by level, depth limits</td></tr>
+</table>
+
+<details class="ask"><summary>Turn the recursive DFS into a loop. What must you watch?</summary>
+<p>A stack pops the last thing pushed, so push the children in reverse order to visit them left to right. Post-order is harder: push each node with a "children done" flag, or record pre-order with children reversed and reverse the output.</p></details>
+
+<h3><span class="tier t3">Advanced</span>Deep clone with cycles (the recursive half of lesson <span data-ln="0006">6</span>)</h3>
+<p class="muted">Reminders: a <code>WeakMap</code> holds its keys weakly, so it does not keep objects alive (<a href="0049-browser-memory-leaks.html#weak">weak references, lesson <span data-ln="0049">19</span></a>); a prototype is where methods of a class instance live (<a href="0005-prototypes-classes.html#model">prototypes, lesson <span data-ln="0005">4</span></a>).</p>
+<pre><code>function deepClone&lt;T&gt;(value: T, seen = new WeakMap&lt;object, unknown&gt;()): T {
+  if (value === null || typeof value !== 'object') return value;   // primitives, functions as-is
+  if (seen.has(value)) return seen.get(value) as T;                  // cycle or shared ref
+  if (value instanceof Date) return new Date(value.getTime()) as T;
+  if (value instanceof Map) {
+    const out = new Map();
+    seen.set(value, out);
+    value.forEach((v, k) =&gt; out.set(deepClone(k, seen), deepClone(v, seen)));
+    return out as T;
+  }
+  if (value instanceof Set) {
+    const out = new Set();
+    seen.set(value, out);
+    value.forEach((v) =&gt; out.add(deepClone(v, seen)));
+    return out as T;
+  }
+  const out: any = Array.isArray(value) ? [] : Object.create(Object.getPrototypeOf(value));
+  seen.set(value, out);                       // register BEFORE recursing, or cycles loop forever
+  for (const key of Reflect.ownKeys(value)) out[key] = deepClone((value as any)[key], seen);
+  return out;
+}</code></pre>
+<p>In production use <a href="https://developer.mozilla.org/en-US/docs/Web/API/structuredClone"><code>structuredClone</code></a> (Baseline since March 2022; handles cycles, <code>Map</code>, <code>Set</code>, <code>Date</code>), and know its limits: functions and DOM nodes throw <code>DataCloneError</code>, and class instances come back as plain objects. The hand-written version above keeps prototypes, which is the point of writing it.</p>
+<details class="ask example"><summary>what structuredClone keeps and drops</summary><pre><code>class Point { x = 1; len() { return this.x; } }
+const c = structuredClone({ p: new Point(), d: new Date(0) });
+console.log(c.d instanceof Date);  // true
+console.log(c.p instanceof Point); // false: a plain { x: 1 }, len() is gone</code></pre></details>
+
+<h3><span class="tier t3">Advanced</span>Walking the DOM</h3>
+<p class="muted">Reminder: the DOM is the browser's tree of objects for the page; <code>children</code> lists element children only, not text (<a href="0009-dom-events.html#model">DOM and events, lesson <span data-ln="0009">13</span></a>).</p>
+<pre><code>// Recursive: every element under root, depth-first, pre-order
+function walk(el: Element, visit: (el: Element, depth: number) =&gt; void, depth = 0): void {
+  visit(el, depth);
+  for (const child of el.children) walk(child, visit, depth + 1);
+}
+
+// Built-in iterator: no recursion, can filter by node type and skip subtrees
+const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+const texts: string[] = [];
+while (walker.nextNode()) texts.push(walker.currentNode.textContent ?? '');</code></pre>
+<p><code>document.createTreeWalker(root, whatToShow, filter)</code> iterates in document order; a filter returning <code>FILTER_REJECT</code> skips a whole subtree, <code>FILTER_SKIP</code> only the node (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Document/createTreeWalker">MDN</a>). <code>querySelectorAll('*')</code> also returns elements in document order (pre-order DFS). Use these for "count all text nodes", "find all focusable elements" (focus traps, <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>) and "highlight search matches".</p>
+
+<h2 id="c1-problem"><span class="secno">5. </span>C1: compare two nested objects and list what changed</h2>
+<p class="note"><strong>Prompt:</strong> "Write a function that compares two nested objects and identifies the changed properties." Set a 20-minute timer. Clarify, write examples, then code. Solution below.</p>
+<h3>Clarifying questions worth asking</h3>
+<ul>
+<li><strong>Output shape:</strong> a boolean? A list of changed paths? A list of <code>{ path, kind, before, after }</code>? A nested "diff object"? (Propose the list: it is easy to test, render and send.)</li>
+<li><strong>Path format:</strong> <code>'address.zip'</code> and <code>'tags[1]'</code>, or arrays of segments <code>['tags', 1]</code>? (Segments are unambiguous when keys contain dots.)</li>
+<li><strong>Added vs removed vs changed:</strong> report them separately? Is <code>{ a: undefined }</code> different from <code>{}</code>? (I treat a present key with value <code>undefined</code> as present.)</li>
+<li><strong>Arrays:</strong> compare by index, or as sets, or by an <code>id</code> field (moves)? Index is the default; ask.</li>
+<li><strong>Special values:</strong> <code>Date</code> by time, <code>NaN</code> equal to <code>NaN</code>, <code>0</code> vs <code>-0</code>? <code>Map</code>/<code>Set</code>/class instances in scope?</li>
+<li><strong>Size and shape:</strong> can there be cycles or very deep nesting? Is it JSON (from an API) or arbitrary objects?</li>
+</ul>
+<h3>Examples and edge cases</h3>
+<table>
+<tr><th>Before → after</th><th>Expected</th></tr>
+<tr><td><code>{ a: 1 }</code> → <code>{ a: 1 }</code></td><td><code>[]</code></td></tr>
+<tr><td><code>{ name: 'Ana' }</code> → <code>{ name: 'Ana Smith' }</code></td><td><code>changed name</code></td></tr>
+<tr><td><code>{ address: { zip: 'E1' } }</code> → <code>{ address: {} }</code></td><td><code>removed address.zip</code></td></tr>
+<tr><td><code>{ tags: ['a'] }</code> → <code>{ tags: ['a', 'b'] }</code></td><td><code>added tags[1]</code></td></tr>
+<tr><td><code>{ a: [1] }</code> → <code>{ a: { 0: 1 } }</code></td><td><code>changed a</code> (array vs object is a type change, do not recurse)</td></tr>
+<tr><td><code>{ d: new Date(1) }</code> → <code>{ d: new Date(1) }</code></td><td><code>[]</code> (different references, same time)</td></tr>
+<tr><td><code>{ x: NaN }</code> → <code>{ x: NaN }</code></td><td><code>[]</code> (<code>===</code> would wrongly report a change)</td></tr>
+<tr><td><code>a.self = a</code>, <code>b.self = b</code></td><td>terminates; reports only real differences</td></tr>
+</table>
+<h3>Brute force, then the real solution</h3>
+<p><strong>Brute force:</strong> <code>JSON.stringify(a) === JSON.stringify(b)</code> answers "equal or not" but not <em>what</em> changed, depends on key order, and throws on cycles. <strong>Shape-flattening approach:</strong> flatten both objects to <code>path → value</code> maps (the <code>flattenObject</code> above), then compare the two maps key by key: O(n) and easy to explain, but you lose the "the whole subtree was added" grouping. <strong>Recursive walk</strong> (below) is the expected answer: O(n + m) over the nodes of both inputs, with O(depth) stack.</p>
+<details><summary>Show solution (TypeScript)</summary>
+<pre><code>type Key = string | number;
+type Change =
+  | { kind: 'added'; path: string; after: unknown }
+  | { kind: 'removed'; path: string; before: unknown }
+  | { kind: 'changed'; path: string; before: unknown; after: unknown };
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+function formatPath(path: readonly Key[]): string {
+  return path.reduce&lt;string&gt;((acc, key) =&gt; {
+    if (typeof key === 'number') return `${acc}[${key}]`;
+    if (IDENTIFIER.test(key)) return acc ? `${acc}.${key}` : key;
+    return `${acc}[${JSON.stringify(key)}]`;                 // keys like "x-y" or "a.b"
+  }, '');
+}
+
+function diff(a: unknown, b: unknown): Change[] {
+  const changes: Change[] = [];
+  const visited = new WeakMap&lt;object, WeakSet&lt;object&gt;&gt;(); // pairs on the current path
+
+  const walk = (x: unknown, y: unknown, path: Key[]): void =&gt; {
+    if (Object.is(x, y)) return;                              // identical: NaN-safe, -0-aware
+    const at = formatPath(path);
+
+    if (x instanceof Date &amp;&amp; y instanceof Date) {
+      if (x.getTime() !== y.getTime()) changes.push({ kind: 'changed', path: at, before: x, after: y });
+      return;
+    }
+    const bothArrays = Array.isArray(x) &amp;&amp; Array.isArray(y);
+    const bothObjects = isPlainObject(x) &amp;&amp; isPlainObject(y);
+    if (!bothArrays &amp;&amp; !bothObjects) {                        // leaf or type change
+      changes.push({ kind: 'changed', path: at, before: x, after: y });
+      return;
+    }
+
+    const xo = x as Record&lt;string, unknown&gt;;
+    const yo = y as Record&lt;string, unknown&gt;;
+    let pairs = visited.get(xo);
+    if (pairs?.has(yo)) return;                                // cycle: this pair is in progress
+    if (!pairs) visited.set(xo, (pairs = new WeakSet()));
+    pairs.add(yo);
+
+    const keys = new Set([...Object.keys(xo), ...Object.keys(yo)]); // union, insertion-ordered
+    for (const k of keys) {
+      const next = [...path, bothArrays ? Number(k) : k];
+      const inX = Object.hasOwn(xo, k);
+      const inY = Object.hasOwn(yo, k);
+      if (inX &amp;&amp; !inY) changes.push({ kind: 'removed', path: formatPath(next), before: xo[k] });
+      else if (!inX &amp;&amp; inY) changes.push({ kind: 'added', path: formatPath(next), after: yo[k] });
+      else walk(xo[k], yo[k], next);
+    }
+    pairs.delete(yo);                                          // done: the same pair elsewhere is reported again
+  };
+
+  walk(a, b, []);
+  return changes;
+}</code></pre>
+<p><strong>Run it on the example:</strong></p>
+<pre><code>const before = { id: 7, name: 'Ana', address: { city: 'London', zip: 'E1' },
+                 tags: ['admin', 'ops'], joined: new Date('2024-01-01'), score: NaN };
+const after  = { id: 7, name: 'Ana Smith', address: { city: 'London' },
+                 tags: ['admin', 'dev', 'oncall'], joined: new Date('2024-01-01'), score: NaN,
+                 manager: { id: 3 } };
+diff(before, after);
+// [ { kind: 'changed', path: 'name',        before: 'Ana', after: 'Ana Smith' },
+//   { kind: 'removed', path: 'address.zip', before: 'E1' },
+//   { kind: 'changed', path: 'tags[1]',     before: 'ops', after: 'dev' },
+//   { kind: 'added',   path: 'tags[2]',     after: 'oncall' },
+//   { kind: 'added',   path: 'manager',     after: { id: 3 } } ]</code></pre>
+<p><strong>Complexity:</strong> O(n + m) time over the nodes of both inputs for tree-shaped data (the visited map only stops cycles; a sub-object shared by several keys is walked again under each path, so that every change gets its path), O(d) call-stack depth plus O(n) for the key sets and results. <strong>Design choices to name:</strong> <code>Object.is</code> for leaves (NaN, -0), <code>Date</code> by timestamp, type changes reported at the parent path without recursing, added/removed subtrees reported once rather than leaf by leaf, cycles tracked per <em>pair</em> (not per object, because the same object can legitimately be compared against two different partners).</p>
+<details class="ask"><summary>Why remove the pair from <code>visited</code> after walking it?</summary>
+<p>The guard exists only to stop a loop, so it needs to remember the pairs on the <em>current path</em>. If pairs stayed marked for ever, <code>{ x: s1, y: s1 }</code> against <code>{ x: s2, y: s2 }</code> would report the difference under <code>x</code> and silently skip <code>y</code>. The price: heavily shared structures can be walked many times.</p></details>
+
+</details>
+
+<details class="ask"><summary>Why <code>Object.is</code> and not <code>===</code> for the leaves?</summary>
+<code>NaN === NaN</code> is false, so every <code>NaN</code> field would be reported as changed. <code>Object.is</code> treats it as equal. It also separates <code>0</code> and <code>-0</code>; if the product does not care, say so and special-case it.</details>
+<details class="ask"><summary>Why take the union of both key sets?</summary>
+<p>Looping over only <code>a</code>'s keys finds removals and changes but never additions. The union, held in a <code>Set</code> so shared keys appear once, covers all three kinds.</p></details>
+
+<h3>Variants interviewers ask next</h3>
+<details><summary>"Arrays of entities: report added, removed, moved and changed by id" (the trackBy version)</summary>
+<p>Index-based diff reports every element after an insertion as "changed". With an identity key, diff by id instead. This is exactly what <code>@for ... track</code> and React's <code>key</code> let the framework do.</p>
+<pre><code>function keyedDiff&lt;T extends { id: string }&gt;(prev: readonly T[], next: readonly T[]) {
+  const prevById = new Map(prev.map((item, index) =&gt; [item.id, { item, index }]));
+  const nextIds = new Set(next.map((item) =&gt; item.id));
+  const result = { added: [] as string[], removed: [] as string[], moved: [] as string[], changed: [] as string[] };
+  next.forEach((item, index) =&gt; {
+    const old = prevById.get(item.id);
+    if (!old) { result.added.push(item.id); return; }
+    if (old.index !== index) result.moved.push(item.id);
+    if (diff(old.item, item).length) result.changed.push(item.id);
+  });
+  for (const item of prev) if (!nextIds.has(item.id)) result.removed.push(item.id);
+  return result;
+}
+// O(n + m) plus the per-item diffs. "Moved" here is naive (any index shift); real list differs
+// (Angular's IterableDiffer, React) compute a minimal set of moves.</code></pre></details>
+<details><summary>"Turn the diff into a patch you can send to the server or apply"</summary>
+<p>Map each change to a JSON Patch operation: added → <code>add</code>, removed → <code>remove</code>, changed → <code>replace</code>, with paths as JSON Pointers (<code>/tags/1</code>, with <code>~</code> and <code>/</code> escaped as <code>~0</code>/<code>~1</code>) (<a href="https://www.rfc-editor.org/rfc/rfc6902">RFC 6902</a>, <a href="https://www.rfc-editor.org/rfc/rfc6901">RFC 6901</a>). Real use: PATCH requests that send only edited fields of a big form, audit logs ("who changed what"), optimistic updates you can roll back. Apply with the <code>set</code>-by-path utility covered later, in <a href="0021-build-it-yourself-utilities.html#get-set">lesson <span data-ln="0021">26</span></a>; for removals of array items, apply in descending index order.</p></details>
+<details><summary>"The objects can be 50 levels deep, or hostile. Make it safe."</summary>
+<p>Convert the recursion to an explicit stack of <code>[x, y, path]</code> frames (same pattern as <code>flattenIterative</code>), so depth is bounded by heap, not the call stack. Also cap total nodes visited, and never treat <code>__proto__</code> as an ordinary key when <em>applying</em> a patch (prototype pollution, <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p></details>
+<details><summary>"Only report leaf paths, never whole subtrees"</summary>
+<p>When a key exists on one side only and its value is a container, recurse against an empty container of the same type (<code>{}</code> or <code>[]</code>) instead of emitting one change. The output gets longer but is directly usable as a list of form fields.</p></details>
+
+<div class="angular"><p>Diffing is the core of every UI framework, which is why interviewers like C1. Angular's <code>KeyValueDiffers</code> and <code>IterableDiffers</code> are "repositories of diffing strategies" used by <code>NgClass</code>, <code>NgStyle</code> and the old <code>NgFor</code> (<a href="https://angular.dev/api/core/KeyValueDiffers">Angular API</a>); the built-in <code>@for</code> block's <code>track</code> expression is the keyed diff above. Default change detection compares template bindings by <em>reference</em> per cycle, and <code>OnPush</code> only re-checks a component when an input reference changes, which is why immutable updates matter (<a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>): a deep diff on every cycle would be O(size of state) each time. React does the same with a virtual tree: its reconciliation compares element types and keys level by level instead of a full tree diff, see the <a href="../React/lessons/0006-reconciliation-keys-state-identity.html">React course: reconciliation, keys and state identity</a>. Practical Angular uses of a deep diff: "unsaved changes?" guards on reactive forms (compare <code>form.getRawValue()</code> with the loaded model), sending minimal PATCH payloads, and audit trails.</p></div>
+
+<h2 id="iterative"><span class="secno">6. </span>Recursive or iterative?</h2>
+<table>
+<tr><th>Prefer recursion when…</th><th>Prefer an explicit stack/queue when…</th></tr>
+<tr><td>The data is a tree of bounded, modest depth (JSON from your API, menus, component trees).</td><td>Depth is unbounded or attacker-controlled (user-uploaded JSON, linked lists of 100k nodes).</td></tr>
+<tr><td>The code reads like the definition (diff, clone, equal, post-order cleanup).</td><td>You need BFS (a queue), or need to pause/resume (generators, chunked work that yields to the main thread, <a href="0001-event-loop.html#tiers">lesson <span data-ln="0001">7</span></a>).</td></tr>
+<tr><td>In the interview, by default: it is faster to write and explain.</td><td>The interviewer asks "what if it is a million levels deep?": that is the cue.</td></tr>
+</table>
+
+<h2 id="predict"><span class="secno">7. </span>Predict the output</h2>
+<div class="predict" data-answer="false true">
+<pre><code>console.log(JSON.stringify({ a: 1, b: 2 }) === JSON.stringify({ b: 2, a: 1 }));
+console.log(JSON.stringify({ a: undefined }) === JSON.stringify({}));</code></pre>
+<div class="why">String keys serialise in creation order, so equal objects can produce different strings. <code>undefined</code> properties are dropped, so different objects can produce the same string. Two reasons <code>JSON.stringify</code> is not deep equality.</div></div>
+
+<div class="predict" data-answer="3 2 1 1 2 3">
+<pre><code>function f(n) {
+  if (n === 0) return;
+  console.log(n);
+  f(n - 1);
+  console.log(n);
+}
+f(3);</code></pre>
+<div class="why">Code before the recursive call runs on the way down (pre-order); code after it runs on the way back up, as frames pop (post-order).</div></div>
+
+<div class="predict" data-answer="true false">
+<pre><code>console.log(Object.is(NaN, NaN), Object.is(0, -0));</code></pre>
+<div class="why"><code>Object.is</code> is SameValue: NaN equals itself, and +0 and -0 differ. That is why the diff uses it for leaves.</div></div>
+
+<div class="predict" data-answer="A,B,D,C A,B,C,D">
+<pre><code>const tree = { v: 'A', kids: [{ v: 'B', kids: [{ v: 'D', kids: [] }] }, { v: 'C', kids: [] }] };
+const dfs = (n) =&gt; [n.v, ...n.kids.flatMap(dfs)];
+const bfs = (root) =&gt; { const out = [], q = [root];
+  for (let i = 0; i &lt; q.length; i++) { out.push(q[i].v); q.push(...q[i].kids); } return out; };
+console.log(String(dfs(tree)), String(bfs(tree)));</code></pre>
+<div class="why">DFS finishes B's subtree (D) before C. BFS visits level 1 (B, C) before level 2 (D). Note the BFS uses a read index instead of <code>shift()</code>.</div></div>
+
+<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Why does the diff track visited <em>pairs</em> rather than visited objects?</p>
+<button>A WeakSet cannot store objects that are arrays</button>
+<button>Pairs are faster to hash than individual objects</button>
+<button data-correct>One object may be compared with different partners</button>
+<button>Tracking objects would make the diff report cycles</button>
+<div class="why">Shared references are legal: the same sub-object can sit under two keys on the left and be compared with two different objects on the right. Marking the object alone would skip the second comparison and miss real changes.</div></div>
+
+<div class="q"><p>2. Building a tree from n rows with parentId. Best approach and cost?</p>
+<button>Filter the children of every row: O(n²) total</button>
+<button data-correct>Map rows by id, then link parents: O(n)</button>
+<button>Sort by parentId, then nest: O(n log n)</button>
+<button>Recurse from roots using find: O(n log n)</button>
+<div class="why">Two linear passes: create all nodes in a Map, then push each into its parent's <code>children</code>. Order of input rows does not matter.</div></div>
+
+<div class="q"><p>3. Which input should push you from recursion to an explicit stack?</p>
+<button>The component tree of any Angular app</button>
+<button>A config object from your own backend</button>
+<button>A dropdown menu with three nested sub-levels</button>
+<button data-correct>A JSON upload from users, unbounded depth</button>
+<div class="why">Recursion depth is limited by the engine's call stack (about ten thousand frames, engine-specific). Unbounded or hostile depth should use a heap-allocated stack.</div></div>
+
+<div class="q"><p>4. Diffing <code>{ a: [1] }</code> against <code>{ a: { 0: 1 } }</code> should report…</p>
+<button data-correct>a changed, since array versus object changes type</button>
+<button>nothing, both containers hold one at key zero</button>
+<button>a[0] changed, since the container types are compared</button>
+<button>a removed and re-added, since types never match</button>
+<div class="why">Recursing into mismatched container types would hide a real change in shape. Report the type change at the parent path.</div></div>
+
+<div class="q"><p>5. What is the space complexity of a recursive DFS over a tree of height h?</p>
+<button>O(1) since the recursion allocates no new arrays</button>
+<button>O(n) always, whatever the shape of the tree</button>
+<button data-correct>O(h) stack frames, up to O(n) when skewed</button>
+<button>O(log n) always, as trees are always balanced</button>
+<div class="why">Each pending call holds a frame. A balanced tree has h ≈ log n; a linked-list-shaped tree has h = n.</div></div>
+
+<h2 id="answer"><span class="secno">9. </span>Your spoken answer</h2>
+<p>Say your version out loud first (three minutes, as if screen-sharing), then compare.</p>
+<details><summary>Show the model answer (C1)</summary>
+<div class="answer" id="c1">
+<p>"Let me agree the output first: I will return a flat list of changes, each with a path like <code>address.zip</code> or <code>tags[1]</code>, a kind (added, removed or changed) and the before/after values. Arrays compared by index unless you want identity-based matching. Dates compare by time, NaN equals NaN. Are cycles possible? I will handle them anyway.</p>
+<p>A quick check like <code>JSON.stringify</code> equality only says equal or not, depends on key order and throws on cycles, so I will do a recursive walk over both objects at once.</p>
+<p>The walk takes two values and the current path. Base cases: if <code>Object.is</code> says they are the same, nothing to report. Two dates: compare timestamps. If they are not both arrays or both plain objects, it is a leaf or a type change, so I record 'changed' at this path. Otherwise I take the union of both key sets: a key only on the left is 'removed', only on the right is 'added', and on both sides I recurse with the path extended. For cycles I keep a WeakMap of pairs already being compared and stop if I see a pair again.</p>
+<p>[codes it, then runs the example] Complexity is linear in the total number of nodes of both inputs, with stack depth equal to nesting depth. If depth were unbounded I would switch to an explicit stack.</p>
+<p>Extensions: for arrays of entities I would diff by id, which is what Angular's <code>track</code> and React's keys do, so I can report moves instead of a cascade of index changes. And the list maps directly onto JSON Patch operations, which is how I would send a minimal PATCH or build an 'unsaved changes' guard."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"How would you test this function?"</summary>
+<p>Table-driven unit tests (Jasmine <code>it</code> per row or a loop over cases): identical inputs → empty; each kind once at top level and nested; arrays growing and shrinking; type changes; Date, NaN, -0; keys needing bracket notation; cycles; a property test comparing <code>diff(a, b).length === 0</code> with <code>deepEqual(a, b)</code> on random objects.</p></details>
+<details><summary>"What is the difference between a deep diff and what React or Angular do?"</summary>
+<p>Frameworks avoid general deep diffs because they are O(size) every time. Angular compares bindings by reference per check (and <code>OnPush</code>/signals skip whole subtrees); React compares element type and key at each level and re-renders subtrees it cannot match, a heuristic O(n) instead of the O(n³) optimal tree edit distance (<a href="https://legacy.reactjs.org/docs/reconciliation.html">React docs: reconciliation</a>).</p></details>
+<details><summary>"Can you make <code>deepEqual</code> handle Map and Set?"</summary>
+<p>Map: same size, and for each <code>[k, v]</code> the other has <code>k</code> (by SameValueZero, so object keys must be the same reference) and <code>deepEqual(v, other.get(k))</code>. Set of primitives: same size and every value <code>has</code>. Set of objects: O(n²) matching, or canonicalise each element first. Saying "Set equality of objects is genuinely hard" is the honest senior answer.</p></details>
+<details><summary>"Why does <code>deepClone</code> register the copy in the WeakMap before recursing?"</summary>
+<p>Because a child may point back to the parent. If the copy is registered only after its children are cloned, the child's back-reference would start cloning the parent again, forever. Registering first means the back-reference finds the (still incomplete) copy and links to it.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Glossary/Recursion">MDN: Recursion</a>; for the framework angle, <a href="https://angular.dev/guide/templates/control-flow">Angular control flow (<code>track</code>)</a> and <a href="../React/lessons/0006-reconciliation-keys-state-identity.html">React course: reconciliation</a>.</li>
+<li>Practise: LeetCode 104 (max depth), 102 (level order), 100 (same tree), 339 (nested list weight sum); implement <code>unflattenObject</code> (the inverse of <code>flattenObject</code>).</li>
+<li>Previous: <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">22</span>, Big-O and hash maps</a>. Next: <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span>, stacks, queues and graphs</a>. Copy/equality theory: <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span></a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "make me diff an object with Maps inside" or "time me on C1 again with a twist".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

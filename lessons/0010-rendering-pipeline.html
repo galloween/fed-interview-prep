@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>11 · The rendering pipeline</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 11</span><!--/crumbs--> · supports "what happens when you type a URL", "reflow vs repaint", "why is my animation janky"</p>
+<h1>The rendering pipeline: from bytes to pixels</h1>
+<p><strong>Today's win:</strong> for any style change you can say which pipeline stages it triggers (style, layout, paint, composite), spot and fix layout thrashing in a code review, choose between <code>async</code>, <code>defer</code> and module scripts with reasons, and explain the critical rendering path in interview vocabulary.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://web.dev/articles/rendering-performance">web.dev: Rendering performance</a> (the pixel pipeline) and <a href="https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/Critical_rendering_path">MDN: Critical rendering path</a>. Cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>DOM / CSSOM</dt><dd>The parsed trees of the HTML and the CSS. HTML parses incrementally; CSS must be parsed completely before the browser can trust any computed style, which is why CSS is render-blocking (<a href="https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/Critical_rendering_path">MDN: CRP</a>).</dd>
+<dt>Render tree <span class="d">(a.k.a. layout tree, box tree)</span></dt><dd>The visible nodes with their computed styles. <code>display: none</code> elements are absent; <code>visibility: hidden</code> ones are present (they take space).</dd>
+<dt>Style (recalculate style)</dt><dd>Matching selectors and computing final values for each element. Cost grows with the number of elements affected and selector complexity (<a href="https://web.dev/articles/reduce-the-scope-and-complexity-of-style-calculations">web.dev</a>).</dd>
+<dt>Layout <span class="d">(Firefox: reflow)</span></dt><dd>Computing geometry: the position and size of every box. Usually whole-document in scope, because one box's size can move its neighbours (<a href="https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing">web.dev</a>).</dd>
+<dt>Paint / raster</dt><dd>Recording draw calls (text, colours, borders, shadows) and turning them into pixels, often in tiles and on other threads (<a href="https://web.dev/articles/rendering-performance">web.dev</a>).</dd>
+<dt>Composite / layers</dt><dd>Assembling separately painted layers into the final frame, on the compositor thread and GPU. Changing <code>transform</code> or <code>opacity</code> on a layer needs only this step (<a href="https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count">web.dev: compositor-only properties</a>).</dd>
+<dt>Forced synchronous layout <span class="d">(forced reflow)</span></dt><dd>JavaScript reads a geometric value (<code>offsetHeight</code>, <code>getBoundingClientRect()</code>…) after changing styles, so the browser must run style and layout <em>now</em>, inside your task.</dd>
+<dt>Layout thrashing</dt><dd>Forced synchronous layouts in a loop: write, read, write, read. Each read pays for a full layout.</dd>
+<dt>Parser-blocking vs render-blocking</dt><dd>A classic <code>&lt;script&gt;</code> without <code>async</code>/<code>defer</code> blocks the <em>HTML parser</em>. A stylesheet in <code>&lt;head&gt;</code> blocks <em>rendering</em> (first paint). Different things; MDN states that classic scripts block parsing, not rendering (<a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script#blocking">MDN: script</a>).</dd>
+<dt>Preload scanner</dt><dd>A secondary parser that looks ahead in the raw HTML while the main parser is blocked and starts fetching images, scripts and styles it finds. Resources injected by JS or referenced only from CSS are invisible to it (<a href="https://web.dev/articles/preload-scanner">web.dev: preload scanner</a>).</dd>
+<dt>Containment / <code>content-visibility</code></dt><dd>CSS that tells the browser a subtree is independent, so layout and paint can be skipped or scoped. <code>content-visibility: auto</code> skips off-screen subtrees and is Baseline 2024 (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/content-visibility">MDN</a>).</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> a <em>task</em> is one uninterrupted run of JavaScript; a <em>microtask</em> (a promise callback) runs as soon as that code finishes, before anything is drawn; <code>requestAnimationFrame</code> runs just before the next frame (<a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>).</p>
+
+<div class="plain"><p>The browser turns text into pixels in steps. It reads the HTML into a tree (<strong>DOM</strong>) and the CSS into another (<strong>CSSOM</strong>). Then: <strong>style</strong> works out which rules apply to each element, <strong>layout</strong> works out where each box goes, <strong>paint</strong> draws the boxes, and <strong>composite</strong> stacks the drawn layers into the picture you see. When you change something, it redoes only the steps that the change affects.</p></div>
+<h2 id="model"><span class="secno">2. </span>The model in two pictures</h2>
+<p>First, page load: how bytes become a first frame.</p>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 210" width="100%" role="img" aria-label="Critical rendering path: HTML bytes are parsed into the DOM, CSS into the CSSOM; they combine into the render tree, then layout, paint and composite produce the first frame. Classic scripts block the HTML parser; CSS blocks rendering.">
+  <defs><marker id="rp-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="30" width="110" height="40" rx="8"/><rect x="160" y="30" width="110" height="40" rx="8"/>
+    <rect x="10" y="130" width="110" height="40" rx="8"/><rect x="160" y="130" width="110" height="40" rx="8"/>
+    <rect x="320" y="80" width="120" height="40" rx="8"/>
+    <rect x="480" y="80" width="80" height="40" rx="8"/><rect x="580" y="80" width="80" height="40" rx="8"/><rect x="680" y="80" width="72" height="40" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" text-anchor="middle" font-weight="700">
+    <text x="65" y="55">HTML bytes</text><text x="215" y="55">DOM</text>
+    <text x="65" y="155">CSS bytes</text><text x="215" y="155">CSSOM</text>
+    <text x="380" y="105">Render tree</text>
+    <text x="520" y="105">Layout</text><text x="620" y="105">Paint</text><text x="716" y="105">Comp.</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" marker-end="url(#rp-ar)">
+    <path d="M120,50 H155"/><path d="M120,150 H155"/>
+    <path d="M270,50 C300,50 300,95 315,95"/><path d="M270,150 C300,150 300,105 315,105"/>
+    <path d="M440,100 H475"/><path d="M560,100 H575"/><path d="M660,100 H675"/>
+  </g>
+  <g font-size="12">
+    <text x="10" y="20" style="fill:var(--bad)">classic &lt;script&gt; pauses this parse (parser-blocking)</text>
+    <text x="10" y="196" style="fill:var(--bad)">&lt;link rel=stylesheet&gt; in head: no first paint until parsed (render-blocking)</text>
+    <text x="480" y="145" style="fill:var(--muted)">first frame = FCP, maybe LCP</text>
+  </g>
+</svg></div>
+<figcaption>The critical rendering path. A classic script also waits for pending stylesheets before it runs (it might read styles), so CSS can indirectly block parsing too. Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/Performance/Guides/Critical_rendering_path">MDN: Critical rendering path</a>, <a href="https://web.dev/articles/critical-rendering-path/render-blocking-css">web.dev: render-blocking CSS</a>.</figcaption>
+</figure>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 270" width="100%" role="img" aria-label="The DOM tree on the left includes head, a paragraph with display none and visible elements. The render tree on the right contains only the boxes that are drawn: head and the display none paragraph are absent, the visibility hidden element keeps its space.">
+<defs><marker id="bx-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<text x="170" y="20" font-size="13" text-anchor="middle" style="fill:var(--muted)">DOM tree (everything)</text>
+<text x="560" y="20" font-size="13" text-anchor="middle" style="fill:var(--muted)">Render tree (what gets boxes)</text>
+<rect x="130" y="32" width="80" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="170" y="52" font-size="13" text-anchor="middle" style="fill:var(--fg)">html</text>
+<rect x="30" y="90" width="80" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="70" y="110" font-size="13" text-anchor="middle" style="fill:var(--muted)">head</text>
+<rect x="200" y="90" width="80" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="240" y="110" font-size="13" text-anchor="middle" style="fill:var(--fg)">body</text>
+<rect x="30" y="160" width="110" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="85" y="180" font-size="13" text-anchor="middle" style="fill:var(--fg)">h1</text>
+<rect x="150" y="160" width="110" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="205" y="180" font-size="13" text-anchor="middle" style="fill:var(--muted)">p.gone</text>
+<rect x="270" y="160" width="110" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="325" y="180" font-size="13" text-anchor="middle" style="fill:var(--fg)">p.ghost</text>
+<path d="M150,62 L80,90" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M190,62 L235,90" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M225,120 L95,160" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M240,120 L210,160" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M260,120 L325,160" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M392,130 H428" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#bx-ar)"/>
+<rect x="440" y="32" width="240" height="216" rx="7" style="fill:none;stroke:var(--accent)" stroke-width="1.5"/>
+<text x="560" y="52" font-size="13" text-anchor="middle" style="fill:var(--fg)">body box</text>
+<rect x="460" y="66" width="200" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="560" y="93" font-size="13" text-anchor="middle" style="fill:var(--fg)">h1 box</text>
+<rect x="460" y="122" width="200" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="560" y="149" font-size="13" text-anchor="middle" style="fill:var(--fg)">p.ghost: empty space kept</text>
+<text x="560" y="196" font-size="12" text-anchor="middle" style="fill:var(--muted)">head: no box</text>
+<text x="560" y="216" font-size="12" text-anchor="middle" style="fill:var(--muted)">p.gone (display: none): no box</text>
+<text x="30" y="230" font-size="12" text-anchor="start" style="fill:var(--muted)">.gone  { display: none }</text>
+<text x="30" y="250" font-size="12" text-anchor="start" style="fill:var(--muted)">.ghost { visibility: hidden }</text>
+</svg></div>
+<figcaption>The render tree is not a copy of the DOM. <code>display: none</code> produces no box; <code>visibility: hidden</code> produces a box that is laid out but not drawn.</figcaption>
+</figure>
+<details class="ask example"><summary>hidden in two ways</summary><pre><code>// &lt;p id="a" style="display: none"&gt;A&lt;/p&gt;
+// &lt;p id="b" style="visibility: hidden"&gt;B&lt;/p&gt;
+a.getClientRects().length;   // 0: no box in the render tree
+b.getClientRects().length;   // 1: has a box and takes space, but is not drawn</code></pre></details>
+<div class="plain"><p><strong>Parser-blocking</strong>: the browser stops reading your HTML. <strong>Render-blocking</strong>: it may keep reading, but shows nothing yet. A classic script does the first; a stylesheet in the head does the second.</p></div>
+<p>Second, every frame after that: the <strong>pixel pipeline</strong>. What you change decides how much of it runs.</p>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 250" width="100%" role="img" aria-label="Pixel pipeline: JavaScript, Style, Layout, Paint, Composite. Changing geometry runs all five stages; changing paint-only properties skips layout; changing transform or opacity skips layout and paint.">
+  <defs><marker id="pp-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="245" y="22">JS / CSS</text><text x="355" y="22">Style</text><text x="465" y="22">Layout</text><text x="575" y="22">Paint</text><text x="685" y="22">Composite</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="13">
+    <text x="10" y="70">width, height, top,</text><text x="10" y="88">margin, font-size</text>
+    <text x="10" y="140">color, background,</text><text x="10" y="158">box-shadow</text>
+    <text x="10" y="210">transform, opacity</text><text x="10" y="228">(on its own layer)</text>
+  </g>
+  <g stroke-width="1.5">
+    <g style="fill:var(--code-bg);stroke:var(--bad)">
+      <rect x="200" y="55" width="90" height="34" rx="7"/><rect x="310" y="55" width="90" height="34" rx="7"/><rect x="420" y="55" width="90" height="34" rx="7"/><rect x="530" y="55" width="90" height="34" rx="7"/><rect x="640" y="55" width="90" height="34" rx="7"/>
+    </g>
+    <g style="fill:var(--code-bg);stroke:var(--accent)">
+      <rect x="200" y="125" width="90" height="34" rx="7"/><rect x="310" y="125" width="90" height="34" rx="7"/><rect x="530" y="125" width="90" height="34" rx="7"/><rect x="640" y="125" width="90" height="34" rx="7"/>
+    </g>
+    <rect x="420" y="125" width="90" height="34" rx="7" style="fill:none;stroke:var(--rule)" stroke-dasharray="4 4"/>
+    <g style="fill:var(--code-bg);stroke:var(--ok)">
+      <rect x="200" y="195" width="90" height="34" rx="7"/><rect x="310" y="195" width="90" height="34" rx="7"/><rect x="640" y="195" width="90" height="34" rx="7"/>
+    </g>
+    <rect x="420" y="195" width="90" height="34" rx="7" style="fill:none;stroke:var(--rule)" stroke-dasharray="4 4"/>
+    <rect x="530" y="195" width="90" height="34" rx="7" style="fill:none;stroke:var(--rule)" stroke-dasharray="4 4"/>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="1.5" fill="none" marker-end="url(#pp-ar)">
+    <path d="M290,72 H306"/><path d="M400,72 H416"/><path d="M510,72 H526"/><path d="M620,72 H636"/>
+    <path d="M290,142 H306"/><path d="M400,142 C460,110 470,110 526,142"/><path d="M620,142 H636"/>
+    <path d="M290,212 H306"/><path d="M400,212 C520,170 560,170 636,212"/>
+  </g>
+  <g font-size="12" text-anchor="middle">
+    <text x="465" y="106" style="fill:var(--bad)">most expensive: everything after it reruns</text>
+    <text x="465" y="176" style="fill:var(--accent)">paint-only: skips layout</text>
+    <text x="520" y="246" style="fill:var(--ok)">cheapest: compositor only, can run off the main thread</text>
+  </g>
+</svg></div>
+<figcaption>The three paths through the pixel pipeline. At 60 Hz a frame is about 16.7 ms, and after browser overhead your work should fit in roughly 10 ms (<a href="https://web.dev/articles/rendering-performance">web.dev: Rendering performance</a>). Exactly which properties trigger which stage varies by engine; check <a href="https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count">web.dev</a> rather than memorising a giant table.</figcaption>
+</figure>
+<p>Three rules:</p>
+<ol>
+<li><strong>Layout is the expensive stage, and it is usually global.</strong> Change geometry and the browser may re-lay-out a large part of the page, then repaint and recomposite.</li>
+<li><strong>Animate only <code>transform</code> and <code>opacity</code>.</strong> They are the only properties web.dev lists as changeable without layout or paint, and the compositor can animate them even while the main thread is busy.</li>
+<li><strong>Batch reads before writes.</strong> The browser defers style/layout until it must; reading geometry after a write forces it to happen immediately, inside your task.</li>
+</ol>
+<p class="note">Where this sits in the event loop: style, layout and paint run in the "update the rendering" step after rAF callbacks (<a href="0001-event-loop.html#model">lesson <span data-ln="0001">7</span> diagram</a>). A long task delays that step, which is why long tasks cause dropped frames and bad INP.</p>
+
+<h3 id="layers">Layers, in one drawing</h3>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 200" width="100%" role="img" aria-label="Three separately painted layers, page content, a sliding drawer and a toast, are combined by the compositor into one frame. Moving the drawer only changes where its layer is placed.">
+<defs><marker id="ly-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="20" y="30" width="170" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="105" y="57" font-size="13" text-anchor="middle" style="fill:var(--fg)">layer 1: page</text>
+<rect x="20" y="82" width="170" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="105" y="109" font-size="13" text-anchor="middle" style="fill:var(--fg)">layer 2: drawer</text>
+<rect x="20" y="134" width="170" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="105" y="161" font-size="13" text-anchor="middle" style="fill:var(--fg)">layer 3: toast</text>
+<path d="M192,52 L318,98" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#ly-ar)"/>
+<path d="M192,104 H318" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#ly-ar)"/>
+<path d="M192,156 L318,110" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#ly-ar)"/>
+<rect x="322" y="80" width="150" height="48" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="397" y="109" font-size="13" text-anchor="middle" style="fill:var(--fg)">compositor</text>
+<path d="M474,104 H548" style="fill:none;stroke:var(--muted)" stroke-width="2" marker-end="url(#ly-ar)"/>
+<rect x="552" y="40" width="190" height="128" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="647" y="62" font-size="12" text-anchor="middle" style="fill:var(--muted)">frame on screen</text>
+<rect x="560" y="72" width="60" height="88" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="590" y="120" font-size="11" text-anchor="middle" style="fill:var(--fg)">drawer</text>
+<rect x="660" y="132" width="76" height="28" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="698" y="150" font-size="11" text-anchor="middle" style="fill:var(--fg)">toast</text>
+<text x="397" y="160" font-size="12" text-anchor="middle" style="fill:var(--accent)">transform: move layer 2</text>
+<text x="397" y="178" font-size="12" text-anchor="middle" style="fill:var(--muted)">no layout, no repaint</text>
+</svg></div>
+<figcaption>Think of transparent sheets already drawn. Sliding one sheet is cheap; redrawing what is on it is not. Each sheet costs memory (<a href="https://web.dev/articles/animations-guide">web.dev: animations guide</a>).</figcaption>
+</figure>
+<table>
+<tr><th></th><th>Reflow (layout)</th><th>Repaint</th><th>Composite only</th></tr>
+<tr><td>Question it answers</td><td>Where is every box, how big?</td><td>What colour is each pixel?</td><td>Where do finished layers go?</td></tr>
+<tr><td>Typical trigger</td><td><code>width</code>, <code>font-size</code>, adding nodes, window resize</td><td><code>color</code>, <code>background</code>, <code>visibility</code></td><td><code>transform</code>, <code>opacity</code> on own layer</td></tr>
+<tr><td>Spreads to neighbours?</td><td>Often: one box pushes others</td><td>No geometry moves</td><td>No</td></tr>
+<tr><td>Runs where</td><td>Main thread</td><td>Recorded on the main thread; rastering may be elsewhere</td><td>Compositor thread</td></tr>
+</table>
+<details class="ask"><summary>Why are <code>transform</code> and <code>opacity</code> so cheap?</summary><p>They change how an already painted layer is <em>placed or blended</em>, not what is in it and not where other boxes sit. A translated element still occupies its original space in layout, which is exactly why no neighbour has to move.</p></details>
+<details class="ask"><summary>What creates a new layer, and why not put everything on one?</summary><p>Browsers decide: typical causes are a 3D transform, <code>will-change: transform</code> or <code>opacity</code>, an active transform/opacity animation, video and canvas. Each layer needs GPU memory (roughly width × height × 4 bytes of pixels, more on high-density screens) and the compositor has more to assemble. Promote only what will move, and check the Layers panel.</p></details>
+<details class="ask"><summary>You must animate a change of height or position. What do you do?</summary><p>Use <strong>FLIP</strong> (First, Last, Invert, Play): measure the element, apply the final layout once, measure again, offset it back with <code>transform</code>, then animate the transform to zero. One layout instead of one per frame (<a href="https://aerotwist.com/blog/flip-your-animations/">Paul Lewis: FLIP</a>). View transitions and layout-animation libraries build on the same idea.</p></details>
+<details class="ask example"><summary>FLIP for a card that jumps to the top of a list</summary><pre><code>const first = card.getBoundingClientRect().top;
+list.prepend(card);                                   // final layout, once
+const dy = first - card.getBoundingClientRect().top;  // how far back to the old place
+card.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], 300);
+// the card appears to slide up; only transform changes per frame</code></pre></details>
+<h2 id="scripts"><span class="secno">3. </span>Loading scripts and styles</h2>
+<p class="note"><strong>Reminder:</strong> <strong>CORS</strong> is the server allowing another origin to read a response (covered later in <a href="0012-networking-storage.html#cors">lesson <span data-ln="0012">17</span></a>); <strong>hoisting</strong> is a declaration being usable before its line (<a href="0003-scope-closures.html#decl">lesson <span data-ln="0003">2</span></a>).</p>
+<table>
+<tr><th>Markup</th><th>Fetch</th><th>Executes</th><th>Order kept?</th><th>Use for</th></tr>
+<tr><td><code>&lt;script src&gt;</code> (classic, in head)</td><td>blocks the parser</td><td>immediately, after pending CSS</td><td>yes</td><td>almost never; legacy snippets</td></tr>
+<tr><td><code>&lt;script defer src&gt;</code></td><td>in parallel</td><td>after parsing, before <code>DOMContentLoaded</code></td><td>yes, document order</td><td>app code that needs the DOM</td></tr>
+<tr><td><code>&lt;script async src&gt;</code></td><td>in parallel</td><td>as soon as downloaded (may interrupt parsing)</td><td>no</td><td>independent scripts: analytics, ads</td></tr>
+<tr><td><code>&lt;script type="module"&gt;</code></td><td>in parallel, with its import graph</td><td>deferred by default</td><td>yes (unless <code>async</code>)</td><td>modern bundles; requires CORS cross-origin</td></tr>
+<tr><td><code>blocking="render"</code> on a script or style</td><td>(any)</td><td>(any)</td><td></td><td>explicitly hold first paint, e.g. to avoid a theme flash</td></tr>
+</table>
+<p>Source: <a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script">MDN: &lt;script&gt;</a> (defer has no effect on module scripts or on inline classic scripts; <code>async</code> wins if both are set).</p>
+<figure id="script-loading-timeline">
+<svg viewBox="0 0 440 292" width="100%" style="display:block;max-width:500px;margin:0 auto" role="img" aria-label="Timelines. Classic script: the parser stops while the script is fetched and run. Async: fetched in parallel, the parser stops only while it runs, which happens as soon as it arrives. Defer or module: fetched in parallel, run after parsing finishes and before DOMContentLoaded.">
+  <text x="10" y="18" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">classic (no attribute)</text>
+  <text x="78" y="44" font-size="11" text-anchor="end" style="fill:var(--muted)">parser</text>
+  <rect x="84" y="28" width="80" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="124" y="44" font-size="11" text-anchor="middle" style="fill:var(--fg)">parse</text>
+  <rect x="166" y="28" width="144" height="24" rx="4" style="fill:none;stroke:var(--bad)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="238" y="44" font-size="11" text-anchor="middle" style="fill:var(--fg)">stopped</text>
+  <rect x="312" y="28" width="120" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="372" y="44" font-size="11" text-anchor="middle" style="fill:var(--fg)">parse</text>
+  <text x="78" y="72" font-size="11" text-anchor="end" style="fill:var(--muted)">script</text>
+  <rect x="166" y="56" width="96" height="24" rx="4" style="fill:none;stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="214" y="72" font-size="11" text-anchor="middle" style="fill:var(--fg)">fetch</text>
+  <rect x="264" y="56" width="46" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/><text x="287" y="72" font-size="11" text-anchor="middle" style="fill:var(--fg)">run</text>
+  <text x="10" y="108" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">async</text>
+  <text x="78" y="134" font-size="11" text-anchor="end" style="fill:var(--muted)">parser</text>
+  <rect x="84" y="118" width="168" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="168" y="134" font-size="11" text-anchor="middle" style="fill:var(--fg)">parse</text>
+  <rect x="254" y="118" width="46" height="24" rx="4" style="fill:none;stroke:var(--bad)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="277" y="134" font-size="11" text-anchor="middle" style="fill:var(--fg)">stop</text>
+  <rect x="302" y="118" width="130" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="367" y="134" font-size="11" text-anchor="middle" style="fill:var(--fg)">parse</text>
+  <text x="78" y="162" font-size="11" text-anchor="end" style="fill:var(--muted)">script</text>
+  <rect x="124" y="146" width="128" height="24" rx="4" style="fill:none;stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="188" y="162" font-size="11" text-anchor="middle" style="fill:var(--fg)">fetch</text>
+  <rect x="254" y="146" width="46" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/><text x="277" y="162" font-size="11" text-anchor="middle" style="fill:var(--fg)">run</text>
+  <text x="10" y="198" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">defer, or type="module"</text>
+  <text x="78" y="224" font-size="11" text-anchor="end" style="fill:var(--muted)">parser</text>
+  <rect x="84" y="208" width="282" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="225" y="224" font-size="11" text-anchor="middle" style="fill:var(--fg)">parse</text>
+  <text x="78" y="252" font-size="11" text-anchor="end" style="fill:var(--muted)">script</text>
+  <rect x="124" y="236" width="128" height="24" rx="4" style="fill:none;stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="4 3"/><text x="188" y="252" font-size="11" text-anchor="middle" style="fill:var(--fg)">fetch</text>
+  <rect x="368" y="236" width="44" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/><text x="390" y="252" font-size="11" text-anchor="middle" style="fill:var(--fg)">run</text>
+  <path d="M422,204 L422,266" style="stroke:var(--ok);fill:none" stroke-width="2"/>
+  <text x="432" y="282" font-size="11" text-anchor="end" style="fill:var(--ok)">DOMContentLoaded</text>
+  <text x="84" y="282" font-size="11" text-anchor="start" style="fill:var(--muted)">time →</text>
+</svg>
+<figcaption>Look at where the parser stops. A classic script stops it for fetch and run; <code>async</code> only for the run, at an unpredictable moment (possibly after parsing is over); <code>defer</code> and modules never, and they run in order just before <code>DOMContentLoaded</code>.</figcaption>
+</figure>
+<p>Making CSS cheaper on the critical path: inline the small critical CSS for above-the-fold content, load the rest normally; use <code>media</code> on <code>&lt;link&gt;</code> so print or wide-screen sheets do not block (<code>&lt;link rel="stylesheet" href="print.css" media="print"&gt;</code> is fetched but not render-blocking); avoid <code>@import</code> chains, which serialise fetches; and keep the resources the first frame needs in the initial HTML, where the preload scanner can see them. Lesson <span data-ln="0011">20</span>, later in this part, continues with <code>preload</code>, <code>preconnect</code> and <code>fetchpriority</code>.</p>
+<details class="ask example"><summary>what the preload scanner can and cannot see</summary><pre><code>&lt;img src="hero.jpg"&gt;                        &lt;!-- seen early, even while the parser is blocked --&gt;
+&lt;div style="background-image: url(bg.jpg)"&gt; &lt;!-- found only after style is computed --&gt;
+&lt;script&gt;new Image().src = 'late.jpg';&lt;/script&gt; &lt;!-- found only when the script runs --&gt;</code></pre></details>
+
+<details class="ask"><summary><code>defer</code>, <code>async</code> or <code>type="module"</code>: how do you choose?</summary><p>Does it depend on other scripts or on the DOM? Use <code>defer</code> or a module (they keep document order). Is it fully independent, like analytics? Use <code>async</code>. A module also gives <code>import</code>, strict mode and its own scope, at the price of CORS rules.</p></details>
+<details class="ask"><summary><code>DOMContentLoaded</code> or <code>load</code>? Does either wait for CSS?</summary><p><code>DOMContentLoaded</code>: HTML parsed and deferred and module scripts executed. <code>load</code>: also images, stylesheets and subframes. <code>DOMContentLoaded</code> does not wait for stylesheets directly, but a script that must wait for CSS delays it indirectly (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Document/DOMContentLoaded_event">MDN</a>).</p></details>
+<details class="ask example"><summary>DOMContentLoaded before load</summary><pre><code>// classic script in &lt;head&gt;
+document.addEventListener('DOMContentLoaded', () =&gt; console.log('DOM ready'));
+window.addEventListener('load', () =&gt; console.log('load'));
+console.log('script');
+// script, DOM ready, load</code></pre></details>
+<details class="ask"><summary>Why not put every script at the end of <code>body</code> instead?</summary><p>It does stop them blocking the content above, but the browser only discovers them late. <code>defer</code> in the head starts the download early <em>and</em> runs after parsing.</p></details>
+<h3 id="many-scripts">Several <code>&lt;script&gt;</code> tags on one page</h3>
+<p class="note"><strong>Reminder:</strong> <code>let</code> and <code>const</code> cannot be read before their line runs; how scopes and declarations work is in <a href="0003-scope-closures.html#decl">lesson <span data-ln="0003">2</span></a>.</p>
+<div class="plain"><p>Classic scripts run <strong>one at a time, in the order the parser meets them</strong>, and they all share one global scope. A script in <code>&lt;head&gt;</code> and one at the bottom of <code>&lt;body&gt;</code> differ mainly in <em>how much of the page exists</em> when they run.</p></div>
+<pre><code>&lt;head&gt;
+  &lt;script&gt;
+    console.log('1', document.body);          // null: body is not parsed yet
+    Promise.resolve().then(() =&gt; console.log('2 microtask'));
+  &lt;/script&gt;
+  &lt;script defer src="a.js"&gt;&lt;/script&gt;           &lt;!-- logs '5 defer' --&gt;
+  &lt;script type="module" src="b.js"&gt;&lt;/script&gt;   &lt;!-- logs '6 module' --&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;p id="intro"&gt;&lt;/p&gt;
+  &lt;script&gt;console.log('3', document.getElementById('intro'));&lt;/script&gt;  &lt;!-- the element --&gt;
+  &lt;script&gt;console.log('4 last classic script');&lt;/script&gt;
+&lt;/body&gt;
+&lt;!-- 1, 2, 3, 4, 5, 6, then DOMContentLoaded --&gt;</code></pre>
+<table>
+<tr><th>Question</th><th>Answer for classic scripts</th></tr>
+<tr><td>Do they share variables?</td><td>Yes. <code>var</code> and function declarations become properties of <code>window</code>; top-level <code>let</code>, <code>const</code> and <code>class</code> are visible to later scripts but are <em>not</em> on <code>window</code>.</td></tr>
+<tr><td>Can a script call a function declared in a later one?</td><td>Not while it is first running: <code>ReferenceError</code>. Hoisting works inside one script, not across scripts.</td></tr>
+<tr><td>Two scripts declare <code>let total</code>?</td><td>The second throws a <code>SyntaxError</code> and <strong>none of it runs</strong>.</td></tr>
+<tr><td>One throws. Do the rest run?</td><td>Yes. An error stops only that script.</td></tr>
+<tr><td>When do its microtasks run?</td><td>When that script finishes, before the next one, as long as nothing else is on the stack.</td></tr>
+<tr><td>Does downloading happen one by one?</td><td>No. The browser scans ahead and fetches in parallel; only <em>execution</em> is in order (<a href="https://web.dev/articles/preload-scanner">web.dev: preload scanner</a>).</td></tr>
+</table>
+<p><strong>Modules</strong> are different: each has its own scope, so nothing is shared unless you <code>export</code> it or assign to <code>window</code>, and they are deferred, inline ones too. <code>defer</code> on an inline classic script does nothing: it runs immediately.</p>
+<p class="muted">Order, scope and error rows checked in a Chromium browser.</p>
+<details class="ask"><summary>A script in <code>&lt;head&gt;</code> cannot find an element. Why, and what are the fixes?</summary>The parser has not reached the element yet. Use <code>defer</code> or <code>type="module"</code> (external file), wait for <code>DOMContentLoaded</code>, or move the script below the element.</details>
+<details class="ask"><summary>Do scripts added with JavaScript keep their order?</summary>Not by default: a script element you create and append behaves like <code>async</code>. Set <code>script.async = false</code> before appending to run them in insertion order.
+<pre><code>for (const src of ['a.js', 'b.js']) {
+  const script = document.createElement('script');
+  script.src = src;
+  script.async = false;      // keep a.js before b.js
+  document.head.append(script);
+}</code></pre></details>
+<details class="ask"><summary>Does a stylesheet affect script execution?</summary>Yes. A classic script waits for stylesheets that appear before it, because it might read computed styles. A slow CSS file therefore delays the script and the parsing after it.</details>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<p class="note"><strong>Reminder:</strong> forced layout matters because your code and the rendering step share one thread (<a href="0001-event-loop.html#model">lesson <span data-ln="0001">7</span></a>). Geometry means position and size: width, height, top, left.</p>
+<h3><span class="tier t1">Trivial</span>A head that does not block</h3>
+<pre><code>&lt;head&gt;
+  &lt;link rel="stylesheet" href="/app.4f2a.css"&gt;              &lt;!-- render-blocking, as it should be --&gt;
+  &lt;link rel="stylesheet" href="/print.css" media="print"&gt;  &lt;!-- fetched, not render-blocking --&gt;
+  &lt;script type="module" src="/main.81c9.js"&gt;&lt;/script&gt;      &lt;!-- deferred automatically --&gt;
+  &lt;script async src="https://analytics.example/a.js"&gt;&lt;/script&gt; &lt;!-- order does not matter --&gt;
+&lt;/head&gt;</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Forced layout and the thrashing loop</h3>
+<div class="plain"><p>The browser is lazy on purpose: when you change styles it only notes "layout is out of date" and recalculates later, once. If you then <em>ask</em> a geometry question, it cannot answer with stale numbers, so it must recalculate right now. Doing change, ask, change, ask in a loop is <strong>layout thrashing</strong>.</p></div>
+<pre><code>// Forced synchronous layout: write then read in the same task
+box.classList.add('expanded');
+const h = box.offsetHeight;          // browser must run style + layout NOW to answer
+
+// Layout thrashing: every iteration writes then reads
+for (const p of paragraphs) {
+  p.style.width = `${box.offsetWidth}px`;  // read after the previous write -&gt; layout each time
+}
+
+// Fix: read once, then write
+const _width = box.offsetWidth;
+for (const p of paragraphs) p.style.width = `${_width}px`;</code></pre>
+<p>Example adapted from <a href="https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing">web.dev: Avoid layout thrashing</a>. Reads that force layout include <code>offsetTop/Left/Width/Height</code>, <code>clientWidth/Height</code>, <code>scrollTop</code>, <code>getBoundingClientRect()</code>, <code>getComputedStyle()</code> (for layout-dependent values), <code>innerText</code>, and <code>scrollIntoView()</code> (community list: <a href="https://gist.github.com/paulirish/5d52fb081b3570c81e3a">Paul Irish, "What forces layout/reflow"</a>). DevTools flags these in the Performance panel as <em>Forced reflow</em>.</p>
+
+<p><strong>Worked trace</strong> for three paragraphs. The counts in the last row are Chrome 158's <code>LayoutCount</code> for the two versions (random heights, layout clean at the start).</p>
+<table>
+<tr><th>Step</th><th>Interleaved: layout state</th><th>Batched: layout state</th></tr>
+<tr><td>start</td><td>clean</td><td>clean</td></tr>
+<tr><td>1</td><td>write p1: dirty</td><td>write p1: dirty</td></tr>
+<tr><td>2</td><td>read p1: <strong>layout 1</strong></td><td>write p2: still dirty</td></tr>
+<tr><td>3</td><td>write p2: dirty</td><td>write p3: still dirty</td></tr>
+<tr><td>4</td><td>read p2: <strong>layout 2</strong></td><td>read p1: <strong>layout 1</strong></td></tr>
+<tr><td>5</td><td>write p3: dirty</td><td>read p2: clean, free</td></tr>
+<tr><td>6</td><td>read p3: <strong>layout 3</strong></td><td>read p3: clean, free</td></tr>
+<tr><td>total</td><td>3 layouts</td><td>1 layout</td></tr>
+</table>
+<details class="ask"><summary>Is reading <code>offsetWidth</code> always expensive?</summary><p>No. If nothing has changed since the last layout, the value is already known and the read is cheap (two clean reads in a row added no layout in the same test). The cost is the <em>write before the read</em>.</p></details>
+<details class="ask"><summary>Would <code>setTimeout</code> or <code>await</code> between write and read fix it?</summary><p>It can let the browser do the layout in its normal rendering step, but that is not guaranteed for a <code>setTimeout</code> of 0, and microtasks run before rendering, so <code>await Promise.resolve()</code> changes nothing. Order the reads before the writes, or read inside <code>requestAnimationFrame</code> before writing (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>).</p></details>
+<h3><span class="tier t2">Intermediate</span>Animate on the compositor</h3>
+<pre><code>/* Janky: layout + paint every frame, on the main thread */
+.drawer         { left: -320px; transition: left 300ms; }
+.drawer.open    { left: 0; }
+
+/* Smooth: composite only; keeps running if JS is busy */
+.drawer         { transform: translateX(-100%); transition: transform 300ms; }
+.drawer.open    { transform: translateX(0); }
+
+/* Hint only for things you are about to animate; each layer costs GPU memory */
+.drawer.opening { will-change: transform; }</code></pre>
+<p><code>will-change</code> promotes the element to its own layer ahead of time; promoting everything (<code>* { will-change: transform }</code>) wastes memory and can make things slower, especially on low-end phones (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/will-change">MDN: will-change</a>, which calls it a last resort).</p>
+
+<details class="ask example"><summary>adding the hint only while it is needed</summary><pre><code>drawer.style.willChange = 'transform';          // just before the animation
+drawer.classList.add('open');
+drawer.addEventListener('transitionend', () =&gt; {
+  drawer.style.willChange = 'auto';             // give the layer memory back
+}, { once: true });</code></pre></details>
+<details class="ask"><summary>What does <code>will-change</code> actually do, and when does it hurt?</summary><p>It tells the browser in advance which property will change, so it can prepare a layer before the first frame. Left on many elements permanently, it holds memory for animations that never happen.</p></details>
+<h3><span class="tier t3">Advanced</span>Read/write batching across components</h3>
+<pre><code>// Many widgets each "measure then mutate" in their own handler -&gt; interleaved reads/writes.
+// Centralise: queue reads and writes, flush once per frame (the "fastdom" idea).
+type Job = () =&gt; void;
+const reads: Job[] = [];
+const writes: Job[] = [];
+let scheduled = false;
+
+function schedule() {
+  if (scheduled) return;
+  scheduled = true;
+  requestAnimationFrame(() =&gt; {
+    scheduled = false;                       // jobs queued during the flush schedule the next frame
+    reads.splice(0).forEach((j) =&gt; j());   // all reads: at most one layout, from the last frame's state
+    writes.splice(0).forEach((j) =&gt; j());  // all writes: invalidate once
+  });                                        // style/layout/paint follow, once
+}
+export const measure = (j: Job) =&gt; { reads.push(j); schedule(); };
+export const mutate  = (j: Job) =&gt; { writes.push(j); schedule(); };
+
+// usage
+measure(() =&gt; {
+  const _r = anchor.getBoundingClientRect();
+  mutate(() =&gt; { tip.style.transform = `translate(${_r.left}px, ${_r.bottom}px)`; });
+});</code></pre>
+<p>A write queued from inside a read job lands in the same flush, after all reads; a read queued from inside a write waits for the next frame instead of forcing a layout. Angular builds exactly this into <code>afterNextRender</code>/<code>afterEveryRender</code> phases (see the callout below).</p>
+
+<h3><span class="tier t3">Advanced</span>Skip work you cannot see</h3>
+<div class="plain"><p><code>content-visibility: auto</code> says "do not bother laying out or drawing this section until it is near the screen". <code>contain</code> says "nothing inside this box can affect the rest of the page", which lets the browser recalculate a smaller area.</p></div>
+<pre><code>/* Long page of statement sections: lay out and paint only those near the viewport */
+.statement-month {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 800px;  /* placeholder height so the scrollbar doesn't jump;
+                                           'auto' remembers the real size once rendered */
+}
+
+/* Independent widget: changes inside cannot affect layout outside */
+.ticker { contain: layout paint; }</code></pre>
+<pre><code>// Observe size instead of polling offsetWidth in a resize/scroll handler
+const ro = new ResizeObserver(([entry]) =&gt; {
+  const { inlineSize } = entry.contentBoxSize[0];
+  chart.resize(inlineSize);           // delivered after layout, once per frame
+});
+ro.observe(container);
+// teardown: ro.disconnect()   (listener hygiene: covered later in lesson <span data-ln="0009">13</span>)</code></pre>
+<p><code>content-visibility: auto</code> keeps skipped content in the DOM, the accessibility tree and find-in-page, unlike <code>hidden</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/CSS/content-visibility">MDN</a>). It is a cheap alternative to virtualisation for long, mostly static pages; for 10&nbsp;000-row interactive lists, virtualise (lesson <span data-ln="0011">20</span>).</p>
+
+<p class="note"><strong>Reminder:</strong> <strong>virtualisation</strong> means only the rows you can see exist in the DOM (covered later in <a href="0011-web-performance.html#tiers">lesson <span data-ln="0011">20</span></a>); the <strong>accessibility tree</strong> is what screen readers are given instead of pixels (covered later in <a href="0014-accessibility.html#model">lesson <span data-ln="0014">16</span></a>).</p>
+<details class="ask example"><summary>reacting to size without forcing layout</summary><pre><code>new ResizeObserver(([entry]) =&gt; console.log(entry.contentRect.width)).observe(panel);
+// logs the width once at the start, then whenever the panel is resized</code></pre></details>
+<div class="angular"><p><strong>Angular ↔ the pipeline.</strong> <code>afterNextRender</code> (once) and <code>afterEveryRender</code> take phase callbacks <code>earlyRead</code> → <code>write</code> → <code>mixedReadWrite</code> → <code>read</code>; Angular runs all components' callbacks phase by phase precisely to sequence writes before reads and minimise layout thrashing, and a phase can pass its result to the next (<a href="https://angular.dev/guide/components/lifecycle">Angular: lifecycle, render callbacks</a>, <a href="https://angular.dev/api/core/afterNextRender">API: afterNextRender</a>). They do not run during SSR, which makes them the right home for DOM measurement. Prefer <code>Renderer2</code> or bindings over direct DOM writes: direct manipulation breaks hydration (<a href="https://angular.dev/guide/hydration">Angular: hydration constraints</a>). Run rAF loops and pointer tracking in <code>NgZone.runOutsideAngular</code> so each frame does not trigger change detection. Angular animations that use <code>transform</code>/<code>opacity</code> get the compositor benefits; animating <code>height: *</code> does not. React equivalent: <code>useLayoutEffect</code> for measure-before-paint, covered on the React side in the <a href="../React/reference/syllabus.html">React course syllabus</a>.</p></div>
+<pre><code>@Component({ selector: 'app-tooltip', template: `&lt;ng-content /&gt;` })
+export class TooltipComponent {
+  private readonly host = inject(ElementRef&lt;HTMLElement&gt;);
+  anchor = input.required&lt;HTMLElement&gt;();
+
+  constructor() {
+    afterEveryRender({
+      earlyRead: () =&gt; this.anchor().getBoundingClientRect(),   // all reads across the app first
+      write: (rect) =&gt; {                                          // then all writes
+        this.host.nativeElement.style.transform = `translate(${rect.left}px, ${rect.bottom}px)`;
+      },
+    });
+  }
+}</code></pre>
+
+<details class="ask"><summary>Containment, <code>content-visibility</code> or virtualisation?</summary><table><tr><th>Technique</th><th>DOM nodes</th><th>Saves</th><th>Cost</th></tr><tr><td><code>contain</code></td><td>All exist</td><td>Scope of layout and paint</td><td>The box cannot size or overflow as freely</td></tr><tr><td><code>content-visibility: auto</code></td><td>All exist</td><td>Rendering of off-screen parts</td><td>Needs a placeholder size</td></tr><tr><td>Virtualisation</td><td>Only visible ones</td><td>Rendering, memory, framework work</td><td>Find-in-page and accessibility need care</td></tr></table></details>
+<h2 id="predict"><span class="secno">5. </span>Predict the pipeline</h2>
+<p>Type the stages that run after the change, in order, from <code>style layout paint composite</code>. Assume the element is already on its own compositor layer where it matters.</p>
+<div class="predict" data-answer="style layout paint composite">
+<pre><code>card.style.width = '320px';</code></pre>
+<div class="why">Geometry change: layout, and everything after it.</div></div>
+<div class="predict" data-answer="style paint composite">
+<pre><code>card.style.backgroundColor = 'tomato';</code></pre>
+<div class="why">No geometry change, so layout is skipped, but pixels change, so paint runs.</div></div>
+<div class="predict" data-answer="style composite">
+<pre><code>card.style.transform = 'translateX(40px)';   // card has will-change: transform</code></pre>
+<div class="why">Compositor-only: the layer is moved, nothing is re-laid-out or repainted.</div></div>
+<div class="predict" data-answer="3">
+<pre><code>// How many forced synchronous layouts does this run? (3 items, none measured before)
+for (const el of [a, b, c]) {
+  el.style.height = '100px';
+  console.log(el.offsetHeight);
+}</code></pre>
+<div class="why">Each read follows a write, so each iteration forces style + layout: three. Split it into a write loop and a read loop and it drops to one.</div></div>
+
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which change is cheapest to animate at 60 fps?</p>
+<button>Changing top and left on an absolutely positioned box</button>
+<button>Changing the width and height of a flex item</button>
+<button data-correct>Changing transform on an element with its own layer</button>
+<button>Changing the box-shadow blur on a large card element</button>
+<div class="why"><code>transform</code> and <code>opacity</code> skip layout and paint; the compositor can animate them even if the main thread is busy.</div></div>
+
+<div class="q"><p>2. What does a classic <code>&lt;script src&gt;</code> in the head block, without async or defer?</p>
+<button data-correct>The HTML parser, until it is fetched and executed</button>
+<button>Only first paint, while parsing continues in the background</button>
+<button>Nothing at all, since browsers now defer every script</button>
+<button>Only image downloads that appear later in the page</button>
+<div class="why">It blocks parsing (MDN: "blocks parsing, not rendering"). The preload scanner keeps fetching ahead, but DOM construction stops.</div></div>
+
+<div class="q"><p>3. Which ordering of DOM operations avoids layout thrashing?</p>
+<button>Alternate a write and a read for every element</button>
+<button data-correct>Read all values first, then make all the writes</button>
+<button>Write every value first, then read them all back</button>
+<button>Wrap each separate read in its own setTimeout call</button>
+<div class="why">Reads at the start use the last frame's layout for free. Writing first and then reading forces one layout; interleaving forces one per read.</div></div>
+
+<div class="q"><p>4. Two <code>defer</code> scripts and one <code>async</code> script are in the head. Which is guaranteed?</p>
+<button>The async script is always run before DOMContentLoaded fires</button>
+<button>All three scripts execute in their HTML source order</button>
+<button>The deferred scripts each run as soon as downloaded</button>
+<button data-correct>The deferred scripts run in document order, after parsing</button>
+<div class="why"><code>defer</code> preserves order and runs after parsing, before <code>DOMContentLoaded</code>. <code>async</code> runs whenever it arrives, with no ordering guarantee.</div></div>
+
+<div class="q"><p>5. What is <code>content-visibility: auto</code> for?</p>
+<button>Hiding content from screen readers until scrolled into view</button>
+<button data-correct>Skipping layout and paint of off-screen subtrees until needed</button>
+<button>Promoting each section onto its own GPU compositor layer</button>
+<button>Lazy-loading every image and iframe sitting below the fold</button>
+<div class="why">It applies containment and skips rendering work for content not relevant to the user; content stays in the DOM and accessibility tree. Pair with <code>contain-intrinsic-size</code>.</div></div>
+
+<div class="q"><p>6. Why is CSS in the head render-blocking by design?</p>
+<button>CSS files are always fetched over a separate connection</button>
+<button>The parser cannot continue until each rule is applied</button>
+<button data-correct>Painting early would flash unstyled content and force relayout</button>
+<button>JavaScript modules always depend on the CSSOM being complete</button>
+<div class="why">Without the full CSSOM the browser would paint unstyled content and then redo layout and paint (FOUC). So it waits, which is why critical CSS must be small and early.</div></div>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answers (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<p><strong>"Walk me through how the browser renders a page."</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="render-pipeline">
+<p>"The browser parses HTML into the DOM incrementally and CSS into the CSSOM. A classic script pauses the parser, because it might call <code>document.write</code> or read the DOM, so scripts should be <code>defer</code>, <code>async</code> or modules. CSS doesn't pause parsing, but it blocks rendering: there is no first paint until the stylesheets in the head are parsed, otherwise you'd get a flash of unstyled content. Meanwhile a preload scanner fetches resources it sees ahead in the HTML.</p>
+<p>DOM and CSSOM combine into the render tree of visible boxes. Then the pipeline: <strong>style</strong> computes final values, <strong>layout</strong> computes geometry, <strong>paint</strong> records and rasterises draw commands into layers, and <strong>composite</strong> assembles layers on the GPU. After load, every visual update reruns part of that pipeline: geometry changes rerun layout, paint and composite; colour changes rerun paint and composite; <code>transform</code> and <code>opacity</code> on a promoted layer only composite, which is why we animate those. The main performance traps are long JS tasks that delay the rendering step, and layout thrashing, where code interleaves DOM writes with geometry reads and forces a synchronous layout on every read."</p>
+</div></details>
+
+<p><strong>"What is the difference between reflow and repaint, and how do you avoid unnecessary reflows?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="reflow-repaint">
+<p>"Reflow, or layout, recalculates the size and position of boxes, and because boxes affect each other it's often document-wide; it's always followed by repaint and composite. Repaint redraws pixels without geometry changes, for example a colour change. To avoid reflows: animate <code>transform</code> and <code>opacity</code> instead of <code>top</code>, <code>left</code>, <code>width</code>; batch DOM reads before writes, or schedule them with rAF or Angular's <code>afterNextRender</code> phases; change classes rather than many inline styles; use <code>ResizeObserver</code> instead of polling sizes; reserve space for images and ads so content doesn't shift; and use containment or <code>content-visibility</code> so changes stay local. I verify in the DevTools Performance panel: purple layout blocks and 'Forced reflow' warnings show where it's happening."</p>
+</div></details>
+
+<details class="ask"><summary>Does every DOM change cause a reflow immediately?</summary><p>No. Changes mark style or layout as dirty; the work happens once in the next "update the rendering" step, unless a geometry read forces it earlier. A thousand writes with no reads still cost one layout.</p></details>
+<details class="ask"><summary>Does a CSS class toggle always cause layout?</summary><p>It depends on which properties the class changes. A class that only changes <code>color</code> needs style and paint; one that changes <code>padding</code> needs layout too. The class itself is only the trigger for style recalculation.</p></details>
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Does <code>display: none</code> vs <code>visibility: hidden</code> vs <code>opacity: 0</code> matter for rendering?"</summary>
+<p><code>display: none</code> removes the box from the render tree: toggling it causes layout. <code>visibility: hidden</code> keeps the box and its space, so toggling only repaints. <code>opacity: 0</code> keeps it in place and clickable, and animating opacity can be compositor-only. Accessibility differs too: <code>display: none</code> and <code>visibility: hidden</code> remove content from the accessibility tree; <code>opacity: 0</code> does not (covered later in lesson <span data-ln="0014">16</span>).</p></details>
+<details><summary>"Is <code>translateZ(0)</code> still a good trick?"</summary>
+<p>It was the old way to force a layer before <code>will-change</code> existed. Today use <code>will-change: transform</code> on elements you are about to animate, briefly, and only where profiling shows a benefit; too many layers cost GPU memory and compositing time (<a href="https://web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count">web.dev</a>).</p></details>
+<details><summary>"Why can a CSS animation stay smooth while JS is blocked, but a rAF animation can't?"</summary>
+<p>CSS transitions/animations of <code>transform</code>/<code>opacity</code> can be handed to the compositor thread, which does not wait for the main thread. A rAF callback runs on the main thread inside "update the rendering", so a long task delays it. The Web Animations API (<code>el.animate()</code>) gets the compositor path too.</p></details>
+<details><summary>"What happens between pressing Enter on a URL and the first paint?"</summary>
+<p>DNS, TCP and TLS (or QUIC) connection, HTTP request, redirects, server time (together: TTFB); then streaming HTML parse, preload-scanner fetches, render-blocking CSS, script execution, render tree, layout, paint, composite (FCP), then the largest element (LCP). Networking and caching are <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>; the metrics are <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>; SSR and streaming as rendering strategies are <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>.</p></details>
+<details><summary>"How do you find what is causing jank?"</summary>
+<p>Performance panel recording with CPU throttling: look at the frames track for dropped frames, the main-thread flame chart for long tasks, purple Layout and green Paint blocks, and the Forced reflow insight that names the function. Rendering tab: Paint flashing and Layout Shift Regions. In the field, the Long Animation Frames API exposes <code>forcedStyleAndLayoutDuration</code> (<a href="https://web.dev/articles/avoid-large-complex-layouts-and-layout-thrashing">web.dev</a>).</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source again: <a href="https://web.dev/articles/rendering-performance">web.dev: Rendering performance</a> and its sub-articles (style calculations, layout thrashing, paint complexity, compositor-only properties).</li>
+<li>Deep dive (optional, long): <a href="https://developer.chrome.com/blog/inside-browser-part3">Chrome: Inside look at modern web browser, part 3 (renderer process)</a>.</li>
+<li>Related: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (where rendering sits in the loop)</a>, <a href="0009-dom-events.html">lesson <span data-ln="0009">13</span> (events)</a>, <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span> (SSR, streaming, hydration)</a>.</li>
+<li>Next lesson: <a href="0015-css-layout.html"><span data-ln="0015">12</span> · CSS layout</a>. Part cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me a janky component to diagnose" or "quiz me on which properties trigger layout".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

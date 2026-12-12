@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JavaScript core cheat sheet</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · Part 1 · from lessons <a href="../lessons/0001-event-loop.html"><span data-ln="0001">7</span></a> · <a href="../lessons/0002-promises-async-await.html"><span data-ln="0002">8</span></a> · <a href="../lessons/0003-scope-closures.html"><span data-ln="0003">2</span></a> · <a href="../lessons/0004-this-binding.html"><span data-ln="0004">3</span></a> · <a href="../lessons/0005-prototypes-classes.html"><span data-ln="0005">4</span></a> · <a href="../lessons/0006-copying-equality-immutability.html"><span data-ln="0006">6</span></a> · <a href="../lessons/0007-debounce-throttle.html"><span data-ln="0007">9</span></a> · self-test: <a href="../lessons/0008-mock-1-javascript.html">mock 1</a></p>
+<h1>JavaScript core cheat sheet</h1>
+<p class="muted">Sections: <a href="#event-loop">event loop</a> · <a href="#promises">promises</a> · <a href="#closures">scope and closures</a> · <a href="#this">this</a> · <a href="#prototypes">prototypes and classes</a> · <a href="#copying">copying and equality</a> · <a href="#debounce">debounce and throttle</a>
+ · <a href="#context">execution context</a> · <a href="#singleton">singleton</a> · <a href="#followups">likely follow-ups</a></p>
+
+<h2 id="event-loop">Event loop (Q4)</h2>
+<p>Full sheet: <a href="event-loop.html">event loop reference</a>. Lesson: <a href="../lessons/0001-event-loop.html"><span data-ln="0001">7</span></a>.</p>
+<ul>
+<li>One task → drain <strong>all</strong> microtasks (including newly queued) → maybe render (rAF → style → layout → paint) → next task.</li>
+<li>Tasks: script, <code>setTimeout</code>/<code>setInterval</code>, events, <code>MessageChannel</code>. Microtasks: <code>.then/catch/finally</code>, after-<code>await</code>, <code>queueMicrotask</code>, MutationObserver.</li>
+<li><code>new Promise(executor)</code>: executor is synchronous. Async function body is sync until the first <code>await</code>.</li>
+<li>Yield to the browser with a <strong>task</strong> (<code>setTimeout</code>, <code>scheduler.yield()</code>), never a microtask. Long task &gt; 50 ms hurts INP.</li>
+<li>Node: <code>process.nextTick</code> queue before promise microtasks; phases timers → poll → check (<code>setImmediate</code>).</li>
+</ul>
+
+<h2 id="promises">Promises and async/await (Q6)</h2>
+<p>Lesson: <a href="../lessons/0002-promises-async-await.html"><span data-ln="0002">8</span></a>.</p>
+<table>
+<tr><th>Combinator</th><th>Fulfils</th><th>Rejects</th><th>Use for</th></tr>
+<tr><td><code>Promise.all</code></td><td>All fulfil → values in input order</td><td>First rejection (fail-fast; others keep running)</td><td>Parallel requests that all must succeed</td></tr>
+<tr><td><code>Promise.allSettled</code></td><td>All settle → <code>{ status, value | reason }[]</code></td><td>Never</td><td>Independent widgets, batch reports</td></tr>
+<tr><td><code>Promise.race</code></td><td>First to settle, if it fulfils</td><td>First to settle, if it rejects</td><td>Timeouts (race against a timer)</td></tr>
+<tr><td><code>Promise.any</code></td><td>First to fulfil</td><td>All reject → <code>AggregateError</code></td><td>Fastest of redundant sources</td></tr>
+</table>
+<ul>
+<li><code>then</code> always returns a <em>new</em> promise. Returning a value fulfils it; throwing rejects it; returning a promise adopts its state.</li>
+<li><code>catch(fn)</code> = <code>then(undefined, fn)</code>; a <code>catch</code> that returns normally <strong>recovers</strong> the chain. Rethrow to keep it rejected.</li>
+<li><code>finally(fn)</code> gets no argument and passes the value/reason through, unless it throws or returns a rejected promise.</li>
+<li><code>async</code> functions always return a promise; <code>await</code> on a rejection throws, so use <code>try/catch</code>.</li>
+<li>Sequential vs parallel: <code>await a(); await b();</code> takes a+b; <code>await Promise.all([a(), b()])</code> takes max(a, b). Start promises before awaiting them.</li>
+<li>Unhandled rejections fire <code>unhandledrejection</code> on <code>window</code>; Node exits by default. Cancellation is not built in: pass an <code>AbortSignal</code>.</li>
+</ul>
+
+<h2 id="closures">Scope, hoisting and closures (Q5)</h2>
+<p>Lesson: <a href="../lessons/0003-scope-closures.html"><span data-ln="0003">2</span></a>.</p>
+<table>
+<tr><th></th><th><code>var</code></th><th><code>let</code></th><th><code>const</code></th><th><code>function</code> decl.</th><th><code>class</code> decl.</th></tr>
+<tr><td>Scope</td><td>Function</td><td>Block</td><td>Block</td><td>Function/block</td><td>Block</td></tr>
+<tr><td>Hoisted</td><td>Yes, as <code>undefined</code></td><td>Yes, in TDZ</td><td>Yes, in TDZ</td><td>Yes, with its body</td><td>Yes, in TDZ</td></tr>
+<tr><td>Redeclare / reassign</td><td>Yes / yes</td><td>No / yes</td><td>No / no (binding only)</td><td>Yes / yes</td><td>No / no</td></tr>
+</table>
+<ul>
+<li>Closure = function + the lexical environment it was created in. Scope is decided where code is <em>written</em>.</li>
+<li>Uses: private state, factories/partial application, <code>once</code>, <code>memoize</code>, debounce/throttle timers, module pattern.</li>
+<li>Loop bug: <code>for (var i…) setTimeout(() =&gt; log(i))</code> logs the final value 3 times; <code>let</code> gives a fresh binding per iteration.</li>
+<li>Leaks: long-lived listeners/intervals/subscriptions closing over big objects or detached DOM. Remove them (AbortController signal, <code>clearInterval</code>, unsubscribe / <code>takeUntilDestroyed</code>).</li>
+<li>Stale closure: a callback keeps reading the variables of the render/scope it was created in (React effects, long-lived handlers).</li>
+</ul>
+
+<h2 id="this"><code>this</code> (Q7)</h2>
+<p>Lesson: <a href="../lessons/0004-this-binding.html"><span data-ln="0004">3</span></a>. Decided by the <strong>call site</strong>, except arrows.</p>
+<table>
+<tr><th>Call form</th><th><code>this</code></th><th>Rule (precedence high → low)</th></tr>
+<tr><td><code>new F()</code></td><td>The new object</td><td>new binding</td></tr>
+<tr><td><code>f.call(o)</code>, <code>f.apply(o)</code>, <code>f.bind(o)()</code></td><td><code>o</code></td><td>explicit (a bound function ignores later <code>call</code>; only <code>new</code> overrides <code>bind</code>)</td></tr>
+<tr><td><code>o.f()</code></td><td><code>o</code></td><td>implicit</td></tr>
+<tr><td><code>f()</code></td><td><code>undefined</code> (strict, modules, class bodies) / <code>globalThis</code> (sloppy)</td><td>default</td></tr>
+<tr><td>Arrow function</td><td>Inherited from the enclosing scope; <code>call/bind</code> cannot change it</td><td>lexical</td></tr>
+<tr><td>DOM listener (<code>function</code>)</td><td><code>event.currentTarget</code></td><td>set by <code>addEventListener</code></td></tr>
+</table>
+<ul>
+<li>Lost <code>this</code>: <code>setTimeout(obj.m)</code>, <code>arr.map(obj.m)</code>, <code>el.addEventListener('click', obj.m)</code>. Fixes: arrow wrapper <code>() =&gt; obj.m()</code>; <code>bind</code> once (stable reference for removal); arrow class field (per instance, not on the prototype); <code>thisArg</code> parameters.</li>
+</ul>
+
+<h2 id="prototypes">Prototypes and classes</h2>
+<p>Lesson: <a href="../lessons/0005-prototypes-classes.html"><span data-ln="0005">4</span></a>.</p>
+<ul>
+<li><code>[[Prototype]]</code> (every object; <code>Object.getPrototypeOf</code>) ≠ <code>F.prototype</code> (constructors only; becomes instances' <code>[[Prototype]]</code>). <code>__proto__</code> accessor is legacy.</li>
+<li>Reads walk the chain to <code>null</code>; writes create own properties (shadowing). <code>Object.hasOwn</code> for own checks; <code>in</code> and <code>for…in</code> include inherited.</li>
+<li><code>new F(a)</code>: <code>Object.create(F.prototype)</code> → <code>F.apply(obj, a)</code> → return obj unless <code>F</code> returned an object. For classes: <code>Reflect.construct</code>.</li>
+<li><code>x instanceof C</code>: is the current <code>C.prototype</code> in <code>x</code>'s chain? Fails across realms (use <code>Array.isArray</code>, brand checks).</li>
+<li><code>class</code> adds: strict body, TDZ, must use <code>new</code>, non-enumerable methods, <code>super</code>, static inheritance, fields set after <code>super()</code> returns (base constructor sees overrides but not derived fields).</li>
+<li><code>#x</code>: runtime-private, class-scoped, not a property (no <code>Object.keys</code>/JSON/Proxy/subclass access), wrong object → <code>TypeError</code>; brand check <code>#x in obj</code>. TS <code>private</code> is compile-time only.</li>
+<li>Arrow fields: per-instance functions (bound <code>this</code>, more memory, no <code>super.m()</code>).</li>
+</ul>
+<table>
+<tr><th>Integrity</th><th>Add</th><th>Delete</th><th>Change values</th><th>Change prototype</th></tr>
+<tr><td><code>preventExtensions</code></td><td>No</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+<tr><td><code>seal</code></td><td>No</td><td>No</td><td>Yes</td><td>No</td></tr>
+<tr><td><code>freeze</code></td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+</table>
+<p>All shallow; violations throw in strict mode, fail silently in sloppy. <code>defineProperty</code> defaults: <code>writable</code>, <code>enumerable</code>, <code>configurable</code> all <code>false</code>. Prefer composition (inject collaborators) over deep <code>extends</code>; reserve inheritance for real is-a (custom <code>Error</code>).</p>
+
+<h2 id="copying">Copying and equality (Q8)</h2>
+<p>Lesson: <a href="../lessons/0006-copying-equality-immutability.html"><span data-ln="0006">6</span></a>.</p>
+<table>
+<tr><th>Method</th><th>Depth</th><th>Keeps</th><th>Loses / fails</th></tr>
+<tr><td><code>{ ...o }</code>, <code>Object.assign({}, o)</code></td><td>Shallow</td><td>Own enumerable string + symbol keys</td><td>Prototype, getters (become values), non-enumerables, <code>#private</code></td></tr>
+<tr><td><code>[...a]</code>, <code>slice</code>, <code>Array.from</code>, <code>new Map(m)</code></td><td>Shallow</td><td>Elements / entries</td><td>Nested objects are shared</td></tr>
+<tr><td><code>structuredClone(o)</code></td><td>Deep</td><td>Cycles, <code>Date</code>, <code>RegExp</code>, <code>Map</code>, <code>Set</code>, typed arrays, <code>Blob</code>, errors</td><td>Throws on functions, DOM nodes, symbols; drops prototype, accessors, descriptors, <code>#private</code>, symbol keys</td></tr>
+<tr><td><code>JSON.parse(JSON.stringify(o))</code></td><td>Deep, lossy</td><td>JSON-shaped data</td><td>Date → string; <code>undefined</code>/functions dropped; <code>NaN</code>/<code>Infinity</code> → <code>null</code>; <code>Map</code>/<code>Set</code> → <code>{}</code>; throws on cycles and BigInt</td></tr>
+<tr><td>Custom recursive clone</td><td>Deep</td><td>Whatever you choose (prototype, symbols, descriptors)</td><td>Needs a <code>WeakMap</code> for cycles; register before recursing</td></tr>
+</table>
+<table>
+<tr><th>Algorithm</th><th>Used by</th><th><code>NaN, NaN</code></th><th><code>+0, -0</code></th></tr>
+<tr><td>Loose</td><td><code>==</code> (coerces; <code>null == undefined</code> only)</td><td>false</td><td>true</td></tr>
+<tr><td>Strict</td><td><code>===</code>, <code>indexOf</code>, <code>switch</code></td><td>false</td><td>true</td></tr>
+<tr><td>SameValueZero</td><td><code>includes</code>, <code>Map</code>/<code>Set</code> keys</td><td>true</td><td>true</td></tr>
+<tr><td>SameValue</td><td><code>Object.is</code>, Angular signals, React state</td><td>true</td><td>false</td></tr>
+</table>
+<ul>
+<li>Immutable update = copy only the changed path; untouched subtrees keep identity (structural sharing). <code>toSorted</code>, <code>toReversed</code>, <code>toSpliced</code>, <code>with</code> (ES2023).</li>
+<li>Angular: OnPush compares input references; signals skip <code>set</code> when <code>Object.is</code> equal; NgRx dev mode deep-freezes state and actions.</li>
+<li><code>WeakMap</code>/<code>WeakSet</code>: object keys, not iterable, entries collectable. <code>WeakRef</code>: avoid where possible.</li>
+</ul>
+<pre><code>function deepClone&lt;T&gt;(v: T, seen = new WeakMap&lt;object, unknown&gt;()): T {
+  if (v === null || typeof v !== 'object') return v;
+  if (seen.has(v)) return seen.get(v) as T;
+  if (v instanceof Date) return new Date(v.getTime()) as T;
+  if (v instanceof Map) { const m = new Map(); seen.set(v, m); v.forEach((x, k) =&gt; m.set(k, deepClone(x, seen))); return m as T; }
+  if (v instanceof Set) { const s = new Set(); seen.set(v, s); v.forEach((x) =&gt; s.add(deepClone(x, seen))); return s as T; }
+  const out = Array.isArray(v) ? [] : Object.create(Object.getPrototypeOf(v));
+  seen.set(v, out);
+  for (const k of Reflect.ownKeys(v)) out[k] = deepClone((v as any)[k], seen);
+  return out;
+}</code></pre>
+
+<h2 id="debounce">Debounce and throttle (Q9)</h2>
+<p>Lesson: <a href="../lessons/0007-debounce-throttle.html"><span data-ln="0007">9</span></a>.</p>
+<table>
+<tr><th></th><th>Debounce</th><th>Throttle</th><th>rAF throttle</th></tr>
+<tr><td>Fires</td><td><code>wait</code> ms after the <em>last</em> call</td><td>At most once per <code>wait</code> ms</td><td>At most once per frame</td></tr>
+<tr><td>Use for</td><td>Search, validation, autosave, resize-end</td><td>Scroll position, telemetry, rate-limited actions</td><td>Drag, pointer, scroll-linked visuals</td></tr>
+<tr><td>lodash defaults</td><td><code>{ leading: false, trailing: true }</code>, <code>maxWait</code></td><td><code>{ leading: true, trailing: true }</code> (= debounce with <code>maxWait: wait</code>)</td><td>n/a</td></tr>
+<tr><td>RxJS</td><td><code>debounceTime</code></td><td><code>throttleTime</code> (leading only by default), <code>auditTime</code> (trailing only), <code>sampleTime</code></td><td><code>auditTime(0, animationFrameScheduler)</code></td></tr>
+</table>
+<pre><code>function debounce&lt;A extends unknown[]&gt;(fn: (...a: A) =&gt; void, wait: number) {
+  let t: ReturnType&lt;typeof setTimeout&gt; | undefined;
+  return function (this: unknown, ...args: A) {
+    clearTimeout(t);
+    t = setTimeout(() =&gt; fn.apply(this, args), wait);   // arrow keeps the wrapper's `this`
+  };
+}
+
+function throttle&lt;A extends unknown[]&gt;(fn: (...a: A) =&gt; void, wait: number) {
+  let last = 0, t: ReturnType&lt;typeof setTimeout&gt; | undefined, lastArgs: A | undefined, ctx: unknown;
+  return function (this: unknown, ...args: A) {
+    lastArgs = args; ctx = this;
+    const remaining = wait - (Date.now() - last);
+    if (remaining &lt;= 0) { clearTimeout(t); t = undefined; last = Date.now(); fn.apply(ctx, lastArgs); lastArgs = undefined; }
+    else if (!t) t = setTimeout(() =&gt; { t = undefined; if (lastArgs) { last = Date.now(); fn.apply(ctx, lastArgs); lastArgs = undefined; } }, remaining);
+  };
+}
+
+const rafThrottle = &lt;A extends unknown[]&gt;(fn: (...a: A) =&gt; void) =&gt; {
+  let id = 0, lastArgs: A;
+  return (...args: A) =&gt; { lastArgs = args; if (!id) id = requestAnimationFrame(() =&gt; { id = 0; fn(...lastArgs); }); };
+};
+
+// Angular search: valueChanges.pipe(debounceTime(300), distinctUntilChanged(), switchMap(q =&gt; api.search(q)))</code></pre>
+<p>Remember: debounce does not fix out-of-order responses (cancel with <code>switchMap</code>/<code>AbortController</code>); <code>flush()</code> autosaves on navigation; prefer <code>IntersectionObserver</code>/<code>ResizeObserver</code>/passive listeners for scroll and resize.</p>
+
+<h2 id="context">Execution context and scope</h2>
+<p>Lesson: <a href="../lessons/0054-execution-context-and-scope.html"><span data-ln="0054">1</span></a>.</p>
+<div class="plain"><p>The call stack records who <em>called</em> whom; the scope chain records what code is <em>written</em> inside what. Names are looked up through the second only.</p></div>
+<ul>
+<li>Context: code state, realm, lexical and variable environments; <code>this</code> lives in the function's environment record (arrows have none of their own).</li>
+<li>Blocks create environment records, not contexts. <code>await</code> and <code>yield</code> take a context off the stack and bring it back.</li>
+<li>Each realm (iframe, worker) has its own built-ins: use <code>Array.isArray</code>, not <code>instanceof Array</code>.</li>
+</ul>
+<h2 id="singleton">Singleton</h2>
+<p>Lesson: <a href="../lessons/0055-singleton-and-java-vs-javascript.html"><span data-ln="0055">5</span></a>.</p>
+<ul>
+<li>Default: export one instance from a module. Lazy: <code>once</code> factory. Async: cache the <strong>promise</strong>, clear it on rejection.</li>
+<li>Single per module copy and per realm, never automatically per application.</li>
+<li>Costs: global mutable state, hidden coupling, leaking between tests and SSR requests. Prefer injecting one instance.</li>
+</ul>
+<h2 id="followups">Likely follow-ups, one line each</h2>
+<table>
+<tr><th>Question</th><th>Answer</th></tr>
+<tr><td>Is <code>let</code> hoisted?</td><td>Yes, but uninitialised until its line (<a href="../lessons/0054-execution-context-and-scope.html#phases">TDZ</a>)</td></tr>
+<tr><td><code>prototype</code> vs <code>[[Prototype]]</code>?</td><td>A function property used by <code>new</code>, vs every object's fallback link (<a href="../lessons/0005-prototypes-classes.html#model"><span data-ln="0005">4</span></a>)</td></tr>
+<tr><td>Does <code>freeze</code> make it immutable?</td><td>One level only (<a href="../lessons/0005-prototypes-classes.html#integrity"><span data-ln="0005">4</span></a>)</td></tr>
+<tr><td>Why does my spread copy change the original?</td><td>Nested objects are shared (<a href="../lessons/0006-copying-equality-immutability.html#shallow"><span data-ln="0006">6</span></a>)</td></tr>
+<tr><td><code>Map</code> or <code>WeakMap</code> for a per-object cache?</td><td><code>WeakMap</code>: it does not keep the key alive (<a href="../lessons/0006-copying-equality-immutability.html#collections"><span data-ln="0006">6</span></a>)</td></tr>
+<tr><td>Why does my debounce not debounce?</td><td>A new wrapper per event: create it once (<a href="../lessons/0007-debounce-throttle.html#tiers"><span data-ln="0007">9</span></a>)</td></tr>
+<tr><td>Is <code>setTimeout</code> exact?</td><td>No, a minimum delay; hidden tabs are throttled (<a href="../lessons/0007-debounce-throttle.html#tiers"><span data-ln="0007">9</span></a>)</td></tr>
+</table>
+
+<p class="muted">Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/API/HTML_DOM_API/Microtask_guide/In_depth">MDN microtasks</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise">MDN Promise</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Closures">MDN Closures</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/this">MDN this</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN prototype chain</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_properties">MDN private properties</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Structured_clone_algorithm">MDN structured clone</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Equality_comparisons_and_sameness">MDN equality</a> · <a href="https://lodash.com/docs/4.17.15#debounce">lodash debounce</a> · <a href="https://rxjs.dev/api/operators/throttleTime">RxJS throttleTime</a></p>
+<script src="../assets/nav.js"></script>
+</main></body></html>

@@ -1,0 +1,892 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>24 · Stacks, queues, LRU and graphs</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 24</span><!--/crumbs--> · data structures behind "valid brackets", "LRU cache", "build order" and "top-K"</p>
+<h1>Stacks, queues, LRU caches and graphs</h1>
+<p><strong>Today's win:</strong> you recognise which structure a problem wants (stack, queue, ordered map, graph, <span data-tip="heap (data structure)">heap</span>), and can write the five classics live in TypeScript: balanced brackets, undo/redo, an LRU cache on a <code>Map</code>, BFS shortest path, and topological sort with cycle detection. You can also say where each lives in real front-end code: the browser task queue, HTTP caches, DI and build graphs.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN: Map</a> (insertion order is what makes the LRU trick work). Cheat sheet: <a href="../reference/algorithms.html#structures">algorithms reference: data-structure picker</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Stack (LIFO)</dt><dd>Last in, first out: <code>push</code>/<code>pop</code> at the end of an array, both O(1). Use when the most recent open thing must close first: brackets, undo, DFS, the call stack itself.<details class="ask example"><summary>last in, first out</summary><pre><code>const s: number[] = [];
+s.push(1); s.push(2); s.push(3);
+s.pop();    // 3
+s.at(-1);   // 2  (peek)</code></pre></details></dd>
+<dt>Queue (FIFO)</dt><dd>First in, first out: enqueue at the back, dequeue at the front. In JS, <code>shift()</code> is O(n), so a real queue uses a head index or a linked list. Use for BFS, job/task queues, rate-limited request queues. The event loop's task queue is one (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>).<details class="ask example"><summary>a queue with a head index</summary><pre><code>const q = ['a', 'b', 'c'];
+let head = 0;
+q[head++]; // 'a'
+q[head++]; // 'b'  nothing was moved</code></pre></details></dd>
+<dt>Deque, priority queue</dt><dd>A deque allows both ends (sliding-window maximum, covered later in lesson <span data-ln="0020">25</span>). A priority queue always yields the smallest (or largest) item first, usually built on a binary <strong>heap</strong>: O(log n) insert and remove, O(1) peek.</dd>
+<dt>LRU cache</dt><dd>Least-recently-used eviction: a bounded cache that drops the entry untouched for the longest. Needs O(1) lookup <em>and</em> O(1) "move to most recent": classically a hash map plus doubly linked list; in JS, one <code>Map</code> (insertion-ordered, <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN</a>).</dd>
+<dt>Linked list</dt><dd>Nodes with <code>next</code> pointers: O(1) insert/remove at a known node, O(n) access by index. Rare in JS code, common in interviews (reverse, detect cycle).</dd>
+<dt>Graph, adjacency list</dt><dd>Nodes plus edges, directed or not. Store as <code>Map&lt;node, neighbours[]&gt;</code> (O(V + E) space), not an adjacency matrix (O(V²)) unless the graph is dense.<details class="ask example"><summary>three imports as an adjacency list</summary><pre><code>const graph = new Map&lt;string, string[]&gt;([
+  ['app', ['auth', 'http']], // app -&gt; auth, app -&gt; http
+  ['auth', ['http']],
+  ['http', []],
+]);
+graph.get('app'); // ['auth', 'http']: the neighbours of app</code></pre></details></dd>
+<dt>DAG, topological order</dt><dd>A directed acyclic graph can be linearised so every edge points forward: "dependencies before dependents". Exists if and only if there is no cycle.<details class="ask example"><summary>a valid and an impossible order</summary><pre><code>// socks -&gt; shoes, trousers -&gt; belt
+// valid: socks, trousers, shoes, belt   (every arrow points forward)
+// socks -&gt; shoes -&gt; socks: a cycle, so no order exists</code></pre></details></dd>
+<dt>Visited set</dt><dd>Graphs (unlike trees) can reach a node by several routes or loop back, so every traversal marks nodes as seen when they are <em>enqueued</em> (BFS) or <em>entered</em> (DFS).<details class="ask example"><summary>a loop that the set stops</summary><pre><code>const g: Record&lt;string, string[]&gt; = { a: ['b'], b: ['a'] };
+const seen = new Set(['a']), queue = ['a'];
+for (let i = 0; i &lt; queue.length; i++)
+  for (const n of g[queue[i]]) if (!seen.has(n)) { seen.add(n); queue.push(n); }
+queue; // ['a', 'b']  (without seen: never ends)</code></pre></details></dd>
+</dl>
+
+<h2 id="three"><span class="secno">2. </span>Stack, queue, heap: what each one is</h2>
+<p>Three containers that differ in one thing only: <strong>which item comes out next</strong>. A stack gives back the newest, a queue the oldest, a heap the smallest (or largest).</p>
+<div class="plain"><p>A <strong>data structure</strong> is a way of arranging values so that the operation you care about is cheap. "Complexity" says how the cost of that operation grows as the structure gets bigger (<a href="0017-big-o-arrays-hashmaps.html#bigo">lesson <span data-ln="0017">22</span></a>). O(1) means it costs the same however big it is; O(log n) means doubling the size adds one more step; O(n) means doubling the size doubles the work.</p></div>
+<h3 id="def-stack">Stack</h3>
+<p><strong>Definition:</strong> a collection where items are added and removed at the same end, the <em>top</em>, so the last item in is the first item out (LIFO).</p>
+<div class="plain"><p>A pile of plates. You put a plate on top, you take a plate from the top. You cannot pull one from the middle.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 640 210" width="100%" role="img" aria-label="A stack drawn as a vertical pile: A at the bottom, then B, then C on top. push adds D on top; pop removes D again. Only the top is touched." style="min-width:440px"><rect x="250" y="160" width="120" height="36" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="310" y="183" text-anchor="middle" style="fill:var(--fg)" font-size="16">A</text><rect x="250" y="120" width="120" height="36" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="310" y="143" text-anchor="middle" style="fill:var(--fg)" font-size="16">B</text><rect x="250" y="80" width="120" height="36" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"/><text x="310" y="103" text-anchor="middle" style="fill:var(--fg)" font-size="16">C</text><g font-size="13" style="fill:var(--muted)"><text x="390" y="103">&#8592; top (peek)</text><text x="390" y="183">&#8592; bottom</text><text x="60" y="40">push(D): put on top</text><text x="460" y="40">pop(): take from top</text></g>
+<g fill="none" stroke-width="2" style="stroke:var(--accent)"><path d="M190,35 H310 V68"/><path d="M302,60 L310,70 L318,60"/><path d="M350,72 V35 H450"/><path d="M442,27 L452,35 L442,43"/></g>
+</svg>
+</div>
+<figcaption>One open end. Whatever went in last comes out first (LIFO).</figcaption>
+</figure>
+<table>
+<tr><th>Operation</th><th>What it does</th><th>Cost</th></tr>
+<tr><td><code>push(x)</code></td><td>Add on top</td><td>O(1) amortised</td></tr>
+<tr><td><code>pop()</code></td><td>Remove and return the top</td><td>O(1)</td></tr>
+<tr><td><code>peek()</code></td><td>Look at the top, keep it</td><td>O(1)</td></tr>
+<tr><td>search for a value</td><td>Walk the whole pile</td><td>O(n)</td></tr>
+</table>
+<pre><code>class Stack&lt;T&gt; {
+  private readonly items: T[] = [];
+  push(item: T): void { this.items.push(item); }
+  pop(): T | undefined { return this.items.pop(); }        // undefined when empty
+  peek(): T | undefined { return this.items.at(-1); }
+  get size(): number { return this.items.length; }
+}
+// In JavaScript a plain array is already a stack; the class only hides the other operations.</code></pre>
+<p><strong>Use it when</strong> the most recently opened thing must be handled first: matching brackets, undo, depth-first search, back-navigation history, the engine's own call stack (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>, <a href="0018-recursion-trees-deep-diff.html#model">lesson <span data-ln="0018">23</span></a>). <strong>Do not use it</strong> when the oldest item must be served first.</p>
+<p>Trace of the bracket check (<a href="#brackets">section <span data-sec="tiers">4</span></a>) on <code>{[()]}</code>, top of the stack on the right:</p>
+<table>
+<tr><th>Char read</th><th>Action</th><th>Stack after</th></tr>
+<tr><td><code>{</code></td><td>push</td><td><code>{</code></td></tr>
+<tr><td><code>[</code></td><td>push</td><td><code>{ [</code></td></tr>
+<tr><td><code>(</code></td><td>push</td><td><code>{ [ (</code></td></tr>
+<tr><td><code>)</code></td><td>pop <code>(</code>: matches</td><td><code>{ [</code></td></tr>
+<tr><td><code>]</code></td><td>pop <code>[</code>: matches</td><td><code>{</code></td></tr>
+<tr><td><code>}</code></td><td>pop <code>{</code>: matches</td><td>empty, so balanced</td></tr>
+</table>
+<details class="ask"><summary>Why is push "amortised" O(1) and not just O(1)?</summary>
+<p>An array has a fixed block of memory behind it. When it fills up, the engine allocates a bigger block and copies everything, which is O(n) for that one push. It happens so rarely that the average over many pushes is still constant. Worked numbers: <a href="0017-big-o-arrays-hashmaps.html#amortised">lesson <span data-ln="0017">22</span></a>.</p></details>
+<details class="ask"><summary>The call stack is a stack. What breaks when it gets too deep?</summary>
+<p>Every function call pushes a frame and every return pops it. Recursion without a reachable base case, or on very deep data, fills the space the engine reserves and throws <code>RangeError: Maximum call stack size exceeded</code>. The fix is an explicit stack of your own on the heap: <a href="0018-recursion-trees-deep-diff.html#iterative">lesson <span data-ln="0018">23</span></a>.</p></details>
+<h3 id="def-queue">Queue</h3>
+<p><strong>Definition:</strong> a collection where items are added at one end (the back) and removed from the other (the front), so the first item in is the first item out (FIFO).</p>
+<div class="plain"><p>A line at a shop till. You join at the back; the person at the front is served next.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 640 130" width="100%" role="img" aria-label="A queue: items A, B, C, D in a row. dequeue removes A from the front on the left; enqueue adds E at the back on the right." style="min-width:440px"><rect x="220" y="40" width="48" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"/><text x="244.0" y="63" text-anchor="middle" font-size="15" style="fill:var(--fg)">A</text><rect x="270" y="40" width="48" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="294.0" y="63" text-anchor="middle" font-size="15" style="fill:var(--fg)">B</text><rect x="320" y="40" width="48" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="344.0" y="63" text-anchor="middle" font-size="15" style="fill:var(--fg)">C</text><rect x="370" y="40" width="48" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="394.0" y="63" text-anchor="middle" font-size="15" style="fill:var(--fg)">D</text><g font-size="13" style="fill:var(--muted)"><text x="40" y="62">dequeue() &#8592; A</text><text x="480" y="62">&#8592; enqueue(E)</text><text x="222" y="98">front (head)</text><text x="362" y="98">back (tail)</text></g>
+</svg>
+</div>
+<figcaption>Two ends: join at the back, leave from the front. First in, first out (FIFO).</figcaption>
+</figure>
+<table>
+<tr><th>Operation</th><th>What it does</th><th>Head-index or linked-list queue</th><th>Plain array with <code>shift</code></th></tr>
+<tr><td><code>enqueue(x)</code></td><td>Join at the back</td><td>O(1) amortised</td><td>O(1) amortised</td></tr>
+<tr><td><code>dequeue()</code></td><td>Leave from the front</td><td>O(1) amortised</td><td>O(n): every item moves down one place</td></tr>
+<tr><td><code>peek()</code></td><td>Look at the front</td><td>O(1)</td><td>O(1)</td></tr>
+<tr><td>search</td><td>Walk the line</td><td>O(n)</td><td>O(n)</td></tr>
+</table>
+<p>The head-index <code>Queue</code> class is in <a href="#queue">section <span data-sec="tiers">4</span></a>. The other classic implementation uses a <a href="#linked-list">linked list</a> with a pointer to each end:</p>
+<pre><code>type QNode&lt;T&gt; = { value: T; next: QNode&lt;T&gt; | null };
+
+class LinkedQueue&lt;T&gt; {
+  private head: QNode&lt;T&gt; | null = null;   // front: next to leave
+  private tail: QNode&lt;T&gt; | null = null;   // back: last to join
+  size = 0;
+
+  enqueue(value: T): void {
+    const node: QNode&lt;T&gt; = { value, next: null };
+    if (this.tail) this.tail.next = node;
+    else this.head = node;                // queue was empty
+    this.tail = node;
+    this.size++;
+  }
+
+  dequeue(): T | undefined {
+    if (!this.head) return undefined;
+    const { value, next } = this.head;
+    this.head = next;
+    if (!next) this.tail = null;          // queue is now empty
+    this.size--;
+    return value;
+  }
+}</code></pre>
+<p>How the head index avoids moving anything:</p>
+<table>
+<tr><th>Call</th><th><code>items</code></th><th><code>head</code></th><th>Returns</th></tr>
+<tr><td><code>enqueue('a')</code>, <code>enqueue('b')</code>, <code>enqueue('c')</code></td><td><code>[a, b, c]</code></td><td>0</td><td></td></tr>
+<tr><td><code>dequeue()</code></td><td><code>[–, b, c]</code></td><td>1</td><td><code>a</code></td></tr>
+<tr><td><code>dequeue()</code></td><td><code>[–, –, c]</code></td><td>2</td><td><code>b</code></td></tr>
+<tr><td><code>enqueue('d')</code></td><td><code>[–, –, c, d]</code></td><td>2</td><td></td></tr>
+</table>
+<p><strong>Use it when</strong> work must be handled in arrival order: breadth-first search, job and request queues, message buffers, the task queue of the event loop (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>). <strong>Do not use it</strong> when urgency matters more than arrival time: that is a priority queue.</p>
+<details class="ask"><summary>What is wrong with <code>shift()</code>, and when is it fine?</summary>
+<p>It removes index 0 and every later element has to be renumbered, so draining a queue of n items costs about n²/2 moves. For a handful of items nobody can measure it. For a BFS over 100,000 nodes it dominates. Engines may have shortcuts, but the language does not promise them.</p></details>
+<details class="ask"><summary>Is the microtask queue really a FIFO queue?</summary>
+<p>Yes: microtasks run in the order they were queued, and the engine drains the whole queue, including ones added while draining, before the browser renders. That is why an endless chain of microtasks freezes the page (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>).</p></details>
+<details class="ask"><summary>Can you build a queue from two stacks?</summary>
+<p>Yes. Push arrivals onto an <em>in</em> stack. To dequeue, pop from an <em>out</em> stack; when <em>out</em> is empty, pour all of <em>in</em> into it, which reverses the order. Each item moves at most twice, so dequeue is amortised O(1).<pre><code>class TwoStackQueue&lt;T&gt; {
+  private readonly inbox: T[] = [];
+  private readonly outbox: T[] = [];
+  enqueue(item: T): void { this.inbox.push(item); }
+  dequeue(): T | undefined {
+    if (this.outbox.length === 0) {
+      while (this.inbox.length) this.outbox.push(this.inbox.pop()!);
+    }
+    return this.outbox.pop();
+  }
+}</code></pre>
+</p></details>
+<h3 id="def-heap">Heap (the data structure)</h3>
+<p><strong>Definition:</strong> a <em>binary heap</em> is a complete binary tree (every level full except possibly the last, which fills from the left) in which every parent is ordered before its children. In a <em>min-heap</em> each parent is ≤ its children, so the smallest value is always at the root; a <em>max-heap</em> is the mirror image. It is the usual way to build a <strong>priority queue</strong>: a queue where the most important item leaves first, not the oldest.</p>
+<div class="plain"><p>A hospital waiting room. It does not matter who arrived first; the most urgent patient is seen next. A heap keeps that patient at the top without sorting everyone else.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 640 300" width="100%" role="img" aria-label="Binary min-heap as a tree: root 2 with children 5 and 3; 5 has children 9 and 6; 3 has one child 8. Below, the same heap as the array 2, 5, 3, 9, 6, 8 at indexes 0 to 5." style="min-width:520px">
+<g style="stroke:var(--muted)" stroke-width="1.5"><line x1="320" y1="35" x2="180" y2="105"/><line x1="320" y1="35" x2="460" y2="105"/><line x1="180" y1="105" x2="110" y2="175"/><line x1="180" y1="105" x2="250" y2="175"/><line x1="460" y1="105" x2="390" y2="175"/></g><circle cx="320" cy="35" r="22" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"/><text x="320" y="41" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--fg)">2</text><text x="348" y="25" font-size="11" style="fill:var(--muted)">[0]</text><circle cx="180" cy="105" r="22" style="fill:var(--code-bg);stroke:var(--fg)" stroke-width="2"/><text x="180" y="111" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--fg)">5</text><text x="138" y="95" font-size="11" style="fill:var(--muted)">[1]</text><circle cx="460" cy="105" r="22" style="fill:var(--code-bg);stroke:var(--fg)" stroke-width="2"/><text x="460" y="111" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--fg)">3</text><text x="488" y="95" font-size="11" style="fill:var(--muted)">[2]</text><circle cx="110" cy="175" r="22" style="fill:var(--code-bg);stroke:var(--fg)" stroke-width="2"/><text x="110" y="181" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--fg)">9</text><text x="62" y="165" font-size="11" style="fill:var(--muted)">[3]</text><circle cx="250" cy="175" r="22" style="fill:var(--code-bg);stroke:var(--fg)" stroke-width="2"/><text x="250" y="181" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--fg)">6</text><text x="278" y="165" font-size="11" style="fill:var(--muted)">[4]</text><circle cx="390" cy="175" r="22" style="fill:var(--code-bg);stroke:var(--fg)" stroke-width="2"/><text x="390" y="181" text-anchor="middle" font-size="16" font-weight="700" style="fill:var(--fg)">8</text><text x="418" y="165" font-size="11" style="fill:var(--muted)">[5]</text><rect x="182" y="230" width="44" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2"/><text x="204.0" y="253" text-anchor="middle" font-size="15" style="fill:var(--fg)">2</text><rect x="228" y="230" width="44" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="250.0" y="253" text-anchor="middle" font-size="15" style="fill:var(--fg)">5</text><rect x="274" y="230" width="44" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="296.0" y="253" text-anchor="middle" font-size="15" style="fill:var(--fg)">3</text><rect x="320" y="230" width="44" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="342.0" y="253" text-anchor="middle" font-size="15" style="fill:var(--fg)">9</text><rect x="366" y="230" width="44" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="388.0" y="253" text-anchor="middle" font-size="15" style="fill:var(--fg)">6</text><rect x="412" y="230" width="44" height="34" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="2"/><text x="434.0" y="253" text-anchor="middle" font-size="15" style="fill:var(--fg)">8</text><text x="204" y="282" text-anchor="middle" font-size="11" style="fill:var(--muted)">0</text><text x="250" y="282" text-anchor="middle" font-size="11" style="fill:var(--muted)">1</text><text x="296" y="282" text-anchor="middle" font-size="11" style="fill:var(--muted)">2</text><text x="342" y="282" text-anchor="middle" font-size="11" style="fill:var(--muted)">3</text><text x="388" y="282" text-anchor="middle" font-size="11" style="fill:var(--muted)">4</text><text x="434" y="282" text-anchor="middle" font-size="11" style="fill:var(--muted)">5</text><g font-size="13" style="fill:var(--muted)"><text x="100" y="253">array:</text><text x="100" y="282">index:</text></g>
+</svg>
+</div>
+<figcaption>Read the tree top to bottom, left to right, and you get the array. No pointers are stored: for the node at index <code>i</code>, the parent is <code>Math.floor((i - 1) / 2)</code>, the children are <code>2i + 1</code> and <code>2i + 2</code>. Note 5 sits left of 3: a heap is only ordered parent to child, never between siblings.</figcaption>
+</figure>
+<table>
+<tr><th>Operation</th><th>How</th><th>Cost</th></tr>
+<tr><td><code>peek()</code></td><td>Read <code>data[0]</code></td><td>O(1)</td></tr>
+<tr><td><code>push(x)</code></td><td>Append at the end, then <em>sift up</em>: swap with the parent while smaller than it</td><td>O(log n)</td></tr>
+<tr><td><code>pop()</code></td><td>Take the root, move the last item to the root, then <em>sift down</em>: swap with the smaller child while bigger than it</td><td>O(log n)</td></tr>
+<tr><td>build from n items (<em>heapify</em>)</td><td>Sift down every parent, from the last parent back to the root</td><td>O(n)</td></tr>
+<tr><td>search for an arbitrary value</td><td>Siblings are unordered, so look everywhere</td><td>O(n)</td></tr>
+</table>
+<p>Why O(log n): a complete tree with n nodes is only about log₂ n levels tall (a million items: 20 levels), and each swap moves one level.</p>
+<p>Trace of <code>push(1)</code> and then <code>pop()</code> on the heap above:</p>
+<table>
+<tr><th>Step</th><th>Array</th><th>What happened</th></tr>
+<tr><td>start</td><td><code>[2, 5, 3, 9, 6, 8]</code></td><td></td></tr>
+<tr><td>push: append</td><td><code>[2, 5, 3, 9, 6, 8, 1]</code></td><td>1 lands at index 6; its parent is index 2 (value 3)</td></tr>
+<tr><td>sift up</td><td><code>[2, 5, 1, 9, 6, 8, 3]</code></td><td>1 &lt; 3: swap; parent is now index 0 (value 2)</td></tr>
+<tr><td>sift up</td><td><code>[1, 5, 2, 9, 6, 8, 3]</code></td><td>1 &lt; 2: swap; reached the root</td></tr>
+<tr><td>pop: take root</td><td><code>[3, 5, 2, 9, 6, 8]</code></td><td>returns 1; the last item (3) moves to the root</td></tr>
+<tr><td>sift down</td><td><code>[2, 5, 3, 9, 6, 8]</code></td><td>smaller child of 3 is 2: swap; its child 8 is bigger, stop</td></tr>
+</table>
+<p>A min-heap for numbers, small enough to write from memory (the generic version with a comparator, plus top-K, is in <a href="#heap">section <span data-sec="tiers">4</span></a>):</p>
+<pre><code>function siftUp(a: number[], i: number): void {
+  while (i &gt; 0) {
+    const parent = Math.floor((i - 1) / 2);
+    if (a[parent] &lt;= a[i]) return;                 // order is fine
+    [a[parent], a[i]] = [a[i], a[parent]];
+    i = parent;
+  }
+}
+
+function siftDown(a: number[], i: number): void {
+  for (;;) {
+    const left = 2 * i + 1;
+    const right = left + 1;
+    let smallest = i;
+    if (left &lt; a.length &amp;&amp; a[left] &lt; a[smallest]) smallest = left;
+    if (right &lt; a.length &amp;&amp; a[right] &lt; a[smallest]) smallest = right;
+    if (smallest === i) return;                    // both children are bigger (or none)
+    [a[smallest], a[i]] = [a[i], a[smallest]];
+    i = smallest;
+  }
+}
+
+function heapPush(a: number[], x: number): void {
+  a.push(x);
+  siftUp(a, a.length - 1);
+}
+
+function heapPop(a: number[]): number | undefined {
+  if (a.length &lt;= 1) return a.pop();
+  const top = a[0];
+  a[0] = a.pop()!;                                 // last item to the root
+  siftDown(a, 0);
+  return top;
+}
+
+function heapify(a: number[]): number[] {          // any array into a heap, in place, O(n)
+  for (let i = Math.floor(a.length / 2) - 1; i &gt;= 0; i--) siftDown(a, i);
+  return a;
+}
+// heapify([9, 5, 8, 3, 2]) → [2, 3, 8, 9, 5]</code></pre>
+<p><strong>Use it when</strong> you repeatedly need the smallest or largest item while items keep arriving: top-K, merging K sorted lists, timers and schedulers, Dijkstra's shortest path. <strong>Do not use it</strong> when you need the data fully sorted once (just sort) or need to look values up (use a <code>Map</code>).</p>
+<details class="ask"><summary>A heap versus a sorted array for a priority queue?</summary>
+<p>A sorted array gives O(1) access to the best item but O(n) insertion, because later elements must move. A heap does both insert and remove in O(log n) by keeping only <em>partial</em> order: enough to know the winner, no more. With few items or rare inserts the sorted array is simpler and perfectly good.</p></details>
+<details class="ask"><summary>Why is heapify O(n) when n pushes are O(n log n)?</summary>
+<p>Sifting down costs as much as the height below a node, and most nodes are near the bottom: half are leaves (no work), a quarter can move one level, an eighth two levels. The sum of those is less than n. Sifting up n times is the opposite: most nodes start at the bottom and may climb the whole height.</p></details>
+<details class="ask"><summary>Is a heap a binary search tree?</summary>
+<p>No. A binary search tree orders left &lt; parent &lt; right, so it can find any value and list values in order. A heap only orders parent against child, so it can find just the minimum (or maximum), but it is always balanced and fits in a plain array.</p></details>
+<details class="ask"><summary>How do you get a max-heap from a min-heap?</summary>
+<p>Flip the comparison: with the generic <code>MinHeap</code> in <a href="#heap">section <span data-sec="tiers">4</span></a> pass <code>(a, b) =&gt; b - a</code>. With numbers only, you can also push <code>-x</code> and negate on the way out.</p></details>
+<h3 id="def-heap-memory">Two different things called "heap"</h3>
+<table>
+<tr><th></th><th>Heap (data structure)</th><th><span data-tip="memory heap">Memory heap</span></th></tr>
+<tr><td>What it is</td><td>A tree-shaped arrangement kept in an array, with the minimum or maximum on top</td><td>The region of memory where the engine stores objects, arrays and closures</td></tr>
+<tr><td>Ordering</td><td>Parent before children</td><td>None at all: it is a pool of memory</td></tr>
+<tr><td>Who manages it</td><td>Your code: push and pop</td><td>The garbage collector</td></tr>
+<tr><td>You hear it in</td><td>"priority queue", "top-K", "scheduler"</td><td>"heap snapshot", "heap out of memory", "stack versus heap"</td></tr>
+</table>
+<div class="plain"><p>They share a name and nothing else. When an interviewer says "stack and heap" about JavaScript values they mean <em>memory</em>; when they say "use a heap" in a coding problem they mean the <em>priority queue</em>. Memory side: <a href="0049-browser-memory-leaks.html">lesson on browser memory leaks</a>.</p></div>
+<h3 id="def-compare">Side by side</h3>
+<table>
+<tr><th></th><th>Stack</th><th>Queue</th><th>Heap (priority queue)</th></tr>
+<tr><td>Comes out next</td><td>Newest</td><td>Oldest</td><td>Smallest (min-heap) or largest (max-heap)</td></tr>
+<tr><td>Add</td><td><code>push</code> O(1)</td><td><code>enqueue</code> O(1)</td><td><code>push</code> O(log n)</td></tr>
+<tr><td>Remove</td><td><code>pop</code> O(1)</td><td><code>dequeue</code> O(1)</td><td><code>pop</code> O(log n)</td></tr>
+<tr><td>Look at next</td><td>O(1)</td><td>O(1)</td><td>O(1)</td></tr>
+<tr><td>Backed by</td><td>Array</td><td>Array + head index, or linked list</td><td>Array read as a tree</td></tr>
+<tr><td>Graph traversal it gives</td><td>Depth-first</td><td>Breadth-first (fewest edges)</td><td>Cheapest-first (Dijkstra)</td></tr>
+<tr><td>Classic problem</td><td>Valid brackets, undo</td><td>BFS, job queue</td><td>Top-K, merge K lists</td></tr>
+</table>
+<details class="ask"><summary>A problem says "process the jobs". Which of the three?</summary>
+<p>Ask what decides the order. Arrival order: queue. Most recent first: stack. A priority, deadline or size: heap. Saying that question out loud is what the interviewer is listening for.</p></details>
+
+<h2 id="model"><span class="secno">3. </span>The model: BFS explores in layers</h2>
+<div class="plain"><p>A <strong>graph</strong> is dots (nodes) joined by lines (edges): packages and their imports, pages and their links. <strong>BFS</strong> (breadth-first search) looks at everything one step away, then two steps away. <strong>DFS</strong> (depth-first search) follows one path as far as it goes, then backs up.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 270" width="100%" role="img" aria-label="Directed graph explored by BFS from A. Layer 0: A. Layer 1: B and C. Layer 2: D and E. Layer 3: F. The first time F is reached is via A, B, D, which is a shortest path of 3 edges." style="min-width:570px">
+  <defs><marker id="ar19" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:none;stroke:var(--rule)" stroke-dasharray="4 4">
+    <rect x="30" y="20" width="110" height="230" rx="10"/><rect x="200" y="20" width="150" height="230" rx="10"/><rect x="410" y="20" width="150" height="230" rx="10"/><rect x="620" y="20" width="120" height="230" rx="10"/>
+  </g>
+  <g font-size="12" style="fill:var(--muted)" text-anchor="middle"><text x="85" y="40">layer 0</text><text x="275" y="40">layer 1</text><text x="485" y="40">layer 2</text><text x="680" y="40">layer 3</text></g>
+  <g stroke-width="2" fill="none" marker-end="url(#ar19)">
+    <path d="M106,128 L250,88" style="stroke:var(--accent)"/><path d="M106,142 L250,182" style="stroke:var(--muted)"/>
+    <path d="M300,88 L460,88" style="stroke:var(--accent)"/><path d="M300,182 L460,98" style="stroke:var(--muted)" stroke-dasharray="5 4"/><path d="M300,186 L460,186" style="stroke:var(--muted)"/>
+    <path d="M510,92 L656,130" style="stroke:var(--accent)"/><path d="M510,182 L656,142" style="stroke:var(--muted)" stroke-dasharray="5 4"/>
+  </g>
+  <g stroke-width="2">
+    <circle cx="85" cy="135" r="22" style="fill:var(--code-bg);stroke:var(--accent)"/>
+    <circle cx="275" cy="85" r="22" style="fill:var(--code-bg);stroke:var(--accent)"/><circle cx="275" cy="185" r="22" style="fill:var(--code-bg);stroke:var(--fg)"/>
+    <circle cx="485" cy="88" r="22" style="fill:var(--code-bg);stroke:var(--accent)"/><circle cx="485" cy="186" r="22" style="fill:var(--code-bg);stroke:var(--fg)"/>
+    <circle cx="680" cy="135" r="22" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  </g>
+  <g font-size="16" font-weight="700" text-anchor="middle" style="fill:var(--fg)"><text x="85" y="141">A</text><text x="275" y="91">B</text><text x="275" y="191">C</text><text x="485" y="94">D</text><text x="485" y="192">E</text><text x="680" y="141">F</text></g>
+  <g font-size="12" style="fill:var(--muted)"><text x="200" y="240">queue: A | B C | D E | F</text><text x="430" y="240">dashed = edge to an already-seen node, ignored</text></g>
+</svg>
+</div>
+<figcaption>BFS dequeues A, enqueues B and C (layer 1), then their unseen neighbours (layer 2), and so on. The first time it reaches a node is via a path with the fewest edges, so recording each node's parent when first seen gives a shortest path in an unweighted graph: A → B → D → F (drawn in blue). DFS would instead dive A → B → D → F → back up → C → E. Same O(V + E) cost, different order.</figcaption>
+</figure>
+<h3 id="traversal-trace">The same graph, step by step</h3>
+<table>
+<tr><th>BFS step</th><th>Node taken</th><th>Newly seen (parent)</th><th>Queue still waiting</th></tr>
+<tr><td>start</td><td></td><td>A</td><td>A</td></tr>
+<tr><td>1</td><td>A</td><td>B (A), C (A)</td><td>B C</td></tr>
+<tr><td>2</td><td>B</td><td>D (B)</td><td>C D</td></tr>
+<tr><td>3</td><td>C</td><td>E (C); D already seen</td><td>D E</td></tr>
+<tr><td>4</td><td>D</td><td>F (D): the goal</td><td>path F ← D ← B ← A</td></tr>
+</table>
+<table>
+<tr><th>DFS step</th><th>Action</th><th>Call stack (deepest on the right)</th></tr>
+<tr><td>1</td><td>enter A</td><td>A</td></tr>
+<tr><td>2</td><td>enter B</td><td>A B</td></tr>
+<tr><td>3</td><td>enter D</td><td>A B D</td></tr>
+<tr><td>4</td><td>enter F, no edges out, return</td><td>A B D</td></tr>
+<tr><td>5</td><td>return from D, then B</td><td>A</td></tr>
+<tr><td>6</td><td>enter C</td><td>A C</td></tr>
+<tr><td>7</td><td>D already seen; enter E; F already seen</td><td>A C E</td></tr>
+</table>
+<details class="ask"><summary>Why mark a node as seen when it is enqueued and not when it is taken out?</summary>
+<p>Between the two moments another node can also point at it. In the graph above, if D were only marked on removal, a second neighbour could queue it again. The result stays correct but the queue can grow to O(E), and the parent could be overwritten by a later one.</p></details>
+<details class="ask"><summary>BFS or DFS: how do you choose?</summary>
+<p>Fewest steps or "nearest": BFS. Explore everything, detect cycles, order by dependency, backtrack through choices: DFS. Memory differs too: BFS holds a whole layer (wide graphs hurt), DFS holds one path (deep graphs hurt).</p></details>
+
+<table>
+<tr><th>If the problem says…</th><th>Reach for</th><th>Why</th></tr>
+<tr><td>matching / nesting / "most recent" / undo</td><td>Stack</td><td>The last opened must be closed first.</td></tr>
+<tr><td>"in order of arrival", "process level by level", "fewest steps"</td><td>Queue (BFS)</td><td>FIFO gives layers; layers give shortest paths.</td></tr>
+<tr><td>bounded cache, "evict least recently used"</td><td><code>Map</code> (ordered hash)</td><td>O(1) get, set and "oldest".</td></tr>
+<tr><td>dependencies, prerequisites, build order, "can all tasks finish?"</td><td>Graph + topological sort</td><td>Order exists iff no cycle.</td></tr>
+<tr><td>"top K", "K closest", "merge K sorted", scheduling by priority</td><td>Heap</td><td>O(n log k) instead of sorting everything.</td></tr>
+</table>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<h3 id="brackets"><span class="tier t1">Trivial</span>Valid brackets (the stack warm-up)</h3>
+<p class="note"><strong>Prompt:</strong> "Given a string containing <code>()[]{}</code> (and maybe other characters), return whether the brackets are balanced." Clarify: are other characters allowed (ignore them)? Is the empty string valid (yes)? Edge cases: <code>']'</code> (close with empty stack), <code>'(('</code> (leftovers), <code>'([)]'</code> (wrong order).</p>
+<details class="ask example"><summary>inputs and expected answers</summary><pre><code>// '{[()]}' -&gt; true      nested correctly
+// '([)]'   -&gt; false     wrong order
+// '(('     -&gt; false     left open
+// ']'      -&gt; false     nothing to close
+// 'a(b)'   -&gt; true      other characters ignored</code></pre></details>
+<details><summary>Show solution</summary>
+<pre><code>const CLOSERS: Record&lt;string, string&gt; = { ')': '(', ']': '[', '}': '{' };
+
+function isBalanced(s: string): boolean {
+  const stack: string[] = [];
+  for (const ch of s) {
+    if (ch === '(' || ch === '[' || ch === '{') stack.push(ch);
+    else if (ch in CLOSERS &amp;&amp; stack.pop() !== CLOSERS[ch]) return false; // wrong or missing opener
+  }
+  return stack.length === 0;                                             // nothing left open
+}
+// O(n) time, O(n) space (all openers). Brute force (repeatedly delete "()" pairs) is O(n²).</code></pre>
+<p>Variants: return the index of the first error (push indices instead of characters); HTML tag matching (push tag names); minimum insertions to balance (count unmatched); evaluate a calculator expression (two stacks, operators and values).</p></details>
+<details class="ask"><summary>Why is a counter not enough instead of a stack?</summary>
+<p>With one bracket type a counter works: add on open, subtract on close, never negative, zero at the end. With three types <code>([)]</code> gives three correct counts but the wrong nesting; only a stack remembers <em>which</em> opener is innermost.</p></details>
+
+
+<h3 id="undo"><span class="tier t1">Trivial</span>Undo/redo: two stacks</h3>
+<p class="muted">Reminder: an immutable snapshot is a copy that is never changed afterwards; see <a href="0006-copying-equality-immutability.html#immutability">immutability, lesson <span data-ln="0006">6</span></a>.</p>
+<pre><code>class History&lt;T&gt; {
+  private past: T[] = [];
+  private future: T[] = [];
+  private present: T;
+
+  constructor(initial: T) { this.present = initial; }
+
+  get value(): T { return this.present; }
+
+  set(next: T): void {
+    this.past.push(this.present);
+    this.present = next;
+    this.future = [];                 // a new edit invalidates the redo branch
+  }
+
+  undo(): boolean {
+    if (this.past.length === 0) return false;
+    this.future.push(this.present);
+    this.present = this.past.pop()!;
+    return true;
+  }
+
+  redo(): boolean {
+    if (this.future.length === 0) return false;
+    this.past.push(this.present);
+    this.present = this.future.pop()!;
+    return true;
+  }
+}
+// All operations O(1). With immutable state snapshots (lesson <span data-ln="0006">6</span>) this is exactly how
+// Redux undo libraries work; bound past.length to cap memory.</code></pre>
+<p>Senior follow-ups: storing full snapshots vs <em>commands</em> with <code>do</code>/<code>undo</code> methods (the Command pattern, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>); coalescing keystrokes into one undo step (debounce, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>); memory caps.</p>
+<table>
+<tr><th>Call</th><th>past</th><th>present</th><th>future</th></tr>
+<tr><td><code>new History('a')</code></td><td></td><td>a</td><td></td></tr>
+<tr><td><code>set('b')</code>, <code>set('c')</code></td><td>a b</td><td>c</td><td></td></tr>
+<tr><td><code>undo()</code></td><td>a</td><td>b</td><td>c</td></tr>
+<tr><td><code>undo()</code></td><td></td><td>a</td><td>c b</td></tr>
+<tr><td><code>redo()</code></td><td>a</td><td>b</td><td>c</td></tr>
+<tr><td><code>set('x')</code></td><td>a b</td><td>x</td><td>(cleared)</td></tr>
+</table>
+<details class="ask"><summary>Why does a new edit clear the redo stack?</summary>
+<p>The future was built on top of the state you just left. Keeping it would let redo jump to a value that never followed the current one. Editors that keep it use an undo <em>tree</em> instead of two stacks.</p></details>
+
+
+<h3 id="queue"><span class="tier t1">Trivial</span>A queue that does not use <code>shift()</code></h3>
+<pre><code>class Queue&lt;T&gt; {
+  private items: (T | undefined)[] = [];
+  private head = 0;
+
+  get size(): number { return this.items.length - this.head; }
+
+  enqueue(item: T): void { this.items.push(item); }
+
+  dequeue(): T | undefined {
+    if (this.size === 0) return undefined;
+    const item = this.items[this.head];
+    this.items[this.head++] = undefined;               // drop the reference for GC
+    if (this.head &gt; 1024 &amp;&amp; this.head * 2 &gt; this.items.length) {
+      this.items = this.items.slice(this.head);        // compact occasionally: amortised O(1)
+      this.head = 0;
+    }
+    return item;
+  }
+
+  peek(): T | undefined { return this.size ? this.items[this.head] : undefined; }
+}</code></pre>
+<p>In an interview, the shortest correct BFS just iterates with a read index over a growing array: <code>for (let i = 0; i &lt; queue.length; i++)</code>. Mention why (<code>shift</code> is O(n)) and move on.</p>
+
+<h3 id="lru"><span class="tier t2">Intermediate</span>LRU cache in O(1) with a <code>Map</code></h3>
+<p class="muted">Reminder: <code>Map</code> costs and key rules are in <a href="0017-big-o-arrays-hashmaps.html#hashmap">hash maps, lesson <span data-ln="0017">22</span></a>; how a heap of <em>memory</em> keeps objects alive is in <a href="0049-browser-memory-leaks.html#retention">memory retention, lesson <span data-ln="0049">19</span></a>.</p>
+<p class="note"><strong>Prompt:</strong> "Design a cache with a fixed capacity. <code>get(key)</code> and <code>put(key, value)</code> must be O(1). When full, evict the least recently used entry." Clarify: does <code>get</code> count as a use (yes)? Does updating an existing key count (yes)? Capacity 0? Should <code>undefined</code> values be cacheable? TTL as well?</p>
+<div class="plain"><p>A <strong>cache</strong> is a small store of answers you expect to need again. It has a size limit, so something must be thrown out. <strong>LRU</strong> throws out whatever has gone longest without being touched, like clearing the oldest paper from a full desk.</p></div>
+<p>Trace with capacity 2, oldest key on the left:</p>
+<table>
+<tr><th>Call</th><th>Map order after</th><th>Returns / effect</th></tr>
+<tr><td><code>set('a', 1)</code></td><td>a</td><td></td></tr>
+<tr><td><code>set('b', 2)</code></td><td>a b</td><td></td></tr>
+<tr><td><code>get('a')</code></td><td>b a</td><td>1; <code>a</code> becomes newest</td></tr>
+<tr><td><code>set('c', 3)</code></td><td>a c</td><td>over capacity: <code>b</code> evicted</td></tr>
+<tr><td><code>get('b')</code></td><td>a c</td><td><code>undefined</code> (a miss)</td></tr>
+</table>
+<details class="ask example"><summary>the LRU "touch" in three lines</summary><pre><code>const m = new Map([['a', 1], ['b', 2]]);
+m.delete('a'); m.set('a', 1);       // use 'a': move it to the newest end
+[...m.keys()];                      // ['b', 'a']
+m.keys().next().value;              // 'b' is now the one to evict</code></pre></details>
+
+<details><summary>Show solution</summary>
+<pre><code>class LRUCache&lt;K, V&gt; {
+  private readonly map = new Map&lt;K, V&gt;();   // iteration order = least → most recently used
+  private readonly capacity: number;
+
+  constructor(capacity: number) {
+    if (capacity &lt; 1) throw new RangeError('capacity must be at least 1');
+    this.capacity = capacity;
+  }
+
+  get(key: K): V | undefined {
+    if (!this.map.has(key)) return undefined;  // has(), not a truthy check: values may be falsy
+    const value = this.map.get(key)!;
+    this.map.delete(key);                      // re-insert to move it to the "newest" end
+    this.map.set(key, value);
+    return value;
+  }
+
+  set(key: K, value: V): void {
+    this.map.delete(key);                      // updating an existing key also refreshes it
+    this.map.set(key, value);
+    if (this.map.size &gt; this.capacity) {
+      const oldest = this.map.keys().next().value as K;   // first key = least recently used
+      this.map.delete(oldest);
+    }
+  }
+
+  get size(): number { return this.map.size; }
+}
+// get/set O(1) average, O(capacity) space.</code></pre>
+<p><strong>Why it works:</strong> <code>Map</code> iterates in insertion order, and setting an <em>existing</em> key does not move it (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN</a>), hence delete-then-set. The first key from <code>keys()</code> is the oldest. <strong>If the interviewer bans <code>Map</code> ordering:</strong> hash map from key to node plus a doubly linked list with sentinel head/tail; on access, unlink the node and append it at the tail; evict from the head. Same O(1), ~40 lines; sketch it, then say the <code>Map</code> version is what you would ship.</p>
+</details>
+<details><summary>Variant: LRU with time-to-live (stale-while-revalidate flavour)</summary>
+<pre><code>class TtlLruCache&lt;K, V&gt; {
+  private readonly map = new Map&lt;K, { value: V; expiresAt: number }&gt;();
+  private readonly capacity: number;
+  private readonly ttlMs: number;
+  private readonly now: () =&gt; number;
+
+  constructor(capacity: number, ttlMs: number, now: () =&gt; number = Date.now) {
+    this.capacity = capacity;
+    this.ttlMs = ttlMs;
+    this.now = now;                              // injectable clock: testable without fake timers
+  }
+
+  get(key: K): V | undefined {
+    const hit = this.map.get(key);
+    if (!hit) return undefined;
+    this.map.delete(key);
+    if (hit.expiresAt &lt;= this.now()) return undefined;   // lazily evict expired entries
+    this.map.set(key, hit);
+    return hit.value;
+  }
+
+  set(key: K, value: V): void {
+    this.map.delete(key);
+    this.map.set(key, { value, expiresAt: this.now() + this.ttlMs });
+    if (this.map.size &gt; this.capacity) this.map.delete(this.map.keys().next().value as K);
+  }
+}</code></pre></details>
+<details class="ask"><summary>How would the hash map plus doubly linked list version work?</summary>
+<p>The map answers "where is this key's node?" in O(1). The list keeps the usage order, and because each node knows both its neighbours, it can be cut out and re-attached at the newest end in O(1). A singly linked list would need an O(n) walk to find the previous node.</p></details>
+<details class="ask"><summary>LRU, LFU or TTL?</summary>
+<p>LRU drops the longest untouched: good when recent use predicts future use. LFU drops the least often used: better for a few permanently popular items, but needs counters and ages badly. TTL drops by age regardless of use: that is about freshness, not space, and is often combined with LRU.</p></details>
+
+<div class="angular"><p>Where LRU shows up in front-end work: an Angular <code>HttpInterceptor</code> that caches GET responses (the interceptor guide uses caching as its example, <a href="https://angular.dev/guide/http/interceptors">angular.dev: interceptors</a>) needs a bound, or it grows forever in a long-lived SPA; the LRU above (keyed by <code>urlWithParams</code>, storing the <code>HttpResponse</code>) is the standard fix. TanStack Query and Apollo use garbage-collection timers rather than LRU for the same problem (<a href="0033-graphql-apollo.html">lesson <span data-ln="0033">50</span></a>). Memoised selectors with cache size 1 are the degenerate LRU (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>). The browser's HTTP cache and CDN eviction are LRU-like too (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>).</p></div>
+
+<h3 id="linked-list"><span class="tier t2">Intermediate</span>Linked lists: reverse, detect a cycle</h3>
+<div class="plain"><p>A <strong>linked list</strong> is a chain of boxes: each box holds a value and an arrow to the next box. Adding or removing a box you already hold means redirecting arrows; finding the 500th box means following 500 arrows.</p></div>
+<figure>
+<svg viewBox="0 0 640 110" width="100%" role="img" aria-label="Linked list: head points to node 1, which points to node 2, which points to node 3, which points to null.">
+<g stroke-width="2"><rect x="90" y="35" width="80" height="40" rx="6" style="fill:var(--code-bg);stroke:var(--fg)"/><rect x="240" y="35" width="80" height="40" rx="6" style="fill:var(--code-bg);stroke:var(--fg)"/><rect x="390" y="35" width="80" height="40" rx="6" style="fill:var(--code-bg);stroke:var(--fg)"/></g>
+<g style="stroke:var(--accent);fill:none" stroke-width="2"><path d="M50,55 H88 M80,49 L88,55 L80,61"/><path d="M170,55 H238 M230,49 L238,55 L230,61"/><path d="M320,55 H388 M380,49 L388,55 L380,61"/><path d="M470,55 H538 M530,49 L538,55 L530,61"/></g>
+<g text-anchor="middle" font-size="15" style="fill:var(--fg)"><text x="130" y="60">1</text><text x="280" y="60">2</text><text x="430" y="60">3</text><text x="570" y="60">null</text><text x="30" y="60">head</text></g>
+</svg>
+<figcaption>Only the arrows (<code>next</code>) give the order; the boxes can be anywhere in memory.</figcaption>
+</figure>
+<table>
+<tr><th>Operation</th><th>Array</th><th>Linked list</th></tr>
+<tr><td>read item i</td><td>O(1)</td><td>O(n)</td></tr>
+<tr><td>add or remove at the front</td><td>O(n)</td><td>O(1)</td></tr>
+<tr><td>add at the back</td><td>O(1) amortised</td><td>O(1) with a tail pointer</td></tr>
+<tr><td>remove a node you hold</td><td>O(n)</td><td>O(1) if doubly linked</td></tr>
+</table>
+
+<pre><code>type ListNode&lt;T&gt; = { value: T; next: ListNode&lt;T&gt; | null };
+
+function reverseList&lt;T&gt;(head: ListNode&lt;T&gt; | null): ListNode&lt;T&gt; | null {
+  let prev: ListNode&lt;T&gt; | null = null;
+  let cur = head;
+  while (cur) {
+    const next = cur.next;   // 1. remember the rest
+    cur.next = prev;         // 2. point backwards
+    prev = cur;              // 3. advance both
+    cur = next;
+  }
+  return prev;
+}
+// O(n) time, O(1) space.
+
+// Floyd's tortoise and hare: the fast pointer laps the slow one only if there is a cycle.
+function hasCycle&lt;T&gt;(head: ListNode&lt;T&gt; | null): boolean {
+  let slow = head;
+  let fast = head;
+  while (fast?.next) {
+    slow = slow!.next;
+    fast = fast.next.next;
+    if (slow === fast) return true;
+  }
+  return false;
+}
+// O(n) time, O(1) space. The O(n)-space alternative is a Set of visited nodes.</code></pre>
+
+<p>Reversing <code>1 → 2 → 3</code>, values at the end of each loop turn:</p>
+<table>
+<tr><th>Turn</th><th><code>prev</code></th><th><code>cur</code></th><th>Arrows so far</th></tr>
+<tr><td>before</td><td>null</td><td>1</td><td>1 → 2 → 3</td></tr>
+<tr><td>1</td><td>1</td><td>2</td><td>1 → null</td></tr>
+<tr><td>2</td><td>2</td><td>3</td><td>2 → 1 → null</td></tr>
+<tr><td>3</td><td>3</td><td>null</td><td>3 → 2 → 1 → null</td></tr>
+</table>
+<p>Cycle check on <code>1 → 2 → 3 → 4 → back to 2</code>:</p>
+<table>
+<tr><th>Turn</th><th><code>slow</code></th><th><code>fast</code></th></tr>
+<tr><td>start</td><td>1</td><td>1</td></tr>
+<tr><td>1</td><td>2</td><td>3</td></tr>
+<tr><td>2</td><td>3</td><td>2</td></tr>
+<tr><td>3</td><td>4</td><td>4: they meet, so there is a cycle</td></tr>
+</table>
+<details class="ask"><summary>Why must the fast pointer meet the slow one?</summary>
+<p>Once both are inside the loop, the gap between them shrinks by exactly one node per turn (fast moves two, slow moves one). A gap that shrinks by one cannot jump over zero.</p></details>
+
+<h3 id="graphs"><span class="tier t2">Intermediate</span>Graphs: BFS shortest path and grid flood fill</h3>
+<p class="note"><strong>Prompt:</strong> "Given a graph as an adjacency list, return the shortest path (fewest edges) from <code>start</code> to <code>goal</code>, or null." Clarify: directed? (Assume yes; undirected means adding both directions.) Weighted? (If yes, BFS is wrong: Dijkstra with a heap.) Start equals goal? Disconnected?</p>
+<details><summary>Show solution</summary>
+<pre><code>type Graph = Map&lt;string, string[]&gt;;
+
+function shortestPath(graph: Graph, start: string, goal: string): string[] | null {
+  if (start === goal) return [start];
+  const parent = new Map&lt;string, string&gt;([[start, start]]);  // doubles as the visited set
+  const queue = [start];
+  for (let i = 0; i &lt; queue.length; i++) {                  // read index instead of shift()
+    const node = queue[i];
+    for (const next of graph.get(node) ?? []) {
+      if (parent.has(next)) continue;                        // mark when ENQUEUED, not dequeued
+      parent.set(next, node);
+      if (next === goal) {
+        const path = [goal];
+        for (let at = goal; at !== start; ) { at = parent.get(at)!; path.push(at); }
+        return path.reverse();
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}
+// O(V + E) time and space.
+
+// Grids are graphs too: count islands of '1's (4-directional), iterative DFS.
+function countIslands(grid: string[][]): number {
+  const rows = grid.length;
+  const cols = grid[0]?.length ?? 0;
+  const seen = grid.map((row) =&gt; row.map(() =&gt; false));
+  let islands = 0;
+  for (let r = 0; r &lt; rows; r++) {
+    for (let c = 0; c &lt; cols; c++) {
+      if (grid[r][c] !== '1' || seen[r][c]) continue;
+      islands++;
+      const stack: [number, number][] = [[r, c]];
+      seen[r][c] = true;
+      while (stack.length) {
+        const [y, x] = stack.pop()!;
+        for (const [dy, dx] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ny = y + dy, nx = x + dx;
+          if (ny &gt;= 0 &amp;&amp; ny &lt; rows &amp;&amp; nx &gt;= 0 &amp;&amp; nx &lt; cols &amp;&amp; grid[ny][nx] === '1' &amp;&amp; !seen[ny][nx]) {
+            seen[ny][nx] = true;
+            stack.push([ny, nx]);
+          }
+        }
+      }
+    }
+  }
+  return islands;
+}
+// O(rows × cols) time and space.</code></pre></details>
+
+<details class="ask"><summary>How do you read the costs O(V + E)?</summary>
+<p>V is the number of nodes (vertices), E the number of edges. Each node is taken from the queue once and each edge is looked at once (twice if undirected), so the total work is their sum, not their product.</p></details>
+<details class="ask"><summary>What changes if the edges have different costs?</summary>
+<p>BFS counts edges, not cost, so it can return an expensive route with few hops. Use Dijkstra: the queue becomes a <a href="#def-heap">min-heap</a> keyed by distance so far, and the cheapest unfinished node is expanded next. It assumes no negative costs.</p></details>
+
+<h3 id="topo"><span class="tier t3">Advanced</span>Topological sort: build order with cycle detection</h3>
+<p class="muted">Reminder: a recursive walk is one that calls itself for each neighbour (<a href="0018-recursion-trees-deep-diff.html#basics">recursion and DFS, lesson <span data-ln="0018">23</span></a>).</p>
+<p class="note"><strong>Prompt:</strong> "Given modules and the modules each depends on, return an order in which they can be built (dependencies first). If impossible, say why." Clarify: can a dependency be missing from the keys (treat as a leaf)? Is any valid order fine, or must it be deterministic? What should a cycle produce: an error naming the nodes?</p>
+<details class="ask example"><summary>counting what each task waits for</summary><pre><code>const deps = { shoes: ['socks'], socks: [], belt: ['trousers'], trousers: [] };
+Object.entries(deps).map(([task, needs]) =&gt; [task, needs.length]);
+// [['shoes', 1], ['socks', 0], ['belt', 1], ['trousers', 0]]
+// in-degree 0 = ready now: socks, trousers</code></pre></details>
+<div class="plain"><p>A <strong>topological sort</strong> lines tasks up so nothing comes before something it needs: socks before shoes. It only works if no task needs itself through a chain (a <strong>cycle</strong>). The <strong>in-degree</strong> of a task is how many things it is still waiting for.</p></div>
+<figure>
+<svg viewBox="0 0 360 300" width="100%" style="max-width:440px" role="img" aria-label="Dependency graph. storage and config wait for nothing. http waits for config. auth waits for storage and http. app waits for auth and http.">
+<defs><marker id="ar19topo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="30" y="8" width="130" height="44" rx="6" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/><text x="95" y="26" text-anchor="middle" font-size="14" style="fill:var(--fg)">storage</text><text x="95" y="43" text-anchor="middle" font-size="12" style="fill:var(--ok)">waits for 0</text>
+<rect x="200" y="8" width="130" height="44" rx="6" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/><text x="265" y="26" text-anchor="middle" font-size="14" style="fill:var(--fg)">config</text><text x="265" y="43" text-anchor="middle" font-size="12" style="fill:var(--ok)">waits for 0</text>
+<rect x="200" y="88" width="130" height="44" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="265" y="106" text-anchor="middle" font-size="14" style="fill:var(--fg)">http</text><text x="265" y="123" text-anchor="middle" font-size="12" style="fill:var(--muted)">waits for 1</text>
+<rect x="115" y="168" width="130" height="44" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="180" y="186" text-anchor="middle" font-size="14" style="fill:var(--fg)">auth</text><text x="180" y="203" text-anchor="middle" font-size="12" style="fill:var(--muted)">waits for 2</text>
+<rect x="115" y="248" width="130" height="44" rx="6" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="180" y="266" text-anchor="middle" font-size="14" style="fill:var(--fg)">app</text><text x="180" y="283" text-anchor="middle" font-size="12" style="fill:var(--muted)">waits for 2</text>
+<path d="M265,52 V85" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#ar19topo)"/>
+<path d="M95,52 L145,165" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#ar19topo)"/>
+<path d="M230,132 L205,165" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#ar19topo)"/>
+<path d="M310,132 C310,230 290,260 248,268" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#ar19topo)"/>
+<path d="M180,212 V245" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#ar19topo)"/>
+</svg>
+<figcaption>An arrow means "build this first". Start with the green boxes (in-degree 0); each one built lowers the count of the boxes it points to.</figcaption>
+</figure>
+
+<details><summary>Show solution (Kahn's algorithm)</summary>
+<pre><code>// deps[x] = the modules x depends on. Edge dep → x means "dep must come before x".
+function buildOrder(deps: Record&lt;string, string[]&gt;): string[] {
+  const indegree = new Map&lt;string, number&gt;();          // unmet dependencies per node
+  const dependents = new Map&lt;string, string[]&gt;();      // reverse edges
+  for (const [node, needs] of Object.entries(deps)) {
+    indegree.set(node, (indegree.get(node) ?? 0) + needs.length);
+    for (const dep of needs) {
+      if (!indegree.has(dep)) indegree.set(dep, 0);    // dependency only mentioned as a leaf
+      if (!dependents.has(dep)) dependents.set(dep, []);
+      dependents.get(dep)!.push(node);
+    }
+  }
+
+  const queue = [...indegree].filter(([, n]) =&gt; n === 0).map(([node]) =&gt; node);
+  const order: string[] = [];
+  for (let i = 0; i &lt; queue.length; i++) {
+    const node = queue[i];
+    order.push(node);
+    for (const next of dependents.get(node) ?? []) {
+      const remaining = indegree.get(next)! - 1;
+      indegree.set(next, remaining);
+      if (remaining === 0) queue.push(next);          // all its dependencies are now built
+    }
+  }
+
+  if (order.length !== indegree.size) {
+    const blocked = [...indegree].filter(([, n]) =&gt; n &gt; 0).map(([node]) =&gt; node);
+    throw new Error(`Cycle detected among: ${blocked.join(', ')}`);
+  }
+  return order;
+}
+// buildOrder({ app: ['http', 'auth'], auth: ['http', 'storage'], http: ['config'], storage: [], config: [] })
+// → ['storage', 'config', 'http', 'auth', 'app']   O(V + E)</code></pre>
+<p>Kahn's algorithm repeatedly takes a node with no unmet dependencies. If some nodes never reach zero, they are on (or behind) a cycle. "Blocked" includes nodes downstream of a cycle; to name the cycle itself, use the DFS below.</p></details>
+<details><summary>Trace Kahn's algorithm step by step (spoils the solution)</summary>
+<p>Kahn on the example in the solution (<code>app</code> needs <code>http</code> and <code>auth</code>; <code>auth</code> needs <code>http</code> and <code>storage</code>; <code>http</code> needs <code>config</code>):</p>
+<table>
+<tr><th>Built now</th><th>Waiting counts afterwards (app, auth, http)</th><th>Ready queue</th></tr>
+<tr><td>start</td><td>2, 2, 1</td><td>storage, config</td></tr>
+<tr><td>storage</td><td>2, 1, 1</td><td>config</td></tr>
+<tr><td>config</td><td>2, 1, 0</td><td>http</td></tr>
+<tr><td>http</td><td>1, 0, 0</td><td>auth</td></tr>
+<tr><td>auth</td><td>0, 0, 0</td><td>app</td></tr>
+<tr><td>app</td><td>0, 0, 0</td><td>empty: all five built</td></tr>
+</table>
+</details>
+<details id="cycles"><summary>Alternative: DFS with three colours, returning the actual cycle</summary>
+<pre><code>function findCycle(graph: Graph): string[] | null {
+  const state = new Map&lt;string, 'visiting' | 'done'&gt;();   // absent = unvisited (white)
+  const path: string[] = [];
+
+  const visit = (node: string): string[] | null =&gt; {
+    state.set(node, 'visiting');                           // grey: on the current path
+    path.push(node);
+    for (const next of graph.get(node) ?? []) {
+      if (state.get(next) === 'visiting') return [...path.slice(path.indexOf(next)), next];
+      if (!state.has(next)) {
+        const cycle = visit(next);
+        if (cycle) return cycle;
+      }
+    }
+    path.pop();
+    state.set(node, 'done');                               // black: fully explored, safe
+    return null;
+  };
+
+  for (const node of graph.keys()) {
+    if (!state.has(node)) {
+      const cycle = visit(node);
+      if (cycle) return cycle;
+    }
+  }
+  return null;
+}
+// findCycle(A→B→C→A) → ['A', 'B', 'C', 'A']. A diamond (A→B→D, A→C→D) is NOT a cycle:
+// D is 'done' when reached the second time. That is why two colours (a plain visited set) are not enough.
+// Post-order of this DFS, reversed, is also a valid topological order.</code></pre></details>
+<details class="ask"><summary>Is the topological order unique?</summary>
+<p>Usually not: any node whose dependencies are done may come next. It is unique only when every step has exactly one ready node. If a build must be deterministic, sort the ready set, or use a min-heap for it.</p></details>
+<details class="ask"><summary>What can run in parallel?</summary>
+<p>Everything in the ready queue at the same time. Processing Kahn's queue level by level gives "waves" of independent tasks, which is how task runners parallelise builds. A concurrency pool limits how many of a wave run at once (<a href="0021-build-it-yourself-utilities.html#pool">covered later, lesson <span data-ln="0021">26</span></a>).</p></details>
+
+<div class="angular"><p>Topological order is everywhere in your tooling. Angular's injector resolves providers depth-first and throws <code>NG0200: Circular dependency in DI</code> when a service depends, directly or indirectly, on itself (<a href="https://angular.dev/errors/NG0200">angular.dev/errors/NG0200</a>): that is the grey-node check above. ES module loading evaluates dependencies before dependents and tolerates cycles by exposing uninitialised bindings (the TDZ errors you see with circular imports, <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>). Nx "uses the project graph of your workspace to determine the order in which to run tasks" (<a href="https://nx.dev/docs/features/explore-graph">Nx docs</a>) and <code>nx affected</code> is a reverse-edge BFS from changed projects (<a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a>). Spreadsheet recalculation, signal/computed graphs and RxJS operator chains are dependency graphs evaluated in topological order.</p></div>
+
+<h3 id="heap"><span class="tier t3">Advanced</span>Heaps and top-K</h3>
+<p class="muted">Reminder: the heap itself, with pictures, is explained in <a href="#def-heap">section <span data-sec="three">2</span></a>; the comparator convention (negative means <code>a</code> first) is in <a href="0020-algorithm-patterns.html#sorting">sorting, lesson <span data-ln="0020">25</span></a>.</p>
+<p>JS has no built-in priority queue, so you either write a small binary heap (below, about 30 lines) or, in an interview, say "assume a <code>MinHeap</code> class" and ask whether they want it implemented. Top-K pattern: keep a <em>min</em>-heap of size k; anything smaller than the heap's top cannot be in the top k. O(n log k) time, O(k) space, and it works on streams.</p>
+<details><summary>Show the heap and top-K</summary>
+<pre><code>class MinHeap&lt;T&gt; {
+  private readonly data: T[] = [];
+  private readonly compare: (a: T, b: T) =&gt; number;
+
+  constructor(compare: (a: T, b: T) =&gt; number) { this.compare = compare; }
+
+  get size(): number { return this.data.length; }
+  peek(): T | undefined { return this.data[0]; }
+
+  push(item: T): void {
+    const d = this.data;
+    d.push(item);
+    let i = d.length - 1;
+    while (i &gt; 0) {                                   // sift up
+      const parent = (i - 1) &gt;&gt; 1;
+      if (this.compare(d[i], d[parent]) &gt;= 0) break;
+      [d[i], d[parent]] = [d[parent], d[i]];
+      i = parent;
+    }
+  }
+
+  pop(): T | undefined {
+    const d = this.data;
+    if (d.length === 0) return undefined;
+    const top = d[0];
+    const last = d.pop()!;
+    if (d.length) {
+      d[0] = last;
+      let i = 0;
+      for (;;) {                                      // sift down
+        const l = 2 * i + 1, r = l + 1;
+        let min = i;
+        if (l &lt; d.length &amp;&amp; this.compare(d[l], d[min]) &lt; 0) min = l;
+        if (r &lt; d.length &amp;&amp; this.compare(d[r], d[min]) &lt; 0) min = r;
+        if (min === i) break;
+        [d[i], d[min]] = [d[min], d[i]];
+        i = min;
+      }
+    }
+    return top;
+  }
+}
+
+function topK(nums: readonly number[], k: number): number[] {
+  const heap = new MinHeap&lt;number&gt;((a, b) =&gt; a - b);
+  for (const n of nums) {
+    heap.push(n);
+    if (heap.size &gt; k) heap.pop();                 // drop the smallest of the k + 1
+  }
+  const out: number[] = [];
+  while (heap.size) out.push(heap.pop()!);
+  return out.reverse();                             // largest first
+}
+
+// Top-K most frequent words, ties broken alphabetically: frequency map (lesson <span data-ln="0017">22</span>) + heap.
+function topKFrequent(words: readonly string[], k: number): string[] {
+  const freq = new Map&lt;string, number&gt;();
+  for (const w of words) freq.set(w, (freq.get(w) ?? 0) + 1);
+  // "smaller" = less frequent, or alphabetically later, so it is evicted first
+  const heap = new MinHeap&lt;[string, number]&gt;((a, b) =&gt; a[1] - b[1] || b[0].localeCompare(a[0]));
+  for (const entry of freq) {
+    heap.push(entry);
+    if (heap.size &gt; k) heap.pop();
+  }
+  const out: string[] = [];
+  while (heap.size) out.push(heap.pop()![0]);
+  return out.reverse();
+}
+// When n is small (a few thousand), [...freq].sort(...).slice(0, k) is simpler: say both.</code></pre></details>
+
+<details class="ask"><summary>For top-K, why a min-heap and not a max-heap?</summary>
+<p>You need to throw away the <em>weakest</em> of your current K cheaply, and the weakest is the minimum. A max-heap would put the strongest on top, which is the one you want to keep.</p></details>
+
+<h2 id="predict"><span class="secno">5. </span>Predict the output</h2>
+<div class="predict" data-answer="b,c,a">
+<pre><code>const m = new Map([['a', 1], ['b', 2], ['c', 3]]);
+m.delete('a'); m.set('a', 1);   // "touch" a
+m.set('c', 30);                 // update existing c
+console.log([...m.keys()].join());</code></pre>
+<div class="why">Deleting and re-inserting moves <code>a</code> to the end. Setting an existing key (<code>c</code>) keeps its original position. That asymmetry is why the LRU deletes before setting.</div></div>
+
+<div class="predict" data-answer="3 1">
+<pre><code>const stack = [1, 2, 3];
+const queue = [1, 2, 3];
+console.log(stack.pop(), queue.shift());</code></pre>
+<div class="why">Stack: last in, first out. Queue: first in, first out (but <code>shift</code> is O(n); fine for three items, not for a BFS over 100k nodes).</div></div>
+
+<div class="predict" data-answer="false true false">
+<pre><code>// using isBalanced from section <span data-sec="tiers">4</span>
+console.log(isBalanced('([)]'), isBalanced('a(b[c]{d}e)f'), isBalanced('(('));</code></pre>
+<div class="why"><code>'([)]'</code> closes <code>)</code> while <code>[</code> is on top: wrong order. Other characters are ignored. <code>'(('</code> leaves openers on the stack.</div></div>
+
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Why does BFS give the shortest path in an unweighted graph?</p>
+<button>It always visits the smallest neighbour id first</button>
+<button data-correct>It first reaches every node via fewest edges</button>
+<button>It backtracks whenever a longer path turns up</button>
+<button>It sorts adjacency lists by distance before starting</button>
+<div class="why">The queue processes nodes in order of distance (layer by layer), so the first discovery of a node is via a minimum-edge path. With weights, use Dijkstra (heap-based).</div></div>
+
+<div class="q"><p>2. In the Map-based LRU, why delete a key before setting it again?</p>
+<button>Map.set throws if the key is already present</button>
+<button>Deleting first frees memory before a new allocation</button>
+<button>It stops the Map size exceeding its capacity</button>
+<button data-correct>Updating an existing key keeps its old position</button>
+<div class="why">Map keeps the original insertion position on update. Delete then set re-inserts at the newest end, so the first key stays the least recently used.</div></div>
+
+<div class="q"><p>3. Kahn's algorithm finishes but the order has fewer nodes than the graph. What happened?</p>
+<button data-correct>Some nodes sit on or behind a dependency cycle</button>
+<button>The graph is disconnected into two or more components</button>
+<button>Some of the nodes had more than one dependency</button>
+<button>The queue was processed in the wrong direction here</button>
+<div class="why">Nodes on a cycle never reach in-degree zero, and neither do nodes that depend on them. Disconnected components are fine: each has its own zero-in-degree starting nodes.</div></div>
+
+<div class="q"><p>4. Top 10 values from a stream of ten million numbers. Best approach?</p>
+<button>Sort the values descending, then take the first ten</button>
+<button>Build a max-heap of all values, then pop ten</button>
+<button data-correct>Keep a min-heap of size ten, evicting its smallest</button>
+<button>Insert all values into a Set, scan ten times</button>
+<div class="why">Size-k min-heap: O(n log k) time, O(k) memory, works on a stream. Sorting or a full heap needs O(n) memory and O(n log n) time.</div></div>
+
+<div class="q"><p>5. Cycle detection in a directed graph needs three node states because…</p>
+<button>white, grey and black make the recursion run faster</button>
+<button data-correct>reaching a finished node again does not prove cycles</button>
+<button>undirected edges must be counted twice in the graph</button>
+<button>the visited set cannot hold more than two values</button>
+<div class="why">In a diamond (A→B→D, A→C→D), D is reached twice but there is no cycle. Only an edge back to a node still on the current path (grey) proves a cycle.</div></div>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answer (60 seconds): "Design an LRU cache"</h2>
+<p>Say yours out loud first.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="lru-answer">
+<p>"I need O(1) lookup by key and O(1) 'mark as most recent' and 'evict least recent'. A hash map alone gives lookup but no order; a list alone gives order but O(n) lookup; the classic answer combines them: a map from key to a node in a doubly linked list, newest at the tail. On get, move the node to the tail; on put, insert at the tail and, if over capacity, remove the head node and its map entry.</p>
+<p>In JavaScript a <code>Map</code> already is that structure, because it iterates in insertion order. So get is: if present, delete and re-set the key to move it to the end; put is: delete, set, and if size exceeds capacity, delete <code>map.keys().next().value</code>, the oldest key. Everything is O(1) average.</p>
+<p>Edge cases: <code>has</code> rather than truthiness so falsy values are cacheable, capacity validation, and updates count as use. In a real app I would add a TTL, an injectable clock for tests, and use it to bound an HTTP-cache interceptor so a long-lived SPA does not leak memory."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"EventEmitter, RxJS Subject or a queue: what is the difference?"</summary>
+<p>An emitter/Subject pushes each value to the listeners subscribed <em>right now</em> and keeps nothing (a late subscriber misses it; <code>ReplaySubject</code>/<code>BehaviorSubject</code> add a buffer). A queue stores items until a consumer takes them, each item consumed once. Implementations of both come later, in <a href="0021-build-it-yourself-utilities.html#emitter">lesson <span data-ln="0021">26</span></a>.</p></details>
+<details><summary>"How would you limit concurrent HTTP requests to 4?"</summary>
+<p>A queue of pending jobs plus a counter of running ones: when a job finishes, dequeue the next. That is the concurrency-limited async pool in <a href="0021-build-it-yourself-utilities.html#pool">lesson <span data-ln="0021">26</span></a>; RxJS has it built in as <code>mergeMap(fn, 4)</code>.</p></details>
+<details><summary>"Adjacency list or matrix?"</summary>
+<p>List: O(V + E) space, iterate neighbours in O(degree); right for sparse graphs (most real ones: dependencies, social, routes). Matrix: O(V²) space, O(1) "is there an edge?"; right for small dense graphs or when you need that constant-time check.</p></details>
+<details><summary>"What if the graph is weighted?"</summary>
+<p>BFS no longer finds the shortest path. Dijkstra (non-negative weights) replaces the queue with a min-heap keyed by distance: O((V + E) log V). Naming it is usually enough in a front-end loop; implementing it is rare.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN: Map</a>; framework angle: <a href="https://angular.dev/errors/NG0200">NG0200</a>, <a href="https://nx.dev/docs/features/explore-graph">Nx project graph</a>.</li>
+<li>Practise: LeetCode 20 (valid parentheses), 146 (LRU cache), 206 (reverse list), 141 (cycle), 200 (islands), 207/210 (course schedule = topological sort), 347 (top-K frequent), 1091 (shortest path in a grid).</li>
+<li>Previous: <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">23</span>, recursion and trees</a>. Next: <a href="0020-algorithm-patterns.html">lesson <span data-ln="0020">25</span>, algorithm patterns</a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "walk me through Kahn's algorithm on my own Nx graph" or "make me implement the linked-list LRU without Map".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

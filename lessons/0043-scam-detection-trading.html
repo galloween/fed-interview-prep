@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>43 · Scam detection and in-app trading</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 43</span><!--/crumbs--> · answers SD5 (APP scam detection) and SD6 (stocks and crypto trading)</p>
+<h1>Stopping scams before money leaves, and orders that survive an exchange outage</h1>
+<p><strong>Today's win:</strong> you can design a scam-intervention system with a graded friction ladder (and explain why blocking everything is the wrong answer, in money terms), and you can design an order pipeline to external brokers and exchanges with an explicit order state machine, including the state most candidates forget: <em>unknown</em>.</p>
+<p class="muted">Time: about 50 minutes. Primary sources: <a href="https://www.psr.org.uk/our-work/app-scams/">Payment Systems Regulator: APP scams</a> and its <a href="https://www.psr.org.uk/media/x4tji2en/psr-app-scams-psp-information-sheet-v3.pdf">PSP information sheet</a>; <a href="https://www.onixs.biz/fix-dictionary/4.4/tagNum_39.html">FIX 4.4 OrdStatus (tag 39)</a>; <a href="https://docs.alpaca.markets/docs/orders-at-alpaca">Alpaca: orders</a>. Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</p>
+<p class="note">As in lessons <span data-ln="0041">41</span>–<span data-ln="0042">42</span>: this is a reasonable design, not any firm's internals. Regulatory facts are dated and linked; check them again before an interview, because this area is moving (see the PSR note below).</p>
+
+<div class="plain"><p><strong>Scams:</strong> a good bank teller who notices you are about to hand your savings to "someone from the police" on the phone does not lock your account; they ask a question, slow things down, or fetch a colleague, more firmly the more worrying it looks. <strong>Trading:</strong> you give an order to a broker by phone and the line drops. You do not phone a second order in; you ask "did you get order number 12?". Both halves of this lesson are about acting sensibly when you are not sure.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>APP scam</dt><dd>Authorised push payment fraud: the real customer is tricked into authorising a payment to a fraudster (fake investment, romance, "safe account", impersonation of the bank or police). Strong authentication doesn't help, because the genuine user is the one authenticating.</dd>
+<dt>UK reimbursement requirement</dt><dd>Since <strong>7 October 2024</strong>, PSPs must reimburse in-scope APP scam victims for Faster Payments and CHAPS, with costs split <strong>50:50</strong> between sending and receiving firm, most victims reimbursed within <strong>five business days</strong> (<a href="https://www.psr.org.uk/our-work/app-scams/">PSR</a>). Maximum £85,000 per claim; an optional excess of up to £100 (not for vulnerable customers); claims within 13 months of the last scam payment; exceptions for first-party fraud and for gross negligence under the "consumer standard of caution" (<a href="https://psr.org.uk/media/e30pwlly/ps24-7-app-scams-maximum-level-of-reimbursement-policy-statement-oct-2024.pdf">PS24/7</a>, <a href="https://www.psr.org.uk/media/x4tji2en/psr-app-scams-psp-information-sheet-v3.pdf">PSR information sheet</a>).</dd>
+<dt>Regulator in transition</dt><dd>HM Treasury confirmed in April 2026 that it will abolish the PSR and move its functions into the FCA, subject to primary legislation, with transitional provisions preserving existing requirements including APP reimbursement (<a href="https://www.gov.uk/government/consultations/a-streamlined-approach-to-payment-systems-regulation-consultation/outcome/a-streamlined-approach-to-payment-systems-regulation-consultation-response">HMT consultation response</a>). Say "the PSR, moving into the FCA", and don't claim the transfer has happened unless you've checked.</dd>
+<dt>Confirmation of Payee (CoP)</dt><dd>An account-name check before a UK payment is made, run as an API service under <a href="https://www.wearepay.uk/what-we-do/overlay-services/confirmation-of-payee/">Pay.UK</a>. A mismatch is a strong scam and misdirection signal.</dd>
+<dt>Friction ladder</dt><dd>Graded interventions proportional to risk: nothing → contextual warning → purpose questionnaire → enforced delay → human conversation → block.</dd>
+<dt>Mule account</dt><dd>An account receiving and forwarding scam proceeds. Because the receiving PSP pays half under the UK rules, detecting mules on <em>incoming</em> payments is part of the design too.</dd>
+<dt>Order lifecycle (FIX OrdStatus)</dt><dd>The industry vocabulary: New, Partially filled, Filled, Canceled, Rejected, Expired, Pending New, Pending Cancel, Pending Replace, Replaced, Done for day and others (<a href="https://www.onixs.biz/fix-dictionary/4.4/tagNum_39.html">FIX 4.4 tag 39</a>). Broker APIs mirror it (<a href="https://docs.alpaca.markets/docs/orders-at-alpaca">Alpaca</a>).</dd>
+<dt>Client order ID</dt><dd>An identifier you assign to each order and send to the venue, which can then be used to look the order up; Alpaca lets you query by the client-provided ID (<a href="https://docs.alpaca.markets/docs/orders-at-alpaca">source</a>). It is your idempotency and reconciliation handle.</dd>
+<dt>Partial fill, slippage, time in force</dt><dd>A partial fill executes part of the quantity. Slippage is the difference between expected and executed price (market orders can slip). Time in force says how long an order lives: <code>day</code>, <code>gtc</code>, <code>ioc</code> (cancel any unfilled part immediately), <code>fok</code> (fill entirely or cancel) (<a href="https://docs.alpaca.markets/docs/orders-at-alpaca">Alpaca</a>).</dd>
+</dl>
+
+<table>
+<tr><th>Term</th><th>Plain meaning</th></tr>
+<tr><td>False positive / false negative</td><td>Stopping an honest payment / letting a scam through</td></tr>
+<tr><td>Precision / recall</td><td>Of the payments flagged, how many were scams / of the scams, how many were flagged</td></tr>
+<tr><td>Model, score, threshold</td><td>A program that estimates how likely a scam is (0 to 1); the line above which you act</td></tr>
+<tr><td>Feature</td><td>One input fact, such as "payee added 3 minutes ago"</td></tr>
+<tr><td>Label</td><td>The later truth used to learn: "this was a scam"</td></tr>
+<tr><td>Holdout</td><td>A small random group treated differently so you can measure what your intervention changes</td></tr>
+<tr><td>Venue, broker, exchange</td><td>Where orders are executed, and the firm that sends them there</td></tr>
+<tr><td>Fill</td><td>The venue reporting that some or all of your order traded</td></tr>
+</table>
+
+<h2 id="sd5-design"><span class="secno">2. </span>SD5: APP scam detection</h2>
+<h3><span class="secno">2.1 </span>The mental model: expected loss versus friction cost</h3>
+<p>Blocking every risky-looking transfer is not "safe": each false positive costs a frustrated customer, support time, and sometimes a real emergency payment missed. Each false negative costs the reimbursed loss (half of it falling on you under the UK split) plus harm to the victim. So you decide per payment: intervene when <code>P(scam) × amount at risk</code> outweighs the cost of the friction you add, and pick the <em>lightest</em> intervention that changes the outcome. That framing is what separates a Staff answer from "we'd use machine learning".</p>
+
+<table>
+<tr><th>Payment (all numbers invented)</th><th>P(scam)</th><th>Expected loss</th><th>Reasonable rung</th></tr>
+<tr><td>£20 to a long-standing friend</td><td>0.001</td><td>£0.02</td><td>Nothing</td></tr>
+<tr><td>£400 to a new payee</td><td>0.03</td><td>£12</td><td>Specific warning</td></tr>
+<tr><td>£3,000 to a new "investment" payee</td><td>0.20</td><td>£600</td><td>Delay or specialist</td></tr>
+<tr><td>£9,000, name mismatch, phone call active</td><td>0.60</td><td>£5,400</td><td>Specialist; hold until resolved</td></tr>
+</table>
+<details class="ask"><summary>Why not block anything above a 20% score?</summary><p>A score of 0.2 means four in five such payments are genuine. Blocking punishes many honest people to catch a few. Use lighter friction, which most honest users pass quickly and which can still break a scam.</p></details>
+
+<h3><span class="secno">2.2 </span>Clarifying questions</h3>
+<ul>
+<li>Payment types in scope: outbound Faster Payments to other banks (the reimbursement scope), internal P2P, card payments to crypto exchanges?</li>
+<li>Where can we intervene: before confirm (in-app), after confirm but before submission to the rail, or only after?</li>
+<li>Do we have labels: reported scams, reimbursement claims, receiving-bank feedback?</li>
+<li>Target false-positive rate or friction budget agreed with product?</li>
+<li>Are we also the receiving PSP for many payments (mule detection)?</li>
+</ul>
+
+<h3><span class="secno">2.3 </span>Risk signals (group them, it shows structure)</h3>
+<table>
+<tr><th>Group</th><th>Examples</th></tr>
+<tr><td>Payee</td><td>New payee, CoP no-match or close match, payee account age and inbound pattern (if on-us), payee previously reported, crypto exchange or investment platform</td></tr>
+<tr><td>Payment</td><td>Amount versus the user's history, round amounts, first large payment, several payments to the same new payee in a short time, emptying the account</td></tr>
+<tr><td>Behaviour and session</td><td>Hesitation or very fast flows, copy-pasted account details, many edits to the amount, typing patterns unlike the user, session started right after a password reset</td></tr>
+<tr><td>Device and context</td><td>New device, remote-access app installed, an active phone call during the payment where the mobile platform exposes it (impersonation scams usually happen with the victim on the phone)</td></tr>
+<tr><td>Customer</td><td>Signals of vulnerability, recent changes to contact details, age of the relationship</td></tr>
+</table>
+
+<details class="ask"><summary>What exactly is Confirmation of Payee protecting against?</summary><p>Sending to an account whose holder's name does not match what you typed: a mistyped number, or a scammer saying "the account is in another name for security". A match does not prove the payee is honest; mule accounts have real names.</p></details>
+<details class="ask"><summary>Can a web app detect a phone call or remote-access software?</summary><p>Generally not; these are signals a native mobile app may get where the operating system exposes them. In a web-only design say so and rely on behaviour, payee and history.</p></details>
+
+<h3><span class="secno">2.4 </span>Architecture</h3>
+<figure>
+<svg viewBox="0 0 780 330" width="100%" role="img" aria-label="Scam detection architecture: the app streams signals while the user fills the payment form; a scoring service pre-computes a risk score using a feature store and payee intelligence including Confirmation of Payee; at confirm the payment service asks the intervention policy which rung of the friction ladder applies: none, warning, questionnaire, delay, human review or block. Outcomes and scam reports flow back into labels for model training.">
+  <defs><marker id="a43" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="30" width="140" height="80" rx="8"/>
+    <rect x="200" y="30" width="160" height="80" rx="8"/>
+    <rect x="410" y="8" width="160" height="52" rx="8"/>
+    <rect x="410" y="72" width="160" height="52" rx="8"/>
+    <rect x="200" y="160" width="160" height="70" rx="8"/>
+    <rect x="410" y="160" width="360" height="70" rx="8"/>
+    <rect x="200" y="260" width="570" height="55" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="13" font-weight="700" text-anchor="middle">
+    <text x="80" y="56">App</text><text x="280" y="56">Scoring service</text>
+    <text x="490" y="29">Feature store</text><text x="490" y="93">Payee intelligence</text>
+    <text x="280" y="186">Payment service</text><text x="590" y="186">Intervention policy (friction ladder)</text>
+    <text x="485" y="282">Feedback loop</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="11.5" text-anchor="middle">
+    <text x="80" y="76">payee + amount entered</text><text x="80" y="94">session signals</text>
+    <text x="280" y="76">pre-scores while the</text><text x="280" y="94">user is still typing</text>
+    <text x="490" y="49">user history, device</text><text x="490" y="113">CoP result, mule signals</text>
+    <text x="280" y="206">at Confirm: final score</text><text x="280" y="222">within a short budget</text>
+    <text x="590" y="206">none · warning · questionnaire · delay</text><text x="590" y="222">· human review · block</text>
+    <text x="485" y="302">user reports, reimbursement claims, receiving-bank feedback → labels → retrain, re-tune thresholds</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="1.8" fill="none" marker-end="url(#a43)">
+    <path d="M150,70 H195"/><path d="M360,50 L405,35"/><path d="M360,85 L405,97"/>
+    <path d="M280,110 V155"/><path d="M360,195 H405"/><path d="M590,230 V255"/>
+    <path d="M150,100 C170,150 180,190 195,195"/>
+  </g>
+</svg>
+<figcaption>The trick that keeps latency invisible: score <em>while the user is filling the form</em> (payee and amount are known before Confirm), so the decision at Confirm is a cheap refresh. Scams are a conversation-speed problem, not a card-speed problem: the user can wait a second, and often should wait longer.</figcaption>
+</figure>
+
+<figure>
+<svg viewBox="0 0 760 424" width="100%" role="img" aria-label="Scam intervention sequence: app sends the payment draft, scoring pre-computes; at confirm the server requires a questionnaire; the app shows it; the user answers investment; the server escalates to a delay with a cancel option.">
+<defs><marker id="sq43a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="42" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="127" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">App</text><path d="M127,46 V418" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="295" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Payment service</text><path d="M380,46 V418" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="548" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Scoring</text><path d="M633,46 V418" style="stroke:var(--rule)" stroke-dasharray="3 4"/>
+<text x="253" y="74" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">POST /payment-drafts</text><path d="M127,82 H377" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43a)"/>
+<text x="507" y="108" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">pre-score</text><path d="M380,116 H630" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43a)"/>
+<text x="507" y="142" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">medium risk</text><path d="M633,150 H383" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq43a)"/>
+<text x="253" y="176" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">show questionnaire</text><path d="M380,184 H130" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq43a)"/>
+<text x="253" y="210" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">answer: "investment"</text><path d="M127,218 H377" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43a)"/>
+<text x="507" y="244" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">re-score with answer</text><path d="M380,252 H630" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43a)"/>
+<text x="507" y="278" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">high risk</text><path d="M633,286 H383" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq43a)"/>
+<text x="253" y="312" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">warning + 4 h delay, Cancel</text><path d="M380,320 H130" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq43a)"/>
+<text x="253" y="346" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">POST /payments</text><path d="M127,354 H377" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43a)"/>
+<text x="253" y="380" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">202 delayed</text><path d="M380,388 H130" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq43a)"/>
+</svg>
+<figcaption>The server decides each step; the app only renders it. The delay length is illustrative.</figcaption>
+</figure>
+
+<h3><span class="secno">2.5 </span>The friction ladder</h3>
+<table>
+<tr><th>Rung</th><th>When</th><th>Design notes</th></tr>
+<tr><td>0. Nothing</td><td>Known payee, normal amount</td><td>The vast majority: keep it frictionless</td></tr>
+<tr><td>1. Contextual warning</td><td>Low-medium risk</td><td>Specific to the likely scam type ("Banks and police will never ask you to move money to a safe account"), not generic. Generic warnings train people to click through</td></tr>
+<tr><td>2. Purpose questionnaire</td><td>Medium risk</td><td>"What's this payment for?" Answers select the warning and feed the model. Scammers coach victims, so vary questions and look for scripted answers</td></tr>
+<tr><td>3. Enforced delay</td><td>Higher risk</td><td>Hold for hours, with a cancel button; gives time for the scam to unravel and for outreach</td></tr>
+<tr><td>4. Human conversation</td><td>High risk or high value</td><td>In-app chat or call from a specialist; must be fast, staffed, and resistant to "I'm being coached"</td></tr>
+<tr><td>5. Block</td><td>Near-certain scam, known mule</td><td>Rare; explain next steps and support</td></tr>
+</table>
+
+<details class="ask"><summary>Why does a delay work when a warning does not?</summary><p>Scammers create urgency and stay on the line. Hours of delay break the pressure, let the victim talk to someone and let the bank reach out. The cost is real for urgent honest payments, so provide a human route to release.</p></details>
+<details class="ask"><summary>Who decides a customer is vulnerable, and what changes?</summary><p>Signals and records from support, handled carefully. It changes the treatment (earlier human contact). Under the UK rules, where the customer is vulnerable and that materially affected their ability to protect themselves, neither the consumer standard of caution nor the excess applies (<a href="https://www.psr.org.uk/media/x4tji2en/psr-app-scams-psp-information-sheet-v3.pdf">PSR information sheet</a>).</p></details>
+
+<h3><span class="secno">2.6 </span>Data model and API sketch</h3>
+<pre><code>risk_assessments(id, payment_draft_id, user_id, score, band, signals jsonb, model_version, created_at)
+interventions(id, assessment_id, rung, shown_at, user_response jsonb, outcome)  -- proceed | cancel | escalated
+scam_reports(id, payment_id, source, reported_at, confirmed bool)               -- labels
+
+POST /v1/payment-drafts            { payeeId, amount }       → { draftId, intervention: null | {...} }
+POST /v1/payment-drafts/:id/answers { purpose: "investment" } → { intervention: {...} | null }
+POST /v1/payments  Idempotency-Key  { draftId }              → 201 posted | 202 delayed | 409 needs_intervention</code></pre>
+<p>The server, not the client, decides whether an intervention was completed: <code>POST /payments</code> rejects a draft whose required intervention has not been recorded, so a modified client can't skip it.</p>
+
+<details class="ask"><summary>What stops a user bypassing the questionnaire with a modified app?</summary><p>The server records each required intervention against the draft and refuses the payment until it is satisfied. Also re-check that amount and payee on the payment are the ones assessed; if the draft changes, assess again.</p></details>
+
+<h3><span class="secno">2.7 </span>Deep dives</h3>
+<ul>
+<li><strong>Latency:</strong> pre-score on draft; at Confirm, refresh within a small budget (say 150 ms). On timeout, use the pre-score or rules, never "no intervention" by default for a high-value new payee.</li>
+<li><strong>False positives:</strong> thresholds by expected loss and per segment; measure intervention <em>effectiveness</em> (did the warning change behaviour? how many cancelled payments were later confirmed scams?) and A/B test copy. Track customer complaints and abandoned legitimate payments.</li>
+<li><strong>Feedback loop:</strong> labels arrive late (days to months), are noisy, and are biased by your own interventions (a stopped scam leaves no claim). Keep a small randomised holdout of interventions where ethics and policy allow, or use counterfactual evaluation, and retrain regularly.</li>
+<li><strong>Receiving side:</strong> score inbound payments for mule behaviour (new account, many unrelated inbound transfers, rapid outbound), freeze and repatriate where possible.</li>
+<li><strong>Compliance:</strong> keep the full intervention record (what was shown, what the user answered) because reimbursement decisions and the "consumer standard of caution" exception depend on whether warnings were given. Vulnerable customers need different handling.</li>
+<li><strong>Failure modes:</strong> scoring service down → payments to existing payees continue, new-payee payments above a threshold get the static warning plus a short delay; feature store stale → widen bands.</li>
+</ul>
+
+<div class="plain"><p><strong>Model drift</strong>: scammers change tactics, so yesterday's patterns stop matching. <strong>Label bias</strong>: if you stop a payment you never learn for certain whether it was a scam, so your training data is shaped by your own past decisions.</p></div>
+<details class="ask"><summary>Why is 99% accuracy meaningless here?</summary><p>If 1 payment in 1,000 is a scam (an illustrative rate), a model that always says "fine" is 99.9% accurate and useless. Use precision, recall, money saved and honest payments disturbed.</p></details>
+<details class="ask example"><summary>accuracy, precision, recall</summary><pre><code>// 1,000 payments, 1 scam
+// "always fine":  accuracy 999/1000 = 99.9%, recall 0/1 = 0%
+// flag 20, the scam among them:
+//   recall    1/1  = 100%     (share of scams caught)
+//   precision 1/20 = 5%       (share of flags that were scams)
+//   accuracy  981/1000 = 98.1%: "worse", yet useful</code></pre></details>
+
+<h3><span class="secno">2.8 </span>The front-end angle (this is where you shine)</h3>
+<ul>
+<li>Interventions are <strong>UI components driven by the server</strong>: a discriminated union of intervention types (<a href="0024-discriminated-unions-typed-apis.html#q23">lesson <span data-ln="0024">29</span></a>) that the app renders, so the risk team can ship new copy and questions without an app release.</li>
+<li>Copy and design matter more than the model at the last metre: specific, calm, plain-language warnings; one primary action ("Cancel payment") made visually dominant for high risk; no dark patterns in the other direction either.</li>
+<li>Enforced delays show a clear timeline, a cancel button and support entry point, and push when the hold ends.</li>
+<li>Collect behavioural signals respectfully (privacy notice, no keylogging content, only timings and events), and debounce/batch them to the scoring service (<a href="0007-debounce-throttle.html#q9">lesson <span data-ln="0007">9</span></a>).</li>
+<li>Accessibility: interventions are modal decisions; focus management and screen-reader announcements are non-negotiable (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</li>
+</ul>
+
+<h3><span class="secno">2.9 </span>Code: server-driven interventions</h3>
+<h4><span class="tier t1">Trivial</span>The union</h4>
+<pre><code>type Intervention =
+  | { kind: 'warning'; scamType: 'safe_account' | 'investment' | 'impersonation'; body: string }
+  | { kind: 'questionnaire'; questions: { id: string; text: string; options: string[] }[] }
+  | { kind: 'delay'; until: string; cancellable: true }
+  | { kind: 'review'; channel: 'chat' | 'call' }
+  | { kind: 'block'; supportUrl: string };</code></pre>
+<h4><span class="tier t2">Intermediate</span>Choosing the rung by expected loss</h4>
+<pre><code>function chooseRung(pScam: number, amountMinor: number, ctx: { newPayee: boolean; copMismatch: boolean }) {
+  const _expectedLoss = pScam * amountMinor;                    // in minor units
+  if (pScam &gt; 0.9) return 'block' as const;
+  if (_expectedLoss &gt; 500_00 || (ctx.copMismatch &amp;&amp; amountMinor &gt; 1_000_00)) return 'review' as const;
+  if (_expectedLoss &gt; 100_00) return 'delay' as const;
+  if (_expectedLoss &gt; 10_00 || ctx.newPayee) return pScam &gt; 0.2 ? 'questionnaire' as const : 'warning' as const;
+  return null;                                                  // thresholds are illustrative and tuned per segment
+}</code></pre>
+
+<p class="score" id="score"></p>
+<div class="q"><p>1. Why does strong customer authentication not stop APP scams?</p>
+<button>Scammers usually bypass the biometric check on the device</button>
+<button data-correct>The genuine customer is the one authorising the payment</button>
+<button>Faster Payments cannot carry strong authentication data at all</button>
+<button>Strong authentication applies only to cards, not to transfers</button>
+<div class="why">In an APP scam the real user, on their own device, authenticates a payment they were manipulated into making. Detection must look at the payment's context, not the user's identity.</div></div>
+
+<div class="q"><p>2. Which intervention is most likely to reduce scams without training click-through?</p>
+<button>One generic warning shown before every single payment</button>
+<button>Blocking all payments to payees added this week</button>
+<button data-correct>A warning tailored to the scam type suggested</button>
+<button>A checkbox confirming the user read the terms</button>
+<div class="why">Generic, universal warnings become noise. Targeted, specific warnings at the right moment change behaviour; blanket blocks create huge false-positive costs.</div></div>
+
+<div class="q"><p>3. Under the UK rules from 7 October 2024, reimbursement costs are split:</p>
+<button>entirely to the sending firm, which holds the relationship</button>
+<button data-correct>equally between the sending firm and the receiving firm</button>
+<button>entirely to the receiving firm, which hosted the mule</button>
+<button>by the payment system operator, from a central fund</button>
+<div class="why">50:50 between sending and receiving PSPs (<a href="https://www.psr.org.uk/our-work/app-scams/">PSR</a>), which is why mule detection on incoming payments is part of the design.</div></div>
+
+<h3><span class="secno">2.10 </span>Model answer for SD5</h3>
+<p>Say yours out loud first (5 minutes).</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="sd5">
+<p>"In an APP scam the real customer authorises the payment, so authentication can't help; we have to judge the payment's context and intervene proportionately. I'd frame every decision as expected loss, probability of scam times amount, against the cost of friction, and choose the lightest intervention that changes the outcome. Blocking everything risky is expensive: frustrated customers and missed genuine payments.</p>
+<p>Signals: payee (new, Confirmation of Payee mismatch, payee reported or mule-like, crypto or investment destination), payment (amount versus history, emptying the account, repeated payments to a new payee), session behaviour (hesitation, pasted details, unusual typing), device and context (new device, remote-access apps, an active call where the platform exposes it) and customer vulnerability.</p>
+<p>Architecture: the app streams signals while the user fills the form, so a scoring service pre-scores the draft using a feature store and payee intelligence; at Confirm we refresh within a small budget. An intervention policy maps score and amount to a friction ladder: nothing, a scam-type-specific warning, a purpose questionnaire, an enforced delay with cancel, a specialist conversation, or a block. The server enforces that required interventions happened; interventions are server-driven UI so copy can change without a release.</p>
+<p>Feedback: labels from user reports, reimbursement claims and receiving-bank feedback, which are late and biased by our own interventions, so we evaluate carefully and measure effectiveness, not just model accuracy. Since 7 October 2024 UK PSPs reimburse in-scope victims, split 50:50 with the receiving firm, up to £85,000, so we also score incoming payments for mules. We keep the full intervention record, which matters for the standard-of-caution exception. On the front end: specific, calm copy, a dominant 'Cancel' for high risk, accessible modals, and clear timelines for delays."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"The scammer is coaching the victim on the phone. Won't they just answer the questionnaire 'correctly'?"</summary>
+<p>Often, yes. That is why the ladder escalates to delays and human contact for high expected loss, why questions vary, and why answers are one signal among many (the "call in progress" signal is especially relevant). A specialist conversation can break the spell where a screen can't.</p></details>
+<details><summary>"How do you know your warnings work?"</summary>
+<p>Measure cancellation rates after each intervention type, the share of proceeded payments later reported as scams, and run controlled experiments on copy. Effectiveness, not impressions.</p></details>
+<details><summary>"What if the customer insists?"</summary>
+<p>It is their money; after appropriate warnings and, for high risk, a conversation, they can usually proceed. Record everything. Policy for blocking outright is narrow (near-certain scams, known mule accounts).</p></details>
+
+<details class="ask"><summary>Why fail to a warning and short delay, not to a block, when scoring is down?</summary><p>A blanket block turns an outage of one internal service into an outage of payments. Restrict the fallback to the risky slice (new payee, large amount) and keep known payees flowing.</p></details>
+
+<h2 id="sd6-design"><span class="secno">3. </span>SD6: stocks and crypto trading in one app</h2>
+<h3><span class="secno">3.1 </span>Clarifying questions</h3>
+<ul>
+<li>Are we a broker routing to external brokers/exchanges, or do we internalise? (Assume we route to external venues through adapters: a broker API for equities, one or more crypto exchanges.)</li>
+<li>Order types: market and limit at launch? Fractional shares? Time in force options?</li>
+<li>Trading hours: equities have sessions; crypto trades 24/7.</li>
+<li>Cash: does the user need settled cash, and is money reserved per order?</li>
+<li>Scale: orders per second at peak (market open, crypto volatility spikes), number of concurrent price subscribers.</li>
+</ul>
+
+<div class="plain"><p>A <strong>state machine</strong> is a board game: the piece is on one square, and only certain moves are allowed. An order cannot jump from "cancelled" back to "filled". Writing the squares and arrows down first stops the code inventing impossible states.</p></div>
+<table>
+<tr><th>Word</th><th>Plain meaning</th></tr>
+<tr><td>Market order</td><td>Trade now at the best available price</td></tr>
+<tr><td>Limit order</td><td>Trade only at this price or better; may never trade</td></tr>
+<tr><td>Partial fill</td><td>Only some of the quantity traded so far</td></tr>
+<tr><td>Acknowledgement</td><td>The venue saying "I have your order" (not that it traded)</td></tr>
+<tr><td>Terminal state</td><td>No more changes expected</td></tr>
+<tr><td>Settlement, T+1</td><td>The actual handover of shares and cash, one business day after the trade</td></tr>
+</table>
+
+<h3><span class="secno">3.2 </span>The order state machine (draw this first)</h3>
+<figure>
+<svg viewBox="0 0 760 390" width="100%" role="img" aria-label="Order lifecycle state machine. new goes to submitted when sent to the venue. submitted goes to partially filled, filled, cancelled or rejected. partially filled goes to partially filled again, filled, or cancelled. If the venue does not acknowledge, submitted goes to unknown, which goes to reconciled after querying the venue by client order id, and reconciled resolves into one of the venue states. Filled, cancelled and rejected are terminal.">
+  <defs><marker id="b43" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="10" y="150" width="100" height="50" rx="25"/>
+    <rect x="160" y="150" width="120" height="50" rx="25"/>
+    <rect x="350" y="150" width="150" height="50" rx="25"/>
+    <rect x="160" y="320" width="120" height="50" rx="25"/>
+    <rect x="420" y="320" width="140" height="50" rx="25"/>
+  </g>
+  <g style="stroke:var(--ok);fill:var(--code-bg)" stroke-width="2.5">
+    <rect x="600" y="40" width="150" height="50" rx="25"/>
+  </g>
+  <g style="stroke:var(--bad);fill:var(--code-bg)" stroke-width="2.5">
+    <rect x="600" y="150" width="150" height="50" rx="25"/>
+    <rect x="600" y="250" width="150" height="50" rx="25"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+    <text x="60" y="180">new</text><text x="220" y="180">submitted</text><text x="425" y="180">partially filled</text>
+    <text x="220" y="350">unknown</text><text x="490" y="350">reconciled</text>
+    <text x="675" y="70">filled</text><text x="675" y="180">cancelled</text><text x="675" y="280">rejected</text>
+    <text x="675" y="340">the state the</text><text x="675" y="359">venue reports</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="1.8" fill="none" marker-end="url(#b43)">
+    <path d="M110,175 H155"/>
+    <path d="M280,175 H345"/>
+    <path d="M220,150 C220,50 400,50 595,58"/>
+    <path d="M470,152 C500,105 540,85 597,78"/>
+    <path d="M405,150 C385,108 455,108 437,148"/>
+    <path d="M500,175 H595"/>
+    <path d="M262,198 C340,235 500,232 600,190"/>
+    <path d="M238,200 C300,290 480,285 598,278"/>
+    <path d="M220,200 V315"/>
+    <path d="M280,345 H415"/>
+    <path d="M560,345 H610"/>
+  </g>
+  <g style="fill:var(--muted)" font-size="11.5" text-anchor="middle">
+    <text x="132" y="168">send</text>
+    <text x="312" y="168">fill</text>
+    <text x="300" y="66">full fill</text>
+    <text x="424" y="110">more fills</text>
+    <text x="548" y="112">rest filled</text>
+    <text x="548" y="168">cancel rest</text>
+    <text x="420" y="217">cancel</text>
+    <text x="420" y="267">venue rejects</text>
+    <text x="212" y="270" text-anchor="end">no ack / timeout</text>
+    <text x="348" y="337">query by client ID</text>
+  </g>
+</svg>
+<figcaption>The order state machine you'll be asked to draw. Green = success terminal, red = other terminals. <strong>unknown</strong> is the honest state after a timeout: you sent the order but do not know whether the venue has it. It is resolved only by asking the venue (by client order ID), never by guessing. Real venues add more states (pending new, pending cancel, replaced, expired, done for day: see <a href="https://www.onixs.biz/fix-dictionary/4.4/tagNum_39.html">FIX tag 39</a>); map them onto this core.</figcaption>
+</figure>
+<p>This is the state-machine pattern from <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a> with real stakes: transitions are guarded in the database (<code>UPDATE orders SET status = :to WHERE id = :id AND status = ANY(:allowedFrom)</code>), and every execution report from the venue is an event applied idempotently (dedupe by the venue's execution id).</p>
+
+<details class="ask"><summary>Where is "pending cancel" on the diagram?</summary><p>The figure shows the core states. The code table in section <span data-sec="tiers">4</span> adds <code>pending_cancel</code>: entered from submitted or partially filled when the user asks to cancel, left as cancelled, filled or partially filled when the venue answers.</p></details>
+<details class="ask"><summary>A fill arrives before your own "submitted" update is saved. What then?</summary><p>Messages from the venue and your own writes race. Persist <code>submitted</code> (or "sending") before calling the venue, or let execution ingest accept a fill from <code>new</code>. Likewise a late fill after you recorded "cancelled" must not be thrown away: raise a reconciliation break.</p></details>
+<details class="ask"><summary>What if the cancel request times out?</summary><p>The cancel's outcome is unknown, the order's too. Stay in pending cancel and query the venue. The simplified table has no arrow from pending cancel to unknown; say you would treat it as unresolved until the venue answers.</p></details>
+
+<h3><span class="secno">3.3 </span>Architecture</h3>
+<figure>
+<svg viewBox="0 -28 610 358" width="100%" role="img" aria-label="Trading architecture. The app sends an order to the order service, which validates it, reserves cash and hands it through an outbox to the router and venue adapters. The venue sends execution reports to execution ingest, which updates the order and ledger. A reconciler queries the venue for open orders and fills. Market data streams prices to the app." style="max-width:610px">
+<defs><marker id="ar43sd6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="10" width="150" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="85" y="36" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">App</text><text x="85" y="53" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">order ticket</text>
+<rect x="235" y="10" width="180" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="325" y="36" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Order service</text><text x="325" y="53" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">validate, reserve cash</text>
+<rect x="235" y="120" width="180" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="325" y="146" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Router + adapters</text><text x="325" y="163" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">one per venue</text>
+<rect x="235" y="230" width="180" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="325" y="256" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Venue</text><text x="325" y="273" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">broker or exchange</text>
+<rect x="10" y="120" width="150" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="85" y="146" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Execution ingest</text><text x="85" y="163" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">apply fills once</text>
+<rect x="10" y="230" width="150" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="85" y="256" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Reconciler</text><text x="85" y="273" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">compare, repair</text>
+<rect x="470" y="230" width="130" height="58" rx="8" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="535" y="256" font-size="14" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Market data</text><text x="535" y="273" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">price streams</text>
+<path d="M160,39 H231" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar43sd6)"/>
+<path d="M325,68 V116" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar43sd6)"/>
+<path d="M325,178 V226" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-start="url(#ar43sd6)" marker-end="url(#ar43sd6)"/>
+<path d="M235,268 H200 V165 H164" fill="none" style="stroke:var(--muted)" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar43sd6)"/>
+<path d="M160,135 H200 V60 H231" fill="none" style="stroke:var(--muted)" stroke-width="1.8" marker-end="url(#ar43sd6)"/>
+<path d="M160,259 H190 V300 H325 V292" fill="none" style="stroke:var(--muted)" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar43sd6)"/>
+<path d="M535,230 V-4 H85 V6" fill="none" style="stroke:var(--muted)" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar43sd6)"/>
+<text x="197" y="31" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">order</text>
+<text x="335" y="97" font-size="12.5" text-anchor="start" style="fill:var(--muted)">via outbox</text>
+<text x="194" y="212" font-size="12.5" text-anchor="end" style="fill:var(--muted)">execution reports</text>
+<text x="206" y="112" font-size="12.5" text-anchor="start" style="fill:var(--muted)">update</text>
+<text x="200" y="318" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">query open orders and fills</text>
+<text x="310" y="-12" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">prices over WebSocket</text>
+</svg>
+<figcaption>Solid arrows are commands and state changes, dashed arrows are things that arrive or are asked for later. The venue is outside your control: the order is saved before anything is sent to it.</figcaption>
+</figure>
+<ul>
+<li><strong>Order service</strong>: validates, assigns a <strong>client order ID</strong> (deterministic from the user's idempotency key), reserves cash, persists the order as <code>new</code>, then hands it to the router via an outbox.</li>
+<li><strong>Router and venue adapters</strong>: one adapter per broker or exchange (Adapter pattern, <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>) translating to their API or FIX; per-venue circuit breakers and rate limits.</li>
+<li><strong>Execution ingest</strong>: consumes execution reports / webhooks / WebSocket streams, applies fills to the order and the ledger (cash → position), emits events.</li>
+<li><strong>Reconciler</strong>: periodically and on every <code>unknown</code>, queries venues for open orders and fills and compares with ours; end-of-day full reconciliation of positions and cash against the venue's statements.</li>
+<li><strong>Market data</strong>: price streams fanned out to clients over WebSocket, with conflation (send the latest price at most N times per second per symbol).</li>
+</ul>
+
+<table>
+<tr><th>Box</th><th>Plain meaning</th></tr>
+<tr><td>Adapter</td><td>A plug converter: one shape on your side, each venue's shape on the other</td></tr>
+<tr><td>FIX</td><td>A long-established message protocol between trading firms</td></tr>
+<tr><td>Execution report</td><td>The venue's message "this much traded at this price"</td></tr>
+<tr><td>Circuit breaker</td><td>Stop sending to a venue that keeps failing</td></tr>
+<tr><td>Reconciler</td><td>The clerk who compares your order book with the venue's</td></tr>
+</table>
+<details class="ask"><summary>Why go through an outbox instead of calling the venue straight from the request?</summary><p>If the process crashes after saving the order but before calling, nothing would ever send it; if it calls first and crashes before saving, a live order exists that you do not know about. Save first, send from the saved record (<a href="0038-backend-primer-money.html#distributed">outbox</a>).</p></details>
+<p class="muted"><strong>Quick reminder:</strong> the transactional outbox is taught in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">38</span>)</a>; idempotency keys and "timeout is not failure" in <a href="0039-concurrency-consistency.html#be1-walk">concurrency and consistency (lesson <span data-ln="0039">39</span>)</a>.</p>
+
+<h3><span class="secno">3.4 </span>Data model and API sketch</h3>
+<pre><code>orders(id, user_id, client_order_id unique, venue, venue_order_id null, symbol, side, type,
+       qty, limit_price null, tif, status, filled_qty, avg_fill_price, reserved_minor, currency,
+       created_at, updated_at, version)
+executions(id, order_id, venue_exec_id unique, qty, price, fee_minor, executed_at)  -- idempotent fills
+positions(user_id, symbol, qty, cost_basis_minor)        -- projection from executions
+
+POST /v1/orders  Idempotency-Key  { symbol, side, type: 'limit', qty, limitPrice, tif: 'day' }
+  → 202 { orderId, status: 'submitted' }
+DELETE /v1/orders/:id            → 202 { status: 'pending_cancel' }
+GET /v1/orders/:id               → current state + executions
+WS  order.updated, price.tick</code></pre>
+
+<h3><span class="secno">3.5 </span>Deep dives</h3>
+<h4>Partial fills</h4>
+<p>Each execution report adds to <code>filled_qty</code> and updates the volume-weighted <code>avg_fill_price</code>; the ledger moves cash to the position per fill and releases unused reservation when the order reaches a terminal state. With <code>ioc</code> the unfilled remainder is cancelled immediately; with <code>fok</code> it is all or nothing (<a href="https://docs.alpaca.markets/docs/orders-at-alpaca">Alpaca time in force</a>). A cancel can race with a fill: the venue's answer wins, so "cancel requested" is a pending state, not a terminal one.</p>
+<details class="ask example"><summary>average price over two fills</summary><pre><code>const fills = [{ qty: 3, cents: 10100 }, { qty: 7, cents: 10150 }];
+const qty = fills.reduce((n, f) =&gt; n + f.qty, 0);                  // 10
+const avg = fills.reduce((n, f) =&gt; n + f.qty * f.cents, 0) / qty;  // 10135</code></pre></details>
+<h4>Price movement</h4>
+<ul>
+<li><strong>Limit orders</strong> cap the price by construction.</li>
+<li><strong>Market orders</strong> can slip; protect retail users by converting to a marketable limit with a collar (e.g. last price ± a tolerance) or by a user-set slippage tolerance, rejecting if exceeded.</li>
+<li><strong>Quoted (RFQ-style) crypto trades</strong>: show a firm quote with an expiry, accept only within its TTL with server-side validation of the quote id (same pattern as FX quotes in <a href="0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">40</span></a>).</li>
+<li><strong>Cash reservation</strong>: reserve <code>qty × limit price</code> plus fees for limit buys; for market buys reserve with a buffer, then release the excess on completion.</li>
+</ul>
+<h4>An outage mid-order: the unknown state</h4>
+<ol>
+<li>You send the order; the connection drops or times out. Mark it <code>unknown</code>. Do <strong>not</strong> send a new order with a new ID: that risks a double buy.</li>
+<li>Retry the <em>same</em> submission with the same client order ID where the venue rejects duplicate IDs, or query the venue by client order ID (Alpaca supports lookup by client ID; in FIX, an Order Status Request).</li>
+<li>Found → adopt the venue's state and fills. Not found after the venue confirms it's healthy → it never arrived: mark <code>rejected</code> (or resubmit with the same ID if policy allows) and release the reservation.</li>
+<li>The venue is fully down: keep the order <code>unknown</code>, keep the cash reserved, stop routing new orders to that venue (circuit breaker), show users the truth, reconcile when it returns. Fills that happened during the outage arrive later and are applied idempotently.</li>
+</ol>
+<figure>
+<svg viewBox="0 0 760 356" width="100%" role="img" aria-label="Outage mid-order: the order is saved with cash reserved, sent to the venue, the connection times out, state becomes unknown, the reconciler queries by client order id after the venue returns, learns it filled, applies the fill and releases the rest.">
+<defs><marker id="sq43b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="42" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="127" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Order service</text><path d="M127,46 V350" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="295" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="380" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Router</text><path d="M380,46 V350" style="stroke:var(--rule)" stroke-dasharray="3 4"/><rect x="548" y="12" width="170" height="34" rx="8" style="fill:var(--code-bg);stroke:var(--rule)"/><text x="633" y="34" text-anchor="middle" font-size="12.5" font-weight="700" style="fill:var(--fg)">Venue</text><path d="M633,46 V350" style="stroke:var(--rule)" stroke-dasharray="3 4"/>
+<text x="253" y="74" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">order c-12 saved, cash reserved</text><path d="M127,82 H377" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43b)"/>
+<text x="507" y="108" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">new order c-12</text><path d="M380,116 H630" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43b)"/>
+<rect x="551" y="132" width="165" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="633" y="147" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">venue accepts and fills</text>
+<text x="507" y="176" text-anchor="middle" font-size="11.5" style="fill:var(--bad)">reply never arrives</text><path d="M633,184 H383" style="stroke:var(--bad);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq43b)"/>
+<rect x="73" y="200" width="108" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--muted)"/><text x="127" y="215" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">state: unknown</text>
+<text x="380" y="244" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">query by client order ID c-12</text><path d="M127,252 H630" style="stroke:var(--muted);fill:none" stroke-width="1.6" marker-end="url(#sq43b)"/>
+<text x="380" y="278" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">filled 10</text><path d="M633,286 H130" style="stroke:var(--muted);fill:none" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#sq43b)"/>
+<rect x="18" y="302" width="216" height="22" rx="6" style="fill:var(--code-bg);stroke:var(--ok)"/><text x="127" y="317" text-anchor="middle" font-size="11.5" style="fill:var(--fg)">apply fill once, release excess</text>
+</svg>
+<figcaption>The order existed all along. Resending with a new ID would have bought twice.</figcaption>
+</figure>
+<details class="ask"><summary>Why does the venue not finding the order not immediately mean "never arrived"?</summary><p>It may still be in a queue, or the venue's lookup may lag during recovery. Wait until the venue is healthy and consistent, and check its end-of-day report, before releasing the cash. Releasing early lets the user spend money a late fill needs.</p></details>
+<details class="ask"><summary>How does a slippage collar work, with numbers?</summary><p>Last price 100.00, collar 2% (illustrative): a market buy is sent as a limit order at 102.00. It fills at the market if the price is below that, and otherwise does not fill at all.</p></details>
+
+<h4>Consistency and compliance</h4>
+<p>The order and its cash reservation commit in one transaction; venue calls happen after commit via the outbox. Positions and cash are reconciled daily against venue statements. Settlement differs by market (US equities moved to T+1 on 28 May 2024: <a href="https://www.sec.gov/newsroom/press-releases/2023-29">SEC</a>; crypto exchanges settle on their own books), so "available to withdraw" differs from "available to trade". Regulatory concerns: best execution, suitability and appropriateness checks for complex products, record keeping of every order event; crypto in the UK has its own promotion rules. Say "I'd work with compliance on venue-specific rules".</p>
+
+<details class="ask"><summary>What are best execution and suitability?</summary><p>Best execution: a duty to take sufficient steps to get the client the best result (price, cost, speed). Suitability and appropriateness: checking the customer understands, or can bear, the product before selling it. The details are regulatory; involve compliance.</p></details>
+
+<h3><span class="secno">3.6 </span>Trade-offs</h3>
+<table>
+<tr><th>Choice</th><th>Gain</th><th>Cost</th></tr>
+<tr><td>Market orders with a collar</td><td>Protects users from bad fills</td><td>Some orders rejected in fast markets</td></tr>
+<tr><td>Single venue per asset</td><td>Simple</td><td>Outage = no trading; worse prices</td></tr>
+<tr><td>Smart routing over several venues</td><td>Resilience, better prices</td><td>Reconciliation across venues; more unknowns</td></tr>
+<tr><td>Show prices at full tick rate</td><td>"Live" feel</td><td>Battery, bandwidth, render cost; conflate instead</td></tr>
+</table>
+
+<h3><span class="secno">3.7 </span>The front-end angle</h3>
+<ul>
+<li><strong>Order status UI from the state machine:</strong> "Submitted", "Partially filled 3 of 10 at avg $101.20", "Filled", "Cancelling…", and an honest "We're confirming your order with the exchange" for <code>unknown</code>, never a fake success.</li>
+<li>Disable Cancel while <code>pending_cancel</code>; disable Submit after one click; idempotency key per order ticket.</li>
+<li>Price ticks via WebSocket with conflation, rendered with <code>requestAnimationFrame</code> batching (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>), virtualised watchlists (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>), and a staleness indicator when the stream lags.</li>
+<li>Quote countdown for crypto quotes; re-quote on expiry.</li>
+<li>Market-hours messaging for equities; "order will be placed when the market opens".</li>
+<li>Full worked front-end design for a trading dashboard: <a href="0037-frontend-system-design-case.html#fe-case">lesson <span data-ln="0037">37</span></a>.</li>
+</ul>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Order status as a union</h3>
+<p class="muted"><strong>Quick reminder:</strong> a discriminated union and the <code>never</code> exhaustiveness check are taught in <a href="0024-discriminated-unions-typed-apis.html#narrowing">typed unions (lesson <span data-ln="0024">29</span>)</a>.</p>
+<pre><code>type OrderStatus =
+  | { s: 'new' } | { s: 'submitted' } | { s: 'unknown'; since: string }
+  | { s: 'partially_filled'; filledQty: number; avgPrice: number }
+  | { s: 'pending_cancel'; filledQty: number }
+  | { s: 'filled'; filledQty: number; avgPrice: number }
+  | { s: 'cancelled'; filledQty: number } | { s: 'rejected'; reason: string };</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>A transition table with guards</h3>
+<pre><code>type S = OrderStatus['s'];
+const _NEXT: Record&lt;S, readonly S[]&gt; = {
+  new: ['submitted', 'rejected'],
+  submitted: ['partially_filled', 'filled', 'cancelled', 'rejected', 'unknown', 'pending_cancel'],
+  unknown: ['submitted', 'partially_filled', 'filled', 'cancelled', 'rejected'],   // via reconciliation
+  partially_filled: ['partially_filled', 'filled', 'pending_cancel', 'cancelled'],
+  pending_cancel: ['cancelled', 'filled', 'partially_filled'],                    // fills can win the race
+  filled: [], cancelled: [], rejected: [],
+} as const;
+
+export function canTransition(from: S, to: S): boolean {
+  return _NEXT[from].includes(to);
+}</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Applying fills idempotently and resolving unknowns</h3>
+<pre><code>async function applyExecution(ex: Execution) {
+  await db.tx(async (tx) =&gt; {
+    const _inserted = await tx.insertExecutionIfAbsent(ex);        // UNIQUE(venue_exec_id)
+    if (!_inserted) return;                                          // duplicate report: no-op
+    const o = await tx.lockOrder(ex.orderId);                        // SELECT … FOR UPDATE
+    const _filled = o.filledQty + ex.qty;
+    const _avg = (o.avgPrice * o.filledQty + ex.price * ex.qty) / _filled;
+    const _to = _filled === o.qty ? 'filled' : 'partially_filled';
+    if (!canTransition(o.status, _to)) throw new InvariantError(o, _to);
+    await tx.updateOrder(o.id, { status: _to, filledQty: _filled, avgPrice: _avg });
+    await tx.post(journal.fill(o, ex));                              // cash → position, fees
+    if (_to === 'filled') await tx.post(journal.releaseUnusedReservation(o));
+    await tx.outbox('order.updated', o.id);
+  });
+}
+
+async function resolveUnknown(o: Order) {
+  const _venueOrder = await adapters[o.venue].findByClientOrderId(o.clientOrderId); // with retries/backoff
+  if (_venueOrder) return adoptVenueState(o, _venueOrder);          // replays fills through applyExecution
+  if (await adapters[o.venue].isHealthy()) return markRejectedAndRelease(o, 'not_received');
+  // venue still down: stay unknown, cash stays reserved, retry later (lesson <span data-ln="0021">26</span> backoff)
+}</code></pre>
+
+<details class="ask"><summary>In <code>resolveUnknown</code>, what if the healthy check passes but the lookup had itself failed?</summary><p>An error is not "not found". Only an explicit not-found answer may lead to rejection; anything else leaves the order unknown for the next attempt. Make the adapter's return type say which it was.</p></details>
+<details class="ask"><summary>Why lock the order row when applying a fill?</summary><p>Two execution reports processed at once would both read <code>filled_qty = 0</code> and one update would be lost. <code>FOR UPDATE</code> makes them take turns (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">39</span></a>).</p></details>
+
+<div class="q"><p>4. Your order request to an exchange times out. What should happen next?</p>
+<button>Resend it straight away with a fresh client ID</button>
+<button>Mark it rejected and release all the reserved cash</button>
+<button data-correct>Mark it unknown and query by client order ID</button>
+<button>Mark it filled at the last known market price</button>
+<div class="why">A timeout means you don't know. A new ID risks a double order; assuming rejected or filled is guessing. Query (or idempotently resubmit) with the same client order ID and adopt the venue's answer.</div></div>
+
+<div class="q"><p>5. A cancel request and a fill cross in flight. Which state is right meanwhile?</p>
+<button>cancelled, because the user asked first</button>
+<button data-correct>pending cancel, until the venue decides</button>
+<button>rejected, because the request was ambiguous</button>
+<button>filled, because fills always take priority</button>
+<div class="why">The venue is the source of truth for executions. Until it confirms, the cancel is pending; the order can still end filled or partially filled.</div></div>
+
+<h3><span class="secno">4.1 </span>Model answer for SD6</h3>
+<p>Say yours out loud first (5 minutes).</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="sd6">
+<p>"I'd start from the order state machine: new, submitted, partially filled, filled, cancelled, rejected, plus pending-cancel and an explicit <em>unknown</em> state for when we've sent an order and don't know if the venue has it. Transitions are guarded in the database and every venue execution report is applied idempotently, deduplicated by the venue's execution id.</p>
+<p>Architecture: an order service validates, assigns a client order ID derived from the user's idempotency key, reserves cash and persists the order in one transaction, then an outbox hands it to a router with one adapter per broker or exchange, each with circuit breakers and rate limits. An execution-ingest service applies fills: filled quantity, volume-weighted average price, ledger postings from cash to position, releasing unused reservation at the end. A reconciler checks open orders and fills against each venue, and end of day we reconcile positions and cash against venue statements.</p>
+<p>Partial fills are just a sequence of executions; time in force decides what happens to the remainder. Price movement: limit orders cap price; market orders get a collar or a user slippage tolerance; quoted crypto trades use a firm quote with a short TTL validated server-side. Outage mid-order: mark unknown, never resend with a new ID; query by client order ID or resubmit idempotently with the same one; if the venue is down, keep the cash reserved, stop routing there and reconcile when it returns, applying late fills idempotently.</p>
+<p>Front end: status driven by the same state machine, 'Partially filled 3 of 10', a disabled Cancel during pending-cancel, an honest 'confirming with the exchange' for unknown, a quote countdown, idempotent submit, and conflated WebSocket prices rendered per animation frame with a staleness indicator."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"How do you show a user's portfolio value in real time for 1 million concurrent users?"</summary>
+<p>Fan out prices per symbol, not per user: clients subscribe to the symbols they hold and compute value locally from positions plus ticks. Conflate ticks server-side, throttle rendering client-side, and recompute totals at most once per frame.</p></details>
+<details><summary>"Crypto trades 24/7 but your broker for stocks doesn't. Any design impact?"</summary>
+<p>Market-hours awareness per asset class: queue or reject stock orders outside sessions (or route to extended-hours venues), while crypto runs continuously. Maintenance windows differ per venue, so circuit breakers and status messaging are per venue.</p></details>
+<details><summary>"How do you prevent a user selling shares they don't have yet?"</summary>
+<p>Reserve positions for sell orders the same way you reserve cash for buys, with an atomic conditional update on the position (the BE5 pattern from <a href="0039-concurrency-consistency.html#be5">lesson <span data-ln="0039">39</span></a>).</p></details>
+
+<h2 id="your-turn"><span class="secno">5. </span>Your turn: variants</h2>
+<details><summary>A. SD5 variant: scams via card payments to a crypto exchange.</summary>
+<p>Card payments are authorised in milliseconds (<a href="0042-cards-auth-fraud-settlement.html#sd4">SD4</a>), so heavy interventions can't happen at the terminal. Use the card controls and the authorisation decision: MCC and merchant-based risk, first payment to that exchange, amount anomaly; decline with an in-app explanation and a "make this payment after a check" flow, or pre-emptively show warnings when the user adds a card to an exchange. Note the UK reimbursement requirement scope is Faster Payments and CHAPS, not cards; cards have their own dispute rules.</p></details>
+<details><summary>B. SD6 variant: recurring investment ("buy £50 of an index fund every Monday").</summary>
+<p>A scheduler creates orders with deterministic client order IDs (<code>plan_id + date</code>), so a scheduler retry can't double-buy. Insufficient funds → skip with notification, not a retry storm. Market closed on a holiday → next session. Fractional quantity from amount at execution price.</p></details>
+<details><summary>C. SD6 variant: the venue reports a fill you have no order for.</summary>
+<p>Never silently ignore it. Raise a reconciliation break: look up by client order ID and venue order ID, check for an order created during an outage, and escalate to operations. The ledger must reflect what the venue says happened, with an adjustment entry and investigation.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Read: the <a href="https://www.psr.org.uk/our-work/app-scams/">PSR APP scams page</a> and <a href="https://www.psr.org.uk/media/x4tji2en/psr-app-scams-psp-information-sheet-v3.pdf">information sheet</a>; <a href="https://docs.alpaca.markets/docs/orders-at-alpaca">Alpaca's order docs</a> for a concrete broker lifecycle.</li>
+<li>Previous: <a href="0042-cards-auth-fraud-settlement.html">lesson <span data-ln="0042">42</span>, cards</a>. Next: <a href="0044-behavioural-senior-staff.html">lesson <span data-ln="0044">44</span>, behavioural for Senior and Staff</a>.</li>
+<li>Related: <a href="0027-design-patterns.html">state machines and adapters (lesson <span data-ln="0027">32</span>)</a>, <a href="0021-build-it-yourself-utilities.html">retry with backoff (lesson <span data-ln="0021">26</span>)</a>, <a href="../reference/system-design.html">system design reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "interview me on SD6 and break the exchange connection halfway" or "critique my scam warning copy".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

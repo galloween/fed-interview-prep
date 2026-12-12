@@ -1,0 +1,834 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>32 · Design patterns in front-end code</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 32</span><!--/crumbs--> · answers "Which design patterns do you use in front-end code?"</p>
+<h1>Design patterns in front-end code</h1>
+<p><strong>Today's win:</strong> for each pattern interviewers name, you can give the one-line intent, write a small TypeScript version, and point to where Angular, RxJS or React already uses it. That turns "which patterns do you use?" from a recital of the Gang of Four into a concrete answer about your own code: DI, Observer, Strategy, Adapter, Facade, Decorator, Command, State machines, and the React-specific ones (HOCs, render props, compound components, hooks).</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://refactoring.guru/design-patterns">Refactoring.Guru: design patterns</a> (catalogue of the 22 classic patterns, with TypeScript examples). Cheat sheet: <a href="../reference/principles-patterns.html">principles and patterns reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Design pattern</dt><dd>A named, reusable solution to a recurring design problem in a context. Popularised by Gamma, Helm, Johnson and Vlissides ("Gang of Four"), <em>Design Patterns</em>, 1994. A shared vocabulary as much as a technique.</dd>
+<dt>Creational / structural / behavioural</dt><dd>The GoF grouping: how objects are <em>created</em> (Factory Method, Abstract Factory, Builder, Prototype, Singleton), how they are <em>composed</em> (Adapter, Bridge, Composite, Decorator, Facade, Flyweight, Proxy), how they <em>communicate</em> (Chain of Responsibility, Command, Iterator, Mediator, Memento, Observer, State, Strategy, Template Method, Visitor) (<a href="https://refactoring.guru/design-patterns/catalog">Refactoring.Guru catalogue</a>).</dd>
+<dt>Observer vs publish/subscribe</dt><dd>Observer: the subject holds its observers and notifies them directly. Pub/sub: publishers and subscribers only know a broker or channel (event bus, message queue), which decouples them further.</dd>
+<dt>Inversion of Control / Dependency Injection</dt><dd>The framework calls your code and supplies its dependencies (<a href="https://martinfowler.com/articles/injection.html">Fowler, 2004</a>). Not a GoF pattern, but the most important one in Angular (<a href="0026-solid-and-principles.html#dip">lesson <span data-ln="0026">31</span></a>).</dd>
+<dt>Anti-pattern</dt><dd>A common "solution" that causes more problems than it solves: god service, global mutable singleton, prop drilling through ten levels, a base component everyone inherits.</dd>
+</dl>
+
+<div class="plain"><p>A <strong>design pattern</strong> is a named shape of solution, like "adapter plug": you recognise the problem, say the name, and a colleague knows roughly what code you mean. It is not a library and you do not install it.</p></div>
+<table>
+<tr><th>How to read the diagrams below</th><th></th></tr>
+<tr><td>Box</td><td>a class, function or object; lines inside are its members</td></tr>
+<tr><td>«Name»</td><td>an interface or abstract type</td></tr>
+<tr><td>Solid arrow</td><td>"holds a reference to" or "calls"</td></tr>
+<tr><td>Dashed hollow arrow</td><td>"implements"</td></tr>
+<tr><td>Dashed arrow</td><td>"creates" or "depends on"</td></tr>
+</table>
+
+<h2 id="map"><span class="secno">2. </span>The map: pattern → where you already use it</h2>
+<table>
+<tr><th>Pattern</th><th>Intent in one line</th><th>Angular / RxJS</th><th>React</th></tr>
+<tr><td><a href="#singleton">Singleton</a></td><td>One shared instance</td><td><code>providedIn: 'root'</code> services</td><td>ES module instance, <code>QueryClient</code></td></tr>
+<tr><td><a href="#factory">Factory</a></td><td>Create objects without naming the concrete class</td><td><code>useFactory</code> providers, <code>InjectionToken</code> factories</td><td><code>createContext</code>, <code>createStore</code>, <code>createSlice</code></td></tr>
+<tr><td><a href="#builder">Builder</a></td><td>Assemble a complex object step by step</td><td><code>HttpParams</code>, <code>FormBuilder</code>, <code>provideRouter(routes, with…())</code></td><td>RTK <code>builder.addCase</code>, query builders</td></tr>
+<tr><td><a href="#observer">Observer</a></td><td>Notify dependants of changes</td><td>RxJS, <code>output()</code>/<code>EventEmitter</code>, signals' <code>effect</code></td><td>store <code>subscribe</code>, <code>useSyncExternalStore</code></td></tr>
+<tr><td><a href="#strategy">Strategy</a></td><td>Swap an algorithm behind one interface</td><td><code>RouteReuseStrategy</code>, <code>PreloadingStrategy</code>, <code>TitleStrategy</code>, providers</td><td>function props, registry maps</td></tr>
+<tr><td><a href="#adapter">Adapter</a></td><td>Make an incompatible interface fit the one you expect</td><td>DTO mappers, <code>DateAdapter</code> (Material), <code>ControlValueAccessor</code></td><td>API/CMS adapters, wrapping third-party widgets</td></tr>
+<tr><td><a href="#facade">Facade</a></td><td>A simple front for a complex subsystem</td><td>Feature facade services over NgRx/HTTP</td><td>Custom hooks over Redux/TanStack Query</td></tr>
+<tr><td><a href="#decorator">Decorator</a></td><td>Add behaviour by wrapping, same interface</td><td>RxJS operators, interceptors, TS decorators (metadata)</td><td>HOCs, wrapper functions</td></tr>
+<tr><td><a href="#proxy">Proxy</a></td><td>A stand-in controlling access to another object</td><td>Caching/lazy services, signals' tracked reads</td><td>Immer drafts, MobX/Valtio, React's lazy</td></tr>
+<tr><td><a href="#command">Command</a></td><td>Encapsulate a request as an object</td><td>NgRx actions</td><td>Redux actions, undo/redo stacks</td></tr>
+<tr><td><a href="#chain">Chain of Responsibility</a></td><td>Pass a request along handlers</td><td>HTTP interceptors, router guards</td><td>Redux middleware, error boundaries (bubbling)</td></tr>
+<tr><td><a href="#mediator">Mediator</a></td><td>Components talk via a hub, not each other</td><td>Store, <code>FormGroup</code>, event-bus service</td><td>Context, store, parent component</td></tr>
+<tr><td><a href="#state">State / state machine</a></td><td>Behaviour depends on an explicit state; legal transitions only</td><td>Status unions in signals/NgRx</td><td><code>useReducer</code>, XState</td></tr>
+<tr><td><a href="#container">Container / presentational</a></td><td>Separate data and UI</td><td>Smart vs dumb (<code>OnPush</code>) components</td><td>Containers vs pure components; now often hooks</td></tr>
+<tr><td><a href="#react">HOC, render props, compound components, hooks</a></td><td>React's reuse patterns</td><td>Directives, <code>ng-template</code>/<code>ngTemplateOutlet</code>, content projection</td><td>Native to React</td></tr>
+</table>
+
+<table>
+<tr><th>Your problem sounds like</th><th>Reach for</th></tr>
+<tr><td>"Everyone must share the same one"</td><td>Singleton (better: a DI-scoped instance)</td></tr>
+<tr><td>"Which class to create depends on runtime data"</td><td>Factory</td></tr>
+<tr><td>"Construction has many optional steps"</td><td>Builder</td></tr>
+<tr><td>"Many things must react when this changes"</td><td>Observer</td></tr>
+<tr><td>"The rule varies, the flow does not"</td><td>Strategy</td></tr>
+<tr><td>"I need to undo, queue or log actions"</td><td>Command</td></tr>
+<tr><td>"Several steps may handle or stop a request"</td><td>Chain of Responsibility</td></tr>
+<tr><td>"Everything talks to everything"</td><td>Mediator</td></tr>
+<tr><td>"Some moves are only legal in some states"</td><td>State machine</td></tr>
+<tr><td>"Their interface is not the one I want"</td><td>Adapter</td></tr>
+<tr><td>"Too many parts to call correctly"</td><td>Facade</td></tr>
+<tr><td>"Add behaviour without editing it"</td><td>Decorator</td></tr>
+<tr><td>"Control access to it"</td><td>Proxy</td></tr>
+</table>
+<details class="ask"><summary>How do you avoid "pattern-itis"?</summary><p>Start from the pain, not the catalogue. If you cannot name what would get harder without the pattern, a plain function is the better design. See YAGNI in <a href="0026-solid-and-principles.html#more">lesson <span data-ln="0026">31</span></a>.</p></details>
+
+<h2 id="creational"><span class="secno">3. </span>Creational patterns</h2>
+<p class="muted"><strong>Quick reminder:</strong> most patterns below lean on closures (<a href="0003-scope-closures.html#model">closures (lesson <span data-ln="0003">2</span>)</a>) and on programming to an interface (<a href="0026-solid-and-principles.html#dip">dependency inversion (lesson <span data-ln="0026">31</span>)</a>).</p>
+<h3 id="singleton"><span class="tier t1">Trivial</span>Singleton: usually just a module or a root provider</h3>
+<pre><code>// A lazily created single instance without a class
+export const analytics = (() =&gt; {
+  let instance: { track(e: string): void } | undefined;
+  return () =&gt; (instance ??= { track: (e) =&gt; navigator.sendBeacon('/a', e) });
+})();</code></pre>
+<p>In Angular, <code>@Injectable({ providedIn: 'root' })</code> gives one instance <em>per injector</em> (lazy routes or component <code>providers</code> can create more, deliberately). The risks are the classic ones: hidden global mutable state, order-dependent tests, and in SSR a module-level singleton is shared across requests, which can leak one user's data to another. Prefer DI-scoped singletons over module globals for anything with state.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 170" width="100%" role="img" aria-label="Singleton: two components both receive a reference to one shared AccountsStore instance." style="min-width:590px">
+<defs><marker id="g27si-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27si-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27si-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="20" width="170" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="105" y="40" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">HeaderComponent</text>
+<rect x="20" y="100" width="170" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="105" y="120" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">StatementComponent</text>
+<rect x="330" y="40" width="200" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="430" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">injector (root)</text>
+<path d="M330,69 H530" style="stroke:var(--rule)"/>
+<text x="430" y="86" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">creates once, caches</text>
+<rect x="590" y="40" width="150" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="665" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">AccountsStore</text>
+<path d="M590,69 H740" style="stroke:var(--rule)"/>
+<text x="665" y="86" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">one instance</text>
+<path d="M190,37 L327,62" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27si-arr)"/>
+<path d="M190,117 L327,82" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27si-arr)"/>
+<path d="M530,75 H587" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27si-arr)"/>
+<text x="380" y="155" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">Both components ask; both get the same object.</text>
+</svg>
+</div>
+<figcaption>Singleton through DI: the class is ordinary; the container guarantees "one per injector".</figcaption>
+</figure>
+<div class="plain"><p><strong>Singleton</strong>: one shared copy, like the one printer in an office.</p></div>
+<details class="ask"><summary><code>providedIn: 'root'</code> or <code>providers: [X]</code> on a component?</summary><code>root</code> gives one instance for the application and lets the build drop the service if unused. A component <code>providers</code> entry creates a fresh instance for each component instance, shared with its children, and destroyed with it (<a href="https://angular.dev/guide/di/defining-dependency-providers">Angular: providers</a>).</details>
+
+<h3 id="factory"><span class="tier t2">Intermediate</span>Factory</h3>
+<pre><code>interface Notifier { send(msg: string): Promise&lt;void&gt; }
+type Channel = 'toast' | 'push';
+
+function createNotifier(ch: Channel, opts: { pushToken?: string } = {}): Notifier {
+  switch (ch) {
+    case 'toast': return new ToastNotifier();
+    case 'push':
+      if (!opts.pushToken) throw new Error('pushToken required');
+      return new PushNotifier(opts.pushToken);
+  }
+}
+
+// Angular: the injector is a factory; useFactory picks the implementation at bootstrap
+providers: [{
+  provide: Notifier,                       // abstract class as token
+  useFactory: () =&gt; (isPlatformBrowser(inject(PLATFORM_ID)) ? new ToastNotifier() : new NoopNotifier()),
+}]</code></pre>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 190" width="100%" role="img" aria-label="Factory: the caller asks createNotifier for a channel and receives a Notifier; ToastNotifier and PushNotifier implement Notifier." style="min-width:590px">
+<defs><marker id="g27fa-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27fa-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27fa-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="20" width="130" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="85" y="40" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">caller</text>
+<rect x="220" y="10" width="190" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="315" y="30" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">createNotifier(ch)</text>
+<path d="M220,39 H410" style="stroke:var(--rule)"/>
+<text x="315" y="56" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">picks the class</text>
+<rect x="530" y="10" width="190" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="625" y="30" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">«Notifier»</text>
+<path d="M530,39 H720" style="stroke:var(--rule)"/>
+<text x="625" y="56" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">send(msg)</text>
+<rect x="400" y="130" width="160" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="480" y="150" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">ToastNotifier</text>
+<rect x="590" y="130" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="665" y="150" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">PushNotifier</text>
+<path d="M150,37 H217" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27fa-arr)"/>
+<path d="M410,37 H527" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27fa-arr)"/>
+<path d="M470,130 L580,66" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27fa-tri)"/>
+<path d="M665,130 L655,66" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27fa-tri)"/>
+<path d="M315,66 L420,127" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27fa-arr)"/>
+</svg>
+</div>
+<figcaption>The caller depends on <code>Notifier</code> only; the factory is the single place that knows the concrete classes.</figcaption>
+</figure>
+<div class="plain"><p><strong>Factory</strong>: you order "a notifier for push", you do not build one yourself.</p></div>
+<details class="ask"><summary>What does a factory give you over calling <code>new</code>?</summary><p>One place for the decision and the setup (validation, configuration), and callers that depend only on the interface. With one fixed class and no setup, <code>new</code> is fine.</p></details>
+
+<h3 id="builder"><span class="tier t2">Intermediate</span>Builder</h3>
+<pre><code>class QueryBuilder {
+  private params: Record&lt;string, string&gt; = {};
+  private size = 20;
+  constructor(private readonly path: string) {}
+  where(key: string, value: string): this { this.params[key] = value; return this; }
+  pageSize(n: number): this { this.size = n; return this; }
+  build(): Query { return { path: this.path, params: { ...this.params }, pageSize: this.size }; }
+}
+const q = new QueryBuilder('/txns').where('currency', 'EUR').pageSize(50).build();</code></pre>
+<p>Angular's <code>HttpParams</code> is an <em>immutable</em> builder (<code>params.set()</code> returns a new instance, a classic bug when the result is ignored). <code>provideRouter(routes, withComponentInputBinding(), withViewTransitions())</code> is a functional builder; so is RTK's <code>extraReducers: (builder) =&gt; builder.addCase(…)</code>. In TS, an options object with defaults often replaces a builder; use one when construction has steps or validation.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 120" width="100%" role="img" aria-label="Builder: each call adds one part and returns the builder; build produces the finished object." style="min-width:590px">
+<defs><marker id="g27bu-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27bu-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27bu-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="15" y="30" width="160" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="95" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">new QueryBuilder</text>
+<path d="M15,59 H175" style="stroke:var(--rule)"/>
+<text x="95" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">path</text>
+<path d="M175,56 H202" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27bu-arr)"/>
+<rect x="205" y="30" width="160" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="285" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">.where()</text>
+<path d="M205,59 H365" style="stroke:var(--rule)"/>
+<text x="285" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">adds a filter</text>
+<path d="M365,56 H392" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27bu-arr)"/>
+<rect x="395" y="30" width="160" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="475" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">.pageSize()</text>
+<path d="M395,59 H555" style="stroke:var(--rule)"/>
+<text x="475" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">sets size</text>
+<path d="M555,56 H582" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27bu-arr)"/>
+<rect x="585" y="30" width="160" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="665" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">.build()</text>
+<path d="M585,59 H745" style="stroke:var(--ok)"/>
+<text x="665" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">returns Query</text>
+</svg>
+</div>
+<figcaption>Builder: collect the parts step by step, create the result once at the end.</figcaption>
+</figure>
+<details class="ask"><summary>Builder or options object?</summary><p>An options object (<code>createQuery({ path, pageSize })</code>) is shorter and typed. A builder earns its place when steps are conditional, repeatable or must be validated as they happen.</p></details>
+
+<h2 id="behavioural"><span class="secno">4. </span>Behavioural patterns</h2>
+<details class="ask example"><summary>Observer in eight lines</summary><pre><code>const listeners = new Set&lt;(n: number) =&gt; void&gt;();
+const subscribe = (fn: (n: number) =&gt; void) =&gt; {
+  listeners.add(fn);
+  return () =&gt; listeners.delete(fn);   // unsubscribe: forget this and you leak
+};
+const stop = subscribe((n) =&gt; console.log('got', n));
+listeners.forEach((fn) =&gt; fn(1)); // got 1
+stop();
+listeners.forEach((fn) =&gt; fn(2)); // nothing</code></pre></details>
+<h3 id="observer"><span class="tier t1">Trivial</span>Observer</h3>
+<pre><code>type Listener&lt;T&gt; = (value: T) =&gt; void;
+class Subject&lt;T&gt; {
+  private listeners = new Set&lt;Listener&lt;T&gt;&gt;();
+  subscribe(l: Listener&lt;T&gt;): () =&gt; void { this.listeners.add(l); return () =&gt; this.listeners.delete(l); }
+  next(v: T) { for (const l of [...this.listeners]) l(v); }    // copy: listeners may unsubscribe mid-loop
+}</code></pre>
+<p>Everywhere: DOM <code>addEventListener</code> (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>), RxJS Observables and Subjects, Angular <code>output()</code>, signals (a reactive graph of observers with automatic dependency tracking), Redux <code>store.subscribe</code> consumed by React via <code>useSyncExternalStore</code>. The typed event emitter is a live-coding classic (<a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>, typed version in <a href="0023-typescript-generics.html#task">lesson <span data-ln="0023">28</span></a>). Senior points: always return an unsubscribe (leaks, Q13), and decide sync vs async delivery.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 200" width="100%" role="img" aria-label="Observer: a Subject keeps a set of listeners; next calls each of them; subscribe returns an unsubscribe function." style="min-width:590px">
+<defs><marker id="g27ob-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27ob-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27ob-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="30" y="40" width="230" height="87" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="145" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Subject&lt;T&gt;</text>
+<path d="M30,69 H260" style="stroke:var(--rule)"/>
+<text x="145" y="86" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">listeners: Set</text>
+<text x="145" y="103" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">subscribe(l): unsubscribe</text>
+<text x="145" y="120" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">next(value)</text>
+<rect x="520" y="15" width="200" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="620" y="35" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">price ticker</text>
+<path d="M260,85 L517,33" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ob-arr)"/>
+<rect x="520" y="77" width="200" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="620" y="97" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">chart</text>
+<path d="M260,89 L517,95" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ob-arr)"/>
+<rect x="520" y="139" width="200" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="620" y="159" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">alert banner</text>
+<path d="M260,93 L517,157" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ob-arr)"/>
+<text x="390" y="185" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">next(v) calls every listener; unsubscribe removes one.</text>
+</svg>
+</div>
+<figcaption>The subject knows it has listeners, but not what they do.</figcaption>
+</figure>
+<div class="plain"><p><strong>Observer</strong>: a newsletter. Sign up, get told when there is news, and unsubscribe when you no longer care (forgetting that last step is the memory leak of <a href="0049-browser-memory-leaks.html">lesson <span data-ln="0049">19</span></a>).</p></div>
+<details class="ask"><summary>Why copy the listeners before looping?</summary><p>A listener may subscribe or unsubscribe while being called. Iterating a copy means this round goes to exactly those who were subscribed when it started.</p></details>
+<details class="ask"><summary>What happens if one listener throws?</summary><p>In this small version the loop stops and later listeners miss the value. A robust emitter wraps each call in <code>try/catch</code> and reports the error.</p></details>
+<details class="ask"><summary>Observer, Promise, Observable: what is the difference?</summary><p>A Promise delivers one value once. An observer can receive many values over time and can stop listening. An RxJS Observable adds completion, errors, cancellation and operators on top.</p></details>
+
+<h3 id="strategy"><span class="tier t2">Intermediate</span>Strategy</h3>
+<pre><code>type FeeStrategy = (amountMinor: number) =&gt; number;
+
+const FEES = {
+  standard:  (a) =&gt; Math.round(a * 0.005),
+  premium:   () =&gt; 0,
+  weekendFx: (a) =&gt; Math.round(a * 0.01),      // weekend markup: lesson <span data-ln="0040">40</span>
+} satisfies Record&lt;string, FeeStrategy&gt;;
+
+type Plan = keyof typeof FEES;                   // "standard" | "premium" | "weekendFx"
+const fee = (plan: Plan, amountMinor: number) =&gt; FEES[plan](amountMinor);</code></pre>
+<p>In TypeScript a strategy is usually just a function. Angular exposes framework strategies as DI tokens you can replace: <code>{ provide: RouteReuseStrategy, useClass: KeepAliveStrategy }</code> (keeping a list's state across navigation, Q12), <code>TitleStrategy</code>, <code>PreloadingStrategy</code>, <code>LocationStrategy</code>. Swapping a provider per environment or per feature is Strategy plus DI. In React, passing <code>sortFn</code>, <code>renderItem</code> or a validation schema as props is Strategy.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 190" width="100%" role="img" aria-label="Strategy: a fee function on the caller side depends on the FeeStrategy type; standard, premium and weekend functions implement it and are chosen by a plan key." style="min-width:590px">
+<defs><marker id="g27st-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27st-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27st-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="60" width="180" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="110" y="80" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">fee(plan, amount)</text>
+<path d="M20,89 H200" style="stroke:var(--rule)"/>
+<text x="110" y="106" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">looks up, calls</text>
+<rect x="290" y="60" width="190" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="385" y="80" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">«FeeStrategy»</text>
+<path d="M290,89 H480" style="stroke:var(--rule)"/>
+<text x="385" y="106" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">(amount) =&gt; fee</text>
+<rect x="570" y="10" width="160" height="38" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="650" y="30" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">standard</text>
+<path d="M570,29 L483,78" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27st-tri)"/>
+<rect x="570" y="72" width="160" height="38" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="650" y="92" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">premium</text>
+<path d="M570,91 L483,87" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27st-tri)"/>
+<rect x="570" y="134" width="160" height="38" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="650" y="154" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">weekendFx</text>
+<path d="M570,153 L483,96" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27st-tri)"/>
+<path d="M200,86 H287" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27st-arr)"/>
+</svg>
+</div>
+<figcaption>Same signature, different rule. The caller never branches on the plan.</figcaption>
+</figure>
+<div class="plain"><p><strong>Strategy</strong>: the trip is the same, you pick the vehicle. The flow stays; one step is swappable.</p></div>
+<details class="ask"><summary>Strategy or State: both swap behaviour?</summary><p>With Strategy the <em>caller</em> picks the algorithm and it usually stays. With State the object's own current state decides, and it moves between states by itself as events arrive.</p></details>
+
+<h3 id="command"><span class="tier t2">Intermediate</span>Command, with undo and redo</h3>
+<pre><code>interface Command { label: string; execute(): void; undo(): void }
+
+class History {
+  private done: Command[] = [];
+  private undone: Command[] = [];
+  run(c: Command) { c.execute(); this.done.push(c); this.undone = []; }
+  undo() { const c = this.done.pop(); if (c) { c.undo(); this.undone.push(c); } }
+  redo() { const c = this.undone.pop(); if (c) { c.execute(); this.done.push(c); } }
+}</code></pre>
+<p>A Redux or NgRx <strong>action</strong> is a serialisable command: a plain object describing intent, dispatched to a reducer (receiver), loggable and replayable, which is what makes time-travel debugging work (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>). Back-end cousins: commands in CQRS, idempotent payment requests (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>). Stacks for undo/redo are in <a href="0019-stacks-queues-graphs.html">lesson <span data-ln="0019">24</span></a>.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 200" width="100%" role="img" aria-label="Command: History runs a command, pushes it on the done stack; undo pops it, calls undo and moves it to the undone stack; redo moves it back." style="min-width:590px">
+<defs><marker id="g27co-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27co-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27co-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="60" width="150" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="95" y="80" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">invoker</text>
+<path d="M20,89 H170" style="stroke:var(--rule)"/>
+<text x="95" y="106" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">button, shortcut</text>
+<rect x="230" y="40" width="200" height="87" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="330" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">History</text>
+<path d="M230,69 H430" style="stroke:var(--rule)"/>
+<text x="330" y="86" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">run · undo · redo</text>
+<text x="330" y="103" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">done: stack</text>
+<text x="330" y="120" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">undone: stack</text>
+<rect x="490" y="60" width="110" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="545" y="80" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">«Command»</text>
+<path d="M490,89 H600" style="stroke:var(--rule)"/>
+<text x="545" y="106" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">execute</text>
+<text x="545" y="123" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">undo</text>
+<rect x="640" y="60" width="110" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="695" y="80" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">receiver</text>
+<path d="M640,89 H750" style="stroke:var(--rule)"/>
+<text x="695" y="106" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">the data</text>
+<path d="M170,86 H227" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27co-arr)"/>
+<path d="M430,86 H487" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27co-arr)"/>
+<path d="M600,86 H637" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27co-arr)"/>
+<text x="380" y="175" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">run: execute, push to done, clear undone.   undo: done → undone.   redo: undone → done.</text>
+</svg>
+</div>
+<figcaption>Turning "do it" into an object is what lets you store, replay and reverse it.</figcaption>
+</figure>
+<div class="plain"><p><strong>Command</strong>: a written order slip instead of a shouted request. A slip can be queued, logged or torn up.</p></div>
+<details class="ask"><summary>Why is <code>undone</code> cleared when a new command runs?</summary><p>After you undo and then do something new, the old future no longer follows from the present. Redoing it could apply a change to data it was not made for.</p></details>
+
+<h3 id="chain"><span class="tier t2">Intermediate</span>Chain of Responsibility: interceptors and middleware</h3>
+<pre><code>export const authInterceptor: HttpInterceptorFn = (req, next) =&gt; {
+  const token = inject(AuthToken).value;
+  return next(token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req);
+};
+
+export const retryGetInterceptor: HttpInterceptorFn = (req, next) =&gt;
+  req.method === 'GET'                                         // never blindly retry a POST payment
+    ? next(req).pipe(retry({ count: 2, delay: (_e, i) =&gt; timer(2 ** i * 300) }))
+    : next(req);
+
+// provideHttpClient(withInterceptors([authInterceptor, retryGetInterceptor]))</code></pre>
+<p>Each handler may act, pass on (<code>next</code>) or short-circuit. Same shape: Redux middleware (<code>store =&gt; next =&gt; action</code>), Express/Koa middleware, Angular router guards. The fintech nuance: retries on non-idempotent requests need an idempotency key (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">39</span></a>).</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 170" width="100%" role="img" aria-label="Chain of responsibility: a request goes through auth interceptor then retry interceptor to the backend, and the response travels back in reverse order." style="min-width:530px">
+<defs><marker id="g27ch-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27ch-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27ch-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="15" y="50" width="150" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="90" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">component</text>
+<path d="M165,62 H207" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ch-arr)"/>
+<path d="M210,80 H168" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27ch-arr)"/>
+<rect x="210" y="50" width="150" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="285" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">authInterceptor</text>
+<path d="M360,62 H402" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ch-arr)"/>
+<path d="M405,80 H363" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27ch-arr)"/>
+<rect x="405" y="50" width="150" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="480" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">retryGet</text>
+<path d="M555,62 H597" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ch-arr)"/>
+<path d="M600,80 H558" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27ch-arr)"/>
+<rect x="600" y="50" width="150" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="675" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">backend</text>
+<text x="380" y="30" text-anchor="middle" font-size="13" style="fill:var(--fg)">request: next(req) →</text>
+<text x="380" y="125" text-anchor="middle" font-size="13" style="fill:var(--fg)">← response: the same chain, in reverse order</text>
+</svg>
+</div>
+<figcaption>Each link decides: change the request, pass it on, or answer itself.</figcaption>
+</figure>
+<div class="plain"><p><strong>Chain of Responsibility</strong>: airport checkpoints. Each one can let you through, stamp something, or send you home.</p></div>
+<details class="ask"><summary>Does interceptor order matter?</summary><p>Yes. Requests pass through in the order listed and responses come back reversed. With retry, also ask <em>when</em> the token is read: <code>retry</code> resubscribes to the Observable returned by <code>next</code>, so a value computed in the body of a later interceptor can be reused. Wrap it in RxJS <code>defer()</code> if every attempt must read it afresh.</p></details>
+
+<h3 id="mediator"><span class="tier t2">Intermediate</span>Mediator / event bus</h3>
+<pre><code>type Events = { 'account:selected': { id: string }; 'quote:expired': { quoteId: string } };
+
+class EventBus&lt;E extends Record&lt;string, unknown&gt;&gt; {
+  private subject = new Subject&lt;{ [K in keyof E]: { type: K; payload: E[K] } }[keyof E]&gt;();
+  emit&lt;K extends keyof E&gt;(type: K, payload: E[K]) { this.subject.next({ type, payload } as never); }
+  on&lt;K extends keyof E&gt;(type: K): Observable&lt;E[K]&gt; {
+    return this.subject.pipe(filter((ev) =&gt; ev.type === type), map((ev) =&gt; ev.payload as E[K]));
+  }
+}
+const bus = new EventBus&lt;Events&gt;();
+bus.on('quote:expired').subscribe(({ quoteId }) =&gt; refreshQuote(quoteId));</code></pre>
+<p>Angular's <code>FormGroup</code> mediates its controls (validity, value aggregation); a store mediates all features; a parent component mediating siblings is the simplest form. Warning to voice: a global event bus is easy to add and hard to trace; prefer typed events, scoped buses and a store for shared state.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 200" width="100%" role="img" aria-label="Mediator: without one, four components connect to each other; with one, each talks only to the hub." style="min-width:530px">
+<defs><marker id="g27me-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27me-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27me-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<text x="180" y="18" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--bad)">Without</text>
+<text x="560" y="18" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--ok)">With a mediator</text>
+<rect x="30" y="35" width="100" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="80" y="55" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">A</text>
+<rect x="230" y="35" width="100" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="280" y="55" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">B</text>
+<rect x="30" y="140" width="100" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="80" y="160" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">C</text>
+<rect x="230" y="140" width="100" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="280" y="160" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">D</text>
+<path d="M130,52 H230" fill="none" style="stroke:var(--bad)" stroke-width="1.6"/>
+<path d="M80,69 V140" fill="none" style="stroke:var(--bad)" stroke-width="1.6"/>
+<path d="M280,69 V140" fill="none" style="stroke:var(--bad)" stroke-width="1.6"/>
+<path d="M130,157 H230" fill="none" style="stroke:var(--bad)" stroke-width="1.6"/>
+<path d="M128,66 L232,142" fill="none" style="stroke:var(--bad)" stroke-width="1.6"/>
+<path d="M232,66 L128,142" fill="none" style="stroke:var(--bad)" stroke-width="1.6"/>
+<rect x="510" y="82" width="100" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="560" y="102" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">hub</text>
+<rect x="410" y="35" width="90" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="455" y="55" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">A</text>
+<rect x="620" y="35" width="90" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="665" y="55" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">B</text>
+<rect x="410" y="140" width="90" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="455" y="160" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">C</text>
+<rect x="620" y="140" width="90" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="665" y="160" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">D</text>
+<path d="M500,69 L520,82" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27me-arr)"/>
+<path d="M620,69 L600,82" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27me-arr)"/>
+<path d="M500,140 L520,122" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27me-arr)"/>
+<path d="M620,140 L600,122" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27me-arr)"/>
+</svg>
+</div>
+<figcaption>Four peers can need up to six links; a hub needs four.</figcaption>
+</figure>
+<div class="plain"><p><strong>Mediator</strong>: air traffic control. Planes do not negotiate with each other; they all talk to the tower.</p></div>
+<details class="ask"><summary>What is the risk of a mediator?</summary><p>The hub collects everyone's logic and becomes a god object. Keep it scoped to one feature and typed, so you can still find who emits and who listens.</p></details>
+
+<h3 id="state"><span class="tier t3">Advanced</span>State machine: legal transitions only</h3>
+<pre><code>type OrderState = 'draft' | 'quoted' | 'submitted' | 'partiallyFilled' | 'filled' | 'rejected' | 'cancelled';
+type OrderEvent = 'QUOTE' | 'SUBMIT' | 'PARTIAL_FILL' | 'FILL' | 'REJECT' | 'CANCEL' | 'EXPIRE';
+
+const TRANSITIONS: Record&lt;OrderState, Partial&lt;Record&lt;OrderEvent, OrderState&gt;&gt;&gt; = {
+  draft:           { QUOTE: 'quoted' },
+  quoted:          { SUBMIT: 'submitted', EXPIRE: 'draft', CANCEL: 'cancelled' },
+  submitted:       { FILL: 'filled', PARTIAL_FILL: 'partiallyFilled', REJECT: 'rejected', CANCEL: 'cancelled' },
+  partiallyFilled: { FILL: 'filled', PARTIAL_FILL: 'partiallyFilled', CANCEL: 'cancelled' },
+  filled: {}, rejected: {}, cancelled: {},                   // terminal states
+};
+
+function transition(s: OrderState, e: OrderEvent): OrderState {
+  const next = TRANSITIONS[s][e];
+  if (!next) throw new Error(`Illegal transition ${s} --${e}--&gt;`);
+  return next;
+}</code></pre>
+<p>Why interviewers love it: boolean flags (<code>isSubmitting</code>, <code>isFilled</code>) allow impossible combinations, while an explicit machine documents every legal path and makes the UI a function of state. <code>Record&lt;OrderState, …&gt;</code> forces you to consider every state. This is the GoF State pattern in data form; XState adds guards, context and statecharts. You will use it for money flows: transfers (<a href="0041-transfers-onboarding.html">lesson <span data-ln="0041">41</span></a>), trading orders (<a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">43</span></a>), and pending/uncertain ledger states (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>). Discriminated unions carry per-state data (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>).</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 300" width="100%" role="img" aria-label="Order state machine: draft to quoted, quoted to submitted or cancelled or back to draft, submitted to filled, partially filled, rejected or cancelled, partially filled to filled or cancelled." style="min-width:620px">
+<defs><marker id="g27sm-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27sm-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27sm-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="10" y="100" width="130" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="75" y="120" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">draft</text>
+<rect x="190" y="100" width="130" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="255" y="120" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">quoted</text>
+<rect x="370" y="100" width="130" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="435" y="120" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">submitted</text>
+<rect x="550" y="20" width="130" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="615" y="40" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">filled</text>
+<rect x="550" y="100" width="130" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="615" y="120" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">partiallyFilled</text>
+<rect x="550" y="220" width="130" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="615" y="240" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">cancelled</text>
+<rect x="370" y="220" width="130" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="435" y="240" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">rejected</text>
+<path d="M140,110 H187" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="164" y="103" text-anchor="middle" font-size="10" style="fill:var(--muted)">QUOTE</text>
+<path d="M190,128 H143" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="164" y="146" text-anchor="middle" font-size="10" style="fill:var(--muted)">EXPIRE</text>
+<path d="M320,118 H367" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="344" y="111" text-anchor="middle" font-size="10" style="fill:var(--muted)">SUBMIT</text>
+<path d="M255,136 C255,320 560,320 605,259" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="262" y="200" text-anchor="start" font-size="10" style="fill:var(--muted)">CANCEL</text>
+<path d="M470,100 L560,56" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="500" y="70" text-anchor="middle" font-size="10" style="fill:var(--muted)">FILL</text>
+<path d="M500,118 H547" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="522" y="111" text-anchor="middle" font-size="10" style="fill:var(--muted)">PARTIAL</text>
+<path d="M435,136 V217" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="440" y="180" text-anchor="start" font-size="10" style="fill:var(--muted)">REJECT</text>
+<path d="M480,136 L570,217" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="510" y="166" text-anchor="start" font-size="10" style="fill:var(--muted)">CANCEL</text>
+<path d="M615,136 V217" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="620" y="180" text-anchor="start" font-size="10" style="fill:var(--muted)">CANCEL</text>
+<path d="M615,100 V59" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="620" y="84" text-anchor="start" font-size="10" style="fill:var(--muted)">FILL</text>
+<path d="M680,108 C750,95 750,145 683,128" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27sm-arr)"/>
+<text x="715" y="160" text-anchor="middle" font-size="10" style="fill:var(--muted)">PARTIAL</text>
+</svg>
+</div>
+<figcaption>The same transition table as the code, drawn. Green boxes are terminal: no arrow leaves them.</figcaption>
+</figure>
+<div class="plain"><p>A <strong>state machine</strong> is a board game: you are on exactly one square, and only some moves are allowed from it.</p></div>
+<details class="ask"><summary>A fill arrives for an order the UI shows as cancelled. What now?</summary><p>The server is the authority: a cancel can lose the race with a fill. Do not throw the event away; model "cancel requested" as its own state, or accept the server's state and tell the user. See <a href="0043-scam-detection-trading.html">lesson <span data-ln="0043">43</span></a>.</p></details>
+<details class="ask"><summary>Where is the current state kept, and who enforces the rules?</summary><p>The durable state and the rules live on the server. The front-end machine mirrors them so the UI only offers legal actions.</p></details>
+
+<h2 id="structural"><span class="secno">5. </span>Structural patterns</h2>
+<details class="ask example"><summary>the four wrappers side by side</summary><pre><code>// Adapter: changes the shape        { fields: { t } } -&gt; { title }
+// Facade: one simple door           checkout() -&gt; cart + payment + receipt
+// Decorator: same shape, adds work  get(url) -&gt; log, then get(url)
+// Proxy: same shape, controls access get(url) -&gt; cached value, or get(url)</code></pre></details>
+<h3 id="adapter"><span class="tier t2">Intermediate</span>Adapter: the CMS example</h3>
+<pre><code>// The shape the app wants (domain), owned by the app
+interface Article { id: string; title: string; bodyHtml: string; publishedAt: Date }
+interface ContentSource { getArticle(slug: string): Promise&lt;Article | null&gt; }
+
+// One adapter per vendor maps its shape onto ours
+class ContentfulAdapter implements ContentSource {
+  constructor(private client: ContentfulLikeClient, private renderRichText: (doc: unknown) =&gt; string) {}
+  async getArticle(slug: string) {
+    const { items } = await this.client.getEntries({ content_type: 'article', 'fields.slug': slug, limit: 1 });
+    const e = items[0];
+    return e ? {
+      id: e.sys.id, title: e.fields.title,
+      bodyHtml: this.renderRichText(e.fields.body), publishedAt: new Date(e.sys.createdAt),
+    } : null;
+  }
+}
+// class StrapiAdapter implements ContentSource { … }   class SanityAdapter implements ContentSource { … }</code></pre>
+<p>This is the heart of Q28/Q29 (<a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">35</span></a>): components depend on <code>ContentSource</code> (DIP), each CMS gets an adapter, and caching or fallbacks wrap the adapters as decorators. DTO → domain mappers (<a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>) are adapters too, as is Angular's <code>ControlValueAccessor</code> (adapts any widget to the forms API) and wrapping a jQuery-era chart library in a component.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 180" width="100%" role="img" aria-label="Adapter: the app component depends on the ContentSource interface; ContentfulAdapter implements it and calls the Contentful client." style="min-width:590px">
+<defs><marker id="g27ad-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27ad-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27ad-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="40" width="150" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="95" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">ArticlePage</text>
+<rect x="230" y="30" width="160" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="310" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">«ContentSource»</text>
+<path d="M230,59 H390" style="stroke:var(--rule)"/>
+<text x="310" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">getArticle(slug)</text>
+<rect x="440" y="30" width="170" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="525" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">ContentfulAdapter</text>
+<path d="M440,59 H610" style="stroke:var(--rule)"/>
+<text x="525" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">maps fields</text>
+<rect x="650" y="40" width="100" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="700" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">vendor SDK</text>
+<path d="M170,60 H227" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ad-arr)"/>
+<path d="M440,56 H393" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27ad-tri)"/>
+<path d="M610,56 H647" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27ad-arr)"/>
+<text x="380" y="130" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">Swap the CMS = write one more adapter; ArticlePage does not change.</text>
+</svg>
+</div>
+<figcaption>The interface is written in your vocabulary; only the adapter knows the vendor's.</figcaption>
+</figure>
+<div class="plain"><p><strong>Adapter</strong>: a travel plug. Your device stays the same, the wall stays the same, the piece in between converts.</p></div>
+<details class="ask"><summary>What must not leak through an adapter?</summary><p>Vendor types, field names, error classes and pagination style. If a component imports anything from the SDK, the adapter has failed.</p></details>
+
+<h3 id="facade"><span class="tier t2">Intermediate</span>Facade: one feature API over store + HTTP</h3>
+<pre><code>@Injectable({ providedIn: 'root' })
+export class AccountsFacade {
+  private api = inject(AccountsApi);
+  private readonly _accounts = signal&lt;Account[]&gt;([]);
+  private readonly _selectedId = signal&lt;string | null&gt;(null);
+
+  readonly accounts = this._accounts.asReadonly();
+  readonly selected = computed(() =&gt; this._accounts().find((a) =&gt; a.id === this._selectedId()) ?? null);
+
+  load() { this.api.list().subscribe((a) =&gt; this._accounts.set(a)); }
+  select(id: string) { this._selectedId.set(id); }
+}
+// Components see accounts(), selected(), load(), select(): not actions, reducers, selectors, endpoints</code></pre>
+<p>Facades are popular in large NgRx codebases: components stay ignorant of whether state lives in NgRx, a SignalStore or a service, so you can migrate the internals. The React equivalent is a custom hook (<code>useAccounts()</code>) wrapping <code>useSelector</code>/<code>useDispatch</code> or TanStack Query. Criticism to acknowledge: a facade that just re-exports every action hides the event-driven model and can become a god service; keep it per feature.</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 210" width="100%" role="img" aria-label="Facade: a component talks to AccountsFacade, which hides the API service, signals and selection logic." style="min-width:590px">
+<defs><marker id="g27fc-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27fc-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27fc-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="75" width="170" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="105" y="95" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">component</text>
+<path d="M20,104 H190" style="stroke:var(--rule)"/>
+<text x="105" y="121" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">accounts(), select()</text>
+<rect x="300" y="75" width="180" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="390" y="95" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">AccountsFacade</text>
+<path d="M300,104 H480" style="stroke:var(--rule)"/>
+<text x="390" y="121" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">load · select</text>
+<rect x="580" y="20" width="160" height="38" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="660" y="40" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">AccountsApi</text>
+<path d="M480,101 L577,39" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27fc-arr)"/>
+<rect x="580" y="85" width="160" height="38" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="660" y="105" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">signals / store</text>
+<path d="M480,101 L577,104" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27fc-arr)"/>
+<rect x="580" y="150" width="160" height="38" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="660" y="170" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">selection rules</text>
+<path d="M480,101 L577,169" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27fc-arr)"/>
+<path d="M190,101 H297" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27fc-arr)"/>
+</svg>
+</div>
+<figcaption>One small door in front of several rooms.</figcaption>
+</figure>
+<div class="plain"><p><strong>Facade</strong>: a hotel reception. You ask one desk; it deals with cleaning, billing and the kitchen.</p></div>
+
+<h3 id="decorator"><span class="tier t2">Intermediate</span>Decorator: wrap, keep the interface</h3>
+<pre><code>// Function decorator: same signature in, same signature out, plus retries with backoff and jitter
+function withRetry&lt;A extends unknown[], R&gt;(fn: (...a: A) =&gt; Promise&lt;R&gt;, attempts = 3, baseMs = 200) {
+  return async (...args: A): Promise&lt;R&gt; =&gt; {
+    for (let i = 0; ; i++) {
+      try { return await fn(...args); }
+      catch (e) {
+        if (i &gt;= attempts - 1) throw e;
+        await new Promise((r) =&gt; setTimeout(r, baseMs * 2 ** i * (0.5 + Math.random())));
+      }
+    }
+  };
+}
+const getRates = withRetry(fetchRates);         // callers cannot tell the difference
+
+// TC39 / TypeScript 5 standard method decorator
+function logged&lt;This, A extends unknown[], R&gt;(
+  target: (this: This, ...args: A) =&gt; R,
+  ctx: ClassMethodDecoratorContext&lt;This, (this: This, ...args: A) =&gt; R&gt;,
+) {
+  return function (this: This, ...args: A): R { console.debug(`→ ${String(ctx.name)}`, args); return target.call(this, ...args); };
+}
+class Ledger { @logged post(amountMinor: number) { return amountMinor; } }</code></pre>
+<p>Distinguish the GoF pattern (runtime wrapping) from the language feature: Angular's <code>@Component</code>/<code>@Injectable</code> are <em>metadata</em> decorators processed by the Angular compiler, not behaviour wrappers; standard decorators landed in TypeScript 5.0 and differ from the legacy <code>experimentalDecorators</code> signature (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html#decorators">TS 5.0</a>). Behavioural decorators you already use: every RxJS operator wraps a stream, interceptors wrap the HTTP handler, React HOCs wrap components, and <code>memoize</code>/<code>debounce</code> wrap functions (<a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>, <a href="0021-build-it-yourself-utilities.html">lesson <span data-ln="0021">26</span></a>).</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 150" width="100%" role="img" aria-label="Decorator: a call passes through logging, then retry, then the original fetchRates; each layer has the same signature." style="min-width:530px">
+<defs><marker id="g27de-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27de-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27de-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="15" y="35" width="90" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="60" y="55" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">caller</text>
+<rect x="150" y="20" width="590" height="110" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="445" y="36" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">logged(…)</text>
+<rect x="260" y="44" width="465" height="75" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="492.5" y="61" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">withRetry(…)</text>
+<rect x="420" y="66" width="240" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="540" y="86" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">fetchRates()</text>
+<path d="M105,55 H147" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27de-arr)"/>
+</svg>
+</div>
+<figcaption>Layers like an onion: every layer looks the same from outside, so they stack in any order (the order changes behaviour).</figcaption>
+</figure>
+<div class="plain"><p><strong>Decorator</strong>: a phone case. Same phone, same buttons, one extra ability.</p></div>
+<details class="ask"><summary>In <code>withRetry(logged(fn))</code> versus <code>logged(withRetry(fn))</code>, what differs?</summary><p>The first logs every attempt. The second logs one call, whatever happens inside. Order is part of the design.</p></details>
+
+<h3 id="proxy"><span class="tier t3">Advanced</span>Proxy</h3>
+<pre><code>function readonlyView&lt;T extends object&gt;(obj: T): Readonly&lt;T&gt; {
+  return new Proxy(obj, {
+    set() { throw new TypeError('read-only'); },
+    deleteProperty() { throw new TypeError('read-only'); },
+  });
+}</code></pre>
+<p>Same interface, controlled access: lazy loading, caching, access control, change tracking. The JS <code>Proxy</code> object powers Immer's drafts (write "mutations", get an immutable copy; Redux Toolkit uses it), Vue and MobX/Valtio reactivity. A caching service that sits in front of an API client with the same interface is a proxy; with added behaviour it is also a decorator (the line is blurry, say so).</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 150" width="100%" role="img" aria-label="Proxy: the client calls the proxy, which has the same interface as the real object and decides whether to forward the call." style="min-width:590px">
+<defs><marker id="g27px-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27px-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27px-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="45" width="120" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="80" y="65" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">client</text>
+<rect x="240" y="30" width="230" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="355" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">proxy</text>
+<path d="M240,59 H470" style="stroke:var(--rule)"/>
+<text x="355" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">same interface</text>
+<text x="355" y="93" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">cache? allowed? lazy?</text>
+<rect x="580" y="45" width="160" height="40" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="660" y="65" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">real object</text>
+<path d="M140,65 H237" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g27px-arr)"/>
+<path d="M470,65 H577" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27px-arr)"/>
+<text x="525" y="55" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">maybe</text>
+</svg>
+</div>
+<figcaption>The client cannot tell it is not talking to the real thing.</figcaption>
+</figure>
+<div class="plain"><p><strong>Proxy</strong>: a receptionist who answers for the boss and only puts some calls through.</p></div>
+<details class="ask"><summary>What breaks when you proxy a class instance with <code>#private</code> fields?</summary><p>Methods called with <code>this</code> set to the proxy cannot read the private fields and throw a <code>TypeError</code>, because private fields are not forwarded. Bind methods to the target in a <code>get</code> trap.</p></details>
+<details class="ask"><summary>Where is a Proxy the wrong tool?</summary><p>When an explicit wrapper would do. Proxies hide behaviour, confuse debugging and add overhead on hot paths.</p></details>
+
+<h2 id="react"><span class="secno">6. </span>Component-level patterns (React and their Angular twins)</h2>
+<p class="muted"><strong>Quick reminder:</strong> a React <em>component</em> is a function from props to UI, <em>props</em> are its inputs and a <em>hook</em> is a <code>use…</code> function that holds state or effects. React itself is taught later in this course; here only the shape of each pattern matters, and Angular names are given beside it.</p>
+<h3 id="container"><span class="tier t1">Trivial</span>Container / presentational</h3>
+<p>Containers fetch and hold state; presentational components take props and emit events, so they are pure, reusable and easy to put in Storybook (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>). Angular calls them smart and dumb components, the dumb ones ideally <code>OnPush</code> with signal inputs. Since hooks, React often replaces the container component with a custom hook; the separation of concerns stays (<a href="0026-solid-and-principles.html#srp">SRP, lesson <span data-ln="0026">31</span></a>).</p>
+
+<div class="plain"><p><strong>Container</strong> gets the data; <strong>presentational</strong> draws it. One is the waiter, the other the plate.</p></div>
+<details class="ask"><summary>How does a presentational component report a click without knowing what happens next?</summary><p>It calls a callback prop (React) or emits an output (Angular). Data flows down, events flow up, and the container decides.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Higher-order component and render props</h3>
+<pre><code>// HOC: a function from component to component (the Decorator pattern for components)
+function withFeatureFlag&lt;P extends object&gt;(flag: string, C: ComponentType&lt;P&gt;, Fallback: ComponentType&lt;P&gt; = () =&gt; null) {
+  function Wrapped(props: P) { return useFlag(flag) ? &lt;C {...props} /&gt; : &lt;Fallback {...props} /&gt;; }
+  Wrapped.displayName = `withFeatureFlag(${C.displayName ?? C.name})`;
+  return Wrapped;
+}
+
+// Render prop: the component owns behaviour, the caller owns markup (Strategy for rendering)
+function Countdown({ until, children }: { until: number; children: (secondsLeft: number) =&gt; ReactNode }) {
+  const [now, setNow] = useState(() =&gt; Date.now());
+  useEffect(() =&gt; { const id = setInterval(() =&gt; setNow(Date.now()), 1000); return () =&gt; clearInterval(id); }, []);
+  return &lt;&gt;{children(Math.max(0, Math.ceil((until - now) / 1000)))}&lt;/&gt;;
+}
+&lt;Countdown until={quote.expiresAt}&gt;{(s) =&gt; (s &gt; 0 ? `Rate valid for ${s}s` : 'Quote expired')}&lt;/Countdown&gt;</code></pre>
+<p>Both predate hooks; modern React prefers custom hooks for sharing logic (<code>useFlag</code>, <code>useCountdown</code>), keeping HOCs for cross-cutting wrappers (error boundaries, providers) and render props for headless UI libraries. Angular twins: a structural directive (<code>*appFeature="'crypto'"</code>) for the HOC, <code>ng-template</code> + <code>ngTemplateOutlet</code> with a context for render props.</p>
+
+<h3 id="compound"><span class="tier t2">Intermediate</span>Compound components</h3>
+<pre><code>const TabsContext = createContext&lt;{ active: string; setActive(id: string): void } | null&gt;(null);
+function useTabs() {
+  const c = useContext(TabsContext);
+  if (!c) throw new Error('&lt;Tabs.*&gt; must be used inside &lt;Tabs&gt;');
+  return c;
+}
+function Tabs({ defaultTab, children }: { defaultTab: string; children: ReactNode }) {
+  const [active, setActive] = useState(defaultTab);
+  return &lt;TabsContext.Provider value={{ active, setActive }}&gt;{children}&lt;/TabsContext.Provider&gt;;
+}
+function Tab({ id, children }: { id: string; children: ReactNode }) {
+  const { active, setActive } = useTabs();
+  return &lt;button role="tab" aria-selected={active === id} onClick={() =&gt; setActive(id)}&gt;{children}&lt;/button&gt;;
+}
+function Panel({ id, children }: { id: string; children: ReactNode }) {
+  return useTabs().active === id ? &lt;div role="tabpanel"&gt;{children}&lt;/div&gt; : null;
+}
+Tabs.Tab = Tab; Tabs.Panel = Panel;
+
+&lt;Tabs defaultTab="eur"&gt;&lt;Tabs.Tab id="eur"&gt;EUR&lt;/Tabs.Tab&gt;&lt;Tabs.Panel id="eur"&gt;…&lt;/Tabs.Panel&gt;&lt;/Tabs&gt;</code></pre>
+<p>A set of components sharing implicit state through context, giving callers full control of layout. It is the Mediator pattern at component scale. Angular twin: a parent component plus child components/directives that inject the parent (<code>inject(TabsComponent)</code>) or are queried with <code>contentChildren()</code>, as Angular Material and CDK do (a full accessible version needs roving tabindex: <a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</p>
+
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 190" width="100%" role="img" aria-label="Compound components: Tabs owns the active state and shares it through context with Tab and Panel children; container and presentational split works the same way, data flowing down and events flowing up." style="min-width:590px">
+<defs><marker id="g27cp-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g27cp-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g27cp-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="280" y="15" width="200" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="380" y="35" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">&lt;Tabs&gt;</text>
+<path d="M280,44 H480" style="stroke:var(--rule)"/>
+<text x="380" y="61" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">active, setActive</text>
+<rect x="90" y="120" width="200" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="190" y="140" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">&lt;Tabs.Tab&gt;</text>
+<path d="M90,149 H290" style="stroke:var(--rule)"/>
+<text x="190" y="166" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">reads active, sets it</text>
+<rect x="470" y="120" width="200" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="570" y="140" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">&lt;Tabs.Panel&gt;</text>
+<path d="M470,149 H670" style="stroke:var(--rule)"/>
+<text x="570" y="166" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">reads active</text>
+<path d="M310,68 L220,117" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27cp-arr)"/>
+<path d="M450,68 L540,117" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g27cp-arr)"/>
+<text x="380" y="110" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">context</text>
+</svg>
+</div>
+<figcaption>The parent holds the state; children find it through context, so the caller can arrange them freely.</figcaption>
+</figure>
+<details class="ask"><summary>What re-renders when the active tab changes?</summary><p>Every component that reads that context, even one wrapped in <code>memo</code> (<a href="https://react.dev/reference/react/useContext">react.dev: useContext</a>). For a few tabs that is fine; for a large tree split the context or move to a store with selectors (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>).</p></details>
+<details class="ask"><summary>HOC, render prop or hook for new code?</summary><p>A hook for sharing logic. A render prop or slot when the caller must control the markup. A HOC mainly when you have to wrap a component you cannot edit.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Hooks as a pattern</h3>
+<p>A custom hook is a function that composes other hooks to package stateful logic (<a href="https://react.dev/learn/reusing-logic-with-custom-hooks">react.dev: Reusing logic with custom hooks</a>). It replaced mixins, most HOCs and many render props because it composes without wrapper nesting. In pattern language a hook is often a Facade (<code>useAccounts</code>), an Observer subscription (<code>useSyncExternalStore</code>), or an Adapter over a browser API (<code>useMediaQuery</code>). Angular's closest equivalents are functions that call <code>inject()</code> and return signals ("inject functions"), used in field initialisers.</p>
+
+<h2 id="quiz"><span class="secno">7. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Angular HTTP interceptors are best described as which pattern?</p>
+<button>Singleton, because there is one HttpClient</button>
+<button>Builder, because they assemble each request</button>
+<button data-correct>Chain of Responsibility, handlers calling next</button>
+<button>Memento, because they capture request state</button>
+<div class="why">Each interceptor may modify the request, pass it to <code>next</code>, or short-circuit with its own response. Redux middleware has the same shape.</div></div>
+
+<div class="q"><p>2. Several CMS SDKs must look like one ContentSource interface. Which pattern?</p>
+<button data-correct>Adapter, one per vendor mapping to yours</button>
+<button>Facade, one class hiding all three SDKs</button>
+<button>Proxy, one stand-in controlling access to each</button>
+<button>Observer, one subject notifying every vendor SDK</button>
+<div class="why">Adapter converts an existing interface into the one clients expect. A Facade simplifies a subsystem; you might add one on top of the adapters, but the conversion is the adapter's job.</div></div>
+
+<div class="q"><p>3. A Redux action object is closest to which classic pattern?</p>
+<button>Strategy, since reducers pick an algorithm each</button>
+<button data-correct>Command, a serialisable request for a change</button>
+<button>Decorator, since it wraps the previous state</button>
+<button>Prototype, since state is cloned for updates</button>
+<div class="why">An action encapsulates intent as data, decoupling the sender from the receiver, and can be logged, queued and replayed.</div></div>
+
+<div class="q"><p>4. Replacing <code>RouteReuseStrategy</code> via a provider is an example of:</p>
+<button>Template Method, overriding hooks of base classes</button>
+<button>Composite, treating routes as a single tree</button>
+<button>Flyweight, sharing route state between many views</button>
+<button data-correct>Strategy, swapping an algorithm behind an interface</button>
+<div class="why">The router calls the strategy's methods (<code>shouldDetach</code>, <code>retrieve</code>…) without knowing the implementation; DI lets you swap it.</div></div>
+
+<div class="q"><p>5. Why model a trading order as an explicit state machine?</p>
+<button>It makes the order objects smaller in memory</button>
+<button data-correct>Only legal transitions exist; every state is explicit</button>
+<button>It removes the need for any back-end validation</button>
+<button>It lets the UI skip handling rejected orders</button>
+<div class="why">Flags allow impossible combinations; a transition table rejects illegal moves (fill after cancel) and forces every state to be handled. The server still validates.</div></div>
+
+<h2 id="task"><span class="secno">8. </span>Your turn: coding task</h2>
+<p><strong>Task (15 min).</strong> Build a tiny typed store with <code>select</code> (Observer + memoised selection, emitting only on change) and <code>update</code>. Then expose it to components through a facade with two methods.</p>
+<details><summary>Show solution</summary>
+<pre><code>import { BehaviorSubject, Observable, distinctUntilChanged, map } from 'rxjs';
+
+class Store&lt;S&gt; {
+  private readonly state$: BehaviorSubject&lt;S&gt;;
+  constructor(initial: S) { this.state$ = new BehaviorSubject(initial); }
+  select&lt;R&gt;(fn: (s: S) =&gt; R): Observable&lt;R&gt; {
+    return this.state$.pipe(map(fn), distinctUntilChanged());     // emit only when the slice changes
+  }
+  update(fn: (s: S) =&gt; S): void { this.state$.next(fn(this.state$.value)); }   // immutable update
+}
+
+interface WalletState { balances: Record&lt;string, number&gt;; selected: string }
+class WalletFacade {
+  private store = new Store&lt;WalletState&gt;({ balances: {}, selected: 'EUR' });
+  readonly selectedBalance$ = this.store.select((s) =&gt; s.balances[s.selected] ?? 0);
+  select(ccy: string) { this.store.update((s) =&gt; ({ ...s, selected: ccy })); }
+}</code></pre>
+<p>Patterns named: Observer (subjects), Facade (components see two members), Command-ish updates, and the selector idea that NgRx, Redux (<code>useSelector</code>) and signals' <code>computed</code> share (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>). Note the state is initialised in the constructor body: with native class fields (<code>useDefineForClassFields</code>), a field initialiser that reads a constructor parameter property runs too early.</p></details>
+
+<h2 id="answer"><span class="secno">9. </span>Your spoken answer (90 seconds)</h2>
+<p>Pick three or four patterns you have really used and give one sentence of context each. Say it out loud first, then compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="patterns">
+<p>"Most patterns I use come through the framework, and I try to use them deliberately rather than recite the catalogue. The biggest is <strong>dependency injection</strong>: in Angular every feature depends on abstractions, an abstract class or an <code>InjectionToken</code>, and providers choose the implementation, which is also how I do <strong>Strategy</strong>: swapping a <code>RouteReuseStrategy</code>, a fee calculation or a payment method per environment or feature. In React the same role is played by context and by passing functions as props.</p>
+<p><strong>Observer</strong> is everywhere: RxJS streams, signals, component outputs, store subscriptions, and I always make sure subscriptions are torn down. For integrations I use <strong>Adapter</strong>: for example, one adapter per CMS or payment provider mapping its SDK onto our own domain interface, so components never see vendor shapes. On top of a feature's state I often put a <strong>Facade</strong>, an Angular service or a React custom hook that hides whether the data lives in NgRx, a signal store or TanStack Query. Cross-cutting concerns are <strong>Decorators</strong> and a <strong>Chain of Responsibility</strong>: HTTP interceptors for auth, retries and error normalisation, RxJS operators, HOCs or wrapper functions like <code>withRetry</code>.</p>
+<p>Redux and NgRx actions are the <strong>Command</strong> pattern, which is what makes logging and time travel possible. And for anything involving money or orders I model an explicit <strong>state machine</strong> with a transition table, so illegal states like 'filled after cancelled' can't happen. In React specifically I use compound components and custom hooks for reusable UI. The guard rail is YAGNI: I introduce a pattern when a real second variant or a real pain appears, not to decorate the code."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Isn't Singleton an anti-pattern?"</summary>
+<p>A <em>global mutable</em> singleton is: hidden dependencies, test pollution, SSR cross-request leaks. A DI-managed single instance is fine because consumers declare the dependency and tests can provide another. Stateless singletons (a logger, a formatter) are harmless.</p></details>
+<details><summary>"Facade vs Adapter vs Proxy vs Decorator?"</summary>
+<p>All wrap something. Adapter <em>changes</em> the interface to fit; Facade <em>simplifies</em> a subsystem behind a new, smaller interface; Proxy keeps the <em>same</em> interface and controls access (lazy, cache, permissions); Decorator keeps the same interface and <em>adds</em> behaviour, and can be stacked.</p></details>
+<details><summary>"Observer vs pub/sub vs Mediator?"</summary>
+<p>Observer: subject knows its observers. Pub/sub: both sides know only a channel or broker. Mediator: a hub with logic that coordinates participants (a <code>FormGroup</code> computing validity), not just relaying messages.</p></details>
+<details><summary>"Which patterns appear in RxJS itself?"</summary>
+<p>Observer (Observable/Observer), Iterator (pull vs push duality), Decorator (operators wrap a source and return a new Observable), Factory (<code>of</code>, <code>from</code>, <code>defer</code>), Strategy (schedulers), Proxy-ish multicasting via Subjects (<code>share</code>).</p></details>
+<details><summary>"Name a pattern you removed."</summary>
+<p>A good answer shows judgement: e.g. a generic repository layer over a GraphQL client that only re-exposed the client, or a global event bus replaced by typed store actions because nobody could trace who listened to what.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source: <a href="https://refactoring.guru/design-patterns">Refactoring.Guru</a>: read Strategy, Adapter, Facade, Decorator, Observer, Command, State, Chain of Responsibility. Background: <a href="https://martinfowler.com/articles/injection.html">Fowler on DI</a>.</li>
+<li>Where these patterns get used next: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span></a> (architecture), <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a> (Command/Observer in Redux), <a href="0033-graphql-apollo.html">lesson <span data-ln="0033">50</span></a> (Apollo links are a chain of responsibility; the normalised cache is an identity map), <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">35</span></a> (Adapter for CMSs), <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a> (state machines for money flows).</li>
+<li>Previous: <a href="0026-solid-and-principles.html">lesson <span data-ln="0026">31</span>, SOLID</a>. React reuse patterns in depth: <a href="../React/reference/syllabus.html">React course syllabus</a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles and patterns reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "which pattern fits this problem?" with a description of your code, or "quiz me on Facade vs Adapter vs Proxy".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

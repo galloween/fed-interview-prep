@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>28 · TypeScript generics</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#typescript">Part 4: TypeScript</a> · Lesson 28</span><!--/crumbs--> · answers question 21 ("How do you use generics to build reusable code?")</p>
+<h1>TypeScript generics: reusable code that keeps its types</h1>
+<p><strong>Today's win:</strong> you can write and explain a generic function, class and service with the right constraints, predict what TypeScript infers at a call site, and say when a generic is overkill. You leave with a 90-second answer to Q21 built around a typed repository/API client, plus the senior follow-ups: <code>satisfies</code>, <code>const</code> type parameters, <code>NoInfer</code> and variance.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://www.typescriptlang.org/docs/handbook/2/generics.html">TypeScript Handbook: Generics</a> and <a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#guidelines-for-writing-good-generic-functions">Guidelines for writing good generic functions</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Type parameter</dt><dd>A placeholder for a type, declared in angle brackets (<code>function f&lt;T&gt;(x: T)</code>) and filled in per call or per instantiation. Generics let a function, class or type "work over a variety of types rather than a single one" while keeping the relationship between inputs and outputs (<a href="https://www.typescriptlang.org/docs/handbook/2/generics.html">Handbook: Generics</a>).</dd>
+<dt>Type argument inference</dt><dd>The compiler picks <code>T</code> from the arguments at the call site, so you rarely write <code>f&lt;string&gt;(…)</code> yourself. Explicit type arguments are for when nothing to infer from exists (<code>http.get&lt;User&gt;()</code>, <code>signal&lt;User | null&gt;(null)</code>).<details class="ask example"><summary>T picked from the argument</summary><pre><code>const wrap = &lt;T,&gt;(x: T) =&gt; [x];
+wrap(5);          // number[]
+wrap&lt;string&gt;('a'); // explicit, rarely needed</code></pre></details></dd>
+<dt>Constraint</dt><dd><code>T extends Shape</code>: <code>T</code> must be assignable to <code>Shape</code>, and inside the body you may use what <code>Shape</code> guarantees (<a href="https://www.typescriptlang.org/docs/handbook/2/generics.html#generic-constraints">Handbook: Generic constraints</a>).<details class="ask example"><summary>what a constraint allows</summary><pre><code>const len = &lt;T extends { length: number }&gt;(x: T) =&gt; x.length;
+len('abc'); // 3
+len([1]);   // 1
+len(5);     // error: number has no length</code></pre></details></dd>
+<dt><code>keyof</code> and indexed access</dt><dd><code>K extends keyof T</code> restricts a key to the keys of <code>T</code>; <code>T[K]</code> is the type of that property. The pair is the backbone of type-safe getters, pickers and form helpers (<a href="https://www.typescriptlang.org/docs/handbook/2/keyof-types.html">keyof</a>, <a href="https://www.typescriptlang.org/docs/handbook/2/indexed-access-types.html">indexed access</a>).<details class="ask example"><summary>keys and a property type</summary><pre><code>type User = { id: number; name: string };
+type Key = keyof User;   // "id" | "name"
+type Name = User['name']; // string</code></pre></details></dd>
+<dt>Default type parameter</dt><dd><code>&lt;T = unknown&gt;</code>: used when <code>T</code> is neither given nor inferable (<a href="https://www.typescriptlang.org/docs/handbook/2/generics.html#generic-parameter-defaults">Handbook: defaults</a>).<details class="ask example"><summary>a default filling in for T</summary><pre><code>type Box&lt;T = string&gt; = { value: T };
+const a: Box = { value: 'x' };       // T = string
+const b: Box&lt;number&gt; = { value: 1 }; // T = number</code></pre></details></dd>
+<dt><code>satisfies</code> <span class="d">(TS 4.9)</span></dt><dd>Checks that an expression matches a type <em>without</em> changing the expression's inferred type (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html#the-satisfies-operator">TS 4.9 release notes</a>).<details class="ask example"><summary>checked but not widened</summary><pre><code>const a = { port: 80 } satisfies { port: number | string };
+a.port.toFixed(); // fine: still known to be a number</code></pre></details></dd>
+<dt><code>const</code> type parameter <span class="d">(TS 5.0)</span></dt><dd><code>&lt;const T&gt;</code> makes inference behave as if the caller wrote <code>as const</code> on the literal argument (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html#const-type-parameters">TS 5.0 release notes</a>).<details class="ask example"><summary>with and without const</summary><pre><code>const f = &lt;T,&gt;(x: T) =&gt; x;
+const g = &lt;const T,&gt;(x: T) =&gt; x;
+f(['a']); // string[]
+g(['a']); // readonly ["a"]</code></pre></details></dd>
+<dt><code>NoInfer&lt;T&gt;</code> <span class="d">(TS 5.4)</span></dt><dd>Marks a position that must not be used as an inference candidate, so <code>T</code> is inferred from the other arguments only (<a href="https://www.typescriptlang.org/docs/handbook/utility-types.html#noinfertype">Utility types</a>).</dd>
+<dt>Variance</dt><dd>How assignability of <code>Box&lt;Dog&gt;</code> to <code>Box&lt;Animal&gt;</code> follows from <code>Dog</code> to <code>Animal</code>: covariant (output positions, same direction), contravariant (input positions, flipped), invariant (both). Optional <code>out</code>/<code>in</code> annotations since TS 4.7 (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#optional-variance-annotations-for-type-parameters">TS 4.7 release notes</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>Mental model: a function at the type level</h2>
+<div class="plain"><p>A normal function takes a <em>value</em> and gives back a value. A generic also takes a <em>type</em>: "whatever you hand me, I will remember what it was and give you the same kind back". <code>T</code> is just the name of that remembered type.</p><p>Precise wording: a type parameter is bound per call (by inference or explicitly), checked against its constraint, then substituted into the signature. Nothing of it exists at runtime.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 210" width="100%" role="img" aria-label="Generic call: the argument types flow into the type parameter T, T is checked against its constraint, and the instantiated signature gives the return type." style="min-width:570px">
+  <defs><marker id="ar23" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="15" y="40" width="200" height="120" rx="10"/>
+    <rect x="280" y="40" width="200" height="120" rx="10"/>
+    <rect x="545" y="40" width="200" height="120" rx="10"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="15" font-weight="700" text-anchor="middle">
+    <text x="115" y="68">1. Call site</text><text x="380" y="68">2. Infer + check</text><text x="645" y="68">3. Instantiate</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="13" text-anchor="middle">
+    <text x="115" y="96">byId([{ id: 'x',</text><text x="115" y="116">price: 3 }])</text><text x="115" y="142">argument types</text>
+    <text x="380" y="96">T = { id: string;</text><text x="380" y="116">price: number }</text><text x="380" y="142">T extends Entity? yes</text>
+    <text x="645" y="96">returns</text><text x="645" y="116">Map&lt;string, T&gt;</text><text x="645" y="142">price is still known</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="2" fill="none" marker-end="url(#ar23)">
+    <path d="M215,100 H275"/><path d="M480,100 H540"/>
+  </g>
+  <text x="380" y="195" text-anchor="middle" font-size="12" style="fill:var(--muted)">Fails the constraint → compile error at the call site, not inside the function</text>
+</svg>
+</div>
+<figcaption>A generic is a function from types to types. The call site supplies (or infers) <code>T</code>; the constraint is checked; the signature is instantiated. The point is to <em>preserve a relationship</em> (input type ↔ output type) that <code>any</code> or a base type would lose.</figcaption>
+</figure>
+<p>Three questions decide whether a generic is right:</p>
+<ol>
+<li><strong>Does a type need to flow through?</strong> Input → output, element → collection, key → value. If yes, generic. If a type parameter appears only once, it relates nothing: use the concrete type ("<a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#type-parameters-should-appear-twice">type parameters should appear twice</a>").</li>
+<li><strong>What must the code rely on?</strong> That is the constraint, and no more. Over-constraining throws away the caller's precise type.</li>
+<li><strong>Who supplies <code>T</code>?</strong> Prefer inference from arguments; explicit type arguments are a smell unless the value comes from outside (HTTP, storage) — and then the type is only an <em>assertion</em> (see <a href="0024-discriminated-unions-typed-apis.html#boundary">lesson <span data-ln="0024">29</span></a>).</li>
+</ol>
+
+<table>
+<tr><th>You write the parameter as</th><th>Caller passes a <code>{ id, price }</code>, gets back</th><th>Inside the function you may use</th><th>Verdict</th></tr>
+<tr><td><code>any</code></td><td><code>any</code>: no checking at all</td><td>anything, including typos</td><td>avoid</td></tr>
+<tr><td><code>unknown</code></td><td><code>unknown</code>: must narrow first</td><td>nothing until narrowed</td><td>safe, loses the type</td></tr>
+<tr><td><code>Entity</code> (base type)</td><td><code>Entity</code>: <code>price</code> is gone</td><td><code>id</code></td><td>fine if nothing flows out</td></tr>
+<tr><td><code>T extends Entity</code></td><td>the same <code>{ id, price }</code></td><td><code>id</code></td><td>use when the type flows out</td></tr>
+</table>
+<details class="ask"><summary>Why not just use <code>any</code>?</summary><code>any</code> turns checking off for the value and for everything derived from it. A generic keeps the value fully checked: the caller still gets <code>.price</code> with autocomplete, and a typo is still an error.</details>
+<details class="ask"><summary>How does TypeScript choose <code>T</code> when two arguments disagree?</summary><p>It collects a candidate from each position that mentions <code>T</code> and needs one type that fits them all. It does not automatically build a union of unrelated types.</p><pre><code>function pair&lt;T&gt;(a: T, b: T) { return [a, b]; }
+pair(1, 'a');                    // error: 'a' is not a number
+pair&lt;number | string&gt;(1, 'a');   // OK: you chose T</code></pre><p>A single array argument is different: <code>first(['a', 1])</code> first infers the element type of the array, which is already <code>string | number</code>.</p></details>
+<details class="ask"><summary>When do you write the type argument yourself?</summary><p>When nothing can be inferred (the value comes from outside, as in <code>http.get&lt;User&gt;()</code>, or starts empty, as in <code>signal&lt;User | null&gt;(null)</code>), or when inference picks something narrower than you want. Otherwise leave it out, so the code cannot drift from the value.</p></details>
+
+<h2 id="tiers"><span class="secno">3. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Identity, first element, typed property access</h3>
+<pre><code>function identity&lt;T&gt;(x: T): T { return x; }
+identity('hi');            // T = "hi"   (a const-declared literal stays literal)
+let s = 'hi'; identity(s); // T = string
+
+function first&lt;T&gt;(arr: readonly T[]): T | undefined { return arr[0]; }
+first([1, 2, 3]);          // number | undefined
+first(['a', 1]);           // string | number | undefined
+
+function getProp&lt;T, K extends keyof T&gt;(obj: T, key: K): T[K] { return obj[key]; }
+const user = { id: 1, name: 'Ada', admin: false };
+getProp(user, 'name');     // string
+getProp(user, 'email');    // error: '"email"' is not assignable to '"id" | "name" | "admin"'</code></pre>
+<p>Compare with <code>function first(arr: any[]): any</code>: it compiles, but every caller loses the element type. With <code>unknown[]</code> it is safe but useless. The generic keeps the relationship.</p>
+
+<p><strong>Worked trace</strong> of <code>getProp(user, 'name')</code>:</p>
+<table>
+<tr><th>Step</th><th>What the compiler does</th></tr>
+<tr><td>1</td><td>Infers <code>T = { id: number; name: string; admin: boolean }</code> from the first argument</td></tr>
+<tr><td>2</td><td>Computes <code>keyof T</code> = <code>"id" | "name" | "admin"</code></td></tr>
+<tr><td>3</td><td>Infers <code>K = "name"</code> and checks it is inside that union</td></tr>
+<tr><td>4</td><td>Return type <code>T[K]</code> = <code>T["name"]</code> = <code>string</code></td></tr>
+</table>
+<details class="ask"><summary>What is <code>keyof</code> of a union?</summary><p>Only the keys every member has, because only those are safe to read before narrowing: <code>keyof ({ a: 1; b: 2 } | { b: 3; c: 4 })</code> is <code>"b"</code>. Narrowing is covered in <a href="0024-discriminated-unions-typed-apis.html#narrowing">lesson <span data-ln="0024">29</span></a>.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Constraints: rely on the minimum</h3>
+<div class="plain"><p>A <strong>constraint</strong> is a minimum requirement: "any type you like, as long as it has an <code>id</code>". It does two jobs at once: it rejects bad arguments, and it tells the function body what it may safely touch.</p></div>
+<pre><code>interface Entity { id: string }
+
+function byId&lt;T extends Entity&gt;(items: readonly T[]): Map&lt;string, T&gt; {
+  return new Map(items.map((i) =&gt; [i.id, i]));        // allowed: T has id
+}
+const m = byId([{ id: 'x', price: 3 }]);
+m.get('x')?.price;                                      // number: extra fields survive
+
+function longest&lt;T extends { length: number }&gt;(a: T, b: T): T {
+  return a.length &gt;= b.length ? a : b;
+}
+longest([1, 2], [3]);   // number[]
+longest('ab', 'c');     // "ab" | "c"
+longest(10, 20);        // error: number has no 'length'</code></pre>
+<p>The classic mistake is <code>function byId(items: Entity[]): Map&lt;string, Entity&gt;</code>: it works, but the caller gets back <code>Entity</code> and has to cast to read <code>price</code>. "<a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#push-type-parameters-down">Push type parameters down</a>": constrain the element (<code>T extends Entity</code>, take <code>T[]</code>) rather than the whole array (<code>T extends Entity[]</code>).</p>
+
+<details class="ask"><summary><code>(x: Entity)</code> or <code>&lt;T extends Entity&gt;(x: T)</code>?</summary><p>Same restriction on the input. The difference is the output: the first returns at best <code>Entity</code>, the second returns the caller's exact type. If nothing about the type comes back out, the plain parameter is simpler.</p></details>
+<details class="ask"><summary>Why is my <code>interface</code> rejected by <code>extends Record&lt;string, unknown&gt;</code>?</summary><p>An interface can be re-opened and gain properties later, so TypeScript does not give it an implicit index signature. A <code>type</code> alias with the same members passes. This matters for the typed emitter in <a href="#task">Task B</a>.</p><pre><code>interface Ev  { logout: undefined }
+type EvT    = { logout: undefined };
+class Emitter&lt;E extends Record&lt;string, unknown&gt;&gt; { e?: E }
+new Emitter&lt;Ev&gt;();    // error
+new Emitter&lt;EvT&gt;();   // OK
+// If interfaces must be accepted, constrain with `E extends object` instead.</code></pre></details>
+<details class="ask"><summary>Can a generic class use its <code>T</code> in a <code>static</code> member?</summary><p>No. <code>T</code> belongs to an instance (<code>new HttpRepository&lt;Account&gt;()</code>), while a static member exists once on the class itself. A static method can declare its own type parameter.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>Generic repository and API client (the Q21 showcase)</h3>
+<p class="muted">Reminders: a <code>Promise</code> is a result that arrives later (<a href="0002-promises-async-await.html#model">promises, lesson <span data-ln="0002">8</span></a>); <code>Omit&lt;T, 'id'&gt;</code> is "T without <code>id</code>" and <code>Partial&lt;T&gt;</code> is "every field optional" (<a href="0025-utility-mapped-conditional-types.html#table">utility types, lesson <span data-ln="0025">30</span></a>).</p>
+<pre><code>interface Repository&lt;T extends Entity, TCreate = Omit&lt;T, 'id'&gt;&gt; {
+  getAll(): Promise&lt;T[]&gt;;
+  getById(id: T['id']): Promise&lt;T | undefined&gt;;
+  create(input: TCreate): Promise&lt;T&gt;;
+  update(id: T['id'], patch: Partial&lt;TCreate&gt;): Promise&lt;T&gt;;
+  remove(id: T['id']): Promise&lt;void&gt;;
+}
+
+class HttpRepository&lt;T extends Entity&gt; implements Repository&lt;T&gt; {
+  constructor(private readonly baseUrl: string) {}
+
+  private async request&lt;R&gt;(path: string, init?: RequestInit): Promise&lt;R&gt; {
+    const res = await fetch(this.baseUrl + path, {
+      headers: { 'Content-Type': 'application/json' }, ...init,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json() as Promise&lt;R&gt;;          // an assertion: validate at the boundary (lesson <span data-ln="0024">29</span>)
+  }
+  getAll()                       { return this.request&lt;T[]&gt;(''); }
+  getById(id: string)            { return this.request&lt;T | undefined&gt;(`/${id}`); }
+  create(input: Omit&lt;T, 'id'&gt;)   { return this.request&lt;T&gt;('', { method: 'POST', body: JSON.stringify(input) }); }
+  update(id: string, patch: Partial&lt;Omit&lt;T, 'id'&gt;&gt;) {
+    return this.request&lt;T&gt;(`/${id}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  }
+  async remove(id: string)       { await this.request&lt;unknown&gt;(`/${id}`, { method: 'DELETE' }); }
+}
+
+interface Account extends Entity { currency: 'EUR' | 'GBP'; balanceMinor: number }
+const accounts = new HttpRepository&lt;Account&gt;('/api/accounts');
+await accounts.create({ currency: 'EUR', balanceMinor: 0 });   // OK
+await accounts.create({ currency: 'USD', balanceMinor: 0 });   // error: '"USD"' not assignable</code></pre>
+<p>One implementation, N resources, and the compiler knows each resource's shape. Note the second type parameter <code>TCreate</code> with a <strong>default</strong> derived from the first: resources whose create payload differs (server-assigned fields, nested DTOs) override it, everyone else ignores it. <code>Omit</code>/<code>Partial</code> are covered later, in <a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">30</span></a>.</p>
+
+<div class="angular"><p><strong>Angular ↔ generics.</strong> You already use generics daily: <code>HttpClient.get&lt;T&gt;()</code>, <code>Observable&lt;T&gt;</code>, <code>EventEmitter&lt;T&gt;</code>/<code>output&lt;T&gt;()</code>, <code>FormControl&lt;T&gt;</code> (typed reactive forms since Angular 14; a control is <code>FormControl&lt;string | null&gt;</code> unless <code>nonNullable</code>, because <code>reset()</code> sets <code>null</code> — <a href="https://angular.dev/guide/forms/typed-forms">Angular: typed forms</a>), <code>signal&lt;T&gt;()</code> returning <code>WritableSignal&lt;T&gt;</code> and <code>computed()</code> returning <code>Signal&lt;T&gt;</code> (<a href="https://angular.dev/guide/signals">Angular: signals</a>), <code>input.required&lt;T&gt;()</code>, and <code>InjectionToken&lt;T&gt;</code>, which exists precisely because interfaces and generic types have no runtime value to use as a DI key (<a href="https://angular.dev/api/core/InjectionToken">Angular: InjectionToken</a>). The Angular docs are explicit that <code>http.get&lt;T&gt;()</code> is "a type assertion", and <code>HttpClient</code> "does not verify" the data (<a href="https://angular.dev/guide/http/making-requests">Angular: making requests</a>). In React the same ideas show up as generic components (<code>List&lt;T&gt;</code>), generic hooks (<code>useFetch&lt;T&gt;</code>), <code>useState&lt;T | null&gt;(null)</code> and <code>createContext&lt;T&gt;</code>: see the <a href="../React/reference/syllabus.html">React course, Day 27 (TypeScript with React: generics, props patterns, polymorphic components)</a>.</p></div>
+
+<h3><span class="tier t2">Intermediate</span>A generic Angular service and a typed token</h3>
+<p class="muted">Reminder: composition means building from smaller parts instead of inheriting (<a href="0026-solid-and-principles.html#more">SOLID and friends, lesson <span data-ln="0026">31</span></a>; <a href="0005-prototypes-classes.html#composition">composition, lesson <span data-ln="0005">4</span></a>).</p>
+<pre><code>import { Injectable, InjectionToken, inject, signal, computed } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+
+export interface ApiConfig { baseUrl: string; pageSize: number }
+export const API_CONFIG = new InjectionToken&lt;ApiConfig&gt;('API_CONFIG', {
+  providedIn: 'root',
+  factory: () =&gt; ({ baseUrl: '/api', pageSize: 50 }),
+});
+
+/** Base class: one place for loading/error state; subclasses only supply the path. */
+export abstract class CrudStore&lt;T extends { id: string }&gt; {
+  protected readonly http = inject(HttpClient);
+  protected readonly config = inject(API_CONFIG);     // typed as ApiConfig, no cast
+  protected abstract readonly path: string;
+
+  private readonly _items = signal&lt;readonly T[]&gt;([]);
+  readonly items = this._items.asReadonly();          // Signal&lt;readonly T[]&gt;
+  readonly count = computed(() =&gt; this._items().length);
+
+  load(): void {
+    this.http.get&lt;T[]&gt;(`${this.config.baseUrl}/${this.path}`)
+      .subscribe((items) =&gt; this._items.set(items));
+  }
+  byId(id: string): T | undefined { return this._items().find((i) =&gt; i.id === id); }
+}
+
+@Injectable({ providedIn: 'root' })
+export class AccountsStore extends CrudStore&lt;Account&gt; { protected readonly path = 'accounts'; }</code></pre>
+<p>Interview nuance: inheritance from a generic base is fine for <em>infrastructure</em> (loading, caching); for behaviour, prefer composing a generic helper (<code>createCrudStore&lt;T&gt;(path)</code>) — the same "composition over inheritance" argument, covered later in <a href="0026-solid-and-principles.html#more">lesson <span data-ln="0026">31</span></a>.</p>
+
+<h3><span class="tier t2">Intermediate</span>A generic React component and hook</h3>
+<pre><code>// In a .tsx file the arrow form needs &lt;T,&gt; (trailing comma) so it is not parsed as JSX
+function List&lt;T&gt;({ items, getKey, render }: {
+  items: readonly T[];
+  getKey: (item: T) =&gt; string;
+  render: (item: T) =&gt; React.ReactNode;
+}) {
+  return &lt;ul&gt;{items.map((i) =&gt; &lt;li key={getKey(i)}&gt;{render(i)}&lt;/li&gt;)}&lt;/ul&gt;;
+}
+// T inferred from items: x is { id: string; n: number } in both callbacks
+&lt;List items={[{ id: 'a', n: 1 }]} getKey={(x) =&gt; x.id} render={(x) =&gt; x.n} /&gt;;
+
+function useLocalStorage&lt;T&gt;(key: string, initial: T) {
+  const [value, setValue] = React.useState&lt;T&gt;(() =&gt; {
+    const raw = localStorage.getItem(key);
+    return raw === null ? initial : (JSON.parse(raw) as T);   // assertion: storage is a boundary too
+  });
+  React.useEffect(() =&gt; localStorage.setItem(key, JSON.stringify(value)), [key, value]);
+  return [value, setValue] as const;                           // readonly tuple, like useState
+}</code></pre>
+
+<h3><span class="tier t3">Advanced</span><code>satisfies</code>: check without widening</h3>
+<div class="plain"><p><code>satisfies</code> is a spell-check, not a relabel: "make sure this fits the shape, but keep remembering exactly what I wrote".</p></div>
+<pre><code>type Route = { path: string; auth: boolean };
+
+const routes = {
+  home:     { path: '/',         auth: false },
+  accounts: { path: '/accounts', auth: true },
+} satisfies Record&lt;string, Route&gt;;
+
+type RouteName = keyof typeof routes;    // "home" | "accounts"   (keys kept)
+
+const annotated: Record&lt;string, Route&gt; = routes;
+type Lost = keyof typeof annotated;      // string                (keys lost)</code></pre>
+<p>An annotation <em>replaces</em> the inferred type with the declared one; <code>satisfies</code> <em>validates</em> against it and keeps the precise type, so typos in keys or values are still caught (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html#the-satisfies-operator">TS 4.9</a>). Use it for config objects, route tables, design tokens, strategy maps (<a href="0027-design-patterns.html#strategy">lesson <span data-ln="0027">32</span></a>) and test fixtures.</p>
+
+<table>
+<tr><th>Form</th><th>Is it checked?</th><th>Resulting type</th><th>Runtime effect</th></tr>
+<tr><td><code>const x: T = v</code></td><td>yes</td><td><code>T</code> (details of <code>v</code> forgotten)</td><td>none</td></tr>
+<tr><td><code>v satisfies T</code></td><td>yes</td><td>type of <code>v</code>, inferred with <code>T</code> as a hint</td><td>none</td></tr>
+<tr><td><code>v as T</code></td><td>only that the two are roughly comparable</td><td><code>T</code></td><td>none</td></tr>
+<tr><td><code>v as const</code></td><td>no target shape</td><td>deeply readonly literals</td><td>none</td></tr>
+</table>
+<details class="ask"><summary>When would you use <code>as const satisfies T</code>?</summary><p>For a fixed registry you also derive types from: <code>as const</code> keeps every literal and makes it readonly, <code>satisfies</code> validates the shape. The feature-flag registry in <a href="0028-frontend-architecture-at-scale.html#tiers">lesson <span data-ln="0028">33</span></a> does this.</p></details>
+
+<h3><span class="tier t3">Advanced</span><code>const</code> type parameters and <code>NoInfer</code></h3>
+<pre><code>function tuple&lt;const T extends readonly unknown[]&gt;(...xs: T): T { return xs; }
+tuple('a', 1);                         // readonly ["a", 1]   (without const: (string | number)[])
+
+function pickKeys&lt;const K extends readonly string[]&gt;(keys: K) { return keys; }
+pickKeys(['id', 'name']);              // readonly ["id", "name"]
+
+// NoInfer: infer S from the list only, then check the second argument against it
+function createFsm&lt;S extends string&gt;(states: S[], initial: NoInfer&lt;S&gt;) { return { states, initial }; }
+createFsm(['idle', 'loading'], 'idle');   // OK
+createFsm(['idle', 'loading'], 'done');   // error: '"done"' is not assignable to '"idle" | "loading"'
+// Without NoInfer, 'done' becomes an inference candidate and S widens to "idle" | "loading" | "done".</code></pre>
+<p>Caveats (verified with tsc): <code>const</code> only affects literals written <em>inside</em> the call (a pre-declared array variable is still <code>string[]</code>). The TS 5.0 notes warn that a mutable constraint (<code>T extends string[]</code>) makes inference fall back to <code>string[]</code>; TypeScript 5.3 and later infer a mutable tuple there instead, but the documented advice stands: write a <code>readonly</code> constraint.</p>
+
+<details class="ask"><summary>What problem does <code>NoInfer</code> solve that a constraint cannot?</summary><p>A constraint limits which types <code>T</code> may be. <code>NoInfer</code> limits which <em>argument</em> gets a say in choosing <code>T</code>. In <code>createFsm(states, initial)</code> the list should define the states and <code>initial</code> should only be checked against them.</p></details>
+
+<h3><span class="tier t3">Advanced</span>Variance in one screen</h3>
+<p class="muted">Reminder: structural typing means two types are compatible when their shapes match, whatever their names (<a href="0024-discriminated-unions-typed-apis.html#tiers">branded types, lesson <span data-ln="0024">29</span></a> shows the consequence).</p>
+<div class="plain"><p><strong>Variance</strong> answers one question: if a <code>Dog</code> is an <code>Animal</code>, is a box of dogs a box of animals? If you only take things out, yes. If you only put things in, it is the other way round. If you do both, safely neither.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 230" width="100%" role="img" aria-label="Variance: Dog is assignable to Animal. A producer of Dog is assignable to a producer of Animal, same direction. A consumer of Animal is assignable to a consumer of Dog, the direction flips." style="min-width:590px">
+<defs><marker id="g23v-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g23v-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g23v-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<text x="130" y="20" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">The classes</text>
+<text x="380" y="20" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Getter: T comes out</text>
+<text x="630" y="20" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Setter: T goes in</text>
+<rect x="60" y="40" width="140" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="130" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Animal</text>
+<rect x="60" y="160" width="140" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="130" y="180" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Dog</text>
+<path d="M130,160 V72" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g23v-arr)"/>
+<text x="140" y="120" text-anchor="start" font-size="11.5" style="fill:var(--muted)">fits into</text>
+<rect x="310" y="40" width="140" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="380" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Getter&lt;Animal&gt;</text>
+<rect x="310" y="160" width="140" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="380" y="180" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Getter&lt;Dog&gt;</text>
+<path d="M380,160 V72" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g23v-arr)"/>
+<text x="390" y="120" text-anchor="start" font-size="11.5" style="fill:var(--muted)">same way</text>
+<rect x="560" y="40" width="140" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="630" y="60" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Setter&lt;Animal&gt;</text>
+<rect x="560" y="160" width="140" height="30" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="630" y="180" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">Setter&lt;Dog&gt;</text>
+<path d="M630,70 V158" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g23v-arr)"/>
+<text x="640" y="120" text-anchor="start" font-size="11.5" style="fill:var(--muted)">flipped</text>
+<text x="380" y="215" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">Arrow from X to Y means: a value of type X may be used where Y is expected.</text>
+</svg>
+</div>
+<figcaption>Covariant: the arrow keeps its direction. Contravariant: it reverses. A mutable array does both jobs, so treating it as covariant (as TypeScript does) is unsafe.</figcaption>
+</figure>
+<pre><code>class Animal { name = '' }
+class Dog extends Animal { bark() {} }
+
+type Getter&lt;out T&gt; = () =&gt; T;          // covariant: T only comes out
+type Setter&lt;in T&gt;  = (v: T) =&gt; void;   // contravariant: T only goes in
+
+const gd: Getter&lt;Dog&gt; = () =&gt; new Dog();
+const ga: Getter&lt;Animal&gt; = gd;         // OK: a Dog producer is an Animal producer
+const sa: Setter&lt;Animal&gt; = () =&gt; {};
+const sd: Setter&lt;Dog&gt; = sa;            // OK: something that accepts any Animal accepts a Dog
+// const bad: Setter&lt;Animal&gt; = sd;     // error under strictFunctionTypes
+
+const dogs: Dog[] = [];
+const animals: Animal[] = dogs;        // allowed: arrays are treated covariantly...
+animals.push(new Animal());            // ...which is unsound: dogs now holds a non-Dog</code></pre>
+<p>What to say: TypeScript is structural and <em>measures</em> variance from usage; annotations are optional and mainly for readability and checker performance on deeply recursive types (<a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#optional-variance-annotations-for-type-parameters">TS 4.7</a>). Method-shorthand parameters are checked bivariantly even with <code>strictFunctionTypes</code>, and arrays are covariant: two deliberate holes. Prefer <code>readonly T[]</code> in APIs that only read.</p>
+
+<details class="ask"><summary>Why can a function that accepts any <code>Animal</code> stand in for a <code>Dog</code> handler, but not the reverse?</summary><p>Whoever calls a <code>Dog</code> handler will pass dogs. A function that copes with every animal copes with dogs. A function that calls <code>bark()</code> and is handed to code that passes any animal would crash on a cat.</p></details>
+
+<h3><span class="tier t3">Advanced</span>When generics are overkill</h3>
+<pre><code>// Overkill: S appears once, so it relates nothing
+function greet&lt;S extends string&gt;(s: S) { console.log(s); }
+function greet2(s: string) { console.log(s); }          // same power, simpler
+
+// Overkill: a type parameter for a callback that relates no values
+function filter1&lt;T, F extends (x: T) =&gt; boolean&gt;(arr: T[], f: F): T[] { return arr.filter(f); }
+function filter2&lt;T&gt;(arr: T[], f: (x: T) =&gt; boolean): T[] { return arr.filter(f); }
+
+// Lying generic: the caller picks T, the function cannot know it
+function parse&lt;T&gt;(json: string): T { return JSON.parse(json); }   // just `as T` in disguise
+declare function parseWith&lt;T&gt;(json: string, guard: (x: unknown) =&gt; x is T): T;  // checked</code></pre>
+<p>Rules of thumb from the <a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#guidelines-for-writing-good-generic-functions">Handbook guidelines</a>: push type parameters down, use as few as possible, each should appear at least twice. A "return-type-only" generic (<code>parse&lt;T&gt;()</code>) is an unchecked cast; ask for a schema or guard instead (<a href="0024-discriminated-unions-typed-apis.html#zod">Zod in lesson <span data-ln="0024">29</span></a>). Deeply clever generic signatures that nobody on the team can read are a maintenance cost: prefer overloads or two simple functions.</p>
+
+<details class="ask"><summary>Why is <code>parse&lt;T&gt;(json): T</code> dangerous if it compiles?</summary><code>T</code> appears only in the return type, so no argument can justify it. The caller writes a type and the compiler believes it. It is <code>as T</code> wearing angle brackets: the failure shows up later, far from the parse.</details>
+<details class="ask"><summary>How do you decide between one generic function and two plain ones?</summary><p>Ask whether the type parameter connects two things (input and output, key and value). If it does not, or if the signature needs conditional types that a colleague cannot read at a glance, two named functions are cheaper to maintain.</p></details>
+
+<h2 id="predict"><span class="secno">4. </span>Predict the type</h2>
+<p>Type the inferred type of each marked line, in order, one token per line. Write unions without spaces (<code>string|number</code>), members in the order TypeScript prints them, and literal types <em>without quotes</em> (<code>a|b</code> for <code>"a" | "b"</code>).</p>
+<div class="predict" data-answer="number|undefined string User|undefined" data-label="Predict the type" data-placeholder="Type the resulting type(s), in order">
+<pre><code>interface User { id: string; name: string }
+declare const users: User[];
+const a = first([1, 2, 3]);          // a ?
+const b = getProp(users[0], 'name'); // b ?
+const c = byId(users).get('u1');    // c ?</code></pre>
+<div class="why"><code>first</code> returns <code>T | undefined</code> with <code>T = number</code>. <code>getProp</code> returns <code>T[K]</code> = <code>User['name']</code>. <code>byId</code> keeps the element type, and <code>Map.get</code> adds <code>undefined</code>: <code>User | undefined</code>.</div></div>
+
+<div class="predict" data-answer="ab|c number[] readonly[a]" data-label="Predict the type" data-placeholder="Type the resulting type(s), in order">
+<pre><code>const x = longest('ab', 'c');        // x ?
+const y = longest([1, 2], [3]);      // y ?
+const z = tuple('a');                // z ?  (const type parameter; write readonly[a])</code></pre>
+<div class="why">String literals passed directly infer a literal union for <code>T</code>; arrays infer <code>number[]</code>; the <code>const</code> modifier gives a readonly tuple of literals.</div></div>
+
+<div class="predict" data-answer="home|accounts string" data-label="Predict the type" data-placeholder="Type the resulting type(s), in order">
+<pre><code>const routes = { home: {...}, accounts: {...} } satisfies Record&lt;string, Route&gt;;
+type A = keyof typeof routes;        // A ?
+const r2: Record&lt;string, Route&gt; = { home: {...}, accounts: {...} };
+type B = keyof typeof r2;            // B ?</code></pre>
+<div class="why"><code>satisfies</code> keeps the literal keys; the annotation widens to <code>Record&lt;string, Route&gt;</code>, whose keys are <code>string</code>.</div></div>
+
+<div class="predict" data-answer="unknown User" data-label="Predict the type" data-placeholder="Type the resulting type(s), in order">
+<pre><code>interface ApiResponse&lt;TData = unknown&gt; { data: TData }
+declare const r1: ApiResponse;
+declare const r3: ApiResponse&lt;User&gt;;
+const d1 = r1.data;                  // d1 ?
+const d3 = r3.data;                  // d3 ?</code></pre>
+<div class="why">With no type argument, the default <code>unknown</code> applies. Good default for API payloads: the caller is forced to narrow or validate.</div></div>
+
+<h2 id="quiz"><span class="secno">5. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which signature best preserves the caller's element type?</p>
+<button>byId&lt;T = Entity&gt;(items: Entity[]): Map&lt;string, Entity&gt;</button>
+<button>byId&lt;T = any&gt;(items: any[]): Map&lt;string, any&gt;</button>
+<button data-correct>byId&lt;T extends Entity&gt;(items: T[]): Map&lt;string, T&gt;</button>
+<button>byId&lt;T extends Entity[]&gt;(items: T): Map&lt;string, T&gt;</button>
+<div class="why">Constrain the element and take <code>T[]</code>: inside you may read <code>id</code>, and the caller gets its full type back. The first two declare a <code>T</code> they never use. The last option makes <code>T</code> the whole array, so the map's value type is wrong.</div></div>
+
+<div class="q"><p>2. What does <code>satisfies</code> do that a type annotation does not?</p>
+<button>It converts the value at runtime to match the type</button>
+<button data-correct>It validates the value but keeps its own inferred type</button>
+<button>It disables the excess property checks for that object literal</button>
+<button>It widens all literal types so the object is reusable</button>
+<div class="why">Annotation: checked, then typed as the declared type. <code>satisfies</code>: checked, and the expression keeps its own, more precise type. Neither has any runtime effect.</div></div>
+
+<div class="q"><p>3. <code>http.get&lt;User&gt;('/api/me')</code> in Angular guarantees what?</p>
+<button>The JSON is validated against the User interface</button>
+<button>A runtime error is thrown for missing properties</button>
+<button>The response body becomes a User class instance</button>
+<button data-correct>Nothing at runtime; only a compile-time type assertion</button>
+<div class="why">Angular's docs call the generic "a type assertion" and state HttpClient does not verify the data. Validate at the boundary (lesson <span data-ln="0024">29</span>).</div></div>
+
+<div class="q"><p>4. Why does <code>InjectionToken&lt;T&gt;</code> exist in Angular?</p>
+<button data-correct>Interfaces have no runtime value to serve as keys</button>
+<button>Classes can never be injected unless wrapped in tokens</button>
+<button>Tokens make each provider tree-shakable with no root setting</button>
+<button>It is the only way to provide standalone values</button>
+<div class="why">DI keys must exist at runtime. Interfaces are erased, so a typed token object stands in for them and carries <code>T</code> to <code>inject()</code>.</div></div>
+
+<div class="q"><p>5. <code>function greet&lt;S extends string&gt;(s: S): void</code> is a smell because:</p>
+<button>Generic functions cannot have void return types</button>
+<button data-correct>S appears once, so it relates nothing</button>
+<button>a string constraint blocks literal type inference</button>
+<button>it forces callers to pass S explicitly</button>
+<div class="why">"Type parameters should appear twice." A parameter used once adds noise and no safety; <code>(s: string)</code> is equivalent.</div></div>
+
+<div class="q"><p>6. <code>Setter&lt;T&gt; = (v: T) =&gt; void</code>. Which assignment is allowed?</p>
+<button>Setter&lt;Dog&gt; into a Setter&lt;Animal&gt; variable</button>
+<button data-correct>Setter&lt;Animal&gt; into a Setter&lt;Dog&gt; variable</button>
+<button>Both directions, functions are bivariant</button>
+<button>Neither direction, T is invariant</button>
+<div class="why">Parameters are contravariant under <code>strictFunctionTypes</code>: a function accepting any Animal can be used where a Dog handler is expected, not the reverse.</div></div>
+
+<h2 id="task"><span class="secno">6. </span>Your turn: coding tasks</h2>
+<p><strong>Task A (10 min).</strong> Write <code>groupBy&lt;T, K extends PropertyKey&gt;(items: readonly T[], key: (item: T) =&gt; K): Record&lt;K, T[]&gt;</code>. Then a typed <code>pluck</code> that takes an array and a key and returns the array of that property's values.</p>
+<details><summary>Show solution</summary>
+<pre><code>function groupBy&lt;T, K extends PropertyKey&gt;(items: readonly T[], key: (item: T) =&gt; K): Record&lt;K, T[]&gt; {
+  const out = {} as Record&lt;K, T[]&gt;;
+  for (const item of items) (out[key(item)] ??= []).push(item);
+  return out;
+}
+const byCcy = groupBy(txns, (t) =&gt; t.currency);   // Record&lt;"EUR" | "GBP", Txn[]&gt; if currency is a union
+
+function pluck&lt;T, K extends keyof T&gt;(items: readonly T[], key: K): T[K][] {
+  return items.map((i) =&gt; i[key]);
+}
+pluck(users, 'name');   // string[]</code></pre>
+<p>O(n) time and space. Mention <code>Object.groupBy</code> (ES2024) returns a null-prototype object typed as <code>Partial&lt;Record&lt;K, T[]&gt;&gt;</code> because some keys may be absent; our version's type is slightly optimistic for the same reason.</p></details>
+
+<p><strong>Task B (15 min).</strong> A typed event emitter: <code>on</code>/<code>emit</code> where the payload type depends on the event name (compare with the one in <a href="0021-build-it-yourself-utilities.html#emitter">lesson <span data-ln="0021">26</span></a>, which types its payloads as tuples).</p>
+<details><summary>Show solution</summary>
+<pre><code>class Emitter&lt;Events extends Record&lt;string, unknown&gt;&gt; {
+  private handlers: { [E in keyof Events]?: Set&lt;(payload: Events[E]) =&gt; void&gt; } = {};
+
+  on&lt;E extends keyof Events&gt;(event: E, fn: (payload: Events[E]) =&gt; void): () =&gt; void {
+    (this.handlers[event] ??= new Set()).add(fn);
+    return () =&gt; this.handlers[event]?.delete(fn);
+  }
+  emit&lt;E extends keyof Events&gt;(event: E, payload: Events[E]): void {
+    this.handlers[event]?.forEach((fn) =&gt; fn(payload));
+  }
+}
+
+type WalletEvents = { 'balance:changed': { accountId: string; balanceMinor: number }; logout: undefined };
+const bus = new Emitter&lt;WalletEvents&gt;();
+bus.on('balance:changed', (p) =&gt; p.balanceMinor);   // p typed
+bus.emit('balance:changed', { accountId: 'a' });     // error: balanceMinor missing</code></pre>
+<p>The type parameter <code>E</code> appears in the key and in the payload: that is the "appears twice" rule earning its keep. Same idea as typed <code>EventEmitter&lt;T&gt;</code>/<code>output&lt;T&gt;()</code> in Angular and the typed event maps in DOM lib types (<code>addEventListener&lt;K extends keyof WindowEventMap&gt;</code>).</p></details>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answer (90 seconds)</h2>
+<p>Say your own version out loud first, timed. Then compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="q21">
+<p>"Generics let me write code once and keep the type relationship between inputs and outputs, instead of falling back to <code>any</code> or a base type. A type parameter is like a function parameter at the type level: the compiler usually infers it at the call site, and I constrain it with <code>extends</code> to exactly what the implementation needs, often <code>K extends keyof T</code> with <code>T[K]</code> for property access.</p>
+<p>A concrete example: a generic repository or API client, <code>HttpRepository&lt;T extends { id: string }&gt;</code> with <code>getById</code>, <code>create(input: Omit&lt;T, 'id'&gt;)</code>, <code>update(id, Partial&lt;…&gt;)</code>. One implementation serves every resource, and each call site is checked against that resource's shape. In Angular I use the same idea for a generic store base or service, a typed <code>InjectionToken&lt;Config&gt;</code>, typed reactive forms and signals; in React, generic components like <code>List&lt;T&gt;</code> and hooks like <code>useFetch&lt;T&gt;</code>.</p>
+<p>Two things I'm careful about. First, a generic on a network call is only an assertion, so at the boundary I validate with a schema such as Zod and derive the type from it. Second, generics can be overkill: if a type parameter appears only once it relates nothing, and a clever signature nobody can read is a cost. I also reach for <code>satisfies</code> to validate config objects without widening them, and <code>const</code> type parameters or <code>NoInfer</code> when inference needs steering."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Generics vs <code>any</code> vs <code>unknown</code>?"</summary>
+<p><code>any</code> switches checking off in both directions and spreads. <code>unknown</code> is the safe top type: anything goes in, nothing comes out without narrowing. A generic <code>T</code> is "some specific type the caller chooses", which preserves it. Use <code>unknown</code> at boundaries, generics for pass-through, <code>any</code> essentially never (or in a well-contained cast).</p></details>
+<details><summary>"Generics vs overloads vs unions?"</summary>
+<p>A union parameter (<code>string | number</code>) loses which one was passed; overloads map specific inputs to specific outputs but multiply; a generic (possibly with a conditional return type, <a href="0025-utility-mapped-conditional-types.html#conditional">lesson <span data-ln="0025">30</span></a>) relates them in one signature. The Handbook prefers union parameters over overloads when the return type does not depend on the input.</p></details>
+<details><summary>"How do generics work at runtime?"</summary>
+<p>They don't: types are erased. That is why you cannot write <code>new T()</code> or <code>x instanceof T</code>; you pass a constructor (<code>ctor: new () =&gt; T</code>), a factory, a schema or a token. Angular's DI uses class references or <code>InjectionToken</code> for exactly this reason.</p>
+<details class="ask example"><summary>passing the constructor because T is gone</summary><pre><code>class Cart { items: string[] = []; }
+function make&lt;T&gt;(Ctor: new () =&gt; T): T { return new Ctor(); } // not new T()
+make(Cart).items; // []  and T is inferred as Cart</code></pre></details></details>
+<details><summary>"How would you type a polymorphic <code>as</code> prop or a forwardRef component in React?"</summary>
+<p><code>function Box&lt;C extends React.ElementType = 'div'&gt;(props: { as?: C } &amp; Omit&lt;React.ComponentPropsWithoutRef&lt;C&gt;, 'as'&gt;)</code>. It is advanced and verbose; mention it, then point to the <a href="../React/reference/syllabus.html">React course Day 27</a>. For Angular the equivalent problem is an attribute selector on native elements (<code>button[appButton]</code>), which sidesteps it.</p></details>
+<details><summary>"Where do generics show up in NgRx / Redux Toolkit?"</summary>
+<p><code>createSlice</code> infers state and action payload types; <code>PayloadAction&lt;T&gt;</code>; <code>createSelector</code> infers result types from input selectors; RTK Query's <code>builder.query&lt;ResultType, QueryArg&gt;</code>; NgRx <code>createFeature</code> and <code>props&lt;T&gt;()</code>. See <a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source: <a href="https://www.typescriptlang.org/docs/handbook/2/generics.html">Handbook: Generics</a>, then <a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#guidelines-for-writing-good-generic-functions">generic function guidelines</a>. Release notes for <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html">4.9 (satisfies)</a> and <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html">5.0 (const type parameters)</a>.</li>
+<li>React side: <a href="../React/reference/syllabus.html">React course syllabus, Day 27</a>.</li>
+<li>Next: <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span>, discriminated unions and typed APIs</a> (Q22, Q23). Previous: <a href="0022-mock-3-live-coding.html">mock 3</a>. Cheat sheet: <a href="../reference/typescript.html">TypeScript reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five more predict-the-type puzzles with generics" or "review my generic repository".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

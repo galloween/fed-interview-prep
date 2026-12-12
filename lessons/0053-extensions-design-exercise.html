@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>55 · Extension design exercise and mock</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-extensions">Track: Browser extensions</a> · Lesson 55</span><!--/crumbs--> · answers question E9 ("Extension architecture design exercise")</p>
+<h1>Extension design exercise and mock interview</h1>
+<p><strong>Today's win:</strong> given "design an extension that…", you can clarify, place each responsibility in the right context, justify every permission, and volunteer the failure modes before the interviewer finds them.</p>
+<p class="muted">Time: about 45 minutes plus a 30-minute mock. Primary source: <a href="https://developer.chrome.com/docs/extensions/develop">Chrome extension development docs</a>. Cheat sheet: <a href="../reference/browser-extensions.html">browser extensions reference</a>. Builds on <a href="0050-extensions-architecture-mv3.html"><span data-ln="0050">52</span></a>, <a href="0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span></a> and <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">54</span></a>; the general method is in <a href="0036-system-design-method.html">lesson <span data-ln="0036">36</span></a>.</p>
+
+<div class="plain"><p>This lesson is a practice design round. New to extensions? Read <a href="0050-extensions-architecture-mv3.html#start">the one-click trace</a> first. The product here, "Guard", is a safety net: if you are about to paste a card number or a secret key into a web form, it warns you.</p></div>
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Data-loss prevention (DLP)</dt><dd>Detecting sensitive data before it leaves where it should be; here, a browser-side guard against user mistakes.</dd>
+<dt>Capture-phase interception</dt><dd>Listening on <code>window</code> with <code>capture: true</code> so you see an event before the target's own handlers (<a href="0009-dom-events.html#dom-propagation">event propagation</a>).</dd>
+<dt>Shadow DOM UI</dt><dd>Extension UI attached under a shadow root, so page CSS does not leak in and yours does not leak out (<a href="0048-shadow-dom-forms-native-overrides.html">lesson <span data-ln="0048">15</span></a>).</dd>
+<dt>Stateless worker</dt><dd>A service worker that can be killed between any two events, so state lives in storage (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">worker lifecycle</a>).<p class="muted">Reminder: Chrome stops an idle extension worker after about 30 seconds (<a href="0050-extensions-architecture-mv3.html#sw">lesson <span data-ln="0050">52</span></a>).</p></dd>
+<dt>Managed policy</dt><dd>Administrator-set, read-only configuration in <code>storage.managed</code> (<a href="https://developer.chrome.com/docs/extensions/reference/api/storage">storage API</a>).<details class="ask example"><summary>reading policy</summary><pre><code>const policy = await chrome.storage.managed.get({ mode: 'warn' });
+// policy.mode is the administrator's value, or 'warn' if none is set</code></pre></details></dd>
+</dl>
+
+<h2 id="method"><span class="secno">2. </span>The seven-step skeleton</h2>
+<div class="plain"><p>Interviewers are not looking for one right architecture. They want to hear you ask before building, say where each piece of code runs and why, and admit what will not work. The list below is the order to talk in.</p></div>
+<ol>
+<li><strong>Clarify</strong>: users, sites, browsers, block or warn, what may leave the device.</li>
+<li><strong>Requirements</strong>: functional, then non-functional (latency, page breakage, privacy).</li>
+<li><strong>Components and worlds</strong>: what runs where, and why.</li>
+<li><strong>Data flow and protocol</strong>: messages, storage, what is persisted.</li>
+<li><strong>Permissions</strong>: each one tied to a feature.</li>
+<li><strong>Failure modes and limits</strong>: including what you cannot do.</li>
+<li><strong>Testing, rollout, evolution</strong>.</li>
+</ol>
+
+<details class="ask"><summary>How do you split 30 minutes across these steps?</summary><p>As a rough plan: 5 for clarifying and requirements, 10 for components and data flow, 10 for the deep dive the interviewer picks, 5 for permissions, failures and rollout. Say the plan aloud (<a href="0036-system-design-method.html">method</a>).</p></details>
+<h2 id="worked"><span class="secno">3. </span>Worked design: "Guard", protecting sensitive data in web forms</h2>
+<p><strong>Prompt:</strong> "Design an extension that detects when a user types or pastes sensitive data into web forms and protects it."</p>
+
+<h3 id="clarify"><span class="secno">3.1 </span>Clarifying questions</h3>
+<table>
+<tr><th>Ask</th><th>Assumption for this walkthrough</th></tr>
+<tr><td>What counts as sensitive?</td><td>Card numbers, IBANs, API keys and private-key blocks</td></tr>
+<tr><td>Warn, mask or block?</td><td>Warn on paste or type; confirm on submit; admins may enforce block</td></tr>
+<tr><td>Which sites?</td><td>All, minus an allow-list (the company's own tools)</td></tr>
+<tr><td>Consumers or a managed fleet?</td><td>Managed company fleet, so policy matters</td></tr>
+<tr><td>Which browsers?</td><td>Chrome and Edge first, Firefox next, Safari later</td></tr>
+<tr><td>Is the threat a careless user or a malicious page?</td><td>Careless user. A hostile page can read what is typed into it; we cannot prevent that</td></tr>
+</table>
+<p>The last row is the senior move: state the security boundary out loud.</p>
+
+<h3 id="requirements"><span class="secno">3.2 </span>Requirements</h3>
+<ul>
+<li><strong>Functional:</strong> detect on paste, input and submit; show an inline warning; allow "continue anyway" (unless policy blocks); per-site exceptions; counts in the popup.</li>
+<li><strong>Non-functional:</strong> no noticeable typing delay (budget a few milliseconds per check); never break a site; the sensitive value never leaves the content script; works offline.</li>
+<li><strong>Out of scope:</strong> file uploads, images, inspecting network traffic.</li>
+</ul>
+
+<details class="ask"><summary>Why does it matter whether the page is an attacker?</summary><p>It changes what is possible. Against a careless user, warning on paste and submit works. A hostile page already has the value the moment it is in its input, and can submit by any route, so no content script can promise protection.</p></details>
+<h3 id="architecture"><span class="secno">3.3 </span>Components and worlds</h3>
+<figure>
+<svg viewBox="0 0 760 320" width="100%" role="img" aria-label="Design diagram: in every frame a content script holds the detectors, event interceptors and Shadow DOM warning; it sends category and count only to the service worker, which reads settings and managed policy from storage and serves the popup and options pages; a telemetry endpoint receives aggregate counts if the admin enables it.">
+<defs><marker id="m53" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="10" y="20" width="300" height="280" rx="12" style="fill:none;stroke:var(--bad)" stroke-dasharray="6 5"/>
+<text x="22" y="42" font-size="13" style="fill:var(--bad)">Every frame of every allowed tab</text>
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5">
+<rect x="30" y="55" width="260" height="55" rx="8"/><rect x="30" y="130" width="260" height="155" rx="8"/>
+<rect x="410" y="130" width="140" height="80" rx="10"/><rect x="410" y="30" width="140" height="60" rx="10"/>
+<rect x="410" y="235" width="140" height="55" rx="10"/><rect x="630" y="140" width="120" height="60" rx="10"/>
+</g>
+<g style="fill:var(--fg)" font-size="14" font-weight="700" text-anchor="middle">
+<text x="160" y="80">Page DOM and its scripts</text><text x="160" y="155">Content script (isolated)</text>
+<text x="480" y="165">Service worker</text><text x="480" y="56">Popup, options</text><text x="480" y="260">storage</text><text x="690" y="166">Telemetry</text>
+</g>
+<g style="fill:var(--muted)" font-size="12" text-anchor="middle">
+<text x="160" y="99">forms, inputs, shadow trees</text><text x="160" y="180">capture listeners: paste, input, submit</text><text x="160" y="200">pure detectors (Luhn, IBAN, key patterns)</text><text x="160" y="220">policy snapshot in memory</text><text x="160" y="240">warning UI in a shadow root</text><text x="160" y="260">shadow-root discovery</text>
+<text x="480" y="186">router, counters</text><text x="480" y="76">exceptions, stats</text><text x="480" y="280">local, session, managed</text><text x="690" y="186">optional, HTTPS</text>
+</g>
+<g style="stroke:var(--muted);fill:none" stroke-width="1.5">
+<path d="M160,110V130" marker-start="url(#m53)" marker-end="url(#m53)"/>
+<path d="M290,170H410" marker-start="url(#m53)" marker-end="url(#m53)"/>
+<path d="M480,90V130" marker-start="url(#m53)" marker-end="url(#m53)"/>
+<path d="M480,210V235" marker-start="url(#m53)" marker-end="url(#m53)"/>
+<path d="M550,170H630" marker-end="url(#m53)"/>
+</g>
+<text x="355" y="160" font-size="11" text-anchor="middle" style="fill:var(--fg)">category, count</text>
+<text x="355" y="188" font-size="11" text-anchor="middle" style="fill:var(--fg)">never the value</text>
+</svg>
+<figcaption>Detection is local and synchronous; the worker only configures and counts.</figcaption>
+</figure>
+<table>
+<tr><th>Decision</th><th>Why</th></tr>
+<tr><td>Detection in the content script</td><td><code>preventDefault()</code> must be called synchronously; a round trip to the worker is too late, and it would move secrets around</td></tr>
+<tr><td>Isolated world</td><td>Page scripts cannot tamper with our detectors or built-ins (<a href="0051-extensions-content-scripts-worlds-iframes.html#e5">isolated world</a>)</td></tr>
+<tr><td><code>run_at: document_start</code>, <code>all_frames</code></td><td>Register capture listeners before page scripts; payment fields often sit in iframes (<a href="0051-extensions-content-scripts-worlds-iframes.html#e4">timing</a>, <a href="0051-extensions-content-scripts-worlds-iframes.html#e8">iframes</a>)</td></tr>
+<tr><td>Stateless worker</td><td>Settings in <code>storage</code>, counters written on each report, nothing important in globals</td></tr>
+</table>
+
+<p>One blocked submit, end to end:</p>
+<figure>
+<svg viewBox="0 0 760 382" width="100%" role="img" aria-label="Sequence of a guarded submit: the content script intercepts in the capture phase, blocks, reports category and count, warns, and resubmits if the user continues.">
+<defs><marker id="s53a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+<rect x="6" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="95" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">User</text>
+<path d="M95,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="196" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="285" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Content script</text>
+<path d="M285,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="386" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="475" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Page handlers</text>
+<path d="M475,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<rect x="576" y="8" width="178" height="30" rx="6" style="fill:var(--code-bg);stroke:var(--rule)"/>
+<text x="665" y="28" font-size="13" font-weight="700" text-anchor="middle" style="fill:var(--fg)">Worker</text>
+<path d="M665,38V376" style="stroke:var(--rule);fill:none" stroke-dasharray="3 4"/>
+<path d="M95,76H283" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s53a)"/>
+<text x="190" y="70" font-size="12" text-anchor="middle" style="fill:var(--fg)">press Pay (submit event)</text>
+<text x="285" y="110" font-size="12" text-anchor="middle" style="fill:var(--accent)">capture phase on window: runs first</text>
+<text x="285" y="148" font-size="12" text-anchor="middle" style="fill:var(--accent)">detect(values): finds a card number</text>
+<path d="M285,190H473" style="stroke:var(--muted);fill:none" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#s53a)"/>
+<text x="380" y="184" font-size="12" text-anchor="middle" style="fill:var(--fg)">preventDefault + stopImmediatePropagation</text>
+<path d="M285,228H663" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s53a)"/>
+<text x="475" y="222" font-size="12" text-anchor="middle" style="fill:var(--fg)">scan/report: category, count</text>
+<path d="M285,266H97" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s53a)"/>
+<text x="190" y="260" font-size="12" text-anchor="middle" style="fill:var(--fg)">show warning</text>
+<path d="M95,304H283" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s53a)"/>
+<text x="190" y="298" font-size="12" text-anchor="middle" style="fill:var(--fg)">Continue anyway</text>
+<path d="M285,342H473" style="stroke:var(--muted);fill:none" stroke-width="1.5" marker-end="url(#s53a)"/>
+<text x="380" y="336" font-size="12" text-anchor="middle" style="fill:var(--fg)">requestSubmit(): page handles it</text>
+</svg>
+<figcaption>The page's own handlers see nothing until the user chooses to continue.</figcaption>
+</figure>
+<details class="ask"><summary>Why can the worker not do the detection?</summary><p><code>preventDefault()</code> only counts while the event is being dispatched. A message round trip is asynchronous: by the time the worker answers, the form has been sent. The value would also leave the page process, which the requirements forbid.</p></details>
+<details class="ask"><summary>Why the isolated world, when you are intercepting page events?</summary><p>Events are part of the shared DOM, so isolated listeners receive them. You get that without exposing your detectors to page tampering. The main world is needed only to patch page functions such as <code>fetch</code> (<a href="0051-extensions-content-scripts-worlds-iframes.html#worlds">worlds</a>).</p></details>
+<h3 id="detection"><span class="secno">3.4 </span>Detection</h3>
+<div class="plain"><p>A <strong>regex</strong> finds text that <em>looks like</em> a card number or IBAN. A <strong>checksum</strong> then asks whether the digits are internally consistent, which throws out most order numbers and phone numbers. <strong>Luhn</strong> is the checksum on card numbers; <strong>mod-97</strong> is the one on IBANs (international bank account numbers).</p></div>
+<details class="ask example"><summary>one changed digit fails the checksum</summary><pre><code>passesMod97('GB82WEST12345698765432');   // true
+passesMod97('GB82WEST12345698765433');   // false
+passesLuhn('79927398713');               // true
+passesLuhn('79927398710');               // false</code></pre></details>
+<p><strong>Luhn traced</strong> on the classic example <code>79927398713</code>: from the right, double every second digit, and subtract 9 when the result exceeds 9.</p>
+<table>
+<tr><th>Digit (right to left)</th><td>3</td><td>1</td><td>7</td><td>8</td><td>9</td><td>3</td><td>7</td><td>2</td><td>9</td><td>9</td><td>7</td></tr>
+<tr><th>Counted as</th><td>3</td><td>2</td><td>7</td><td>7</td><td>9</td><td>6</td><td>7</td><td>4</td><td>9</td><td>9</td><td>7</td></tr>
+</table>
+<p>The sum is 70, which ends in 0, so it passes.</p>
+<p>Detectors are pure functions: unit-testable, no DOM, cheap. Candidates first by regex, then validated to cut false positives.</p>
+<p class="muted">Reminder: a <strong>pure function</strong> depends only on its arguments and changes nothing outside, so a test needs no setup (<a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">6</span></a>).</p>
+<pre><code data-tc="detect">export type Category = 'card' | 'iban' | 'privateKey';
+
+export function passesLuhn(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i &lt; digits.length; i++) {
+    let digit = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) digit = digit &gt; 4 ? digit * 2 - 9 : digit * 2;
+    sum += digit;
+  }
+
+  return sum % 10 === 0;
+}
+
+export function passesMod97(iban: string): boolean {
+  const _rearranged = iban.slice(4) + iban.slice(0, 4);
+  let remainder = 0;
+  for (const char of _rearranged) {
+    const _value = parseInt(char, 36);   // A = 10 … Z = 35
+    remainder = (remainder * (_value &gt; 9 ? 100 : 10) + _value) % 97;
+  }
+
+  return remainder === 1;
+}
+
+export function detect(text: string): Category[] {
+  const _found = new Set&lt;Category&gt;();
+  const _sample = text.slice(0, 20_000);   // bound the work on huge pastes
+
+  for (const [match] of _sample.matchAll(/\b\d(?:[ -]?\d){12,18}\b/g)) {
+    if (passesLuhn(match.replace(/[ -]/g, ''))) _found.add('card');
+  }
+  for (const [match] of _sample.matchAll(/\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/g)) {
+    if (passesMod97(match)) _found.add('iban');
+  }
+  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(_sample)) _found.add('privateKey');
+
+  return [..._found];
+}</code></pre>
+<p>Trade-offs to name: the 20,000-character bound is a gap (scan the rest in idle time); the IBAN pattern misses spaced formatting until you normalise; key formats change, so ship patterns as <em>data</em> (allowed) and never as fetched code (<a href="https://developer.chrome.com/docs/extensions/develop/migrate/remote-hosted-code">remote hosted code</a>).</p>
+
+<details class="ask"><summary>Does passing the checksum mean it is a real card?</summary><p>No. About one random digit string in ten passes Luhn. It reduces false positives; it does not confirm anything. Add length and prefix rules if the override rate shows noise.</p></details>
+<h3 id="interception"><span class="secno">3.5 </span>Interception: paste, input, submit</h3>
+<div class="plain"><p>Three chances to notice: when text is pasted, shortly after typing stops, and when the form is sent. "Capture" means your listener on <code>window</code> hears the event on its way down, before the page's own handlers (<a href="0009-dom-events.html#dom-propagation">propagation</a>).</p></div>
+<details class="ask example"><summary>capture runs before the page</summary><pre><code>addEventListener('click', () =&gt; console.log('window capture'), { capture: true });
+button.addEventListener('click', () =&gt; console.log('button'));
+addEventListener('click', () =&gt; console.log('window bubble'));
+// one click logs: window capture, button, window bubble</code></pre></details>
+<pre><code data-tc="intercept">import { detect } from './detect';
+import type { Category } from './detect';
+
+declare function warn(target: Element, found: Category[], proceed: () =&gt; void): void;
+
+const approved = new WeakSet&lt;HTMLFormElement&gt;();
+const timers = new WeakMap&lt;Element, number&gt;();
+
+// composedPath()[0] is the real target inside open shadow trees; event.target is retargeted
+const realTarget = (event: Event): Element | undefined =&gt;
+  event.composedPath().find((node): node is Element =&gt; node instanceof Element);
+
+window.addEventListener('paste', (event) =&gt; {
+  const _found = detect(event.clipboardData?.getData('text/plain') ?? '');
+  const _target = realTarget(event);
+  if (_found.length &amp;&amp; _target) warn(_target, _found, () =&gt; {});   // inform; let the paste happen
+}, { capture: true });
+
+window.addEventListener('input', (event) =&gt; {
+  const _target = realTarget(event);
+  if (!(_target instanceof HTMLInputElement || _target instanceof HTMLTextAreaElement)) return;
+
+  clearTimeout(timers.get(_target));
+  timers.set(_target, window.setTimeout(() =&gt; {
+    const _found = detect(_target.value);
+    if (_found.length) warn(_target, _found, () =&gt; {});
+  }, 300));
+}, { capture: true });
+
+window.addEventListener('submit', (event) =&gt; {
+  const _form = event.target;
+  if (!(_form instanceof HTMLFormElement)) return;
+  if (approved.delete(_form)) return;                              // our own resubmission
+
+  const _values = [...new FormData(_form).values()].filter((v): v is string =&gt; typeof v === 'string');
+  const _found = detect(_values.join('\n'));
+  if (!_found.length) return;
+
+  event.preventDefault();
+  event.stopImmediatePropagation();                                // page handlers must not send it anyway
+  const _submitter = event.submitter;
+
+  warn(_form, _found, () =&gt; {
+    approved.add(_form);
+    _form.requestSubmit(_submitter);
+    approved.delete(_form);                                        // if validation stopped the event
+  });
+}, { capture: true });</code></pre>
+<p>Details interviewers reward (<a href="0047-dom-traversal-mutationobserver.html">traversal</a>, <a href="0048-shadow-dom-forms-native-overrides.html">forms and Shadow DOM</a>, <a href="0007-debounce-throttle.html">debounce</a>):</p>
+<p class="muted">Reminder: <strong>capture</strong> runs from <code>window</code> down to the target, <strong>bubble</strong> back up (<a href="0009-dom-events.html#model">lesson <span data-ln="0009">13</span></a>).</p>
+<ul>
+<li><code>form.submit()</code> fires no <code>submit</code> event; <code>requestSubmit()</code> does (<a href="https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/submit">MDN</a>). Sites that submit by <code>fetch</code> on a button click raise no <code>submit</code> either. Paste and input detection are therefore the primary net, submit a second one.</li>
+<li>Catching the request itself means patching <code>fetch</code> and XHR in the main world, where the page can undo or evade you, or observing request bodies with <code>webRequest</code>, which in MV3 cannot block for ordinary extensions (<a href="https://developer.chrome.com/docs/extensions/reference/api/webRequest">webRequest</a>). Say so; do not promise blocking you cannot deliver.</li>
+<li>A page listener on <code>window</code> in the capture phase that was registered earlier runs first. <code>document_start</code> makes yours the earliest.</li>
+<li><code>paste</code> bubbles, is composed and is cancellable, so one listener covers the document (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/paste_event">MDN</a>). Blocking it (policy mode) is <code>preventDefault()</code>.</li>
+</ul>
+<details class="ask example"><summary>two ways to send a form</summary><pre><code>form.addEventListener('submit', (e) =&gt; { e.preventDefault(); console.log('seen'); });
+form.requestSubmit();   // logs "seen"
+form.submit();          // logs nothing: the form is sent and the page navigates</code></pre></details>
+
+<details class="ask"><summary>What do the WeakSet and WeakMap do here?</summary><p><code>approved</code> remembers "this form was just confirmed", so your own resubmission is not blocked again. <code>timers</code> holds one debounce timer per field. Both are weak, so removed forms can be garbage-collected (<a href="0049-browser-memory-leaks.html">leaks</a>).</p></details>
+<details class="ask"><summary>Why requestSubmit and not submit?</summary><p><code>requestSubmit()</code> behaves like the user pressing the button: validation runs and the <code>submit</code> event fires, so the page's handlers work. <code>submit()</code> skips both.</p></details>
+<h3 id="dynamic"><span class="secno">3.6 </span>Dynamic pages and Shadow DOM</h3>
+<div class="plain"><p>Modern pages add and remove elements all the time, and some hide them inside a <strong>shadow root</strong>: a private sub-tree inside an element. A listener on <code>window</code> still hears most events from there, but not all of them.</p></div>
+<details class="ask example"><summary>what the window listener is told</summary><pre><code>// &lt;pay-box&gt; has an open shadow root with an &lt;input&gt; inside
+addEventListener('input', (e) =&gt; {
+  e.target.tagName;              // "PAY-BOX" (retargeted)
+  e.composedPath()[0].tagName;   // "INPUT"
+}, { capture: true });</code></pre></details>
+<ul>
+<li>Delegated window listeners already cover elements added later: no per-input wiring (<a href="0009-dom-events.html">delegation</a>).</li>
+<li><code>submit</code> is not composed, so a form inside a shadow root does not send it to <code>window</code>. Discover shadow roots and add the submit listener to each; a <code>MutationObserver</code> per root finds new ones (<a href="0047-dom-traversal-mutationobserver.html">MutationObserver</a>).</li>
+<li>Closed roots: Chrome gives content scripts <code>chrome.dom.openOrClosedShadowRoot(element)</code> (Chrome 88+, <a href="https://developer.chrome.com/docs/extensions/reference/api/dom">docs</a>); <code>composedPath()</code> alone stops at a closed host.</li>
+<li>Warning UI: one host element, <code>attachShadow({ mode: 'closed' })</code>, styles reset inside, text via <code>textContent</code>, keyboard-reachable with a live region (<a href="0014-accessibility.html">accessibility</a>). The page can still remove or cover the host, so treat it as advisory and re-attach when removed.</li>
+</ul>
+<pre><code data-tc="ui">export function showWarning(message: string): () =&gt; void {
+  const _host = document.createElement('div');
+  _host.style.cssText = 'all: initial; position: fixed; inset: auto 16px 16px auto; z-index: 2147483647';
+
+  const _root = _host.attachShadow({ mode: 'closed' });
+  const _box = document.createElement('div');
+  _box.setAttribute('role', 'alert');
+  _box.textContent = message;
+  _root.append(_box);
+  document.documentElement.append(_host);
+
+  return () =&gt; _host.remove();
+}</code></pre>
+
+<details class="ask"><summary>Why not observe every DOM change and scan it?</summary><p>On a live dashboard that is thousands of mutations a second. Listeners already react to what the user does, so the observer has one narrow job: find new shadow roots. Batch it and keep it cheap.</p></details>
+<h3 id="state"><span class="secno">3.7 </span>Messaging, state and policy</h3>
+<div class="plain"><p><strong>Managed policy</strong> = settings the company administrator pushes, which the user cannot edit. The worker holds nothing it cannot reload from storage, because it may be stopped at any moment.</p></div>
+<p>Protocol as in <a href="0052-extensions-messaging-permissions-security.html#typed"><span data-ln="0052">54</span></a>: <code>settings/get</code> and <code>scan/report { category, count }</code>. Content scripts read a policy snapshot at start and update on <code>storage.onChanged</code>. The listeners must exist <em>before</em> that asynchronous read finishes, so start with safe defaults (warn) and tighten when policy arrives. Counters go to <code>storage.local</code> on every report, serialised through one promise chain to avoid lost updates.</p>
+<pre><code data-tc="counter">let queue: Promise&lt;void&gt; = Promise.resolve();
+
+export function bump(category: string): Promise&lt;void&gt; {
+  queue = queue.then(async () =&gt; {
+    const _key = `count:${category}`;
+    const _stored = await chrome.storage.local.get(_key);
+    await chrome.storage.local.set({ [_key]: Number(_stored[_key] ?? 0) + 1 });
+  }).catch((error: unknown) =&gt; console.warn(error));   // one failure must not poison the chain
+
+  return queue;
+}</code></pre>
+<p>The chain is in memory, which is fine: it only orders writes within one worker lifetime, and the data itself is in storage.</p>
+<p class="muted">Reminder: chaining on one promise makes each step wait for the previous one (<a href="0002-promises-async-await.html#trace">lesson <span data-ln="0002">8</span></a>).</p>
+
+<details class="ask"><summary>What happens to a paste that arrives before the policy has loaded?</summary><p>The listener is already there and uses the default, warn. In a block-mode company there is a tiny window where a paste is warned rather than blocked. State it; if it matters, default to block and relax when policy says so.</p></details>
+<details class="ask"><summary>Two tabs report at once. Can a count be lost?</summary><p>Both messages reach the single worker, and the promise chain runs the two read-modify-write steps one after the other, so no. Without the chain both could read the same old number.</p></details>
+<h3 id="permissions"><span class="secno">3.8 </span>Permissions and privacy</h3>
+<table>
+<tr><th>Request</th><th>Justification</th></tr>
+<tr><td>Content script match <code>&lt;all_urls&gt;</code></td><td>Protection must be on before the user acts; <code>activeTab</code> needs a click, so it cannot work here. Expect a strong warning and slower review</td></tr>
+<tr><td><code>storage</code></td><td>Settings, counters, managed policy</td></tr>
+<tr><td>Not requested</td><td><code>tabs</code>, <code>webRequest</code>, <code>cookies</code>, <code>clipboardRead</code> (the paste event already carries the data)</td></tr>
+</table>
+<ul>
+<li>Consumer variant: ship with <code>optional_host_permissions</code> and enable per site, trading coverage for trust.</li>
+<li>Never store or send values. Even "category plus origin" is browsing data: disclose it, get consent, make telemetry opt-in or admin-controlled (<a href="https://developer.chrome.com/docs/webstore/program-policies/user-data-faq">user data FAQ</a>).</li>
+<li>No remote code, narrow web-accessible resources (none needed here), validate every message (<a href="0052-extensions-messaging-permissions-security.html#security"><span data-ln="0052">54</span> security</a>).</li>
+</ul>
+
+<details class="ask"><summary>Defend all-sites access to a sceptical reviewer.</summary><p>The feature is preventive: it must be listening before the paste happens, so a click-triggered grant is too late. The script reads only what the user enters, keeps it in the tab, and sends category and count. Offer the narrower variant: per-site opt-in with <code>optional_host_permissions</code>, at the cost of coverage.</p></details>
+<h3 id="performance"><span class="secno">3.9 </span>Performance on busy pages</h3>
+<ul>
+<li>Listeners are O(1) to install; work happens on user actions. Debounce <code>input</code>; bound text length; avoid regexes with nested quantifiers.</li>
+<li>The observer only looks for added elements (to find shadow roots): collect records, process in <code>requestIdleCallback</code>, never re-scan the whole document per mutation (<a href="0047-dom-traversal-mutationobserver.html">observer performance</a>).</li>
+<li>Weak collections for per-element state, and disconnect observers when the context is invalidated (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</li>
+<li>With <code>all_frames</code>, the script runs in every advert iframe: keep the bundle small and start-up lazy.</li>
+</ul>
+
+<h3 id="failures"><span class="secno">3.10 </span>Failure modes and limits</h3>
+<table>
+<tr><th>Failure</th><th>Response</th></tr>
+<tr><td>Worker asleep or restarting</td><td>Detection is unaffected; reports are fire-and-forget with a catch</td></tr>
+<tr><td>Extension updated, old scripts orphaned</td><td>Detect invalidated context, tear down; inject into open tabs on <code>onInstalled</code> if permitted</td></tr>
+<tr><td>Canvas-based or custom editors</td><td>No input element to read; document as unsupported or write site adapters</td></tr>
+<tr><td>Restricted pages (browser settings, web store)</td><td>Content scripts do not run; say so</td></tr>
+<tr><td>False positives</td><td>"Continue anyway", per-site exception, feedback; measure the override rate</td></tr>
+<tr><td>Our bug breaks a site</td><td>Fail open (unless policy says otherwise), per-site kill switch delivered as data</td></tr>
+</table>
+
+<details class="ask"><summary>What does fail open mean, and when would you fail closed?</summary><p>Fail open: if the guard errors, the user's action goes through. Fail closed: it is blocked. Open suits an advisory tool, because breaking checkout on a supplier site costs more; a regulated company may require closed for listed sites.</p></details>
+<details class="ask example"><summary>the two choices in code</summary><pre><code>try { if (detect(text).length) block(); }
+catch { /* fail open: let the action through */ }
+// fail closed would call block() here</code></pre></details>
+<h3 id="cross-browser"><span class="secno">3.11 </span>Cross-browser, testing, rollout</h3>
+<ul>
+<li><strong>Cross-browser:</strong> Firefox runs MV3 background <em>scripts</em> (an event page), not a service worker; declare both keys, Chrome uses <code>service_worker</code> (<a href="https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/background">MDN background</a>). Feature-detect <code>chrome.dom</code>; wrap the <code>browser</code>/<code>chrome</code> namespace.</li>
+<li><strong>Testing:</strong> unit-test detectors with vectors and false-positive corpora; DOM tests for interception; end-to-end with Playwright's bundled Chromium in a persistent context (branded Chrome and Edge no longer side-load by flag), including worker restarts (<a href="https://playwright.dev/docs/chrome-extensions">Playwright docs</a>); a manual matrix of popular sites. See <a href="0029-testing-strategy-storybook.html">testing strategy</a>.</li>
+<li><strong>Rollout:</strong> versioned storage with migrations in <code>onInstalled</code>; staged percentage rollout (items with over 10,000 weekly users), store rollback for bad releases, verified CRX uploads (<a href="https://developer.chrome.com/docs/webstore/update">update docs</a>). Updates are reviewed, so there is no same-minute hotfix: that is why the kill switch is data.</li>
+<li><strong>Never add a permission casually:</strong> a new warning disables the extension until accepted (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/permission-warnings">warnings</a>).</li>
+</ul>
+
+<h2 id="answer"><span class="secno">4. </span>Model interview answer (E9)</h2>
+<p>Say yours out loud first: aim for three minutes, then go deep where asked.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="e9">
+<p>"First I would clarify: what is sensitive, warn or block, which sites and browsers, consumer or managed, and whether the adversary is a careless user or the page itself. An extension cannot stop a hostile page reading its own inputs, so I design against mistakes.</p>
+<p>A content script in the isolated world, injected at document start into all frames, does detection synchronously with pure, validated detectors, because I must be able to call <code>preventDefault</code> immediately and the value should never leave the page process. It uses capture-phase delegated listeners for paste, input and submit, handles shadow roots, and draws its warning inside a closed shadow root. The service worker is stateless: it serves settings and managed policy from storage and counts categories, never values. Popup and options manage exceptions.</p>
+<p>Permissions: all-sites access is justified because protection cannot wait for a click; nothing else beyond storage. Limits I would state: programmatic submits and fetch-based forms can bypass the submit hook, canvas editors are invisible, and the page can cover my UI. I would test detectors with corpora and the whole thing end to end in Chromium, roll out in stages with a data-driven kill switch, and watch false-positive overrides."</p>
+</div></details>
+
+<details class="ask"><summary>What would you change for a consumer version?</summary><p>Optional per-site access instead of all sites, no managed policy, warn only (never block), telemetry off by default, and plainer onboarding that explains why each site grant is asked for.</p></details>
+<details class="ask"><summary>Which single limitation would you raise first?</summary><p>Sites that send data with <code>fetch</code> from a button click, or draw their own editor on a canvas, can get past the submit hook or all hooks. Say it before the interviewer finds it.</p></details>
+<h2 id="your-turn"><span class="secno">5. </span>Your turn: a highlighter that syncs notes</h2>
+<p><strong>Prompt:</strong> "Design an extension that lets users highlight text on any page, add notes, and see them again on other devices." Spend ten minutes: clarify, place components, choose permissions, name three failure modes.</p>
+<figure>
+<svg viewBox="0 0 700 150" width="100%" role="img" aria-label="Blank design prompt: page with highlights, content script, service worker, local store and back end, with arrows left for you to label.">
+<g style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"><rect x="10" y="40" width="130" height="70" rx="8"/><rect x="190" y="40" width="130" height="70" rx="8"/><rect x="380" y="40" width="130" height="70" rx="8"/><rect x="560" y="40" width="130" height="70" rx="8"/></g>
+<g style="fill:var(--fg)" font-size="14" text-anchor="middle"><text x="75" y="80">Page</text><text x="255" y="80">Content script?</text><text x="445" y="80">Worker?</text><text x="625" y="80">Store, back end?</text></g>
+<g style="fill:var(--muted)" font-size="18" text-anchor="middle"><text x="165" y="80">?</text><text x="350" y="80">?</text><text x="535" y="80">?</text></g>
+</svg>
+<figcaption>Label the arrows and decide what each box owns.</figcaption>
+</figure>
+<details><summary>Show a model answer</summary>
+<ul>
+<li><strong>Clarify:</strong> volume per user, offline, sharing, PDFs, privacy of page URLs.</li>
+<li><strong>Trigger and permissions:</strong> creating a highlight via context menu or shortcut fits <code>activeTab</code> + <code>scripting</code> + <code>contextMenus</code> + <code>storage</code>. <em>Re-showing</em> highlights on page load needs host access: make it optional, per site.</li>
+<li><strong>Anchoring</strong> (the hard part): store URL (normalised), quoted text, prefix and suffix, and a position hint. Resolve by quote first; keep orphans visible in the side panel.</li>
+<li><strong>Rendering:</strong> prefer the CSS Custom Highlight API where supported (no DOM mutation), otherwise wrap ranges; notes in a shadow root. Observe late content, with a time limit.</li>
+<li><strong>Storage and sync:</strong> <code>storage.sync</code> offers about 100 KB in total, 8 KB per item, 512 items, with write rate limits (<a href="https://developer.chrome.com/docs/extensions/reference/api/storage">quotas</a>): fine for settings, not notes. Use IndexedDB in the worker as the local source of truth, an outbox of changes, and your own API with per-record versions and tombstones; retry with <code>alarms</code>.</li>
+<li><strong>Auth:</strong> OAuth with PKCE via <code>identity</code>; tokens in the worker, never in content scripts.</li>
+<li><strong>Failure modes:</strong> page text changed; single-page navigation without reload; two devices editing one note; worker killed mid-sync (idempotent operations); page re-rendering removes your wrappers.</li>
+</ul>
+</details>
+
+<details class="ask"><summary>Highlighter: why is re-finding a highlight the hard part?</summary><p>You cannot save a DOM node: after a reload it is a new object and the page may have changed. So save a description of the text (quote plus some text before and after) and search for it, and keep notes that no longer match visible as orphans.</p></details>
+<details class="ask"><summary>Highlighter: what is a tombstone?</summary><p>A record that says "this note was deleted" instead of removing it. Without it, a second device that still has the note would sync it back.</p></details>
+<h2 id="followups"><span class="secno">6. </span>Follow-ups to rehearse</h2>
+<details><summary>"The security team wants true blocking of card numbers leaving the browser."</summary><p>An extension alone cannot guarantee it: several exfiltration paths bypass DOM events. Combine it with managed browser policy and network-level DLP, and describe the extension as the user-facing nudge.</p></details>
+<details><summary>"Typing got sluggish on a large spreadsheet site."</summary><p>Profile first. Check per-keystroke work, observer callbacks and frame count; lengthen the debounce, scan only the changed field, add a site adapter or exception (<a href="0011-web-performance.html">INP</a>).</p></details>
+<details><summary>"How do you add an on-device or server ML detector later?"</summary><p>Keep the detector interface pure. An on-device model ships in the package (Wasm is allowed under the CSP) and runs off the typing path. A server model means sending sensitive text away, which changes the privacy contract and cannot block synchronously.</p></details>
+<details><summary>"How would you debug a report that only happens for one customer?"</summary><p>Version and policy snapshot in a diagnostics export, opt-in logging of categories and timings without values, reproduce with their managed policy, and check the worker's and the frame's consoles separately.</p></details>
+
+<h2 id="mock"><span class="secno">7. </span>Mock interview: E1 to E9</h2>
+<p>Answer aloud before opening. About 30 minutes; rate yourself honestly.</p>
+<div class="plain"><p>Note on question 3: Chrome's own pages disagree about the shortest alarm period (see <a href="0050-extensions-architecture-mv3.html#sw">lesson <span data-ln="0050">52</span>, section <span data-sec="0050#sw">4</span></a>). The safe thing to say is "do not rely on alarms under 30 seconds".</p></div>
+<p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
+
+<div class="mq" data-topic="E1: MV2 vs MV3" data-link="0050-extensions-architecture-mv3.html#e1">
+<p class="qtext">1. Name the changes from MV2 to MV3 that would force you to redesign, not just rename.</p>
+<details><summary>Model answer</summary><p>Persistent background page becomes an event-driven service worker (no DOM, state lost); blocking <code>webRequest</code> gives way to <code>declarativeNetRequest</code> for most extensions; no remote code and no <code>eval</code>. Renames such as <code>action</code> and split <code>host_permissions</code> are the easy part. MV2 support was removed in Chrome 139 (<a href="https://developer.chrome.com/docs/extensions/develop/migrate/mv2-deprecation-timeline">timeline</a>).</p></details></div>
+
+<div class="mq" data-topic="E2: architecture" data-link="0050-extensions-architecture-mv3.html#e2">
+<p class="qtext">2. Explain to a new Angular developer which extension context can touch what.</p>
+<details><summary>Model answer</summary><p>Content script: the page's DOM, a small set of extension APIs, isolated JavaScript. Worker: most extension APIs, no DOM. Popup, options, side panel: ordinary documents with extension APIs; a popup dies when it closes. They share nothing but messages and storage.</p></details></div>
+
+<div class="mq" data-topic="E3: service worker lifecycle" data-link="0050-extensions-architecture-mv3.html#e3">
+<p class="qtext">3. A <code>setTimeout</code> of five minutes in the worker sometimes never fires. Why, and what instead?</p>
+<details><summary>Model answer</summary><p>Chrome stops an idle worker after about 30 seconds, which discards timers and globals. Use <code>chrome.alarms</code> (30-second minimum since Chrome 120), keep state in storage and register listeners at the top level (<a href="https://developer.chrome.com/docs/extensions/develop/concepts/service-workers/lifecycle">lifecycle</a>).</p></details></div>
+
+<div class="mq" data-topic="E4: injection timing" data-link="0051-extensions-content-scripts-worlds-iframes.html#e4">
+<p class="qtext">4. When would you use <code>document_start</code>, and what does it cost you?</p>
+<details><summary>Model answer</summary><p>To install listeners or patches before page scripts run. There may be no <code>body</code> yet, so DOM work must wait, and the script adds to every page's start-up.</p></details></div>
+
+<div class="mq" data-topic="E5: isolated vs main world" data-link="0051-extensions-content-scripts-worlds-iframes.html#e5">
+<p class="qtext">5. Your content script reads <code>window.appConfig</code> and gets <code>undefined</code>. Explain and fix.</p>
+<details><summary>Model answer</summary><p>The isolated world has its own globals; only the DOM is shared. Inject a main-world script (<code>world: 'MAIN'</code>) and send back the minimum through <code>postMessage</code>, treating it as page-controlled.</p></details></div>
+
+<div class="mq" data-topic="E6: async replies" data-link="0052-extensions-messaging-permissions-security.html#async-response">
+<p class="qtext">6. Predict: in a Chrome version without promise support, what does the sender get, and how do you fix it?</p>
+<pre><code>chrome.runtime.onMessage.addListener(async (msg, sender, sendResponse) =&gt; {
+  const user = await load();
+  sendResponse(user);
+});</code></pre>
+<details><summary>Model answer</summary><p>No user: the listener returns a promise, not literal <code>true</code>, so the channel closes before <code>sendResponse</code> runs. Remove <code>async</code>, call <code>load().then(sendResponse, …)</code> and <code>return true</code>.</p></details></div>
+
+<div class="mq" data-topic="E6: live coding" data-link="0052-extensions-messaging-permissions-security.html#typed">
+<p class="qtext">7. Live code (6 minutes): a <code>withTimeout</code> wrapper for <code>chrome.tabs.sendMessage</code> that rejects after <em>n</em> ms and never leaves a timer behind.</p>
+<details><summary>Model answer</summary>
+<pre><code data-tc="timeout">export function sendWithTimeout&lt;T&gt;(tabId: number, message: unknown, ms: number): Promise&lt;T&gt; {
+  let timer: ReturnType&lt;typeof setTimeout&gt; | undefined;
+
+  const _timeout = new Promise&lt;never&gt;((_, reject) =&gt; {
+    timer = setTimeout(() =&gt; reject(new Error(`No reply in ${ms} ms`)), ms);
+  });
+
+  return Promise.race([chrome.tabs.sendMessage(tabId, message) as Promise&lt;T&gt;, _timeout])
+    .finally(() =&gt; clearTimeout(timer));
+}</code></pre>
+<p>O(1). Mention: the request is not cancelled, and a late reply is ignored (<a href="0002-promises-async-await.html">combinators</a>).</p></details></div>
+
+<div class="mq" data-topic="E7: permissions" data-link="0052-extensions-messaging-permissions-security.html#permissions">
+<p class="qtext">8. Version 3 needs access to one more customer domain. How do you ship it without disabling anyone?</p>
+<details><summary>Model answer</summary><p>Declare it under <code>optional_host_permissions</code> and request it from a click when the feature is first used. Adding it to required permissions with a new warning would disable the extension until accepted.</p></details></div>
+
+<div class="mq" data-topic="E7: security" data-link="0052-extensions-messaging-permissions-security.html#confused-deputy">
+<p class="qtext">9. Review: the worker handles <code>{ type: 'fetch', url }</code> from content scripts and returns the body. What is wrong?</p>
+<details><summary>Model answer</summary><p>A confused deputy: a compromised renderer can make the extension request any URL it has permission for, with the user's cookies where applicable, and read the response. Replace with narrow commands, build the URL in the worker, validate parameters and sender, return only needed fields.</p></details></div>
+
+<div class="mq" data-topic="E8: iframes" data-link="0051-extensions-content-scripts-worlds-iframes.html#e8">
+<p class="qtext">10. A field lives in a cross-origin iframe. How do you detect it and tell the top frame?</p>
+<details><summary>Model answer</summary><p>Inject with <code>all_frames</code> (with matching host access); the parent cannot read across origins. The frame reports to the worker, which relays with <code>tabs.sendMessage(tabId, message, { frameId: 0 })</code>, avoiding <code>postMessage</code> through the page.</p></details></div>
+
+<div class="mq" data-topic="E9: design" data-link="0053-extensions-design-exercise.html#interception">
+<p class="qtext">11. Your submit interception misses one popular site. List the likely reasons.</p>
+<details><summary>Model answer</summary><p>No real form; <code>fetch</code> on click; <code>form.submit()</code>; form inside a shadow root (<code>submit</code> is not composed); form in an uninjected iframe; an earlier window capture listener stopping propagation; canvas editor.</p></details></div>
+
+<div class="mq" data-topic="E9: design" data-link="0053-extensions-design-exercise.html#e9">
+<p class="qtext">12. Senior question: what would you refuse to promise the product owner about this guard?</p>
+<details><summary>Model answer</summary><p>That it prevents exfiltration by a hostile page or a determined user, that it covers every editor, or that it can be hotfixed instantly. Offer what it does: fast local warnings for honest mistakes, measurable and reversible.</p></details></div>
+
+<div id="mock-summary"></div>
+
+<h2 id="next">What next</h2>
+<p>Primary source again: <a href="https://developer.chrome.com/docs/extensions/develop">extension development docs</a>. Previous: <a href="0052-extensions-messaging-permissions-security.html"><span data-ln="0052">54</span> messaging, permissions and security</a>. Print the <a href="../reference/browser-extensions.html">cheat sheet</a>. To practise the round format again, revisit <a href="0037-frontend-system-design-case.html">the front-end design case</a>.</p>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: bring your own design for critique.</p>
+<script src="../assets/mock.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

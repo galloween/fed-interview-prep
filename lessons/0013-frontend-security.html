@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18 · Front-end security: XSS, CSP, CSRF, tokens</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 18</span><!--/crumbs--> · security round staple (no tagged question; asked in every fintech loop)</p>
+<h1>Front-end security: XSS, CSP, CSRF and where tokens live</h1>
+<p><strong>Today's win:</strong> for any front-end feature (a comment box, a login flow, a payments page), you can name the attacks that apply, say which layer stops each one (escaping, sanitising, CSP, Trusted Types, SameSite, CSRF tokens, frame-ancestors, SRI), and defend your token-storage choice against a sceptical interviewer. You will also know exactly what Angular does for you (sanitiser, <code>HttpClient</code> XSRF) and where it stops.</p>
+<p class="muted">Time: about 45 minutes. Primary source: <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html">OWASP XSS Prevention Cheat Sheet</a>, then <a href="https://angular.dev/best-practices/security">Angular: Security</a>. Cheat sheet: <a href="../reference/browser-platform.html#security">browser and platform reference</a>.</p>
+
+<div class="plain"><p>Three different tricks. <strong>XSS</strong>: the attacker gets <em>their code</em> to run on <em>your page</em>. <strong>CSRF</strong>: the attacker's page makes <em>your browser</em> send a request to your bank, and your cookies go with it. <strong>Clickjacking</strong>: the attacker shows your real page invisibly so you click something you did not mean to. Each has its own main fix; the rest is backup.</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Same-origin policy (SOP)</dt><dd>An origin is scheme + host + port. Script from one origin cannot <em>read</em> responses or DOM from another. It can still <em>send</em> many requests (forms, images, simple <code>fetch</code>), which is why CSRF exists (<a href="https://developer.mozilla.org/en-US/docs/Web/Security/Same-origin_policy">MDN: Same-origin policy</a>).</dd>
+<dt>Site <span class="d">(vs origin)</span></dt><dd>Scheme + registrable domain (eTLD+1): <code>app.bank.com</code> and <code>api.bank.com</code> are different origins but the same site. SameSite cookies and <code>Sec-Fetch-Site</code> work on <em>site</em>, CORS on <em>origin</em>.</dd>
+<dt>XSS (cross-site scripting)</dt><dd>Untrusted data is interpreted as code in your page, so the attacker's script runs with your origin's privileges. <strong>Stored</strong> (saved server-side, served to every viewer), <strong>reflected</strong> (server echoes a request parameter into HTML), <strong>DOM-based</strong> (client JS writes untrusted input into a dangerous sink) (<a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS">MDN: XSS</a>).</dd>
+<dt>Injection sink</dt><dd>An API that turns a string into markup or code: <code>innerHTML</code>, <code>outerHTML</code>, <code>insertAdjacentHTML</code>, <code>document.write</code>, <code>eval</code>, string <code>setTimeout</code>, <code>script.src</code>. Safe counterparts treat data as text: <code>textContent</code>, <code>createTextNode</code>, <code>setAttribute</code> with a fixed name (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html">OWASP</a>).</dd>
+<dt>Output encoding vs sanitising</dt><dd><strong>Encoding/escaping</strong> makes data display as text (<code>&lt;</code> → <code>&amp;lt;</code>), and is context-specific (HTML body, attribute, JS, CSS, URL). <strong>Sanitising</strong> keeps <em>some</em> HTML but strips dangerous parts (scripts, <code>on*</code> handlers, <code>javascript:</code> URLs), e.g. DOMPurify.</dd>
+<dt>CSP (Content Security Policy)</dt><dd>A response header telling the browser which scripts, styles, frames and connections are allowed. A <strong>strict CSP</strong> allows scripts only by nonce or hash plus <code>'strict-dynamic'</code>. Defence in depth against XSS, not a replacement for escaping (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html">OWASP CSP</a>).</dd>
+<dt>Trusted Types</dt><dd>With CSP <code>require-trusted-types-for 'script'</code>, DOM sinks throw on plain strings and accept only <code>TrustedHTML</code>/<code>TrustedScript</code>/<code>TrustedScriptURL</code> made by a named policy. Kills DOM XSS by construction. MDN marks it Baseline 2026, newly available (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API">MDN</a>).</dd>
+<dt>CSRF (cross-site request forgery)</dt><dd>Another site makes the victim's browser send a state-changing request to yours, and the browser attaches your cookies. The attacker cannot read the response; it only needs the side effect (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>).</dd>
+<dt>SameSite</dt><dd>Cookie attribute: <code>Strict</code> (same-site only), <code>Lax</code> (plus top-level GET navigations), <code>None</code> (always; requires <code>Secure</code>) (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie">MDN: Set-Cookie</a>).</dd>
+<dt>Fetch Metadata</dt><dd>Request headers the browser adds (<code>Sec-Fetch-Site</code>, <code>-Mode</code>, <code>-Dest</code>). OWASP now calls <code>Sec-Fetch-Site</code> "the primary signal" for server-side CSRF checks, with an Origin-check fallback.</dd>
+<dt>Clickjacking</dt><dd>Your page is framed invisibly under a decoy so the user clicks your "Confirm" button. Stopped by CSP <code>frame-ancestors</code> (the obsolete header is <code>X-Frame-Options</code>).</dd>
+<dt>SRI (Subresource Integrity)</dt><dd><code>integrity="sha384-…"</code> on a <code>&lt;script&gt;</code>/<code>&lt;link&gt;</code>: the browser refuses the file if its hash differs (<a href="https://developer.mozilla.org/en-US/docs/Web/Security/Practical_implementation_guides/SRI">MDN: SRI</a>).</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> an <strong>origin</strong> against a <strong>site</strong> has a worked table in <a href="0012-networking-storage.html#origin-site">lesson <span data-ln="0012">17</span></a>; <strong>CORS</strong> and the preflight request are in <a href="0012-networking-storage.html#cors">lesson <span data-ln="0012">17</span></a>; cookie attributes in <a href="0012-networking-storage.html#cookies">lesson <span data-ln="0012">17</span></a>.</p>
+
+<details class="ask example"><summary>the same input, encoded or sanitised</summary><pre><code>input      &lt;b&gt;Hi&lt;/b&gt;&lt;img src=x onerror=steal()&gt;
+encoded    &amp;lt;b&amp;gt;Hi&amp;lt;/b&amp;gt;&amp;lt;img …&amp;gt;    the user sees the tags as text
+sanitised  &lt;b&gt;Hi&lt;/b&gt;&lt;img src="x"&gt;          bold "Hi"; the handler is gone</code></pre></details>
+<h2 id="model"><span class="secno">2. </span>The model: who attacks what, and which layer stops it</h2>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 300" width="100%" role="img" aria-label="Threat map: XSS runs attacker code inside your origin; CSRF makes the browser send a forged request from another site with your cookies; clickjacking frames your page under a decoy. Defences listed under each.">
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="20" y="30" width="230" height="250" rx="10"/>
+    <rect x="265" y="30" width="230" height="250" rx="10"/>
+    <rect x="510" y="30" width="230" height="250" rx="10"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="15" font-weight="700" text-anchor="middle">
+    <text x="135" y="58">XSS</text><text x="380" y="58">CSRF</text><text x="625" y="58">Clickjacking</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="12.5" text-anchor="middle">
+    <text x="135" y="82">attacker code runs</text><text x="135" y="98">INSIDE your origin</text>
+    <text x="135" y="118">reads DOM, tokens, calls APIs</text>
+    <text x="380" y="82">evil.com makes the browser</text><text x="380" y="98">SEND a request to you</text>
+    <text x="380" y="118">cookies ride along; no read</text>
+    <text x="625" y="82">evil.com FRAMES your page</text><text x="625" y="98">invisibly under a decoy</text>
+    <text x="625" y="118">user clicks your button</text>
+  </g>
+  <g style="stroke:var(--rule)"><path d="M35,135 H235 M280,135 H480 M525,135 H725"/></g>
+  <g style="fill:var(--ok)" font-size="12.5" font-weight="700" text-anchor="middle">
+    <text x="135" y="156">Primary</text><text x="380" y="156">Primary</text><text x="625" y="156">Primary</text>
+  </g>
+  <g style="fill:var(--fg)" font-size="12.5" text-anchor="middle">
+    <text x="135" y="176">contextual escaping</text><text x="135" y="193">(framework templates)</text><text x="135" y="210">+ sanitise rich HTML</text>
+    <text x="380" y="176">CSRF token / custom header</text><text x="380" y="193">+ Sec-Fetch-Site / Origin check</text>
+    <text x="625" y="176">CSP frame-ancestors 'none'</text><text x="625" y="193">(or 'self')</text>
+  </g>
+  <g style="fill:var(--accent)" font-size="12.5" font-weight="700" text-anchor="middle">
+    <text x="135" y="234">Depth</text><text x="380" y="234">Depth</text><text x="625" y="234">Depth</text>
+  </g>
+  <g style="fill:var(--fg)" font-size="12.5" text-anchor="middle">
+    <text x="135" y="254">strict CSP, Trusted Types,</text><text x="135" y="270">HttpOnly cookies</text>
+    <text x="380" y="254">SameSite=Lax/Strict,</text><text x="380" y="270">no state change on GET</text>
+    <text x="625" y="254">X-Frame-Options (legacy),</text><text x="625" y="270">re-confirm risky actions</text>
+  </g>
+</svg></div>
+<figcaption>Three different trust failures. XSS breaks the boundary <em>inside</em> your origin, so once it happens CSRF tokens and SameSite no longer help (the attacker is same-origin). That is why XSS prevention is priority one.</figcaption>
+</figure>
+<p>Interview framing that scores well: <strong>"layers, and know which layer is primary"</strong>. Escaping is primary for XSS; CSP is a seatbelt. CSRF tokens (or a required custom header) are primary for CSRF; SameSite is a seatbelt (OWASP explicitly files SameSite under defence in depth). Saying "we use SameSite, so we don't need CSRF protection" or "we have CSP, so XSS is solved" are the two classic red flags.</p>
+
+<h3 id="xss-trace">Attack trace: stored XSS, step by step</h3>
+<table>
+<tr><th>#</th><th>What happens</th><th>Where it could have been stopped</th></tr>
+<tr><td>1</td><td>Attacker saves a payee note: <code>&lt;img src=x onerror="fetch('/api/transfers',{method:'POST',…})"&gt;</code></td><td>Server validation (backup, not the main fix)</td></tr>
+<tr><td>2</td><td>A support agent opens the payee page; the app assigns the note to <code>innerHTML</code></td><td><strong>Escape or sanitise on output</strong>; Trusted Types would throw here</td></tr>
+<tr><td>3</td><td>The image fails to load and <code>onerror</code> runs, as code of your origin</td><td>A strict CSP blocks inline handlers</td></tr>
+<tr><td>4</td><td>The request carries the agent's <code>HttpOnly</code> session cookie; it is same-origin</td><td><code>HttpOnly</code> and <code>SameSite</code> do <em>not</em> stop this; step-up authentication would</td></tr>
+</table>
+<p>A <code>&lt;script&gt;</code> inserted through <code>innerHTML</code> does not execute, but event-handler attributes such as <code>onerror</code> do (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/innerHTML">MDN: innerHTML</a>), so "we only block script tags" protects nothing.</p>
+<details class="ask"><summary>What is a "payload" and a "sink"?</summary><p>The <strong>payload</strong> is the malicious string. A <strong>source</strong> is where untrusted data enters (URL, stored comment, <code>postMessage</code>). A <strong>sink</strong> is the API that interprets a string as markup or code. XSS = payload travels from source to sink without being neutralised.</p></details>
+<details class="ask"><summary>Should we escape on input, when saving, or on output?</summary><p>On output. Only there do you know the context (HTML text, attribute, URL). Escaping before saving corrupts the data for other uses (emails show <code>&amp;amp;</code>), and does nothing for data already stored or coming from another system. Input validation is still worthwhile as a second layer.</p></details>
+
+<h2 id="xss"><span class="secno">3. </span>XSS: three kinds, one root cause</h2>
+<p class="note"><strong>Reminder:</strong> the <strong>DOM</strong> is the page as a tree of objects; writing to <code>innerHTML</code> makes the browser parse a string into that tree (<a href="0047-dom-traversal-mutationobserver.html#xss">lesson <span data-ln="0047">14</span></a>).</p>
+<details class="ask example"><summary>the same value in three places</summary><pre><code>const v = 'javascript:alert(1)';
+el.textContent = v;   // harmless: shown as text
+link.href = v;        // dangerous: runs on click
+el.innerHTML = v;     // harmless here (no markup), dangerous once it contains a tag</code></pre></details>
+<table>
+<tr><th>Type</th><th>Where the payload lives</th><th>Example</th><th>Who fixes it</th></tr>
+<tr><td>Stored</td><td>Database, served to every viewer</td><td>Comment <code>&lt;img src=x onerror=…&gt;</code> rendered as HTML on the admin dashboard</td><td>Escape on output (and sanitise if HTML is a feature)</td></tr>
+<tr><td>Reflected</td><td>The request (query string, form), echoed by the server</td><td><code>/search?q=&lt;script&gt;…</code> printed into the results page</td><td>Server templates escape; CSP as backstop</td></tr>
+<tr><td>DOM-based</td><td>Never reaches the server: <code>location.hash</code>, <code>postMessage</code>, <code>localStorage</code> → sink</td><td><code>el.innerHTML = decodeURIComponent(location.hash.slice(1))</code></td><td><strong>Front-end code</strong>: safe sinks, Trusted Types</td></tr>
+</table>
+<p>The root cause is always the same: <strong>data crossing into a code context without the right encoding for that context</strong>. HTML-escaping a value and dropping it into <code>&lt;a href="…"&gt;</code> does not stop <code>javascript:alert(1)</code>; HTML-escaping and dropping it inside a <code>&lt;script&gt;</code> block does nothing at all. OWASP's rule: encode for the exact context, and never put untrusted data into <code>&lt;script&gt;</code>, <code>&lt;style&gt;</code>, event-handler attributes or HTML comments.</p>
+<div class="angular"><p><strong>Angular ↔ XSS.</strong> Angular treats every bound value as untrusted. Interpolation <code>{{ }}</code> and property bindings are escaped; <code>[innerHTML]</code> is <em>sanitised</em> per security context: <strong>HTML, Style, URL, Resource URL</strong>. HTML and URL values are cleaned; resource URLs (e.g. <code>&lt;iframe [src]&gt;</code>, <code>&lt;script src&gt;</code>) cannot be sanitised, so binding untrusted ones throws. The escape hatches on <code>DomSanitizer</code> are <code>bypassSecurityTrustHtml</code>, <code>…Script</code>, <code>…Style</code>, <code>…Url</code>, <code>…ResourceUrl</code>: each is a code-review red flag and should only wrap values you produced or sanitised yourself. Angular also ships Trusted Types policies (<code>angular</code>, <code>angular#bundler</code>, <code>angular#unsafe-bypass</code> if you use the bypass methods, <code>angular#unsafe-jit</code>) (<a href="https://angular.dev/best-practices/security">Angular: Security</a>). Direct <code>ElementRef.nativeElement.innerHTML = …</code> bypasses all of it.<br><strong>React ↔ XSS.</strong> JSX escapes text children and attribute values; <code>dangerouslySetInnerHTML={{ __html }}</code> is the <code>bypassSecurityTrustHtml</code> equivalent (it is <code>innerHTML</code> under the hood) and needs DOMPurify. OWASP notes React 19 blocks <code>javascript:</code> URLs in <code>href</code>/<code>src</code>, but you should still validate URLs yourself.</p></div>
+
+<details class="ask"><summary>Is server-side rendering or a JSON API enough to be safe from DOM XSS?</summary><p>No. DOM XSS happens entirely in the browser: the server may never see the payload (everything after <code>#</code> is not sent). Only the client code, or Trusted Types, can stop it.</p></details>
+<details class="ask"><summary>If Angular escapes everything, how does XSS still happen in Angular apps?</summary><p>Through the ways around the template: <code>bypassSecurityTrust*</code>, <code>nativeElement.innerHTML</code>, third-party DOM libraries, building templates from user input on the server, and unsafe URLs passed to <code>window.open</code> or <code>location</code> from your own code.</p></details>
+
+<h2 id="csp"><span class="secno">4. </span>CSP and Trusted Types: the seatbelts</h2>
+<div class="plain"><p>A <strong>CSP</strong> is a list, sent by your server in a header, of what the page is allowed to run and load. A <strong>nonce</strong> ("number used once") is a random value the server puts both in the header and on its own <code>&lt;script&gt;</code> tags; an injected script does not know it, so it does not run.</p></div>
+<pre><code>Content-Security-Policy: script-src 'nonce-r4nd0m' 'strict-dynamic'
+
+&lt;script nonce="r4nd0m" src="/main.js"&gt;&lt;/script&gt;          &lt;!-- runs; scripts it creates run too --&gt;
+&lt;script&gt;steal()&lt;/script&gt;                               &lt;!-- injected: no nonce, blocked --&gt;
+&lt;img src="x" onerror="steal()"&gt;                        &lt;!-- inline handler: blocked --&gt;</code></pre>
+<p>OWASP's recommended <strong>strict</strong> policy (nonce-based; a fresh random nonce per response, rendered by your templating, never by middleware that rewrites every script tag):</p>
+<pre><code>Content-Security-Policy: script-src 'nonce-{RANDOM}' 'strict-dynamic'; object-src 'none'; base-uri 'none';</code></pre>
+<ul>
+<li><code>'strict-dynamic'</code>: scripts loaded by an already-trusted script are trusted too, so bundlers' lazy chunks work without allowlisting hosts. Host allowlists (<code>script-src cdn.example.com</code>) are weak because any JSONP endpoint or old library on that host becomes a bypass.</li>
+<li>A strict CSP also blocks inline handlers (<code>onclick="…"</code>), <code>javascript:</code> URLs and <code>eval</code>.</li>
+<li><code>base-uri 'none'</code> stops an injected <code>&lt;base&gt;</code> rewriting relative script URLs; <code>object-src 'none'</code> kills plugins.</li>
+<li>Roll out with <code>Content-Security-Policy-Report-Only</code> plus <code>report-to</code> (and legacy <code>report-uri</code>), then enforce.</li>
+<li><code>frame-ancestors</code> is ignored in a <code>&lt;meta&gt;</code> CSP; send it as a header.</li>
+</ul>
+<p>Baseline alternative when strict is not feasible: <code>default-src 'self'; frame-ancestors 'self'; form-action 'self';</code> (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html">OWASP CSP</a>).</p>
+<p><strong>Trusted Types</strong> attack DOM XSS at the sink: once <code>require-trusted-types-for 'script'</code> is on, <code>el.innerHTML = userString</code> throws a <code>TypeError</code>. The only way in is a policy you create (and allowlist via <code>trusted-types</code>), so a security review only has to audit the policies, not every <code>innerHTML</code> in the codebase. Browsers without support fall back to your policy's sanitiser if you use the "tinyfill" (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API">MDN</a>).</p>
+<details class="ask"><summary>Why must the nonce change on every response?</summary><p>If it is fixed, the attacker reads it once from any page and adds it to the injected tag. It must be unpredictable and fresh, which also means HTML with a nonce cannot be cached as one static copy for everyone; static hosting uses <strong>hashes</strong> (the fingerprint of each allowed script) instead.</p></details>
+<details class="ask"><summary>Why is <code>'unsafe-inline'</code> sometimes listed next to a nonce?</summary><p>As a fallback for very old browsers. Browsers that understand <code>'strict-dynamic'</code> ignore <code>'unsafe-inline'</code>, <code>'self'</code> and host allowlists in that directive (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src">MDN: script-src</a>).</p></details>
+<details class="ask"><summary>The attacker injects HTML but CSP blocks all their scripts. Are you safe?</summary><p>No. They can still add a fake login form, a misleading link or a tracking image. CSP limits damage; fix the injection.</p></details>
+
+<div class="angular"><p><strong>Angular ↔ CSP.</strong> Angular injects component styles at runtime, so a strict <code>style-src</code> needs a nonce: put <code>ngCspNonce="…"</code> on the root element or provide the <code>CSP_NONCE</code> token (unique per request, from your server). For static hosting that cannot mint nonces, <code>"security": { "autoCsp": true }</code> in <code>angular.json</code> hashes inline scripts and emits a meta CSP (scripts only, not with SSR). Avoid <code>'unsafe-eval'</code>: AOT builds do not need it; only JIT does (<a href="https://angular.dev/best-practices/security">Angular: Security</a>).</p></div>
+
+<h2 id="csrf"><span class="secno">5. </span>CSRF and SameSite</h2>
+<details class="ask example"><summary>why a form can forge a request and a script cannot read the answer</summary><pre><code>// on https://evil.com
+fetch('https://bank.com/transfer', { method: 'POST', credentials: 'include' });
+// a simple request: it is sent (cookies included if SameSite allows),
+// the promise then rejects because the reply has no CORS permission</code></pre></details>
+<p>CSRF needs three things: <strong>ambient credentials</strong> (cookies or HTTP auth sent automatically), a <strong>state-changing endpoint</strong>, and <strong>no unpredictable parameter</strong>. Remove any one and it fails. Bearer tokens in an <code>Authorization</code> header are not ambient, so pure-token APIs are not CSRF-able (but they move the risk to XSS, see section <span data-sec="tokens">6</span>).</p>
+<div class="plain"><p>A <strong>CSRF token</strong> is a secret the server gives only to your own pages and demands back with every change. The other site can make the browser send cookies, but it cannot read your page to learn the secret.</p></div>
+<table>
+<tr><th>Defence (OWASP)</th><th>How</th><th>Notes</th></tr>
+<tr><td>Synchronizer token</td><td>Server stores a random token in the session, page echoes it in a hidden field or header</td><td>Recommended for stateful apps</td></tr>
+<tr><td>Signed double-submit cookie</td><td>Token in a cookie and in a header; server checks they match and the HMAC binds it to the session</td><td>For stateless back ends; naive unsigned double-submit is "discouraged"</td></tr>
+<tr><td>Custom request header</td><td>Require e.g. <code>X-Requested-With</code>; cross-site pages cannot add it without a CORS preflight you would reject</td><td>Good for JSON APIs; only as strong as your CORS allowlist</td></tr>
+<tr><td>Fetch Metadata</td><td>Reject state-changing requests where <code>Sec-Fetch-Site: cross-site</code></td><td>OWASP's primary signal now; fall back to <code>Origin</code> checks for old browsers</td></tr>
+<tr><td>SameSite cookies</td><td><code>Lax</code> or <code>Strict</code> on the session cookie</td><td>Defence in depth. Chromium defaults unset cookies to Lax; Firefox and Safari do not, so set it explicitly. Lax still sends on top-level GETs, so GETs must not change state.</td></tr>
+</table>
+<p class="note">"Our API only accepts JSON, so CSRF is impossible" is half true: a cross-site HTML form can only send <code>text/plain</code>, form-encoded or multipart bodies. If the server also parses <code>text/plain</code> as JSON (many frameworks are lenient), a form can forge it. Reject non-JSON content types explicitly (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>).</p>
+<h3 id="csrf-trace">Attack trace: a forged transfer</h3>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 210" width="100%" role="img" aria-label="CSRF sequence: the victim is logged in to bank.com, visits evil.com, evil.com serves a self-submitting form, the browser POSTs to bank.com and attaches the bank cookie, the bank executes the transfer unless it checks a token, Sec-Fetch-Site or SameSite blocks the cookie.">
+  <defs><marker id="csrf-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)"><rect x="20" y="10" width="160" height="34" rx="8"/><rect x="300" y="10" width="160" height="34" rx="8"/><rect x="580" y="10" width="160" height="34" rx="8"/></g>
+  <g style="fill:var(--fg)" font-size="13" font-weight="700" text-anchor="middle"><text x="100" y="32">evil.com</text><text x="380" y="32">Victim's browser</text><text x="660" y="32">bank.com</text></g>
+  <path d="M100,44 V205 M380,44 V205 M660,44 V205" style="stroke:var(--rule);fill:none" stroke-dasharray="5 5"/>
+  <path d="M375,75 H105" style="stroke:var(--muted)" stroke-width="2" marker-end="url(#csrf-ar)"/><path d="M105,110 H375" style="stroke:var(--bad)" stroke-width="2" marker-end="url(#csrf-ar)"/><path d="M385,155 H655" style="stroke:var(--bad)" stroke-width="2" marker-end="url(#csrf-ar)"/>
+  <g style="fill:var(--fg)" font-size="12" text-anchor="middle"><text x="240" y="68">1. visits the page</text><text x="240" y="103">2. self-submitting form</text><text x="520" y="147">3. POST /transfer + bank cookie</text><text x="520" y="175" style="fill:var(--muted)">Origin: https://evil.com</text><text x="520" y="192" style="fill:var(--muted)">Sec-Fetch-Site: cross-site</text></g>
+</svg></div>
+<figcaption>The attacker never reads the answer. The transfer happening is the whole point.</figcaption>
+</figure>
+<pre><code>&lt;!-- on evil.com --&gt;
+&lt;form action="https://bank.com/transfer" method="POST"&gt;
+  &lt;input type="hidden" name="to" value="attacker"&gt; &lt;input type="hidden" name="amount" value="500"&gt;
+&lt;/form&gt;
+&lt;script&gt;document.forms[0].submit()&lt;/script&gt;</code></pre>
+<table>
+<tr><th>Defence in place</th><th>Effect on step 3</th></tr>
+<tr><td>CSRF token required</td><td>Request arrives, evil.com could not know the token → rejected</td></tr>
+<tr><td><code>Sec-Fetch-Site</code> check</td><td>Value is <code>cross-site</code> → rejected</td></tr>
+<tr><td><code>SameSite=Lax</code> or <code>Strict</code></td><td>Browser sends no cookie → unauthenticated</td></tr>
+<tr><td>CORS only</td><td><strong>No effect</strong>: a form post is not subject to CORS</td></tr>
+</table>
+<details class="ask"><summary>Why does double-submit work if the cookie is sent automatically anyway?</summary><p>The server requires the value <em>twice</em>: in the cookie (automatic) and in a header (needs JavaScript that can read the cookie, which only your origin's pages can). The signature tied to the session stops an attacker who can plant a cookie from a sibling subdomain.</p></details>
+<details class="ask"><summary>What about <code>Sec-Fetch-Site: same-site</code>?</summary><p>OWASP: allow it only if your threat model trusts sibling subdomains; otherwise require extra validation (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>). Note that the middleware in section <span data-sec="tiers">9</span> rejects <code>same-site</code>, so an SPA on <code>app.bank.com</code> calling <code>api.bank.com</code> would need that origin explicitly allowed.</p></details>
+<details class="ask"><summary>Does <code>SameSite=Lax</code> protect against a subdomain takeover?</summary><p>No. A request from <code>evil.bank.com</code> is same-site, so cookies flow. That is one reason SameSite is only a backup. Also, when <code>SameSite</code> is left unset, Chrome has applied a temporary mitigation that still lets some cookies go on top-level POSTs (<a href="https://web.dev/articles/samesite-cookies-explained">web.dev</a>): set the attribute explicitly.</p></details>
+<details class="ask"><summary>Can the login form itself be a CSRF target?</summary><p>Yes: <strong>login CSRF</strong> logs the victim into the <em>attacker's</em> account, so the victim types card details there. OWASP suggests a pre-session with its own token, replaced by a new session after sign-in.</p></details>
+
+<div class="angular"><p><strong>Angular ↔ CSRF.</strong> <code>HttpClient</code> implements the cookie-to-header pattern out of the box: it reads the <code>XSRF-TOKEN</code> cookie and sends it as <code>X-XSRF-TOKEN</code> on <strong>mutating</strong> requests (not GET/HEAD) to <strong>relative or same-origin</strong> URLs only, so the token never leaks to third-party APIs. The server must set that cookie (readable by JS, so <em>not</em> HttpOnly) and verify the header. Rename with <code>provideHttpClient(withXsrfConfiguration({ cookieName, headerName }))</code>; turn off with <code>withNoXsrfProtection()</code>. Gotcha: an absolute URL to your own API on a different origin (<code>https://api.bank.com</code> from <code>app.bank.com</code>) does not get the header; you need an interceptor or a same-origin proxy.</p></div>
+
+<h2 id="tokens"><span class="secno">6. </span>Where do tokens live? (the question you will be pushed on)</h2>
+<h3 id="token-plain">The words in this section, plainly</h3>
+<div class="plain"><p>A <strong>session cookie</strong> holds a ticket number; the server remembers who it belongs to. A <strong>bearer token</strong> is a ticket that works for whoever holds it, sent by your code in the <code>Authorization</code> header. A <strong>refresh token</strong> is a longer-lived ticket used only to obtain new short access tokens. A <strong>BFF</strong> is a small server of yours that keeps the real tokens and gives the browser only a cookie.</p></div>
+<table>
+<tr><th>Storage</th><th>XSS can steal it?</th><th>CSRF risk?</th><th>Survives reload?</th><th>Verdict</th></tr>
+<tr><td><code>HttpOnly; Secure; SameSite</code> cookie</td><td>No (JS cannot read it), but XSS can still <em>use</em> it by calling your API from the page</td><td>Yes, needs CSRF defence</td><td>Yes</td><td>Default for sessions/refresh tokens. Prefer the <code>__Host-</code> prefix (Secure, <code>Path=/</code>, no <code>Domain</code>).</td></tr>
+<tr><td>JS memory (closure, service)</td><td>Yes, while the page is compromised</td><td>No</td><td>No (re-obtain via refresh cookie)</td><td>Good for short-lived access tokens in the BFF/refresh pattern</td></tr>
+<tr><td><code>sessionStorage</code></td><td>Yes, any script on the origin</td><td>No</td><td>Per tab</td><td>Acceptable for non-secret UI state only</td></tr>
+<tr><td><code>localStorage</code></td><td>Yes, and it persists</td><td>No</td><td>Yes, forever</td><td>OWASP: "Do not store session identifiers in local storage"</td></tr>
+</table>
+<p>The senior answer: <strong>no browser storage is safe from XSS</strong>; HttpOnly only stops <em>exfiltration</em>, not abuse during the session. So: fix XSS first, keep access tokens short-lived and in memory, keep the long-lived credential in an HttpOnly cookie scoped to a refresh endpoint, and for high-value apps put a <strong>BFF (back-end for front-end)</strong> in front so the browser only ever holds a session cookie and the BFF holds OAuth tokens (<a href="https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage">OWASP HTML5 cheat sheet</a>). See cookie flags and storage limits in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</p>
+
+<details class="ask example"><summary>who attaches the credential</summary><pre><code>// bearer token: your code adds it, so another site cannot make the browser do it
+fetch('/api/me', { headers: { Authorization: `Bearer ${token}` } });
+// session cookie: the browser adds it by itself on a same-origin request
+fetch('/api/me');</code></pre></details>
+<details class="ask"><summary>What do <code>HttpOnly</code>, <code>Secure</code> and <code>SameSite</code> each protect against?</summary><p><code>HttpOnly</code>: script reading the value (XSS theft). <code>Secure</code>: sending it over unencrypted HTTP (network sniffing). <code>SameSite</code>: sending it on requests started by another site (CSRF). None of the three stops XSS from <em>using</em> the session.</p></details>
+<details class="ask"><summary>The access token lives in memory. What happens on page reload or in a second tab?</summary><p>It is gone, so the app silently asks the refresh endpoint (which receives the <code>HttpOnly</code> cookie) for a new one. With refresh-token rotation, two tabs refreshing at once can invalidate each other: coordinate them (Web Locks, <code>BroadcastChannel</code>) or let the BFF handle it.</p></details>
+
+<h2 id="other"><span class="secno">7. </span>Clickjacking, CORS myths, supply chain, secrets</h2>
+<p class="note"><strong>Reminder:</strong> an <strong>iframe</strong> is a page shown inside another page (messaging and isolation: covered later in <a href="0051-extensions-content-scripts-worlds-iframes.html#iframes">lesson <span data-ln="0051">53</span></a>).</p>
+<ul>
+<li><strong>Clickjacking</strong>: send <code>Content-Security-Policy: frame-ancestors 'none'</code> (or <code>'self'</code>). <code>X-Frame-Options: DENY</code> is obsolete and ignored when <code>frame-ancestors</code> is present; send both only for very old browsers.</li>
+<li><strong>CORS is not a security feature for your server.</strong> It relaxes the SOP for <em>reading</em> responses in the browser. The server still receives the request (for simple requests the browser sends it and just hides the response), curl ignores CORS entirely, and <code>Access-Control-Allow-Origin: *</code> with credentials is refused by browsers. Reflecting any <code>Origin</code> back with <code>Allow-Credentials: true</code> is a real vulnerability: any site can read your users' data (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">MDN: CORS</a>). Mechanics in <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>.</li>
+<li><strong>Supply chain</strong>: every npm dependency runs with your origin's privileges. Lockfiles committed, <code>npm ci</code> in CI, automated audit (Dependabot/Renovate, <code>npm audit</code>), review new transitive deps, pin and verify third-party scripts with <strong>SRI</strong> (needs <code>crossorigin="anonymous"</code> and CORS on the CDN), or self-host them. Tag managers and analytics on a payments page are the classic Magecart vector; keep them off checkout pages or sandbox them in an iframe.</li>
+<li><strong>Secrets in bundles</strong>: anything in your JS bundle (including <code>environment.ts</code> and <code>import.meta.env</code>) is public. Only publishable keys (e.g. a payment provider's publishable key) belong there; secret keys stay on the server. Source maps in production expose source; upload them to your error tracker instead of serving them.</li>
+<li>Other headers worth naming: <code>Strict-Transport-Security</code> (HSTS), <code>X-Content-Type-Options: nosniff</code>, <code>Referrer-Policy: strict-origin-when-cross-origin</code>, <code>Permissions-Policy</code>, <code>Cross-Origin-Opener-Policy: same-origin</code> (blocks <code>window.opener</code> tricks); these values, and HSTS <code>max-age=63072000; includeSubDomains; preload</code>, are what the <a href="https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html">OWASP HTTP Headers Cheat Sheet</a> recommends. Also: <code>target="_blank"</code> links now imply <code>noopener</code> in modern browsers; <code>postMessage</code> handlers must check <code>event.origin</code>.</li>
+</ul>
+
+<details class="ask example"><summary>pinning a CDN script</summary><pre><code>&lt;script src="https://cdn.example.com/lib.js"
+        integrity="sha384-…" crossorigin="anonymous"&gt;&lt;/script&gt;
+&lt;!-- one byte of lib.js changes on the CDN: hash mismatch, the script does not run --&gt;</code></pre></details>
+<details class="ask example"><summary>checking who sent a postMessage</summary><pre><code>window.addEventListener('message', (e) =&gt; {
+  if (e.origin !== 'https://pay.bank.com') return;   // any page holding a reference can post
+  handle(e.data);
+});</code></pre></details>
+<h3 id="clickjack-trace">Attack trace: clickjacking</h3>
+<table>
+<tr><th>#</th><th>What happens</th></tr>
+<tr><td>1</td><td>The attacker's page shows a "Claim your prize" button.</td></tr>
+<tr><td>2</td><td>On top of it sits <code>&lt;iframe src="https://bank.com/confirm"&gt;</code> with <code>opacity: 0</code>, positioned so "Confirm transfer" lies exactly over the prize button.</td></tr>
+<tr><td>3</td><td>The click goes into the invisible frame, where the victim is logged in. It is a genuine same-origin click, so a CSRF token does not help.</td></tr>
+<tr><td>4</td><td>With <code>frame-ancestors 'none'</code> the browser refuses to render your page in the frame, and the trick fails.</td></tr>
+</table>
+<details class="ask"><summary><code>frame-ancestors</code> vs <code>frame-src</code>?</summary><p><code>frame-ancestors</code> says who may put <em>me</em> in a frame (clickjacking defence). <code>frame-src</code> says what <em>I</em> may put in my frames.</p></details>
+<details class="ask"><summary>What does SRI not protect against?</summary><p>It detects a file changing after you pinned its hash. It cannot help if the file was already malicious when you pinned it, for scripts that the pinned script loads later, or for vendors that change the file on purpose (tag managers).</p></details>
+
+<h2 id="fintech"><span class="secno">8. </span>Fintech specifics interviewers probe</h2>
+<p class="note"><strong>Reminder:</strong> announcing a warning to screen readers uses a live region or a dialog (<a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span></a>).</p>
+<ul>
+<li><strong>Session timeouts</strong>: an <em>idle</em> timeout and an <em>absolute</em> timeout, enforced server-side (the client timer is only UX). Warn before expiry with a dialog announced to screen readers (<a href="0014-accessibility.html#live">lesson <span data-ln="0014">16</span></a>), sync across tabs (<code>BroadcastChannel</code> or the <code>storage</code> event), and clear in-memory state and caches on logout. OWASP suggests shorter idle timeouts for high-value apps (<a href="https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html">OWASP Session Management</a>).</li>
+<li><strong>Step-up authentication</strong>: re-authenticate (biometric, passkey/WebAuthn, OTP) before sensitive actions: new payee, large transfer, changing phone or email, revealing card number. Model it in the UI as a state ("pending step-up") and in the API as a short-lived elevated token bound to that action. In the EU this overlaps with PSD2 strong customer authentication.</li>
+<li><strong>Sensitive data on screen</strong>: mask by default, reveal on demand, <code>autocomplete="off"</code>/<code>one-time-code</code> where appropriate, never log PANs or tokens to analytics or error trackers (scrub breadcrumbs), and send <code>Cache-Control: no-store</code> on pages with account data.</li>
+<li><strong>Idempotency</strong> on payment submits (a client-generated key) is both a correctness and an anti-double-charge concern; see <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>.</li>
+</ul>
+
+<details class="ask"><summary>Is a client-side session timeout or a hidden button a security control?</summary><p>No. The user controls the browser: they can edit the code, stop the timer, or call the API directly. Route guards, disabled buttons and timers are user experience; the server must enforce every permission and expiry.</p></details>
+
+<h2 id="tiers"><span class="secno">9. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Text sinks vs HTML sinks</h3>
+<pre><code>const name = new URLSearchParams(location.search).get('name') ?? '';
+
+greeting.innerHTML = `Hello ${name}`;   // DOM XSS: ?name=&lt;img src=x onerror=alert(1)&gt;
+greeting.textContent = `Hello ${name}`; // safe: always text, never parsed as HTML</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>URLs need validation, not just escaping</h3>
+<pre><code>// Escaping does not help here: "javascript:alert(1)" contains nothing to escape
+function safeHref(raw: string): string {
+  try {
+    const url = new URL(raw, location.origin);
+    return ['https:', 'http:', 'mailto:'].includes(url.protocol) ? url.href : 'about:blank';
+  } catch {
+    return 'about:blank';
+  }
+}
+link.href = safeHref(userProfile.website);</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Rendering user-authored rich text in Angular</h3>
+<pre><code>// Good: let Angular sanitise. Scripts and on* handlers are stripped (with a dev-mode warning)
+@Component({
+  selector: 'app-note',
+  template: `&lt;div [innerHTML]="note().html"&gt;&lt;/div&gt;`,
+})
+export class NoteComponent { note = input.required&lt;Note&gt;(); }
+
+// Bad: the bypass disables sanitising for this value
+this.trusted = this.sanitizer.bypassSecurityTrustHtml(userHtml);  // stored XSS waiting to happen
+
+// If you need richer HTML than Angular's sanitiser allows (e.g. some SVG), sanitise first, then bypass
+this.trusted = this.sanitizer.bypassSecurityTrustHtml(DOMPurify.sanitize(userHtml));</code></pre>
+
+<h3><span class="tier t3">Advanced</span>A Trusted Types policy as the single audited gate</h3>
+<pre><code>// Header: Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html angular
+import DOMPurify from 'dompurify';
+
+const policy = window.trustedTypes?.createPolicy('app-html', {
+  createHTML: (dirty: string) =&gt; DOMPurify.sanitize(dirty),
+});
+
+export function setHtml(el: Element, dirty: string): void {
+  // With enforcement on, el.innerHTML = dirty would throw a TypeError
+  el.innerHTML = (policy ? policy.createHTML(dirty) : DOMPurify.sanitize(dirty)) as unknown as string;
+}</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Server-side CSRF check with Fetch Metadata (Express-style, for the conversation)</h3>
+<pre><code>const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+app.use((req, res, next) =&gt; {
+  if (SAFE.has(req.method)) return next();
+  const site = req.get('Sec-Fetch-Site');
+  if (site) return site === 'same-origin' || site === 'none' ? next() : res.sendStatus(403);
+  // Older browser: fall back to an Origin allowlist (OWASP: the fallback is mandatory)
+  return ALLOWED_ORIGINS.has(req.get('Origin') ?? '') ? next() : res.sendStatus(403);
+});</code></pre>
+<p>Pair this with the <code>XSRF-TOKEN</code> double-submit that Angular's <code>HttpClient</code> already sends, and the session cookie set as <code>__Host-session=…; Secure; HttpOnly; SameSite=Lax; Path=/</code>.</p>
+
+<details class="ask"><summary>Why does <code>safeHref</code> allow a list instead of blocking <code>javascript:</code>?</summary><p>A block list has to know every dangerous scheme and spelling (<code>data:</code>, <code>vbscript:</code>, upper case, embedded tabs or newlines). An allow list of the few you need is safe by default, and <code>new URL</code> normalises the string before you check it.</p></details>
+
+<h2 id="predict"><span class="secno">10. </span>Predict: preflight or not?</h2>
+<p>For each <code>fetch</code> to a <em>different origin</em>, type <code>yes</code> if the browser sends a CORS preflight, <code>no</code> if not, in order.</p>
+<div class="predict" data-answer="no yes yes no yes" data-placeholder="Type yes or no (preflight?) for each request, in order">
+<pre><code>fetch(api + '/a');                                                      // 1
+fetch(api + '/b', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }); // 2
+fetch(api + '/c', { headers: { Authorization: 'Bearer x' } });         // 3
+fetch(api + '/d', { method: 'POST', body: new FormData(form) });        // 4
+fetch(api + '/e', { method: 'DELETE' });                                // 5</code></pre>
+<div class="why">Simple = GET/HEAD/POST, only safelisted headers, and Content-Type one of form-urlencoded, multipart/form-data, text/plain. (2) JSON content type, (3) <code>Authorization</code> is not safelisted, (5) DELETE is not a simple method. FormData sends multipart, so (4) is simple. That is also why a forged cross-site JSON POST needs a preflight you can refuse (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS">MDN: CORS</a>).</div></div>
+
+<h2 id="quiz"><span class="secno">11. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Your app has a strict nonce CSP. A reviewer finds <code>el.innerHTML = location.hash</code>. Best response?</p>
+<button>Leave it, since the nonce CSP blocks every XSS</button>
+<button data-correct>Fix it: CSP is depth; the sink still injects</button>
+<button>Add the URL host to script-src as an allowlist</button>
+<button>Switch the policy to report-only mode until next release</button>
+<div class="why">CSP blocks injected <em>scripts</em> but not HTML injection (phishing forms, CSS exfiltration, dangling markup), and policies have bypasses. Escape or use <code>textContent</code>; CSP is the seatbelt.</div></div>
+
+<div class="q"><p>2. Which statement about <code>SameSite=Lax</code> is correct?</p>
+<button>It blocks the cookie on every cross-site request made</button>
+<button>It removes the need for HttpOnly on session cookies</button>
+<button data-correct>It still sends the cookie on top-level cross-site GETs</button>
+<button>It is every browser's default, so set nothing explicitly</button>
+<div class="why">Lax allows top-level navigations with safe methods, so a state-changing GET is still forgeable. Only Chromium defaults to Lax; set it explicitly.</div></div>
+
+<div class="q"><p>3. Angular <code>HttpClient</code> sends <code>X-XSRF-TOKEN</code> on which requests?</p>
+<button data-correct>Mutating requests to relative or same-origin URLs only</button>
+<button>Every request, including GET, to any destination URL</button>
+<button>Only requests to URLs listed explicitly in config</button>
+<button>Only cross-origin requests that use the credentials mode</button>
+<div class="why">GET/HEAD are skipped and absolute cross-origin URLs are skipped so the token never leaks to third parties.</div></div>
+
+<div class="q"><p>4. A teammate stores the access token in <code>localStorage</code> "because HttpOnly cookies cause CSRF". Strongest rebuttal?</p>
+<button>localStorage is wiped whenever the browser tab closes</button>
+<button>localStorage values are sent with every server request</button>
+<button>localStorage is blocked entirely by a strict CSP</button>
+<button data-correct>Any XSS can read and exfiltrate it permanently</button>
+<div class="why">CSRF has cheap, well-known fixes; token theft via XSS is permanent and silent. OWASP: do not store session identifiers in local storage.</div></div>
+
+<div class="q"><p>5. What does CORS protect?</p>
+<button>Your API server from receiving requests from other sites</button>
+<button data-correct>Users' data from being read by other origins' scripts</button>
+<button>Your cookies from being sent with any cross-site request</button>
+<button>Your bundle from tampering by a compromised CDN host</button>
+<div class="why">CORS is a browser-side relaxation of the SOP for reading responses. The server still receives requests; tampering is SRI's job; cookies are SameSite's.</div></div>
+
+<div class="q"><p>6. When is <code>bypassSecurityTrustHtml</code> acceptable?</p>
+<button>Whenever the HTML string comes from your own API</button>
+<button>Whenever the sanitiser prints warnings in the dev console</button>
+<button data-correct>Only on HTML you generated or sanitised yourself first</button>
+<button>Only inside components that use the OnPush change detection</button>
+<div class="why">"From our API" may still be user-authored (stored XSS). The bypass turns off Angular's protection, so the value must already be safe.</div></div>
+
+<h2 id="answer"><span class="secno">12. </span>Your spoken answers (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then compare.</p>
+<details><summary>Show the model answer: "How do you protect a front-end from XSS?"</summary>
+<div class="answer" id="sec-xss">
+<p>"XSS is untrusted data being interpreted as code in our origin, stored, reflected or DOM-based. The primary defence is <strong>contextual output encoding</strong>, which the framework does for us: Angular interpolation and bindings escape, and <code>[innerHTML]</code> is sanitised per context. So most XSS in Angular or React apps comes from escape hatches: <code>bypassSecurityTrust*</code>, <code>dangerouslySetInnerHTML</code>, direct <code>nativeElement.innerHTML</code>, unvalidated URLs in <code>href</code>, or third-party widgets. I lint and code-review for those, and when we really need user HTML I sanitise with DOMPurify. Then defence in depth: a strict nonce-based CSP with <code>strict-dynamic</code>, <code>object-src 'none'</code>, <code>base-uri 'none'</code>, rolled out in report-only first; Trusted Types to make DOM sinks throw on raw strings; HttpOnly session cookies so XSS cannot exfiltrate the session; and dependency hygiene plus SRI because third-party scripts run with full privileges."</p>
+</div></details>
+<details><summary>Show the model answer: "Cookies or localStorage for auth tokens?"</summary>
+<div class="answer" id="sec-tokens">
+<p>"An <code>HttpOnly; Secure; SameSite</code> cookie, ideally <code>__Host-</code> prefixed, for the long-lived credential, because JS cannot read it, so an XSS cannot steal it, only abuse it while the page is open. That makes the request ambient, so I add CSRF protection: Angular's built-in XSRF double-submit or a custom header plus a server-side <code>Sec-Fetch-Site</code>/Origin check, with SameSite as depth. If we need a bearer token for APIs, I keep a short-lived access token in memory and refresh it via the cookie, or better, put a BFF in front so tokens never reach the browser. I avoid localStorage for secrets: any XSS can read it and it persists. And none of this replaces fixing XSS."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"If you have HttpOnly cookies, why does XSS still matter?"</summary>
+<p>The attacker's script runs in your origin and can call your APIs with the cookie attached (same-origin, so SameSite and CSRF tokens do not help: it can read the token from the page). It can also rewrite the UI to phish credentials or change a payee. HttpOnly only stops the session ID leaving the browser.</p></details>
+<details><summary>"How would you roll out CSP on an existing large app?"</summary>
+<p>Inventory inline scripts and handlers, move them to files or add nonces; deploy <code>Content-Security-Policy-Report-Only</code> with a reporting endpoint; triage reports (extensions create noise); fix; enforce; keep report-only running a stricter next-step policy in parallel. For Angular, set up <code>ngCspNonce</code>/<code>CSP_NONCE</code> or <code>autoCsp</code>.</p></details>
+<details><summary>"What is the difference between escaping and sanitising, and when do you need each?"</summary>
+<p>Escaping turns all markup into text and is right for 99% of output. Sanitising parses HTML and keeps an allowlist of safe tags and attributes; you need it only when rich HTML is a product feature (CMS content, rich-text comments). Never write your own sanitiser with regexes.</p></details>
+<details><summary>"Is a JWT in a cookie stateless and therefore better?"</summary>
+<p>Statelessness makes revocation hard (logout, stolen token) until expiry, so you still need short lifetimes and a deny-list or refresh rotation. JWT vs opaque session ID is a back-end design choice; the browser storage question (HttpOnly cookie vs JS-readable) is separate.</p></details>
+<details><summary>"How do you stop a malicious npm package or third-party script?"</summary>
+<p>Lockfiles and <code>npm ci</code>, automated vulnerability alerts, minimal dependencies, review of install scripts, SRI or self-hosting for CDN scripts, CSP <code>connect-src</code> to limit exfiltration targets, and keeping third-party tags off sensitive pages.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html">OWASP XSS</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html">OWASP CSRF</a>, <a href="https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html">OWASP CSP</a>, <a href="https://angular.dev/best-practices/security">Angular: Security</a>.</li>
+<li>Extra: <a href="https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS">MDN: XSS</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API">MDN: Trusted Types</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie">MDN: Set-Cookie</a>.</li>
+<li>Previous: <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span>, networking and storage</a> (CORS mechanics, cookies, storage). Next: <a href="0049-browser-memory-leaks.html">lesson <span data-ln="0049">19</span>, memory leaks</a>. Mock: <a href="0016-mock-2-browser.html">mock 2</a>. Cheat sheet: <a href="../reference/browser-platform.html#security">browser and platform</a>.</li>
+<li>Later: idempotency and payment safety in <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>; security in a system-design answer in <a href="0037-frontend-system-design-case.html">lesson <span data-ln="0037">37</span></a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "red-team my token storage design" or "give me five CSP bypass scenarios to explain".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

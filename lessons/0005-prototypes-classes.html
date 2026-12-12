@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4 · Prototypes, classes and objects</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#javascript-engine">Part 1: JavaScript engine</a> · Lesson 4</span><!--/crumbs--> · no tagged question of its own; the staple behind "how do classes work in JS?" and follow-ups to Q7 and Q8</p>
+<h1>Prototypes, classes and objects</h1>
+<p><strong>Today's win:</strong> you can draw the prototype chain for any object (including a class hierarchy), walk through what <code>new</code> does in four steps, implement <code>new</code>, <code>Object.create</code> and <code>instanceof</code> from scratch, and explain what <code>class</code> adds on top of prototypes: strict mode, TDZ, <code>super</code>, fields, and real privacy with <code>#</code>. You will also know the three object integrity levels (<code>preventExtensions</code>, <code>seal</code>, <code>freeze</code>) and when composition beats inheritance.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN: Inheritance and the prototype chain</a>. Cheat sheet: <a href="../reference/javascript-core.html#prototypes">JavaScript core reference</a>. Builds on <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span> (<code>this</code>)</a>; feeds <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span> (copying)</a>.</p>
+
+<div class="plain"><p>Every object may have a "fallback" object. Ask it for something it does not have and it asks its fallback, which asks its own, until there is nowhere left to ask. That fallback link is the <strong>prototype</strong>; the series of links is the <strong>prototype chain</strong>.</p><p>The confusing part is one word used for two things: an object's <em>own fallback</em> (<code>[[Prototype]]</code>), and the <code>prototype</code> <em>property</em> on a function, which means "give this as the fallback to whatever <code>new</code> creates".</p></div>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt><code>[[Prototype]]</code> <span class="d">(internal slot)</span></dt><dd>Every object's hidden link to another object (or <code>null</code>). Read it with <code>Object.getPrototypeOf(obj)</code>, set it with <code>Object.setPrototypeOf</code> or, better, at creation with <code>Object.create</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN</a>).</dd>
+<dt><code>__proto__</code></dt><dd>A legacy accessor on <code>Object.prototype</code> that exposes <code>[[Prototype]]</code>. Deprecated as an accessor; the <code>{ __proto__: p }</code> key inside an object literal is standard and fine (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/proto">MDN</a>).</dd>
+<dt><code>F.prototype</code> <span class="d">(a normal property on functions)</span></dt><dd>Not the function's own prototype. It is the object that <code>new F()</code> will install as the <em>instance's</em> <code>[[Prototype]]</code>. The function's own <code>[[Prototype]]</code> is <code>Function.prototype</code>.</dd>
+<dt>Prototype chain</dt><dd>The linked list followed on property <em>reads</em>: own properties first, then the prototype, its prototype, until <code>null</code>. A miss walks the whole chain and returns <code>undefined</code>.</dd>
+<dt>Shadowing</dt><dd>An own property hides a same-named property further up the chain. <em>Writes</em> (plain assignment) normally create or update an own property; they do not modify the prototype.</dd>
+<dt>Own property / <code>Object.hasOwn</code></dt><dd>A property stored on the object itself. <code>Object.hasOwn(o, k)</code> is the modern, <code>Object.create(null)</code>-safe replacement for <code>o.hasOwnProperty(k)</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/hasOwn">MDN</a>).</dd>
+<dt>Property descriptor</dt><dd>The metadata of a property: <code>value</code>/<code>writable</code> (data) or <code>get</code>/<code>set</code> (accessor), plus <code>enumerable</code> and <code>configurable</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/defineProperty">MDN: defineProperty</a>).</dd>
+<dt>Class</dt><dd>Syntax for a constructor function plus a prototype object, with extra rules: body in strict mode, TDZ like <code>let</code>, must be called with <code>new</code>, methods non-enumerable (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes">MDN: Classes</a>).</dd>
+<dt>Private element (<code>#x</code>)</dt><dd>A field, method or accessor reachable only from inside the class body; not a property at all, so invisible to <code>Object.keys</code>, <code>JSON.stringify</code>, <code>Proxy</code> and subclasses (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_properties">MDN: private properties</a>).</dd>
+<dt>Brand check</dt><dd><code>#x in obj</code>: true only for objects that were constructed by the class declaring <code>#x</code>. A tamper-proof "is this really mine?" test.</dd>
+<dt>Mixin</dt><dd>A function that takes a base class and returns a subclass adding behaviour: <code>const Timestamped = (Base) =&gt; class extends Base { … }</code>.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<figure>
+<svg viewBox="0 0 400 470" role="img" aria-label="Prototype chain diagram: alice links to Person.prototype, which links to Object.prototype, which links to null. The Person function has a prototype property pointing at Person.prototype, which has a constructor property pointing back. Person itself links to Function.prototype." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ac5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker><marker id="ar5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <rect x="5" y="10" width="180" height="86" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="95.0" y="34" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">alice</text>
+  <text x="95.0" y="58" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">own: name = 'Alice'</text>
+  <text x="95.0" y="78" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">(made by new Person)</text>
+  <rect x="5" y="140" width="180" height="86" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="95.0" y="164" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Person.prototype</text>
+  <text x="95.0" y="188" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">greet()</text>
+  <text x="95.0" y="208" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">constructor → Person</text>
+  <rect x="5" y="270" width="180" height="86" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="95.0" y="294" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Object.prototype</text>
+  <text x="95.0" y="318" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">toString, hasOwnProperty</text>
+  <text x="95.0" y="338" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">valueOf, …</text>
+  <rect x="265" y="140" width="132" height="86" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="331.0" y="164" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">function Person</text>
+  <text x="331.0" y="188" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">own: prototype,</text>
+  <text x="331.0" y="208" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">name, length</text>
+  <rect x="255" y="270" width="142" height="86" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="326.0" y="294" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">Function.prototype</text>
+  <text x="326.0" y="318" font-size="12.5" text-anchor="middle" style="fill:var(--muted)">call, apply, bind</text>
+  <path d="M95,96 V138" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ar5)"/>
+  <path d="M95,226 V268" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ar5)"/>
+  <path d="M95,356 V386" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ar5)"/>
+  <path d="M331,226 V268" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ar5)"/>
+  <text x="103" y="122" font-size="12.5" text-anchor="start" style="fill:var(--muted)">[[Prototype]]</text>
+  <text x="103" y="252" font-size="12.5" text-anchor="start" style="fill:var(--muted)">[[Prototype]]</text>
+  <text x="323" y="252" font-size="12.5" text-anchor="end" style="fill:var(--muted)">[[Prototype]]</text>
+  <text x="95" y="404" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">null</text>
+  <path d="M265,164 H187" fill="none" stroke-width="1.8" stroke-dasharray="5 4" style="stroke:var(--accent)" marker-end="url(#ac5)"/>
+  <path d="M185,204 H263" fill="none" stroke-width="1.8" stroke-dasharray="5 4" style="stroke:var(--accent)" marker-end="url(#ac5)"/>
+  <text x="225" y="155" font-size="12" text-anchor="middle" style="fill:var(--accent)">.prototype</text>
+  <text x="225" y="222" font-size="12" text-anchor="middle" style="fill:var(--accent)">.constructor</text>
+  <text x="200" y="438" font-size="13" text-anchor="middle" style="fill:var(--muted)">Solid grey: the chain that property lookup follows.</text>
+  <text x="200" y="458" font-size="13" text-anchor="middle" style="fill:var(--accent)">Dashed blue: ordinary properties, not lookup links.</text>
+</svg>
+<figcaption><code>alice.greet()</code>: not own → found on <code>Person.prototype</code>. <code>alice.toString()</code>: two hops. <code>alice.nope</code>: walks to <code>null</code>, returns <code>undefined</code>. With <code>class Person</code> the picture is identical; <code>class Admin extends Person</code> adds one more box between an admin and <code>Person.prototype</code>, and also links <code>Admin</code> itself to <code>Person</code> (so static methods inherit).</figcaption>
+</figure>
+<p>Three rules give you most interview answers:</p>
+<ol>
+<li><strong>Reads walk the chain; writes do not.</strong> <code>o.x = 1</code> creates or updates an <em>own</em> property (unless an inherited setter or a non-writable inherited property intercepts it).</li>
+<li><strong>Methods are shared, data should be own.</strong> Put functions on the prototype (one copy for all instances); put per-instance state in the constructor or fields. A mutable array on the prototype is shared by everyone, a classic bug (predict 6 below).</li>
+<li><strong><code>prototype</code> belongs to constructors, <code>[[Prototype]]</code> to every object.</strong> <code>Object.getPrototypeOf(alice) === Person.prototype</code>, and <code>Object.getPrototypeOf(Person) === Function.prototype</code>.</li>
+</ol>
+<details class="ask example"><summary>two different "prototypes"</summary><pre><code>function Person() {}
+const alice = new Person();
+Object.getPrototypeOf(alice) === Person.prototype;      // true
+Object.getPrototypeOf(Person) === Function.prototype;   // true
+alice.prototype;                                        // undefined: not a constructor</code></pre></details>
+<table>
+<caption>Worked trace: <code>class Admin extends Person</code>, <code>const a = new Admin()</code></caption>
+<tr><th>Expression</th><th>Search path</th><th>Result</th></tr>
+<tr><td><code>a.name</code></td><td><code>a</code></td><td>own property, stops at once</td></tr>
+<tr><td><code>a.greet</code></td><td><code>a</code> → <code>Admin.prototype</code> → <code>Person.prototype</code></td><td>the shared method</td></tr>
+<tr><td><code>a.toString</code></td><td>… → <code>Object.prototype</code></td><td>built-in method</td></tr>
+<tr><td><code>a.nope</code></td><td>… → <code>null</code></td><td><code>undefined</code>, no error</td></tr>
+<tr><td><code>a.nope.x</code></td><td>(as above, then reads <code>x</code> of <code>undefined</code>)</td><td><code>TypeError</code></td></tr>
+</table>
+<details class="ask"><summary>Why share methods through a link instead of copying them into each object?</summary><p>Memory and liveness. A thousand instances hold a thousand sets of data but one copy of each method, and a method added or patched on the prototype is seen by existing instances at once, because lookup happens at read time, not at construction.</p></details>
+<details class="ask"><summary>Does assignment ever <em>not</em> create an own property?</summary><p>Yes, in two cases. An inherited setter runs instead. An inherited read-only property blocks the write: silently ignored in sloppy code, <code>TypeError</code> in strict code.</p><pre><code>const base = Object.defineProperty({}, 'k', { value: 1 });
+const child = Object.create(base);
+child.k = 2;            // TypeError in a module or class body
+Object.keys(child);     // []</code></pre></details>
+
+<div class="angular"><p><strong>Angular DI and prototypes.</strong> An Angular DI token is usually the class constructor itself: a runtime value, which is why TypeScript <code>interface</code>s (erased at compile time) cannot be tokens and you need an <code>InjectionToken</code>. The injector calls <code>new</code> once per injector, so a <code>providedIn: 'root'</code> service is a singleton because of the <em>injector</em>, not because of any prototype trick. Two practical consequences: prefer composing behaviour by <code>inject()</code>-ing services over deep base-component hierarchies (each level ties you to a parent constructor and its dependencies), and remember templates bind to public and <code>protected</code> TypeScript members but cannot reach ES <code>#private</code> ones. React made the same move from class components to function components plus hooks: composition over inheritance (see the <a href="../React/reference/syllabus.html">React course map</a>).</p></div>
+
+<h2 id="new"><span class="secno">3. </span><code>new</code> step by step, and <code>Object.create</code></h2>
+<p>Per <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/new">MDN: new</a>, <code>new F(...args)</code>:</p>
+<ol>
+<li>Creates a blank plain object.</li>
+<li>Sets its <code>[[Prototype]]</code> to <code>F.prototype</code> (if that is an object; otherwise <code>Object.prototype</code>).</li>
+<li>Calls <code>F</code> with <code>this</code> bound to the new object (the "new binding" from <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>).</li>
+<li>Returns the new object, <em>unless</em> <code>F</code> returned a non-primitive, in which case that object wins. A returned primitive is ignored.</li>
+</ol>
+<pre><code>// Implement `new` (works for plain constructor functions)
+function myNew&lt;T extends object&gt;(Ctor: (...args: any[]) =&gt; unknown, ...args: unknown[]): T {
+  const obj = Object.create(Ctor.prototype);          // steps 1 + 2
+  const result = Ctor.apply(obj, args);               // step 3
+  const isObject = result !== null &amp;&amp; (typeof result === 'object' || typeof result === 'function');
+  return (isObject ? result : obj) as T;              // step 4
+}
+// Classes throw "Class constructor X cannot be invoked without 'new'" on .apply.
+// The correct generic version is simply: Reflect.construct(Ctor, args)</code></pre>
+<p><code>Object.create(proto, descriptors?)</code> does steps 1 and 2 without calling any constructor. <code>Object.create(null)</code> gives an object with <em>no</em> prototype: no <code>toString</code>, no <code>hasOwnProperty</code>, no <code>__proto__</code> accessor. That makes it a safe dictionary for user-supplied keys (no prototype-pollution surprises), although a <code>Map</code> is usually the better choice (<a href="0006-copying-equality-immutability.html#collections">lesson <span data-ln="0006">6</span></a>).</p>
+<details class="ask example"><summary>a dictionary with no inherited keys</summary><pre><code>const plain = {};
+const dict = Object.create(null);
+'toString' in plain;   // true: inherited from Object.prototype
+'toString' in dict;    // false
+dict.toString;         // undefined</code></pre></details>
+<p class="note">Changing an existing object's prototype with <code>Object.setPrototypeOf</code> works but MDN warns it "disrupts all optimizations that engines have made"; set the prototype at creation time instead (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN</a>).</p>
+
+<div class="plain"><p><code>new</code> is a four-line recipe: make an empty object, give it a fallback, run the function with that object as <code>this</code>, hand the object back (unless the function handed back an object of its own).</p></div>
+<details class="ask"><summary>Why does returning an object from a constructor replace the instance? Who would do that?</summary><p>It lets a constructor hand out an existing object, for example a cached or wrapped one. It is surprising to readers, and <code>instanceof</code> may then be false, so prefer a named factory such as <code>static create()</code> or <code>getInstance()</code> (<a href="0055-singleton-and-java-vs-javascript.html#class">lesson <span data-ln="0055">5</span></a>).</p></details>
+<details class="ask"><summary>Can you call an arrow function with <code>new</code>?</summary><p>No, <code>TypeError</code>. Arrows have no <code>[[Construct]]</code> ability, no own <code>this</code> and no <code>prototype</code> property. Method shorthand (<code>{ run() {} }</code>) is the same in this respect.</p></details>
+
+<h2 id="classes"><span class="secno">4. </span>Classes: sugar, plus a few real differences</h2>
+<p class="note">Reminder: the <em>TDZ</em> (temporal dead zone) is the time before a declaration has run, when reading the name throws (<a href="0003-scope-closures.html#decl">lesson <span data-ln="0003">2</span></a>). <em>Strict mode</em> turns silent mistakes into errors (<a href="0004-this-binding.html#strict">lesson <span data-ln="0004">3</span></a>).</p>
+<table>
+<tr><th>Class syntax</th><th>Prototype equivalent</th><th>What is genuinely different</th></tr>
+<tr><td><code>class Person { constructor(n) { this.name = n; } }</code></td><td><code>function Person(n) { this.name = n; }</code></td><td>Calling without <code>new</code> throws <code>TypeError</code>; declaration is in the TDZ (not usable before the line); body is always strict.</td></tr>
+<tr><td><code>greet() {}</code> method</td><td><code>Person.prototype.greet = function () {}</code></td><td>Class methods are <strong>non-enumerable</strong> (they do not show up in <code>for…in</code>) and cannot be called with <code>new</code>.</td></tr>
+<tr><td><code>static create() {}</code></td><td><code>Person.create = function () {}</code></td><td>Statics are inherited: <code>Object.getPrototypeOf(Admin) === Person</code>.</td></tr>
+<tr><td><code>name = 'x';</code> field</td><td><code>this.name = 'x'</code> in the constructor</td><td>Defined with <code>[[DefineOwnProperty]]</code> semantics (does not trigger inherited setters); initialised at constructor start (base) or right after <code>super()</code> returns (derived).</td></tr>
+<tr><td><code>class Admin extends Person</code></td><td><code>Object.setPrototypeOf(Admin.prototype, Person.prototype)</code> + <code>Object.setPrototypeOf(Admin, Person)</code></td><td>In a derived class, <code>this</code> does not exist until <code>super()</code> runs; the <em>base</em> constructor creates the object. That is why you can extend <code>Array</code>, <code>Error</code> and <code>Map</code> properly.</td></tr>
+<tr><td><code>#secret</code></td><td>Closure or <code>WeakMap</code> keyed by instance</td><td>Hard privacy built into the language; see section <span data-sec="privacy">5</span>.</td></tr>
+</table>
+<figure id="extends-chains">
+<svg viewBox="0 0 400 420" role="img" aria-label="After class Admin extends Person there are two prototype chains. Instances: an admin links to Admin.prototype, then Person.prototype, then Object.prototype. Constructors: Admin links to Person, then Function.prototype." style="display:block;width:100%;max-width:28rem;height:auto;margin:0 auto">
+  <defs><marker id="ext5-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <text x="95" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">instance side</text>
+  <text x="305" y="18" font-size="14" text-anchor="middle" font-weight="700" style="fill:var(--fg)">constructor side</text>
+  <rect x="10" y="30" width="170" height="46" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--accent)"/>
+  <text x="95" y="58" font-size="14" text-anchor="middle" style="fill:var(--fg)">admin</text>
+  <path d="M95,76 V124" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ext5-muted)"/>
+  <text x="103" y="104" font-size="12.5" text-anchor="start" style="fill:var(--muted)">[[Prototype]]</text>
+  <rect x="10" y="126" width="170" height="46" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="95" y="154" font-size="14" text-anchor="middle" style="fill:var(--fg)">Admin.prototype</text>
+  <path d="M95,172 V220" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ext5-muted)"/>
+  <text x="103" y="200" font-size="12.5" text-anchor="start" style="fill:var(--muted)">[[Prototype]]</text>
+  <rect x="10" y="222" width="170" height="46" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="95" y="250" font-size="14" text-anchor="middle" style="fill:var(--fg)">Person.prototype</text>
+  <path d="M95,268 V316" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ext5-muted)"/>
+  <text x="103" y="296" font-size="12.5" text-anchor="start" style="fill:var(--muted)">[[Prototype]]</text>
+  <rect x="10" y="318" width="170" height="46" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="95" y="346" font-size="14" text-anchor="middle" style="fill:var(--fg)">Object.prototype</text>
+  <rect x="220" y="126" width="170" height="46" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="305" y="154" font-size="14" text-anchor="middle" style="fill:var(--fg)">Admin</text>
+  <path d="M305,172 V220" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ext5-muted)"/>
+  <text x="313" y="200" font-size="12.5" text-anchor="start" style="fill:var(--muted)">[[Prototype]]</text>
+  <rect x="220" y="222" width="170" height="46" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="305" y="250" font-size="14" text-anchor="middle" style="fill:var(--fg)">Person</text>
+  <path d="M305,268 V316" fill="none" stroke-width="2" style="stroke:var(--muted)" marker-end="url(#ext5-muted)"/>
+  <text x="313" y="296" font-size="12.5" text-anchor="start" style="fill:var(--muted)">[[Prototype]]</text>
+  <rect x="220" y="318" width="170" height="46" rx="8" stroke-width="1.5" style="fill:var(--code-bg);stroke:var(--rule)"/>
+  <text x="305" y="346" font-size="14" text-anchor="middle" style="fill:var(--fg)">Function.prototype</text>
+</svg>
+<figcaption><code>extends</code> sets two links. The left chain is how an <code>admin</code> finds instance methods; the right chain is how <code>Admin</code> finds static methods inherited from <code>Person</code>. (The chains above <code>Object.prototype</code> and <code>Function.prototype</code> are left out.)</figcaption>
+</figure>
+<details class="ask"><summary>What is <code>typeof</code> a class, and where do its methods really live?</summary><p><code>typeof Person</code> is <code>'function'</code>. Instance methods are on <code>Person.prototype</code>, static ones on <code>Person</code> itself, and instance fields on each object.</p></details>
+<details class="ask example"><summary>where each member lives</summary><pre><code>class A { x = 1; hi() {} static make() {} }
+const a = new A();
+Object.keys(a);                            // ['x']
+Object.getOwnPropertyNames(A.prototype);   // ['constructor', 'hi']
+Object.hasOwn(A, 'make');                  // true</code></pre></details>
+<details class="ask"><summary>What does <code>super.method()</code> do that <code>Parent.prototype.method.call(this)</code> does not?</summary><p><code>super</code> looks up from the prototype of the object where the current method was <em>defined</em>, so it keeps working if the class is renamed or re-parented, and in deep hierarchies it cannot accidentally restart from <code>this</code> and recurse. The manual form hard-codes the parent.</p></details>
+
+<p><strong>Field initialisation order</strong> is a favourite trap (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Public_class_fields">MDN: public class fields</a>): a derived class's fields do not exist while the base constructor runs. If the base constructor calls an overridden method, that method sees <code>undefined</code> fields (predict 4 below). Angular has the same shape of problem: inputs are not set in the constructor, which is why initialisation logic lives in <code>ngOnInit</code> (or in a <code>computed</code>/<code>effect</code> with signal inputs).</p>
+<details class="ask example"><summary>a field that is not there yet</summary><pre><code>class Base { constructor() { this.init(); } init() {} }
+class Child extends Base {
+  name = 'x';
+  init() { console.log(this.name); }
+}
+new Child();   // undefined: fields are set after super() returns</code></pre></details>
+<p><strong>Arrow-function fields</strong> (<code>onClick = () =&gt; {…}</code>) fix lost <code>this</code> (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>) but are created <em>per instance</em> and are not on the prototype: more memory, not overridable via <code>super.onClick()</code>, and invisible to prototype-level spies such as <code>spyOn(Foo.prototype, 'onClick')</code>.</p>
+<details class="ask example"><summary>a method against a field arrow</summary><pre><code>class Btn { a() {} b = () =&gt; {}; }
+const x = new Btn(), y = new Btn();
+x.a === y.a;   // true: one function on the prototype
+x.b === y.b;   // false: one per instance</code></pre></details>
+
+<h2 id="privacy"><span class="secno">5. </span>Private <code>#</code>, static, getters and setters</h2>
+<ul>
+<li><strong><code>#x</code> is not a property.</strong> Reading <code>obj.#x</code> on an object without it throws <code>TypeError</code> (normal properties return <code>undefined</code>). Not visible to <code>Object.keys</code>, <code>JSON.stringify</code>, <code>structuredClone</code>, or a <code>Proxy</code>; methods using <code>this.#x</code> fail when called through a proxy (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_properties">MDN</a>).</li>
+<li><strong>Class-scoped, not instance-scoped:</strong> code in the class body can read <code>other.#x</code> of any instance, which makes <code>equals(other)</code> methods easy.</li>
+<li><strong>Not inherited</strong> in the sense of access: a subclass body cannot mention the parent's <code>#x</code> (syntax error). The data is still there on the instance; only the parent's code can reach it.</li>
+<li><strong>Static privates:</strong> access through the class name (<code>Counter.#count</code>), not <code>this.#count</code>, because <code>this</code> in a static method called on a subclass is the subclass, which lacks the private and throws.</li>
+<li><strong><code>#</code> vs TypeScript <code>private</code>:</strong> TS <code>private</code> is compile-time only (erased, reachable with <code>obj['x']</code> or from JS); <code>#x</code> is enforced at runtime. TS <code>private</code> still has uses: Angular DI constructor shorthand, and test access.</li>
+<li><strong>Getters/setters</strong> live on the prototype as accessor properties; <code>static { … }</code> blocks run once at class evaluation and can read static privates (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Static_initialization_blocks">MDN: static blocks</a>).</li>
+</ul>
+<details class="ask example"><summary>a getter and setter guarding a value</summary><pre><code>class Account {
+  #cents = 0;
+  get balance() { return this.#cents / 100; }        // read like a field: a.balance
+  set balance(v) { if (v &lt; 0) throw new RangeError('negative'); this.#cents = Math.round(v * 100); }
+}
+const a = new Account();
+a.balance = 12.5;    // runs the setter
+a.balance;           // 12.5</code></pre></details>
+<pre><code>class Money {
+  static #created = 0;                       // static private
+  readonly #minor: bigint;                   // runtime-private, TS-readonly
+  readonly currency: string;
+
+  constructor(minor: bigint, currency: string) {
+    this.#minor = minor;
+    this.currency = currency;
+    Money.#created++;                        // via the class name, never `this`
+  }
+  get major(): string { return (Number(this.#minor) / 100).toFixed(2); }
+  equals(other: Money): boolean {
+    return other.currency === this.currency &amp;&amp; other.#minor === this.#minor; // class-scoped access
+  }
+  static isMoney(x: unknown): x is Money {
+    return typeof x === 'object' &amp;&amp; x !== null &amp;&amp; #minor in x;              // brand check
+  }
+  static get created(): number { return Money.#created; }
+}
+
+const m = new Money(1050n, 'EUR');
+m.major;                     // '10.50'
+JSON.stringify(m);           // '{"currency":"EUR"}'  (#minor is not a property)
+Money.isMoney({ currency: 'EUR' }); // false: duck typing cannot fake the brand</code></pre>
+
+<details class="ask"><summary><code>instanceof</code> or <code>#x in obj</code>: which proves an object is genuine?</summary><p><code>#x in obj</code>. <code>instanceof</code> only checks the chain, which anyone can arrange with <code>Object.create(Money.prototype)</code>; that fake has no private field, so the brand check rejects it.</p></details>
+
+<h2 id="integrity"><span class="secno">6. </span>Descriptors and integrity levels</h2>
+<pre><code>const o = {};
+Object.defineProperty(o, 'id', { value: 1 });            // defaults: writable, enumerable, configurable all false
+Object.getOwnPropertyDescriptor(o, 'id');
+// { value: 1, writable: false, enumerable: false, configurable: false }
+Object.keys(o);                                           // []  (not enumerable)</code></pre>
+<table>
+<tr><th>Level</th><th>Add props</th><th>Delete props</th><th>Change values</th><th>Change prototype</th><th>Check</th></tr>
+<tr><td><code>Object.preventExtensions</code></td><td>No</td><td>Yes</td><td>Yes</td><td>No</td><td><code>Object.isExtensible</code></td></tr>
+<tr><td><code>Object.seal</code></td><td>No</td><td>No</td><td>Yes</td><td>No</td><td><code>Object.isSealed</code></td></tr>
+<tr><td><code>Object.freeze</code></td><td>No</td><td>No</td><td>No</td><td>No</td><td><code>Object.isFrozen</code></td></tr>
+</table>
+<details class="ask example"><summary>sealed against frozen</summary><pre><code>const s = Object.seal({ n: 1 });
+s.n = 2;                   // allowed: s.n is 2
+Reflect.set(s, 'm', 1);    // false: cannot add
+const f = Object.freeze({ n: 1 });
+Reflect.set(f, 'n', 2);    // false: f.n stays 1</code></pre></details>
+<p>All three are <strong>shallow</strong>: nested objects stay mutable unless you freeze them recursively (MDN's <code>deepFreeze</code> needs a visited <code>WeakSet</code> for cycles). Violations fail <strong>silently in sloppy mode</strong> and throw <code>TypeError</code> in strict mode, which includes every class body and ES module. Freezing a typed array with elements throws; freezing a <code>Map</code> or <code>Set</code> does not stop <code>set</code>/<code>add</code>, because entries are internal slots, not properties (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Object/freeze">MDN: freeze</a>). More on immutability in <a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">6</span></a>.</p>
+
+<div class="plain"><p>Three strengths of lock: <strong>preventExtensions</strong> means no new drawers; <strong>seal</strong> means no new drawers and none removed; <strong>freeze</strong> also glues the contents. All three only lock the outer cabinet, not boxes inside the drawers.</p></div>
+<details class="ask"><summary><code>const</code>, <code>freeze</code> and <code>readonly</code>: what does each actually protect?</summary><table><tr><th></th><th>Protects</th><th>When</th></tr><tr><td><code>const</code></td><td>the variable name from reassignment</td><td>run time</td></tr><tr><td><code>Object.freeze</code></td><td>one object's own properties</td><td>run time</td></tr><tr><td>TS <code>readonly</code></td><td>writes in type-checked code</td><td>compile time only</td></tr></table></details>
+
+<h2 id="instanceof"><span class="secno">7. </span><code>instanceof</code> and type checks</h2>
+<p><code>x instanceof C</code> asks "is <code>C.prototype</code> anywhere in <code>x</code>'s chain?" (unless <code>C</code> defines <code>static [Symbol.hasInstance]</code>, which overrides it). It is about the <em>prototype object</em>, not the constructor: reassign <code>C.prototype</code> and old instances stop matching (predict 5). It fails across realms (iframes, workers, Node <code>vm</code>), because each realm has its own <code>Array.prototype</code>; that is why <code>Array.isArray</code> exists (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/instanceof">MDN: instanceof</a>).</p>
+<details class="ask example"><summary>the chain decides</summary><pre><code>class Money {}
+const fake = Object.create(Money.prototype);   // the constructor never ran
+fake instanceof Money;     // true
+({}) instanceof Money;     // false</code></pre></details>
+<pre><code>function instanceOf(obj: unknown, Ctor: { prototype: object }): boolean {
+  if (obj === null || (typeof obj !== 'object' &amp;&amp; typeof obj !== 'function')) return false; // primitives
+  let p = Object.getPrototypeOf(obj);
+  while (p !== null) {
+    if (p === Ctor.prototype) return true;
+    p = Object.getPrototypeOf(p);
+  }
+  return false;
+}
+// O(depth of chain). instanceOf(5, Number) === false, same as 5 instanceof Number.</code></pre>
+<p>Preferred checks in practice: <code>typeof</code> for primitives, <code>Array.isArray</code>, brand checks for your own classes, and for unions a discriminant field (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>). <code>err instanceof HttpErrorResponse</code> in an Angular interceptor works because both sides share one realm and one copy of the class; it breaks if two copies of a library are bundled.</p>
+
+<details class="ask"><summary>Which type check do you reach for?</summary><table><tr><th>Question</th><th>Use</th><th>Trap</th></tr><tr><td>Is it a primitive of a kind?</td><td><code>typeof</code></td><td><code>typeof null === 'object'</code></td></tr><tr><td>Is it an array?</td><td><code>Array.isArray</code></td><td>none across realms</td></tr><tr><td>Was it built from my class?</td><td><code>instanceof</code> or <code>#x in obj</code></td><td>duplicate bundles, other realms</td></tr><tr><td>Does it have the shape I need (API data)?</td><td>a schema or type guard (<a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>)</td><td>TypeScript types do not exist at run time</td></tr></table></details>
+
+<h2 id="composition"><span class="secno">8. </span>Inheritance, mixins, composition</h2>
+<p>Single inheritance models "is-a"; most UI code needs "has-a" or "can-do". Options from heaviest to lightest:</p>
+<table>
+<tr><th>Technique</th><th>Good for</th><th>Costs</th></tr>
+<tr><td><code>extends</code></td><td>Real type hierarchies: <code>class ValidationError extends Error</code>, framework base classes</td><td>Fragile base class; one parent only; constructor dependencies leak to children</td></tr>
+<tr><td>Mixin (class factory)</td><td>Cross-cutting capabilities on classes: <code>Timestamped(Serializable(Entity))</code></td><td>Name clashes, order-dependent, hard to type, deep chains in debugger</td></tr>
+<tr><td>Composition (hold a collaborator)</td><td>Almost everything else: services injected into components, strategies, hooks</td><td>A little forwarding code</td></tr>
+</table>
+<details class="ask example"><summary>"is-a" against "has-a"</summary><pre><code>// inheritance: a report "is a" logger, and gets everything Logger has
+class Report1 extends Logger { run() { this.log('run'); } }
+// composition: a report "has a" logger, and depends only on log()
+class Report2 {
+  constructor(private logger: { log(msg: string): void }) {}
+  run() { this.logger.log('run'); }
+}</code></pre></details>
+<p>"Favour composition over inheritance" is the line to say, then show you know when inheritance <em>is</em> right (custom errors, abstract base for a closed set of variants). Ties into SOLID's Liskov and open/closed principles in <a href="0026-solid-and-principles.html">lesson <span data-ln="0026">31</span></a> and the patterns in <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span></a>.</p>
+
+<details class="ask"><summary>What is the "fragile base class" problem, concretely?</summary><p>A parent changes how its own methods call each other and a child breaks without being touched. Example: the parent's <code>addAll</code> starts calling <code>this.add</code>; a child that counted in both <code>add</code> and <code>addAll</code> now counts twice. With composition the child only sees the collaborator's public methods, not its internal calls.</p></details>
+
+<h2 id="tiers"><span class="secno">9. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Lookup, shadowing, own vs inherited</h3>
+<pre><code>const base = { greet() { return `hi ${this.name}`; } };
+const ann = Object.create(base);      // ann.[[Prototype]] = base
+ann.name = 'Ann';
+ann.greet();                          // 'hi Ann': found on base, `this` is still ann
+Object.hasOwn(ann, 'greet');          // false
+'greet' in ann;                       // true: `in` walks the chain
+for (const k in ann) console.log(k);  // name, greet  (for…in includes enumerable inherited keys)
+Object.keys(ann);                     // ['name']  (own enumerable only)</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Pre-ES2015 inheritance, and what <code>extends</code> does for you</h3>
+<pre><code>function Animal(name) { this.name = name; }
+Animal.prototype.speak = function () { return `${this.name} makes a sound`; };
+
+function Dog(name) {
+  Animal.call(this, name);                               // "super(name)"
+}
+Object.setPrototypeOf(Dog.prototype, Animal.prototype);  // keeps Dog.prototype.constructor intact
+Dog.prototype.speak = function () {
+  return Animal.prototype.speak.call(this) + ' (woof)';  // "super.speak()"
+};
+
+// The same thing, plus static inheritance, strict mode and TDZ:
+class Animal2 { constructor(public name: string) {} speak() { return `${this.name} makes a sound`; } }
+class Dog2 extends Animal2 { speak() { return `${super.speak()} (woof)`; } }</code></pre>
+<p>The older idiom <code>Dog.prototype = Object.create(Animal.prototype)</code> replaces the object and loses <code>constructor</code>, so you had to restore it by hand. MDN now recommends <code>Object.setPrototypeOf</code> on the existing prototype for that reason.</p>
+
+<h3><span class="tier t2">Intermediate</span>Extending built-ins properly</h3>
+<p class="note">Reminder: <code>try</code>/<code>catch</code> receives whatever was thrown, so check its type before using it. <code>500n</code> is a <code>BigInt</code>, an exact integer of any size.</p>
+<pre><code>class InsufficientFundsError extends Error {
+  override name = 'InsufficientFundsError';
+  constructor(readonly accountId: string, readonly shortfallMinor: bigint, options?: ErrorOptions) {
+    super(`Account ${accountId} is short by ${shortfallMinor}`, options); // options.cause for chaining
+  }
+}
+try { throw new InsufficientFundsError('acc_1', 500n); }
+catch (e) { if (e instanceof InsufficientFundsError) { /* narrow and handle */ } }
+// Works with native classes. (TypeScript targeting ES5 needed Object.setPrototypeOf(this, new.target.prototype).)</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Typed mixins vs composition</h3>
+<pre><code>type Ctor&lt;T = object&gt; = new (...args: any[]) =&gt; T;
+
+const Timestamped = &lt;B extends Ctor&gt;(Base: B) =&gt;
+  class extends Base { createdAt = new Date(); };
+
+const Serializable = &lt;B extends Ctor&gt;(Base: B) =&gt;
+  class extends Base { serialize() { return JSON.stringify(this); } };
+
+class Entity { id = crypto.randomUUID(); }
+class Order extends Serializable(Timestamped(Entity)) { total = 0; }
+new Order().serialize();     // {"id":"…","createdAt":"…","total":0}
+
+// Composition: the same capabilities as collaborators, no chain at all
+class OrderService {
+  constructor(private clock: () =&gt; Date, private serializer: (x: unknown) =&gt; string) {}
+  create(total: number) {
+    const order = { id: crypto.randomUUID(), createdAt: this.clock(), total };
+    return { order, json: this.serializer(order) };
+  }
+}
+// Easier to test (inject a fake clock), no ordering puzzles, swap implementations freely.</code></pre>
+
+<h3><span class="tier t3">Advanced</span>Private state three ways</h3>
+<pre><code>// 1. Closure (lesson <span data-ln="0003">2</span>): truly private, but methods are per instance
+function makeCounter() { let n = 0; return { inc: () =&gt; ++n }; }
+
+// 2. WeakMap keyed by instance: shared methods, state collected with the instance
+const priv = new WeakMap&lt;object, { n: number }&gt;();
+class Counter1 { constructor() { priv.set(this, { n: 0 }); } inc() { return ++priv.get(this)!.n; } }
+
+// 3. #fields: what (2) was emulating, now native and faster to read
+class Counter2 { #n = 0; inc() { return ++this.#n; } }</code></pre>
+<p>Link back: closures as private state are in <a href="0003-scope-closures.html">lesson <span data-ln="0003">2</span></a>; <code>WeakMap</code> semantics in <a href="0006-copying-equality-immutability.html#collections">lesson <span data-ln="0006">6</span></a>.</p>
+
+<h2 id="predict"><span class="secno">10. </span>Predict the output</h2>
+<p>Type the logged values in order (space-separated), then press <em>Check</em>. All outputs were verified in Node 24.</p>
+<div class="predict" data-answer="hi-a false true">
+<pre><code>function Person(name) { this.name = name; }
+Person.prototype.greet = function () { return 'hi-' + this.name; };
+const a = new Person('a');
+console.log(a.greet(), a.hasOwnProperty('greet'), 'greet' in a);</code></pre>
+<div class="why"><code>greet</code> lives on <code>Person.prototype</code>: not own, but <code>in</code> walks the chain and <code>this</code> is still <code>a</code>.</div></div>
+
+<div class="predict" data-answer="1 2 3 2 2">
+<pre><code>const proto = { x: 1 };
+const o = Object.create(proto);
+console.log(o.x);
+proto.x = 2;
+console.log(o.x);
+o.x = 3;
+console.log(o.x, proto.x);
+delete o.x;
+console.log(o.x);</code></pre>
+<div class="why">The link is live, so changing <code>proto</code> is visible (2). Assigning <code>o.x</code> creates an own property that shadows (3, proto still 2). Deleting the own property un-shadows (2).</div></div>
+
+<div class="predict" data-answer="2 1 false">
+<pre><code>function A() { this.v = 1; return { v: 2 }; }
+function B() { this.v = 1; return 42; }
+console.log(new A().v, new B().v, new A() instanceof A);</code></pre>
+<div class="why">Step 4 of <code>new</code>: a returned object replaces the new instance (and that plain object's chain does not include <code>A.prototype</code>); a returned primitive is ignored.</div></div>
+
+<div class="predict" data-answer="before base hello undefined after derived">
+<pre><code>class Base {
+  constructor() { console.log('base'); this.hello(); }
+  hello() { console.log('base-hello'); }
+}
+class Derived extends Base {
+  name = 'derived';
+  constructor() { console.log('before'); super(); console.log('after', this.name); }
+  hello() { console.log('hello', this.name); }
+}
+new Derived();</code></pre>
+<div class="why">Code before <code>super()</code> may run (but must not touch <code>this</code>). During the base constructor, <code>this.hello</code> dispatches to the override, but <code>Derived</code>'s fields are only initialised when <code>super()</code> returns, so <code>name</code> is <code>undefined</code>.</div></div>
+
+<div class="predict" data-answer="false true">
+<pre><code>function F() {}
+const f = new F();
+F.prototype = {};
+console.log(f instanceof F, f.constructor === F);</code></pre>
+<div class="why"><code>instanceof</code> checks the <em>current</em> <code>F.prototype</code>, which is a new object not in <code>f</code>'s chain. <code>f.constructor</code> is read from the <em>old</em> prototype, which still points to <code>F</code>.</div></div>
+
+<div class="predict" data-answer="1 1 1">
+<pre><code>function Team() {}
+Team.prototype.members = [];
+const t1 = new Team(), t2 = new Team();
+t1.members.push('ann');
+t2.members = ['bob'];
+console.log(t1.members.length, t2.members.length, Team.prototype.members.length);</code></pre>
+<div class="why"><code>push</code> <em>reads</em> <code>members</code> (found on the prototype) and mutates that shared array, so the prototype's array has 1 item. <code>t2.members = …</code> is a <em>write</em>: it creates an own property on <code>t2</code>. Shared mutable state on prototypes is a bug.</div></div>
+
+<div class="predict" data-answer="true false b">
+<pre><code>class C { a() {} b = () =&gt; {}; }
+const x = new C(), y = new C();
+console.log(x.a === y.a, x.b === y.b, Object.keys(x).join());</code></pre>
+<div class="why">Methods are one shared function on <code>C.prototype</code>. Arrow fields are created per instance as own enumerable properties.</div></div>
+
+<div class="predict" data-answer="true TypeError">
+<pre><code>class Cfg {
+  constructor() { this.opts = { debug: false }; Object.freeze(this); }
+  replace(v) { this.opts = v; }
+}
+const c = new Cfg();
+c.opts.debug = true;
+console.log(c.opts.debug);
+try { c.replace({}); } catch (e) { console.log(e.constructor.name); }</code></pre>
+<div class="why">Freeze is shallow, so the nested <code>opts</code> object is still mutable. Reassigning <code>opts</code> itself fails, and since class bodies are strict mode, it throws instead of failing silently.</div></div>
+
+<h2 id="quiz"><span class="secno">11. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What does <code>Person.prototype</code> refer to?</p>
+<button>The object that the function Person itself inherits from</button>
+<button data-correct>The object new Person() links each new instance to</button>
+<button>A fresh copy of every method, made per instance</button>
+<button>The function that was used to create Person itself</button>
+<div class="why"><code>F.prototype</code> is an ordinary property used by <code>new</code>. The function's own <code>[[Prototype]]</code> is <code>Function.prototype</code>.</div></div>
+
+<div class="q"><p>2. A constructor ends with <code>return 42</code>. What does <code>new</code> produce?</p>
+<button>The number 42, because the constructor explicitly returned it</button>
+<button>A TypeError, because constructors must not return any value</button>
+<button data-correct>The new instance, because primitive return values are ignored</button>
+<button>A Number wrapper holding 42, linked to the prototype</button>
+<div class="why">Only a returned object or function replaces the instance; primitives are ignored (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/new">MDN</a>).</div></div>
+
+<div class="q"><p>3. Which statement about <code>#private</code> fields is true?</p>
+<button>Subclasses can read the parent's #fields through this in their bodies</button>
+<button>JSON.stringify includes them, while Object.keys always skips them in its output</button>
+<button>They are erased at compile time, exactly like TypeScript private members</button>
+<button data-correct>Reading obj.#x on an object lacking it throws a TypeError immediately</button>
+<div class="why">Private elements are not properties: no <code>undefined</code> fallback, no enumeration, no subclass access, enforced at runtime.</div></div>
+
+<div class="q"><p>4. <code>Object.freeze(state)</code> runs in an ES module, then code sets <code>state.user.name = 'x'</code>. Result?</p>
+<button data-correct>It succeeds, because freeze only affects the object's own properties</button>
+<button>It throws a TypeError, because modules run in strict mode</button>
+<button>It fails silently, because nested objects inherit the frozen flag</button>
+<button>It succeeds only when user was assigned after the freeze</button>
+<div class="why">Freeze is shallow. Strict mode would throw on <code>state.user = …</code>, but <code>state.user</code> itself is not frozen. (Adding properties after freezing is impossible anyway.)</div></div>
+
+<div class="q"><p>5. Why can an arrow-function class field be a poor choice for a method?</p>
+<button>It cannot read this, so handlers lose access to instance state</button>
+<button data-correct>It is created per instance instead of living on the prototype</button>
+<button>It runs before the constructor body, so arguments are always undefined</button>
+<button>It is non-enumerable, so Angular templates cannot find it at all</button>
+<div class="why">Arrow fields capture <code>this</code> correctly, which is why people use them, but each instance gets its own function: more memory, no <code>super.method()</code>, and prototype spies miss them.</div></div>
+
+<div class="q"><p>6. When does <code>x instanceof C</code> return true (no <code>Symbol.hasInstance</code>)?</p>
+<button>When x.constructor is the very same function as C right now</button>
+<button>When x was created by invoking new C, at any time</button>
+<button data-correct>When C.prototype is found somewhere in the prototype chain of x</button>
+<button>When x has every own property that instances of C have</button>
+<div class="why">It walks <code>x</code>'s chain looking for the current <code>C.prototype</code>. That is why reassigning <code>C.prototype</code> or crossing realms changes the answer.</div></div>
+
+<h2 id="answer"><span class="secno">12. </span>Your spoken answer (60 seconds): "How does inheritance work in JavaScript?"</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="proto">
+<p>"JavaScript uses prototypal inheritance. Every object has an internal <code>[[Prototype]]</code> link to another object or <code>null</code>. When you read a property, the engine checks the object's own properties, then walks up that chain until it finds it or reaches <code>null</code>. Writes create own properties, which shadow inherited ones. So methods are shared by putting them on a prototype, and per-instance data lives on the instance.</p>
+<p>Constructor functions have a <code>prototype</code> property; <code>new</code> creates an object linked to it, runs the constructor with <code>this</code> bound to it, and returns it unless the constructor returns another object. <code>class</code> is mostly syntax over the same mechanism, but it adds real rules: strict mode, TDZ, mandatory <code>new</code>, non-enumerable methods, <code>super</code>, fields initialised after <code>super()</code>, static inheritance and runtime-private <code>#</code> members. <code>instanceof</code> just checks whether <code>C.prototype</code> is on the chain. In practice I keep hierarchies shallow and prefer composition, for example injecting services in Angular, and reserve <code>extends</code> for real is-a cases like custom <code>Error</code> types."</p>
+</div></details>
+
+<h3 id="followups">Follow-ups to rehearse</h3>
+<details><summary>"What's the difference between <code>__proto__</code> and <code>prototype</code>?"</summary>
+<p><code>__proto__</code> is a legacy accessor exposing any object's <code>[[Prototype]]</code> (use <code>Object.getPrototypeOf</code>). <code>prototype</code> is a property that only constructor functions and classes have, used by <code>new</code> as the prototype for instances. <code>new Foo().__proto__ === Foo.prototype</code>.</p></details>
+<details><summary>"Is <code>class</code> just syntactic sugar?"</summary>
+<p>Mostly, but not entirely. You cannot replicate <code>#private</code> fields or brand checks, the derived-constructor rule that the base allocates <code>this</code> (which is what makes subclassing <code>Array</code>/<code>Error</code> work), or <code>super</code> home-object binding with plain functions. Also: TDZ, strict mode, non-enumerable methods, and throwing when called without <code>new</code>.</p></details>
+<details><summary>"What is prototype pollution?"</summary>
+<p>A security bug where attacker-controlled keys such as <code>__proto__</code> or <code>constructor.prototype</code> reach a naive deep-merge or path-setter, writing onto <code>Object.prototype</code> and affecting every object in the app. Defences: reject those keys, use <code>Object.create(null)</code> or <code>Map</code> for dictionaries, and validate input. Covered with other front-end attacks in <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>.</p></details>
+<details><summary>"How would you make an object fully immutable?"</summary>
+<p>Recursive <code>Object.freeze</code> with a <code>WeakSet</code> for cycles, or <code>Readonly&lt;T&gt;</code>/<code>readonly</code> at the type level for zero runtime cost (<a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">30</span></a> builds <code>DeepReadonly</code>). In apps, immutability is mostly a discipline enforced by update patterns and tooling: Immer, NgRx's dev-mode freezing (<a href="0006-copying-equality-immutability.html#immutability">lesson <span data-ln="0006">6</span></a>).</p></details>
+<details><summary>"Why does a long prototype chain matter for performance?"</summary>
+<p>Missing-property lookups walk the whole chain, and engines optimise by caching object shapes; mutating prototypes after creation (<code>setPrototypeOf</code>, adding methods at runtime) invalidates those caches. In real apps chains are short and this rarely matters; mention it, do not dwell on it.</p></details>
+
+<details class="ask"><summary>How does the engine make chain lookups fast?</summary><p>V8 gives objects with the same properties, added in the same order, a shared <em>hidden class</em> describing their layout, and caches where a property was found (inline caches). So: initialise all fields in the constructor, in one order, and avoid <code>delete</code> on hot objects, which can push an object into a slower dictionary mode (<a href="https://v8.dev/blog/fast-properties">V8: fast properties</a>). Mention it; do not optimise for it without a measurement.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Read the primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Inheritance_and_the_prototype_chain">MDN: Inheritance and the prototype chain</a>, then <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes">MDN: Classes</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Classes/Private_properties">Private properties</a>.</li>
+<li>Extra practice: <a href="https://javascript.info/prototypes">javascript.info: Prototypes, inheritance</a> and <a href="https://javascript.info/classes">Classes</a>.</li>
+<li>Previous: <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span>, <code>this</code></a>. Next: <a href="0055-singleton-and-java-vs-javascript.html">lesson <span data-ln="0055">5</span>, Singleton, and Java vs JavaScript</a>, then <a href="0006-copying-equality-immutability.html">lesson <span data-ln="0006">6</span>, copying, equality and immutability</a> (Q8). Cheat sheet: <a href="../reference/javascript-core.html#prototypes">JavaScript core reference</a>. Self-test: <a href="0008-mock-1-javascript.html">mock interview 1</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "draw the chain for a three-level class hierarchy" or "give me five harder prototype puzzles".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

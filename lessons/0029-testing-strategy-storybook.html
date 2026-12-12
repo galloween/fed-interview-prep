@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>34 · Testing strategy and Storybook</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 34</span><!--/crumbs--> · answers question 16 ("How do you test reusable components with Storybook?")</p>
+<h1>Testing strategy: pyramid vs trophy, Testing Library, MSW, Storybook</h1>
+<p><strong>Today's win:</strong> you can lay out a test strategy for a component library and a product app (what to test at which level, with which tool, and why), and you can write a Storybook story whose <code>play</code> function is a real interaction test with accessibility checks, run in CI through Vitest. You can also translate any Jasmine/Karma test you have written into Vitest/Jest syntax without thinking.</p>
+<p class="muted">Time: about 40 minutes. Primary sources: <a href="https://storybook.js.org/docs/writing-tests">Storybook: How to test UIs with Storybook</a> (docs for Storybook 11), <a href="https://testing-library.com/docs/guiding-principles">Testing Library: guiding principles</a>, <a href="https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications">Kent C. Dodds: the Testing Trophy</a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>.</p>
+
+<p class="note">Version check (December 2026, from npm and the docs): Storybook 11.0, Vitest 5.1, MSW 3.0, Playwright 1.65, React Testing Library 16.3. Two things moved recently and interviewers notice if you are out of date: <strong><code>@storybook/test-runner</code> is incompatible with Storybook 11</strong>; story tests now run through <strong><code>@storybook/addon-vitest</code></strong> (<a href="https://storybook.js.org/docs/releases/migration-guide">migration guide</a>). And <strong>CSF 4</strong> (formerly "CSF Next" / factories) is the recommended story format in Storybook 11, while CSF 3 still works.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Test pyramid</dt><dd>Many fast unit tests, fewer integration tests, few slow end-to-end tests (<a href="https://martinfowler.com/articles/practical-test-pyramid.html">Ham Vocke on martinfowler.com: The Practical Test Pyramid</a>).</dd>
+<dt>Testing trophy</dt><dd>Kent C. Dodds' re-weighting for UI code: static analysis at the base, then unit, a <strong>large integration layer</strong>, and a thin E2E top. Slogan (from Guillermo Rauch): "Write tests. Not too many. Mostly integration." (<a href="https://kentcdodds.com/blog/the-testing-trophy-and-testing-classifications">source</a>).</dd>
+<dt>Integration test <span class="d">(front-end meaning)</span></dt><dd>Render a real component tree with its real children and hooks, mock only the network boundary, drive it like a user.</dd>
+<dt>Contract test</dt><dd>Verifies that a consumer's expectations of an API match the provider (consumer-driven contracts, e.g. Pact), or that a federated module's exposed props did not change. Catches integration drift without full E2E.</dd>
+<dt>Visual regression test</dt><dd>Pixel or DOM snapshot of a rendered story compared with an approved baseline (Chromatic, Playwright screenshots).</dd>
+<dt>Testing Library</dt><dd>"The more your tests resemble the way your software is used, the more confidence they can give you." Query by role, label and text, not by CSS class or component internals (<a href="https://testing-library.com/docs/guiding-principles">guiding principles</a>).</dd>
+<dt>MSW <span class="d">(Mock Service Worker)</span></dt><dd>Intercepts requests at the network level (a Service Worker in the browser, request interception in Node), so the same handlers serve unit tests, Storybook and local dev, and your real <code>fetch</code>/Axios/TanStack Query code runs unchanged (<a href="https://mswjs.io/docs/">MSW docs</a>).</dd>
+<dt>Story, args, CSF</dt><dd>A story is one rendered state of a component; <em>args</em> are its inputs (props), editable through <em>controls</em>; CSF (Component Story Format) is the ES-module format stories are written in (<a href="https://storybook.js.org/docs/api/csf">CSF API</a>).</dd>
+<dt>Play function</dt><dd>Code attached to a story that runs after render and interacts with it (<code>userEvent</code>) and asserts (<code>expect</code>). That turns a story into an interaction test (<a href="https://storybook.js.org/docs/writing-tests/interaction-testing">interaction testing</a>).</dd>
+<dt>a11y addon</dt><dd><code>@storybook/addon-a11y</code> runs axe-core checks on every story; <code>parameters.a11y.test: 'error' | 'todo' | 'off'</code> decides whether violations fail the run (<a href="https://storybook.js.org/docs/writing-tests/accessibility-testing">accessibility testing</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The mental model: confidence per unit of cost</h2>
+<div class="plain"><p>A test buys confidence and costs time: to write, to run and to repair when it breaks. A <strong>strategy</strong> is deciding where that money goes.</p><p><strong>Unit</strong>: one piece alone. <strong>Integration</strong>: several real pieces together. <strong>End-to-end</strong>: the whole running system, the way a customer meets it.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 300" width="100%" role="img" aria-label="Left: test pyramid with a wide unit base, narrower integration and a small end-to-end tip. Right: testing trophy with a small static base, small unit layer, wide integration middle and small end-to-end top." style="min-width:620px">
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <polygon points="190,30 240,100 140,100"/>
+    <polygon points="140,105 240,105 285,180 95,180"/>
+    <polygon points="95,185 285,185 340,270 40,270"/>
+    <rect x="530" y="30" width="80" height="45" rx="6"/>
+    <rect x="455" y="80" width="230" height="95" rx="12"/>
+    <rect x="510" y="180" width="120" height="40" rx="6"/>
+    <rect x="470" y="225" width="200" height="45" rx="6"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="13" text-anchor="middle">
+    <text x="190" y="88">E2E</text><text x="190" y="148">integration</text><text x="190" y="232">unit</text>
+    <text x="570" y="58">E2E</text><text x="570" y="122">integration</text><text x="570" y="142" style="fill:var(--muted)" font-size="11">(RTL, Storybook play, MSW)</text>
+    <text x="570" y="205">unit</text><text x="570" y="252">static (TS, ESLint)</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="13" text-anchor="middle"><text x="190" y="295">Pyramid: by speed and isolation</text><text x="570" y="295">Trophy: by confidence per cost</text></g>
+  <g style="fill:var(--muted)" font-size="11" text-anchor="start"><text x="345" y="45">slower, costlier,</text><text x="345" y="60">more realistic</text><text x="345" y="255">faster, cheaper,</text><text x="345" y="270">more isolated</text></g>
+</svg>
+</div>
+<figcaption>Both shapes agree on the extremes; they disagree on the middle. For UI code, where most bugs are in how pieces fit together, the trophy argues the bulk of tests should render real component trees with only the network mocked.</figcaption>
+</figure>
+<table>
+<tr><th>Level</th><th>What it proves</th><th>Typical tools</th><th>Mock</th></tr>
+<tr><td>Static</td><td>Types line up, no obvious mistakes</td><td>TypeScript strict, ESLint (incl. hooks rules, boundaries)</td><td>Nothing</td></tr>
+<tr><td>Unit</td><td>A pure function or hook behaves</td><td>Vitest/Jest/Jasmine</td><td>Collaborators</td></tr>
+<tr><td>Component / integration</td><td>A component tree works as a user sees it</td><td>Testing Library, Storybook play functions, Angular <code>TestBed</code> + harnesses</td><td>Network only (MSW)</td></tr>
+<tr><td>Visual</td><td>Nothing moved that should not have</td><td>Chromatic, Playwright <code>toHaveScreenshot</code></td><td>Network, time, fonts</td></tr>
+<tr><td>Accessibility</td><td>Automated WCAG checks (a subset; manual testing still needed)</td><td>axe via Storybook a11y addon, <code>@axe-core/playwright</code></td><td>-</td></tr>
+<tr><td>Contract</td><td>Consumer and provider agree on the API shape</td><td>Pact, schema validation (OpenAPI/Zod, <a href="0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>)</td><td>The other side</td></tr>
+<tr><td>E2E</td><td>Critical journeys work in a real browser against a real-ish backend</td><td>Playwright, Cypress</td><td>As little as possible</td></tr>
+</table>
+
+<h3>Test doubles: the words for "fake thing"</h3>
+<table>
+<tr><th>Double</th><th>What it does</th><th>Example</th><th>Vitest</th></tr>
+<tr><td>Dummy</td><td>fills a parameter, never used</td><td>an unused logger</td><td><code>{} as Logger</code></td></tr>
+<tr><td>Stub</td><td>returns canned answers</td><td><code>getRate</code> always 1.17</td><td><code>vi.fn().mockReturnValue(1.17)</code></td></tr>
+<tr><td>Spy</td><td>records how it was called</td><td>was <code>onChange</code> called with 1250?</td><td><code>vi.fn()</code>, <code>vi.spyOn</code></td></tr>
+<tr><td>Mock</td><td>is told the expected calls and verifies them</td><td>"<code>post</code> must be called once with this"</td><td><code>vi.fn()</code> plus assertions</td></tr>
+<tr><td>Fake</td><td>a working but simplified implementation</td><td>in-memory repository</td><td>a small class</td></tr>
+</table>
+<details class="ask example"><summary>stub and spy in one test</summary><pre><code>const getRate = vi.fn().mockReturnValue(2);   // stub: canned answer
+const onChange = vi.fn();                     // spy: records calls
+
+onChange(getRate() * 100);
+expect(onChange).toHaveBeenCalledWith(200);</code></pre></details>
+<p class="note">Taxonomy from <a href="https://martinfowler.com/bliki/TestDouble.html">Fowler: TestDouble</a> and <a href="https://martinfowler.com/articles/mocksArentStubs.html">Mocks Aren't Stubs</a>. In everyday speech (and in tool names) "mock" often means any of them.</p>
+<details class="ask"><summary>Stub or mock: what is the real difference?</summary><p>A stub feeds your code an answer and you then check the <em>result</em> (state verification). A mock carries expectations and you check the <em>calls</em> (behaviour verification). Call checks couple the test to how the code works, so prefer checking results unless the call itself is the outcome, such as "a payment was sent".</p></details>
+<details class="ask"><summary>Is 100% coverage a good goal?</summary><p>No. Coverage shows which lines ran, not whether anything was checked. Chasing the last part buys brittle tests; Kent C. Dodds notes diminishing returns well above roughly 70%, and says himself the figure is made up (<a href="https://kentcdodds.com/blog/write-tests">Write tests</a>). Cover risky logic thoroughly, especially money.</p></details>
+<details class="ask"><summary>What should you not test?</summary><p>The framework, private methods, and implementation details such as internal state or CSS class names. If a refactor that keeps behaviour breaks the test, the test is looking at the wrong thing.</p></details>
+
+<h2 id="rtl"><span class="secno">3. </span>Testing Library in one screen</h2>
+<p>Query priority, from the <a href="https://testing-library.com/docs/queries/about">docs</a>: <code>getByRole</code> (with <code>{ name }</code>) → <code>getByLabelText</code> → <code>getByPlaceholderText</code> → <code>getByText</code> → <code>getByDisplayValue</code> → <code>getByAltText</code>/<code>getByTitle</code> → <code>getByTestId</code> last. <code>getBy</code> throws if absent, <code>queryBy</code> returns <code>null</code> (for "is not there"), <code>findBy</code> returns a promise that retries (default 1000 ms) for things that appear asynchronously. Using role queries doubles as a cheap accessibility check: if you cannot find the button by role and name, neither can a screen reader (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</p>
+<div class="angular"><p>Angular ↔ testing: Testing Library has an Angular flavour (<a href="https://testing-library.com/docs/angular-testing-library/intro">@testing-library/angular</a>) that wraps <code>TestBed</code>, and Angular Material's component harnesses follow the same "test through the public surface" idea. Since Angular 21 the CLI's default unit-test runner for new projects is Vitest; Karma is deprecated upstream and remains a choice (<a href="https://angular.dev/guide/testing/migrating-to-vitest">angular.dev: migrating to Vitest</a>). The syntax map is in <a href="#mapping">section <span data-sec="mapping">7</span></a>. For Storybook, Angular ≥ 21 projects can use <code>@storybook/angular-vite</code>, which is what unlocks the Vitest addon; the webpack-based <code>@storybook/angular</code> still exists (<a href="https://storybook.js.org/docs/get-started/frameworks/angular">Storybook for Angular</a>).</p></div>
+
+<div class="plain"><p><strong>Testing Library</strong>: find things the way a person would ("the button called Send"), then do what a person would do.</p></div>
+<table>
+<tr><th>Query</th><th>Element present</th><th>Absent</th><th>Several matches</th><th>Waits?</th></tr>
+<tr><td><code>getBy…</code></td><td>returns it</td><td>throws</td><td>throws</td><td>no</td></tr>
+<tr><td><code>queryBy…</code></td><td>returns it</td><td><code>null</code></td><td>throws</td><td>no</td></tr>
+<tr><td><code>findBy…</code></td><td>resolves with it</td><td>rejects after timeout</td><td>rejects</td><td>yes</td></tr>
+<tr><td><code>getAllBy…</code></td><td>array</td><td>throws</td><td>array</td><td>no</td></tr>
+</table>
+<details class="ask"><summary><code>fireEvent</code> or <code>userEvent</code>?</summary><code>fireEvent</code> dispatches one DOM event. <code>userEvent</code> performs the whole interaction (focus, key presses, input) and refuses impossible ones, such as typing into a disabled field, so it is closer to a real user (<a href="https://testing-library.com/docs/user-event/intro">user-event docs</a>).</details>
+<details class="ask"><summary>Why does my test need <code>await findBy…</code> here but not there?</summary><p>Anything that appears after a promise, timer or request is not in the DOM yet on the next line. <code>findBy</code> retries until it appears; <code>getBy</code> looks once.</p></details>
+<details class="ask example"><summary>getBy, queryBy, findBy</summary><pre><code>screen.getByText('Saved');                       // throws now if absent
+expect(screen.queryByText('Saved')).toBeNull();  // the way to assert absence
+await screen.findByText('Saved');                // retries until it appears</code></pre></details>
+<p class="muted"><strong>Quick reminder:</strong> <code>await</code> and promises: <a href="0002-promises-async-await.html#model">promises and async/await (lesson <span data-ln="0002">8</span>)</a>. "By role" queries rely on accessible names, see <a href="0014-accessibility.html#role-name-state">role, name and state (lesson <span data-ln="0014">16</span>)</a>.</p>
+
+<h2 id="storybook"><span class="secno">4. </span>Storybook as a test bench for reusable components</h2>
+<p>For a design-system component the story file <em>is</em> the specification: one story per meaningful state (default, disabled, loading, error, long text, RTL, dark theme), each rendered in isolation with controlled args. From Storybook's docs, that one file feeds several kinds of test (<a href="https://storybook.js.org/docs/writing-tests">writing tests</a>):</p>
+<ul>
+<li><strong>Render (smoke) tests:</strong> every story is a test that fails if rendering throws.</li>
+<li><strong>Interaction tests:</strong> the <code>play</code> function clicks and types through <code>userEvent</code> and asserts with <code>expect</code>, both from <code>storybook/test</code>; <code>fn()</code> spies on callback args.</li>
+<li><strong>Accessibility tests:</strong> the a11y addon runs axe on each story; with the Vitest addon, violations fail CI when <code>parameters.a11y.test</code> is <code>'error'</code>.</li>
+<li><strong>Visual tests:</strong> Chromatic snapshots every story and diffs against approved baselines (<a href="https://storybook.js.org/docs/writing-tests/visual-testing">visual testing</a>).</li>
+<li><strong>Reuse elsewhere:</strong> portable stories (<code>composeStories</code>) let unit tests and Playwright reuse story setup (<a href="https://storybook.js.org/docs/writing-tests/integrations/stories-in-unit-tests">stories in unit tests</a>).</li>
+</ul>
+<p>How it runs: <code>@storybook/addon-vitest</code> turns stories into Vitest tests, by default in Vitest browser mode with Playwright's Chromium; you run them in the Storybook UI's testing widget or in CI with something like <code>vitest --project=storybook</code>. It requires a Vite-based Storybook framework (<code>react-vite</code>, <code>nextjs-vite</code>, <code>angular-vite</code> …); webpack projects are told to migrate to Vite (<a href="https://storybook.js.org/docs/writing-tests/integrations/vitest-addon">Vitest addon</a>). Storybook 11 lists Vitest 4.0 as the minimum for the addon.</p>
+
+<div class="plain"><p>A <strong>story</strong> is one frozen pose of a component ("disabled, with a long value"). <strong>Args</strong> set the pose. A <strong>play function</strong> is a small robot user that then clicks and types.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 230" width="100%" role="img" aria-label="One story file feeds smoke tests, interaction tests, accessibility checks, visual regression and documentation." style="min-width:590px">
+<defs><marker id="g29s-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g29s-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g29s-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="80" width="200" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="120" y="100" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">AmountInput.stories</text>
+<path d="M20,109 H220" style="stroke:var(--rule)"/>
+<text x="120" y="126" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">args = a state</text>
+<text x="120" y="143" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">play = a scenario</text>
+<rect x="420" y="8" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="495" y="28" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">smoke test</text>
+<text x="590" y="30" text-anchor="start" font-size="11.5" style="fill:var(--muted)">does it render?</text>
+<path d="M220,115 L417,25" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29s-arr)"/>
+<rect x="420" y="52" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="495" y="72" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">interaction test</text>
+<text x="590" y="74" text-anchor="start" font-size="11.5" style="fill:var(--muted)">does play pass?</text>
+<path d="M220,115 L417,69" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29s-arr)"/>
+<rect x="420" y="96" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="495" y="116" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">a11y check</text>
+<text x="590" y="118" text-anchor="start" font-size="11.5" style="fill:var(--muted)">axe finds nothing?</text>
+<path d="M220,115 L417,113" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29s-arr)"/>
+<rect x="420" y="140" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="495" y="160" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">visual test</text>
+<text x="590" y="162" text-anchor="start" font-size="11.5" style="fill:var(--muted)">looks unchanged?</text>
+<path d="M220,115 L417,157" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29s-arr)"/>
+<rect x="420" y="184" width="150" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="495" y="204" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">docs page</text>
+<text x="590" y="206" text-anchor="start" font-size="11.5" style="fill:var(--muted)">how to use it</text>
+<path d="M220,115 L417,201" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29s-arr)"/>
+</svg>
+</div>
+<figcaption>Write the state once, check it five ways.</figcaption>
+</figure>
+<details class="ask"><summary>What makes a component hard to put in Storybook?</summary><p>It fetches its own data, reads a global store or needs many providers. That is a design signal: pass data and callbacks in (<a href="0026-solid-and-principles.html#dip">DIP</a>, <a href="0027-design-patterns.html#container">container/presentational</a>).</p></details>
+<details class="ask"><summary>How many stories are enough?</summary><p>One per state that looks or behaves differently, not one per prop combination. Start with default, disabled, loading, error, empty and extreme content.</p></details>
+
+<h2 id="tiers"><span class="secno">5. </span>Code, from trivial to advanced</h2>
+<p>The component under test: a reusable <code>AmountInput</code> (currency-aware money field) from a fintech design system. Props: <code>currency</code>, <code>value</code> (minor units), <code>onChange</code>, <code>max</code>, <code>label</code>, <code>disabled</code>.</p>
+
+<h3><span class="tier t1">Trivial</span>Stories with args (CSF 3, the format most codebases still use)</h3>
+<pre><code>// AmountInput.stories.tsx
+import type { Meta, StoryObj } from '@storybook/react-vite';
+import { fn } from 'storybook/test';
+import { AmountInput } from './AmountInput';
+
+const meta = {
+  component: AmountInput,
+  args: { label: 'Amount', currency: 'GBP', value: 0, onChange: fn() },   // fn(): a spy shown in the Actions panel
+  argTypes: { currency: { control: 'select', options: ['GBP', 'EUR', 'JPY'] } },
+} satisfies Meta&lt;typeof AmountInput&gt;;
+export default meta;
+
+type Story = StoryObj&lt;typeof meta&gt;;
+
+export const Default: Story = {};
+export const Yen: Story = { args: { currency: 'JPY', value: 1500 } };        // zero-decimal currency
+export const Disabled: Story = { args: { disabled: true, value: 12_345 } };
+export const OverLimit: Story = { args: { value: 600_00, max: 500_00 } };    // shows the error state</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>The same stories in CSF 4, with a play function (interaction test)</h3>
+<pre><code>// .storybook/preview.ts
+import { definePreview } from '@storybook/react-vite';
+import a11yAddon from '@storybook/addon-a11y';
+
+export default definePreview({
+  addons: [a11yAddon()],
+  parameters: { a11y: { test: 'error' } },     // axe violations fail the test run
+});
+
+// AmountInput.stories.tsx
+import { expect, fn } from 'storybook/test';
+import preview from '../../.storybook/preview';
+import { AmountInput } from './AmountInput';
+
+const meta = preview.meta({
+  component: AmountInput,
+  args: { label: 'Amount', currency: 'GBP', value: 0, onChange: fn() },
+});
+
+export const TypesAnAmount = meta.story({
+  play: async ({ args, canvas, userEvent }) =&gt; {
+    const input = canvas.getByRole('textbox', { name: 'Amount' });
+    await userEvent.type(input, '12.50');
+    await expect(args.onChange).toHaveBeenLastCalledWith(1250);         // minor units, never floats
+    await expect(input).toHaveAccessibleDescription(/GBP/);
+  },
+});
+
+export const RejectsOverLimit = meta.story({
+  args: { max: 100_00 },
+  play: async ({ canvas, userEvent, step }) =&gt; {
+    await step('type more than the limit', async () =&gt; {
+      await userEvent.type(canvas.getByRole('textbox', { name: 'Amount' }), '250');
+    });
+    await expect(canvas.getByRole('alert')).toHaveTextContent(/maximum is £100\.00/i);
+    await expect(canvas.getByRole('textbox', { name: 'Amount' })).toHaveAttribute('aria-invalid', 'true');
+  },
+});</code></pre>
+<p>Notes: <code>userEvent</code> comes from the play context (or <code>storybook/test</code>), and both <code>userEvent</code> calls and <code>expect</code> should be awaited so the Interactions panel can step through them; <code>step</code> groups interactions in that panel. Shapes from <a href="https://storybook.js.org/docs/writing-stories/play-function">play function</a> and <a href="https://storybook.js.org/docs/writing-tests/interaction-testing">interaction testing</a> docs; preview addon registration follows the CSF 4 <code>definePreview</code> pattern (check the exact addon import for your version in the <a href="https://storybook.js.org/docs/writing-tests/accessibility-testing">a11y docs</a>).</p>
+
+<details class="ask"><summary>Why does the story pass <code>fn()</code> and not a plain empty function?</summary><code>fn()</code> is a spy: it records calls, so <code>play</code> can assert what the component emitted and the Actions panel can show it.</details>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 190" width="100%" role="img" aria-label="Where the replacement happens: your component calls your data code, which calls fetch; MSW intercepts the request at the network edge, so only the server is replaced." style="min-width:590px">
+<defs><marker id="g29m-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g29m-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g29m-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="10" y="50" width="125" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="72.5" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">component</text>
+<path d="M10,79 H135" style="stroke:var(--rule)"/>
+<text x="72.5" y="96" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">real</text>
+<path d="M135,76 H159" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29m-arr)"/>
+<rect x="162" y="50" width="125" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="224.5" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">query / service</text>
+<path d="M162,79 H287" style="stroke:var(--rule)"/>
+<text x="224.5" y="96" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">real</text>
+<path d="M287,76 H311" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29m-arr)"/>
+<rect x="314" y="50" width="125" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="376.5" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">fetch</text>
+<path d="M314,79 H439" style="stroke:var(--rule)"/>
+<text x="376.5" y="96" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">real</text>
+<path d="M439,76 H463" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g29m-arr)"/>
+<rect x="466" y="50" width="125" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="528.5" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">MSW handler</text>
+<path d="M466,79 H591" style="stroke:var(--ok)"/>
+<text x="528.5" y="96" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">stands in</text>
+<rect x="618" y="50" width="125" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="680.5" y="70" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">server</text>
+<path d="M618,79 H743" style="stroke:var(--rule)"/>
+<text x="680.5" y="96" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">not run</text>
+<text x="380" y="135" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">Replace as far out as you can: everything to the left of MSW is exercised for real.</text>
+</svg>
+</div>
+<figcaption>MSW swaps only the far end of the wire.</figcaption>
+</figure>
+
+<h3><span class="tier t2">Intermediate</span>An integration test with Testing Library + MSW (Vitest)</h3>
+<pre><code>// mocks/handlers.ts  (shared by tests, Storybook and local dev)
+import { http, HttpResponse } from 'msw/http';      // MSW 3 entrypoint; root 'msw' still re-exports
+
+export const handlers = [
+  http.get('/api/fx/quote', ({ request }) =&gt; {
+    const to = new URL(request.url).searchParams.get('to');
+    return HttpResponse.json({ rate: to === 'EUR' ? 1.17 : 1, expiresAt: Date.now() + 30_000 });
+  }),
+];
+
+// vitest.setup.ts
+import { afterAll, afterEach, beforeAll } from 'vitest';
+import { setupServer } from 'msw/node';
+import { handlers } from './mocks/handlers';
+export const server = setupServer(...handlers);
+beforeAll(() =&gt; server.listen({ onUnhandledRequest: 'error' }));   // unmocked call = failing test
+afterEach(() =&gt; server.resetHandlers());
+afterAll(() =&gt; server.close());
+
+// ExchangeForm.test.tsx
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw/http';
+import { server } from '../vitest.setup';
+
+test('shows the quote, then an error state when the quote service fails', async () =&gt; {
+  const user = userEvent.setup();
+  render(&lt;ExchangeForm from="GBP" /&gt;);
+  await user.selectOptions(screen.getByRole('combobox', { name: 'To' }), 'EUR');
+  expect(await screen.findByText(/1 GBP = 1\.17 EUR/)).toBeInTheDocument();
+
+  server.use(http.get('/api/fx/quote', () =&gt; HttpResponse.json({ code: 'MARKET_CLOSED' }, { status: 503 })));
+  await user.click(screen.getByRole('button', { name: 'Refresh quote' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/quotes are unavailable/i);
+});</code></pre>
+<p>Handler and lifecycle shapes from the <a href="https://mswjs.io/docs/quick-start">MSW quick start</a>. MSW 3.0 (released September 2026) is ESM-only, requires Node 22+ and documents the <code>msw/http</code> entrypoint (<a href="https://github.com/mswjs/msw/releases">MSW releases</a>). In Storybook, <code>msw-storybook-addon</code> loads the same handlers into the browser worker; its per-story override API differs between CSF 3 (<code>parameters.msw</code>) and CSF 4 (<code>beforeEach({ msw })</code>), so follow <a href="https://github.com/mswjs/msw-storybook-addon">its README</a> for your versions.</p>
+
+<details class="ask"><summary>Why <code>server.resetHandlers()</code> after each test?</summary><code>server.use</code> adds a temporary override. Without the reset, the 503 from one test leaks into the next and results depend on test order.</details>
+<details class="ask"><summary>Your mocks pass but production fails. Why, and what closes the gap?</summary><p>The handlers encode your belief about the API. Generate or validate them against the contract, add consumer contract tests, and keep a few end-to-end journeys on a real backend.</p></details>
+
+<h3><span class="tier t3">Advanced</span>Run story tests in CI, plus visual tests, plus reuse in unit tests</h3>
+<pre><code>// vitest.config.ts (excerpt: generated by `npx storybook add @storybook/addon-vitest`)
+import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
+import { playwright } from '@vitest/browser-playwright';
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    projects: [
+      { extends: true, test: { name: 'unit', environment: 'jsdom', setupFiles: ['./vitest.setup.ts'] } },
+      {
+        extends: true,
+        plugins: [storybookTest({ configDir: '.storybook' })],
+        test: { name: 'storybook', browser: { enabled: true, headless: true, provider: playwright(), instances: [{ browser: 'chromium' }] } },
+      },
+    ],
+  },
+});
+
+// package.json
+// "test": "vitest", "test-storybook": "vitest --project=storybook", "chromatic": "chromatic --exit-zero-on-changes"
+
+// Reusing a CSF 3 story in a plain unit test (portable stories)
+import { composeStories } from '@storybook/react-vite';
+import * as stories from './AmountInput.stories';
+const { OverLimit } = composeStories(stories);
+
+test('over-limit story renders the error', async () =&gt; {
+  await OverLimit.run();                                  // renders with decorators, args and play
+  expect(screen.getByRole('alert')).toBeVisible();
+});</code></pre>
+<p>The generated config differs a little between versions (the provider import changed with Vitest 4); let <code>storybook add</code> write it rather than copying by hand. The CI pipeline then has three story-driven gates: interaction + a11y (Vitest project), visual (Chromatic or Playwright screenshots on the built Storybook), and coverage from stories (<a href="https://storybook.js.org/docs/writing-tests/in-ci">testing in CI</a>).</p>
+
+<h2 id="strategy"><span class="secno">6. </span>A strategy you can say out loud</h2>
+<details class="ask example"><summary>a table-driven test for money logic</summary><pre><code>it.each([
+  ['12.34', 1234],
+  ['0.05', 5],
+  ['7', 700],
+])('parses %s into %i minor units', (text, minor) =&gt; {
+  expect(toMinor(text)).toBe(minor);
+});</code></pre></details>
+<table>
+<tr><th>Surface</th><th>Most tests at</th><th>Why</th></tr>
+<tr><td>Design-system component</td><td>Stories with play functions + a11y + visual</td><td>Many states, many consumers; visual drift is the main risk; the stories double as documentation</td></tr>
+<tr><td>Pure logic (money maths, validators, reducers, selectors)</td><td>Unit, table-driven, property-based for edge cases</td><td>Cheap, exhaustive, fast</td></tr>
+<tr><td>Feature screen (exchange, transfer)</td><td>Integration with RTL/TestBed + MSW</td><td>Bugs live in the wiring: loading, error, retry, empty states</td></tr>
+<tr><td>Critical journeys (sign in, send money, card freeze)</td><td>A handful of Playwright E2E against a seeded environment</td><td>Proves the deployed system; keep them few because they are slow and flaky by nature</td></tr>
+<tr><td>Service boundaries, federated modules</td><td>Contract tests, schema validation</td><td>Catch drift between independently deployed parts (<a href="0028-frontend-architecture-at-scale.html#mfe">lesson <span data-ln="0028">33</span></a>)</td></tr>
+</table>
+<p><strong>Playwright vs Cypress</strong>, briefly: Playwright drives Chromium, Firefox and WebKit out of process, has auto-waiting locators, parallel workers and trace viewer, and is free to parallelise; Cypress runs in the browser alongside your app, has an excellent interactive runner, and parallelisation and recording are tied to its cloud service. Either is a defensible answer; Playwright is the more common default for new projects in 2026, and Vitest browser mode uses it under the hood (<a href="https://playwright.dev/docs/intro">Playwright docs</a>).</p>
+<p><strong>Flakiness rules:</strong> no fixed sleeps (use <code>findBy</code>/auto-waiting); control time (<code>vi.useFakeTimers()</code>, fixed dates), randomness and network (MSW); isolate data per test; quarantine and fix flaky tests rather than retrying forever.</p>
+
+<details class="ask"><summary>A test passes alone and fails in the suite. What do you check?</summary><p>Shared state: module singletons, handlers or spies not restored, fake timers left installed, storage not cleared, or an un-awaited promise finishing inside the next test.</p></details>
+<details class="ask example"><summary>cleaning up shared state</summary><pre><code>afterEach(() =&gt; {
+  vi.useRealTimers();      // undo fake timers
+  vi.restoreAllMocks();    // undo spies
+  server.resetHandlers();  // undo per-test MSW overrides
+  localStorage.clear();
+});</code></pre></details>
+<details class="ask"><summary>E2E tests are flaky and slow the team. What do you do?</summary><p>Count them: most probably check things a cheaper level could. Keep the critical journeys, seed data per test, remove sleeps, quarantine flaky ones with an owner and a deadline.</p></details>
+<details class="ask"><summary>What runs on each pull request, and what nightly?</summary><p>On each PR: static checks, unit, integration and story tests for affected projects, plus a short smoke E2E. Nightly or before release: the broad cross-browser E2E and slow suites (<a href="0028-frontend-architecture-at-scale.html#delivery">CI/CD, lesson <span data-ln="0028">33</span></a>).</p></details>
+
+<h2 id="mapping"><span class="secno">7. </span>Jasmine/Karma ↔ Vitest/Jest cheat sheet</h2>
+<table>
+<tr><th>Jasmine (Karma)</th><th>Vitest (Jest is the same with <code>jest.</code>)</th></tr>
+<tr><td><code>describe</code>, <code>it</code>, <code>beforeEach</code>, <code>afterEach</code></td><td>Same (Vitest needs imports or <code>globals: true</code>)</td></tr>
+<tr><td><code>jasmine.createSpy('cb')</code></td><td><code>vi.fn()</code></td></tr>
+<tr><td><code>spyOn(svc, 'load').and.returnValue(of(x))</code></td><td><code>vi.spyOn(svc, 'load').mockReturnValue(of(x))</code></td></tr>
+<tr><td><code>.and.callFake(fn)</code> / <code>.and.throwError(e)</code></td><td><code>.mockImplementation(fn)</code> / <code>.mockImplementation(() =&gt; { throw e; })</code></td></tr>
+<tr><td><code>.and.resolveTo(v)</code> / <code>.and.rejectWith(e)</code></td><td><code>.mockResolvedValue(v)</code> / <code>.mockRejectedValue(e)</code></td></tr>
+<tr><td><code>spy.calls.count()</code>, <code>spy.calls.mostRecent().args</code></td><td><code>spy.mock.calls.length</code>, <code>spy.mock.lastCall</code></td></tr>
+<tr><td><code>jasmine.objectContaining({...})</code>, <code>jasmine.any(Number)</code></td><td><code>expect.objectContaining({...})</code>, <code>expect.any(Number)</code></td></tr>
+<tr><td><code>jasmine.clock().install(); jasmine.clock().tick(300)</code></td><td><code>vi.useFakeTimers(); vi.advanceTimersByTime(300)</code></td></tr>
+<tr><td><code>await expectAsync(p).toBeRejectedWithError(/x/)</code></td><td><code>await expect(p).rejects.toThrow(/x/)</code></td></tr>
+<tr><td><code>toBeTrue()</code>, <code>toHaveBeenCalledOnceWith(a)</code></td><td><code>toBe(true)</code>, <code>toHaveBeenCalledExactlyOnceWith(a)</code> (<a href="https://vitest.dev/api/expect">Vitest</a>) or <code>toHaveBeenCalledTimes(1)</code> + <code>toHaveBeenCalledWith(a)</code></td></tr>
+<tr><td>Real browser via Karma launcher</td><td>jsdom/happy-dom by default; real browser via Vitest browser mode (Playwright provider)</td></tr>
+<tr><td>Angular <code>fakeAsync</code> + <code>tick</code></td><td>Still works with zone-based tests; with Vitest/zoneless prefer fake timers + <code>await fixture.whenStable()</code></td></tr>
+</table>
+<p>The same debounce test written both ways is in <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>; the vocabulary maps one to one, so say "I'm fluent in Jasmine; the Vitest equivalents are mechanical" in the interview.</p>
+
+<h2 id="quiz"><span class="secno">8. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. Which query should a Testing Library test reach for first?</p>
+<button>getByTestId with a stable data attribute</button>
+<button data-correct>getByRole with the accessible name option</button>
+<button>querySelector with a BEM class selector</button>
+<button>getByText with the exact visible string</button>
+<div class="why">Role + name is top of the documented priority list and mirrors how assistive technology finds elements. Test ids are the last resort.</div></div>
+
+<div class="q"><p>2. In Storybook 11, what runs interaction and accessibility story tests in CI?</p>
+<button>The legacy standalone test-runner, run via npx</button>
+<button>Karma with a custom Storybook launcher plugin</button>
+<button>Chromatic alone, replacing all other test types</button>
+<button data-correct>The Vitest addon, via Vitest's browser mode</button>
+<div class="why">The test-runner is incompatible with Storybook 11; the Vitest addon turns stories into Vitest tests and runs them in a real browser via Playwright.</div></div>
+
+<div class="q"><p>3. Why mock the network with MSW instead of mocking the fetch module?</p>
+<button data-correct>Your real data-fetching code runs unchanged in tests</button>
+<button>It makes every test run without async code</button>
+<button>It records real production traffic for later replays</button>
+<button>It removes the need for error-state test cases</button>
+<div class="why">MSW intercepts at the request level, so fetch, Axios, TanStack Query or Apollo code is exercised as in production, and the same handlers serve Storybook and dev.</div></div>
+
+<div class="q"><p>4. A story sets <code>parameters.a11y.test</code> to <code>'todo'</code>. What happens on a violation?</p>
+<button>The whole Storybook build fails at once</button>
+<button data-correct>It shows warnings, yet the tests pass</button>
+<button>The Vitest addon skips that story entirely</button>
+<button>Axe fixes the violation in the DOM</button>
+<div class="why"><code>'todo'</code> reports violations as warnings; <code>'error'</code> fails the test in the UI and CI; <code>'off'</code> skips the automated check.</div></div>
+
+<div class="q"><p>5. The testing trophy puts most of the effort into which layer?</p>
+<button>Static analysis with linters and type checks</button>
+<button>Isolated unit tests with dependencies all mocked</button>
+<button data-correct>Integration tests with only the network mocked</button>
+<button>End-to-end browser tests run against live production</button>
+<div class="why">"Write tests. Not too many. Mostly integration." Integration tests give the most confidence per unit of cost for UI code.</div></div>
+
+<h2 id="answer"><span class="secno">9. </span>Your spoken answer (2 minutes)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="q16">
+<p>"For a reusable component I treat the story file as the spec. I write one story per meaningful state: default, disabled, loading, error, edge data like long labels or zero-decimal currencies, plus theme and RTL variants, with args so each state is explicit and controllable.</p>
+<p>Then the stories become tests. Every story is a smoke test. For behaviour I add <strong>play functions</strong>: they use <code>userEvent</code> and <code>expect</code> from <code>storybook/test</code> to type, click and assert, and callback args are <code>fn()</code> spies so I can assert the component emitted the right value. The <strong>a11y addon</strong> runs axe on every story, set to fail on violations. <strong>Visual regression</strong> with Chromatic or Playwright screenshots catches styling drift across all consumers. In Storybook 11 all of that runs through the <strong>Vitest addon</strong> in a real browser, locally in the Storybook UI and in CI with <code>vitest --project=storybook</code>; the old test-runner is gone. Network-dependent components get <strong>MSW</strong> handlers, shared with unit tests.</p>
+<p>Around that, the wider strategy follows the testing trophy: strict TypeScript and lint at the base, unit tests for pure logic, most effort in integration tests with Testing Library and MSW that query by role and label the way users do, and a few Playwright E2E tests for critical journeys. Finally I make it a CI gate: interaction, a11y and visual checks on every PR that touches the library, so a design-system change cannot silently break twenty consuming teams."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"Isn't a Storybook interaction test just a duplicate of an RTL test?"</summary>
+<p>They overlap on purpose, but the story version runs in a real browser, is visible and debuggable step by step in the Interactions panel, is reviewed by designers, and is the same artefact used for visual and a11y checks. Many teams therefore write component tests <em>as</em> stories and keep RTL for feature-level integration tests, or reuse stories in RTL with <code>composeStories</code>.</p></details>
+<details><summary>"What does automated accessibility testing not catch?"</summary>
+<p>axe catches a meaningful share of issues (missing names, contrast, invalid ARIA) but not whether focus order makes sense, whether announcements are helpful, keyboard traps in complex widgets, or cognitive load. Pair it with keyboard-only and screen-reader passes on key flows (<a href="0014-accessibility.html">lesson <span data-ln="0014">16</span></a>).</p></details>
+<details><summary>"How do you keep visual tests from becoming noise?"</summary>
+<p>Stable inputs: fixed fonts, disabled animations, mocked dates and network, deterministic data; snapshot per story rather than whole pages; review diffs as part of the PR with designers; and test only meaningful viewport/theme combinations.</p></details>
+<details><summary>"How would you test a debounced search component?"</summary>
+<p>Fake timers (<code>vi.useFakeTimers()</code> with <code>userEvent.setup({ advanceTimers: vi.advanceTimersByTime })</code>), MSW counting requests, assert one request after the pause and that a stale response arriving late is ignored. The component itself is covered later, in <a href="0030-react-answers-1.html#q10">lesson <span data-ln="0030">46</span></a>.</p></details>
+<details><summary>"What is your take on snapshot tests?"</summary>
+<p>Large DOM snapshots get rubber-stamped and break on every harmless change. Prefer explicit assertions plus visual tests; keep inline snapshots small, for serialised output like a generated config or an error message.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://storybook.js.org/docs/writing-tests">Storybook testing docs</a>, <a href="https://testing-library.com/docs/queries/about">Testing Library queries</a>, <a href="https://mswjs.io/docs/">MSW docs</a>, <a href="https://martinfowler.com/articles/practical-test-pyramid.html">The Practical Test Pyramid</a>.</li>
+<li>React-specific testing depth: React course <a href="../React/reference/syllabus.html">Day 26 (React Testing Library) and Day 39 (testing ecosystem)</a>.</li>
+<li>Back: <a href="0028-frontend-architecture-at-scale.html">lesson <span data-ln="0028">33</span>, architecture at scale</a>. Forward: <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">35</span>, multi-CMS front end</a>. React interview answers come later, in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a>.</li>
+<li>Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "convert this Jasmine spec of mine to Vitest" or "write the stories and play functions for my date-picker".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

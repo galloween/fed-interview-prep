@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Day 4: Render, commit and re-renders</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Day 4 of 30 · Week 1: The mental model · builds on <a href="0004-state-snapshots-and-batching.html">Day 3</a></p>
+<h1>Trigger, render, commit: what actually happens on an update</h1>
+<p><strong>Today's win:</strong> given any component tree and any state change, you can say which functions get called and whether the DOM changes. You can also name the three standard ways to stop wasted re-renders, in order of preference. This is the backbone of every "React performance" interview question, and it completes the compile / render / commit split from <a href="0002-jsx-syntax-and-render-vs-compile.html#three">Day 1 part 2</a>.</p>
+
+<h2 id="three-steps">1. Three steps, every time</h2>
+<ol>
+<li><strong>Trigger.</strong> The initial render (<code>createRoot(el).render(&lt;App /&gt;)</code>) or a state update on a component.</li>
+<li><strong>Render.</strong> React calls your component functions to compute the new element tree. Starting from the updated component, it renders children recursively. Pure calculation; no DOM.</li>
+<li><strong>Commit.</strong> React compares with the previous result and applies only the necessary DOM changes (initially <code>appendChild</code>). After the DOM is updated the browser <em>paints</em>.</li>
+</ol>
+<p>Source: <a href="https://react.dev/learn/render-and-commit">react.dev: Render and Commit</a>. Key sentence from that page's takeaway: rendering does not always produce a DOM update; React skips DOM changes when the output matches the previous render.</p>
+<pre><code>function Parent() {
+  const [n, setN] = useState(0);
+  console.log('Parent render');                  // runs on every n change
+  return (
+    &lt;&gt;
+      &lt;button onClick={() =&gt; setN(n + 1)}&gt;{n}&lt;/button&gt;
+      &lt;Child /&gt;                                {/* props never change, but Child still renders */}
+    &lt;/&gt;
+  );
+}
+function Child() { console.log('Child render'); return &lt;p&gt;static&lt;/p&gt;; }
+// each click logs both lines. The DOM only changes: the button's text.</code></pre>
+<div class="angular"><p>Angular (default CD) checks bindings of all components, and OnPush/signals narrow it to the components whose inputs or signals changed. React's default is "<strong>re-render the updated component and <em>everything below it</em></strong>", regardless of whether props changed. React then protects the DOM by diffing, not by skipping components. That is the opposite default from OnPush, and why <code>memo</code> exists.</p></div>
+
+<h2 id="triggers">2. What triggers a re-render (and what does not)</h2>
+<table>
+<tr><th>Event</th><th>Re-renders?</th></tr>
+<tr><td><code>setState</code> with a different value (<code>Object.is</code>)</td><td>Yes: that component and descendants</td></tr>
+<tr><td><code>setState</code> with the same value</td><td>No (bail-out; <a href="0004-state-snapshots-and-batching.html#usestate">Day 3</a>)</td></tr>
+<tr><td>Parent re-rendered</td><td>Yes, even if props are identical (unless memoised or same element reference)</td></tr>
+<tr><td>Context value changed</td><td>Yes: every consumer, even through a memoised parent (<a href="../reference/syllabus.html" title="planned lesson">Day 11</a>)</td></tr>
+<tr><td>Props "changed" by itself</td><td>Not a trigger. Props change only because a parent rendered</td></tr>
+<tr><td>Mutating a plain variable or object</td><td>No: React is not watching</td></tr>
+<tr><td>Writing <code>ref.current</code></td><td>No: refs do not re-render (<a href="../reference/syllabus.html" title="planned lesson">Day 8</a>)</td></tr>
+</table>
+<p>See the same idea explained visually in Josh Comeau's <a href="https://www.joshwcomeau.com/react/why-react-re-renders/">Why React Re-Renders</a>: re-renders start with a state change and cascade down.</p>
+
+<h2 id="sim">3. Which components re-render? Experiment</h2>
+<div class="sim" data-sim="render"></div>
+<ol>
+<li>Click "set state here" on <strong>Counter</strong>: Counter, Display and Button render. Header and Sidebar do not.</li>
+<li>Click it on <strong>App</strong>: everything renders (the default).</li>
+<li>Tick <strong>memo</strong> on <strong>Header</strong> and click set state on App: Header is skipped. Now tick "parent passes new object/function prop": Header renders again. That is the classic <code>memo</code>-defeated-by-inline-prop bug.</li>
+</ol>
+<p><code>memo</code> compares each prop with <code>Object.is</code>; <code>{}</code> or <code>() =&gt; {}</code> created inside a parent is a new reference every render, so a memoised child sees "changed". And per react.dev, <code>memo</code> is a performance hint, not a guarantee (<a href="https://react.dev/reference/react/memo">memo reference</a>).</p>
+
+<h2 id="fixes">4. Stopping wasted re-renders, in order of preference</h2>
+<h3><span class="tier t1">1</span>Move state down</h3>
+<pre><code>// BAD: typing in the input re-renders the slow tree
+function App() {
+  const [color, setColor] = useState('red');
+  return &lt;div&gt;&lt;input value={color} onChange={(e) =&gt; setColor(e.target.value)} /&gt;&lt;SlowTree /&gt;&lt;/div&gt;;
+}
+// GOOD: state lives where it is used
+function App() { return &lt;&gt;&lt;ColorForm /&gt;&lt;SlowTree /&gt;&lt;/&gt;; }
+function ColorForm() { const [color, setColor] = useState('red'); /* … */ }</code></pre>
+<h3 id="children-trick"><span class="tier t2">2</span>Lift content up: pass it as children</h3>
+<pre><code>function App() {
+  return &lt;ColorPicker&gt;&lt;SlowTree /&gt;&lt;/ColorPicker&gt;;     // SlowTree element is created by App
+}
+function ColorPicker({ children }: { children: ReactNode }) {
+  const [color, setColor] = useState('red');
+  return &lt;div style={{ color }}&gt;&lt;input value={color} onChange={(e) =&gt; setColor(e.target.value)} /&gt;{children}&lt;/div&gt;;
+}</code></pre>
+<p>When <code>ColorPicker</code> re-renders, <code>children</code> is the exact same prop value <code>App</code> passed last time, so React does not re-visit that subtree (<a href="https://overreacted.io/before-you-memo/">Dan Abramov: Before You memo()</a>). This is why Day 2's composition advice is also a performance tool.</p>
+<h3><span class="tier t3">3</span>Memoise: <code>memo</code>, <code>useMemo</code>, <code>useCallback</code>, or the compiler</h3>
+<pre><code>const Row = memo(function Row({ item, onSelect }: RowProps) { /* … */ });
+
+function List({ items }: { items: Item[] }) {
+  const onSelect = useCallback((id: string) =&gt; select(id), []);   // stable reference
+  return items.map((i) =&gt; &lt;Row key={i.id} item={i} onSelect={onSelect} /&gt;);
+}</code></pre>
+<p>Last resort, because it adds code and can silently stop working. With the React Compiler enabled you typically do not need <code>React.memo</code> (react.dev; <a href="../reference/syllabus.html" title="planned lesson">Day 18–19</a>). Rule: <strong>measure first</strong> with the React DevTools Profiler (Track B, Day 31), then fix.</p>
+
+<h2 id="commit">5. The commit, in detail</h2>
+<ul>
+<li>React only touches DOM nodes that differ. A typed value in an <code>&lt;input&gt;</code> that stays in the same position survives a re-render because the node is kept (<a href="0006-reconciliation-keys-state-identity.html">Day 5</a>).</li>
+<li>Order inside commit: DOM mutations, then refs attached, then layout effects (<code>useLayoutEffect</code>, before paint), then the browser paints, then passive effects (<code>useEffect</code>) typically run (<a href="0007-effects-as-synchronisation.html">Day 6</a>).</li>
+<li>React 18+ batches, so several <code>setState</code> calls in one event produce <strong>one</strong> render and one commit (<a href="0004-state-snapshots-and-batching.html#batching">Day 3</a>).</li>
+<li>Calling <code>setState</code> <em>during</em> render is legal only for the same component and only guarded by a condition ("storing information from previous renders"); otherwise you get an infinite loop. Prefer deriving values or a <code>key</code>.</li>
+</ul>
+
+<h2>6. Retrieval practice (8 questions)</h2>
+<div class="q"><p>1. A parent's state changes. Its child has the same props. Does the child's function run?</p>
+<button>No, props are identical so skipped</button>
+<button data-correct>Yes, unless memoised or same element</button>
+<button>Only if the child owns state</button>
+<button>Only during the initial application render</button>
+<div class="why">Default is cascade-down. Skipping needs <code>memo</code>, the compiler, or the "same element reference" trick.</div></div>
+
+<div class="q"><p>2. A component re-renders and its output is identical. What happens to the DOM?</p>
+<button>Nodes are recreated from scratch</button>
+<button>Attributes are rewritten each time</button>
+<button>The browser reflows the page</button>
+<button data-correct>Nothing is changed in it</button>
+<div class="why">React diffs and applies only differences at commit; an identical result means no DOM operations.</div></div>
+
+<div class="q"><p>3. Which of these triggers a re-render?</p>
+<button>Assigning to <code>ref.current</code> directly</button>
+<button>Mutating a local object variable</button>
+<button data-correct>Calling a setter with a new value</button>
+<button>Changing a module-level constant array</button>
+<div class="why">Only state updates (and context changes) schedule renders. Refs and plain variables are invisible to React.</div></div>
+
+<div class="q"><p>4. Why might <code>memo(Child)</code> still re-render on each parent render?</p>
+<button>The parent passes inline objects each time</button>
+<button>Memo works only with class components</button>
+<button>Memo skips only the first render</button>
+<button>Strict Mode disables memo permanently</button>
+<div class="why">A fresh <code>{}</code> or arrow function each render is a new reference, so <code>Object.is</code> sees a changed prop.</div></div>
+
+<div class="q"><p>5. What does <code>&lt;ColorPicker&gt;&lt;SlowTree /&gt;&lt;/ColorPicker&gt;</code> achieve?</p>
+<button>SlowTree is cached for sixty seconds</button>
+<button>SlowTree becomes a server component</button>
+<button data-correct>SlowTree skips ColorPicker's own re-renders</button>
+<button>SlowTree is rendered lazily on scroll</button>
+<div class="why">The <code>children</code> element is created by the owner, not <code>ColorPicker</code>, so the reference is stable when only <code>ColorPicker</code> updates.</div></div>
+
+<div class="q"><p>6. In the default React model, which tree below an updated component re-renders?</p>
+<button data-correct>All descendants unless something bails out</button>
+<button>Only components whose props changed</button>
+<button>Only components reading changed state</button>
+<button>Only direct children, not deeper ones</button>
+<div class="why">Contrast with Angular OnPush: React re-renders the whole subtree by default.</div></div>
+
+<div class="q"><p>7. Which is the correct order inside a commit?</p>
+<button>Paint, DOM update, layout effects, effects</button>
+<button>Effects, DOM update, paint, layout effects</button>
+<button>Layout effects, effects, DOM update, paint</button>
+<button data-correct>DOM update, layout effects, paint, effects</button>
+<div class="why">Layout effects run before the browser paints; passive effects (<code>useEffect</code>) typically run after.</div></div>
+
+<div class="q"><p>8. First optimisation to try for a slow typing input beside a heavy tree?</p>
+<button>Wrap everything in memo and useCallback</button>
+<button data-correct>Move the input's state into a child</button>
+<button>Debounce every render through a timeout</button>
+<button>Switch state to a module-level variable</button>
+<div class="why">Moving state down removes the re-render entirely, with no memoisation code to maintain.</div></div>
+<p class="score" id="score"></p>
+
+<h2>7. Interview drills</h2>
+<ol>
+<li><strong>Trace (2 min).</strong> Tree: <code>App &gt; [Header, Main &gt; [Filters (state), Results]]</code>. <code>Results</code> is wrapped in <code>memo</code> and receives <code>onSort={() =&gt; …}</code> created in <code>Main</code>. A click in <code>Filters</code> changes <code>Filters</code>' own state. Which components render? Then, what if the state lived in <code>Main</code> instead?</li>
+<li><strong>Fix (4 min).</strong> A dashboard re-renders a heavy chart every second because a parent has a clock state. Give three different fixes, ranked, and say why you ranked them that way.</li>
+<li><strong>Speak (60 s).</strong> "Does a re-render mean the DOM updates? Walk me through render and commit."</li>
+</ol>
+<details><summary>Check drill 1</summary><p>State in <code>Filters</code>: only <code>Filters</code> and its children render; <code>Results</code> (sibling) is untouched. State in <code>Main</code>: <code>Main</code>, <code>Filters</code> render, and <code>Results</code> renders anyway because <code>onSort</code> is a new function each time (defeating <code>memo</code>) unless it is wrapped in <code>useCallback</code> (or the compiler is on). <code>App</code> and <code>Header</code> never render.</p></details>
+<details><summary>Check drill 2</summary><p>1) Move the clock state into its own <code>Clock</code> component (state down). 2) Pass the chart as <code>children</code>/prop to the component that owns the clock. 3) <code>memo(Chart)</code> with stable props (or the React Compiler). Ranked by robustness: 1 and 2 need no comparison logic and cannot silently break; 3 breaks as soon as someone passes an inline object.</p></details>
+
+<h2>Read next (primary sources)</h2>
+<ul>
+<li>react.dev: <a href="https://react.dev/learn/render-and-commit">Render and Commit</a>, <a href="https://react.dev/reference/react/memo">memo</a>.</li>
+<li>Dan Abramov, <a href="https://overreacted.io/before-you-memo/">Before You memo()</a>; Josh Comeau, <a href="https://www.joshwcomeau.com/react/why-react-re-renders/">Why React Re-Renders</a>.</li>
+<li>Next lesson: <a href="0006-reconciliation-keys-state-identity.html">Day 5: Reconciliation, keys and state identity</a>.</li>
+</ul>
+<p class="note">Questions? Ask me. Tell me which simulator case surprised you.</p>
+</main>
+<script src="../assets/quiz.js"></script><script src="../assets/sims.js"></script><script src="../assets/nav.js"></script>
+</body></html>

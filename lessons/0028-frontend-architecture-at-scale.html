@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>33 · Front-end architecture at scale</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 33</span><!--/crumbs--> · answers "How would you structure a large front-end codebase for many teams?"</p>
+<h1>Front-end architecture at scale: monorepos, boundaries, micro-frontends, rendering, delivery</h1>
+<p><strong>Today's win:</strong> you can answer the Staff-level question "how would you structure a front end that twenty teams ship into every day?" in five minutes, in the right order (team topology → code boundaries → deployment units → shared UI → rendering → delivery and observability → decision records), and defend each choice with a trade-off rather than a buzzword. You can also write the Nx boundary rule, a Module Federation config and a typed feature-flag guard from memory.</p>
+<p class="muted">Time: about 45 minutes. Primary sources: <a href="https://nx.dev/docs/features/enforce-module-boundaries">Nx: Enforce module boundaries</a>, <a href="https://martinfowler.com/articles/micro-frontends.html">Cam Jackson on martinfowler.com: Micro Frontends</a> and <a href="https://web.dev/articles/rendering-on-the-web">web.dev: Rendering on the Web</a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Monorepo <span class="d">vs polyrepo</span></dt><dd>Many projects (apps and libraries) in one repository with one dependency graph, one version of each third-party package, and atomic cross-project changes. Not the same as a monolith: the deployables can still be separate. Polyrepo: one repo per project, versioned packages between them (<a href="https://monorepo.tools/">monorepo.tools</a>, maintained by the Nx team).</dd>
+<dt>Project graph, affected, task cache</dt><dd>The tool (Nx, Turborepo) computes which projects depend on which, runs <code>build/test/lint</code> only for projects <em>affected</em> by a change, and replays cached task outputs locally or from a <strong>remote cache</strong> shared by CI and developers (<a href="https://turborepo.com/docs/crafting-your-repository/caching">Turborepo: caching</a>).</dd>
+<dt>Module boundary</dt><dd>A rule about which project may import which. In Nx, projects carry <strong>tags</strong> (e.g. <code>scope:payments</code>, <code>type:ui</code>) and the <code>@nx/enforce-module-boundaries</code> lint rule fails the build on a forbidden import (<a href="https://nx.dev/docs/features/enforce-module-boundaries">Nx docs</a>).</dd>
+<dt>Micro-frontend</dt><dd>"An architectural style where independently deliverable frontend applications are composed into a greater whole" (<a href="https://martinfowler.com/articles/micro-frontends.html">Fowler/Jackson</a>). The defining property is <em>independent deployment</em>, not "multiple frameworks".</dd>
+<dt>Module Federation</dt><dd>Runtime code sharing between separately built bundles: a <em>remote</em> exposes modules, a <em>host</em> loads them at runtime, both negotiate <em>shared</em> dependencies (e.g. one React or one Angular core as a singleton). Built into webpack 5; Module Federation 2.0 adds a runtime, manifest and type hints and supports Rspack and webpack (<a href="https://module-federation.io/guide/start/index.html">module-federation.io</a>), with an official Vite plugin (<a href="https://github.com/module-federation/vite"><code>@module-federation/vite</code></a>).</dd>
+<dt>Design system</dt><dd>Design tokens (colour, spacing, type as named variables) + a component library + usage guidelines, owned by a platform team and consumed by product teams. Storybook is the usual catalogue and test bench (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>).</dd>
+<dt>Feature flag (toggle)</dt><dd>A runtime switch that decouples <em>deploy</em> from <em>release</em>. Pete Hodgson's taxonomy: release, experiment, ops and permission toggles, each with a different lifetime (<a href="https://martinfowler.com/articles/feature-toggles.html">Feature Toggles</a>).</dd>
+<dt>CSR, SSR, SSG, ISR, streaming, hydration, islands</dt><dd>Where and when HTML is produced. Definitions in <a href="#rendering">section <span data-sec="rendering">6</span></a>, from <a href="https://web.dev/articles/rendering-on-the-web">web.dev</a>.</dd>
+<dt>RUM <span class="d">(real-user monitoring)</span></dt><dd>Field measurement from real sessions (Core Web Vitals, errors, custom timings), as opposed to lab tools like Lighthouse (<a href="https://web.dev/articles/vitals">web.dev: Web Vitals</a>, <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</dd>
+<dt>ADR <span class="d">(architecture decision record)</span></dt><dd>A short, immutable document per significant decision: context, decision, consequences, status (Michael Nygard's format; <a href="https://adr.github.io/">adr.github.io</a>). The paper trail a Staff engineer leaves.</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>The mental model: Conway first, tools second</h2>
+<div class="plain"><p>"Architecture at scale" means: how can many teams change one product without standing on each other's feet? Almost every tool below answers either "who may touch what" or "who may ship when".</p><p><strong>Conway's law</strong>: the software ends up shaped like the organisation that built it. Four teams tend to build four parts (<a href="https://martinfowler.com/bliki/ConwaysLaw.html">Fowler: Conway's Law</a>).</p></div>
+<p>Every large-scale front-end question is really "how do we let N teams change the product independently without breaking each other or the user?". Conway's law says the system's structure will mirror the communication structure of the organisation, so you design the <strong>team topology</strong> and the <strong>code boundaries</strong> together. Tools (Nx, Module Federation) only enforce what you decided.</p>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 330" width="100%" role="img" aria-label="Layered monorepo: apps at the top depend on feature libraries, which depend on data-access and ui libraries, which depend on util libraries. Vertical scope columns payments, cards and shared; arrows only point down and into shared." style="min-width:620px">
+  <defs><marker id="ar28" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="fill:var(--muted)" font-size="12" text-anchor="middle">
+    <text x="170" y="22">scope:payments</text><text x="400" y="22">scope:cards</text><text x="640" y="22">scope:shared</text>
+  </g>
+  <g style="stroke:var(--rule);fill:none" stroke-dasharray="4 4"><rect x="80" y="30" width="180" height="290" rx="10"/><rect x="310" y="30" width="180" height="290" rx="10"/><rect x="540" y="30" width="200" height="290" rx="10"/></g>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="100" y="45" width="140" height="40" rx="8"/><rect x="330" y="45" width="140" height="40" rx="8"/>
+    <rect x="100" y="115" width="140" height="40" rx="8"/><rect x="330" y="115" width="140" height="40" rx="8"/>
+    <rect x="100" y="185" width="140" height="40" rx="8"/><rect x="330" y="185" width="140" height="40" rx="8"/>
+    <rect x="560" y="185" width="160" height="40" rx="8"/>
+    <rect x="560" y="260" width="160" height="40" rx="8"/><rect x="100" y="260" width="140" height="40" rx="8"/>
+  </g>
+  <g style="fill:var(--fg)" font-size="13" text-anchor="middle">
+    <text x="170" y="70">app: payments-web</text><text x="400" y="70">app: cards-web</text>
+    <text x="170" y="140">feature-transfer</text><text x="400" y="140">feature-freeze-card</text>
+    <text x="170" y="210">data-access-ledger</text><text x="400" y="210">data-access-cards</text>
+    <text x="640" y="210">ui (design system)</text>
+    <text x="640" y="285">util-money, util-i18n</text><text x="170" y="285">util-transfer-rules</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="11" text-anchor="start">
+    <text x="12" y="70">type:app</text><text x="12" y="140">type:feature</text><text x="12" y="200">type:data-</text><text x="12" y="213">access / ui</text><text x="12" y="285">type:util</text>
+  </g>
+  <g style="stroke:var(--muted)" stroke-width="1.8" fill="none" marker-end="url(#ar28)">
+    <path d="M170,85 V112"/><path d="M400,85 V112"/>
+    <path d="M170,155 V182"/><path d="M400,155 V182"/>
+    <path d="M240,150 C265,170 290,170 320,170 H525 C560,170 590,172 600,182"/><path d="M470,140 C560,140 620,155 640,182"/>
+    <path d="M240,210 C380,240 520,250 570,262"/><path d="M640,225 V257"/><path d="M170,225 V257"/>
+  </g>
+  <g style="stroke:var(--bad)" stroke-width="2" fill="none"><path d="M240,128 L326,128"/><path d="M276,118 L290,138 M290,118 L276,138"/></g>
+  <text x="283" y="110" text-anchor="middle" font-size="11" style="fill:var(--bad)">lint error</text>
+</svg>
+</div>
+<figcaption>Two dimensions of tags: <strong>scope</strong> (which domain/team owns it) and <strong>type</strong> (which layer). Dependencies point down the layers and sideways only into <code>shared</code>. A payments feature importing a cards feature fails lint. Layer names follow Nx's conventional library types (feature, ui, data-access, util); see <a href="https://github.com/nrwl/nx/blob/master/docs/shared/concepts/decisions/project-dependency-rules.md">Nx: project dependency rules</a>.</figcaption>
+</figure>
+<p>Four decisions, in this order, structure the whole answer:</p>
+<ol>
+<li><strong>Ownership:</strong> stream-aligned teams own vertical slices of the product (payments, cards, onboarding); a platform team owns the design system, build, CI and shared infrastructure.</li>
+<li><strong>Code units:</strong> libraries with explicit public APIs and enforced boundaries, usually in a monorepo.</li>
+<li><strong>Deployment units:</strong> one deployable (a modular monolith) until there is a real reason for several (micro-frontends). Splitting the <em>code</em> is cheap; splitting the <em>deployment</em> is expensive.</li>
+<li><strong>Cross-cutting platform:</strong> design system, rendering strategy, flags, CI/CD, observability, i18n, decision records.</li>
+</ol>
+<div class="angular"><p>Angular ↔ architecture at scale: Nx started life as Angular tooling, so its vocabulary (libraries with a public <code>index.ts</code>, feature/ui/data-access/util, lazy-loaded feature routes) will feel familiar. Angular's own building blocks map cleanly: lazy routes (<code>loadComponent</code>/<code>loadChildren</code>) ↔ <code>React.lazy</code> + router lazy routes; DI-provided services per feature ↔ React context or a store per feature (<a href="0030-react-answers-1.html#q11-model">lesson <span data-ln="0030">46</span></a>); <code>@defer</code> blocks ↔ <code>lazy</code> + Suspense; Angular SSR with incremental hydration (<code>@defer</code> with <code>hydrate</code> triggers; <a href="https://angular.dev/guide/incremental-hydration">Angular: incremental hydration</a>) ↔ React streaming SSR with selective hydration. For federation, the Angular community largely uses Native Federation (<a href="https://www.npmjs.com/package/@angular-architects/native-federation">@angular-architects/native-federation</a>), an esbuild-friendly reimplementation of the Module Federation idea on import maps.</p></div>
+
+<details class="ask"><summary>Can you use Conway's law on purpose?</summary><p>Yes, the "inverse Conway manoeuvre": shape the teams like the architecture you want, so communication follows the intended seams (<a href="https://martinfowler.com/bliki/ConwaysLaw.html">Fowler</a>).</p></details>
+<details class="ask"><summary>Splitting the code is cheap, splitting deployment is expensive: why?</summary><p>A library boundary is checked by the compiler and lint in one build. A deployment boundary is checked at runtime, across versions that were never built together, with network failures in between.</p></details>
+
+<h2 id="monorepo"><span class="secno">3. </span>Monorepo or polyrepo</h2>
+<table>
+<tr><th></th><th>Monorepo (Nx, Turborepo, pnpm workspaces)</th><th>Polyrepo (versioned packages)</th></tr>
+<tr><td>Cross-cutting change</td><td>One atomic PR changes the library and every consumer; CI proves it.</td><td>Publish a version, then N PRs to bump consumers; drift is normal.</td></tr>
+<tr><td>Dependency versions</td><td>"Single version policy": one React/Angular for all. Upgrades are one big but finite job.</td><td>Each repo upgrades when it likes; diamond-dependency conflicts at runtime.</td></tr>
+<tr><td>CI cost</td><td>Needs affected-only runs + remote cache, or CI grows with the repo.</td><td>Naturally small per repo.</td></tr>
+<tr><td>Ownership</td><td>CODEOWNERS per folder + boundary rules.</td><td>Repo permissions.</td></tr>
+<tr><td>Failure mode</td><td>"Big ball of mud" if boundaries are not enforced.</td><td>Duplicated code, version hell, slow coordinated changes.</td></tr>
+</table>
+<p><strong>Nx vs Turborepo</strong> in one breath: both give a project graph, affected runs and (remote) caching. Turborepo is a lean task runner over package-manager workspaces (each project is a package with its own <code>package.json</code>). Nx adds plugins that infer tasks, code generators, the boundary lint rule, Conformance rules and distributed task execution. For an interviewer the point is the capability, not the brand: <em>graph, affected, cache, boundaries</em>.</p>
+<p class="note">Versions as of December 2026 (npm): Nx 24, Turborepo 2.11, Vite 8 (now bundling with Rolldown and Oxc rather than esbuild + Rollup, per <a href="https://vite.dev/guide/why">vite.dev: Why Vite</a>). Check the release notes before quoting a version in an interview; the concepts are stable.</p>
+
+<div class="plain"><p><strong>Monorepo</strong>: one big shelf for all the code. It says nothing about how many apps you ship from it.</p><p><strong>Affected</strong>: only rebuild and retest what your change could have broken. <strong>Cache</strong>: if someone already built exactly this input, reuse the result.</p></div>
+<details class="ask"><summary>How does the tool know what is affected?</summary><p>It builds a graph from imports and package dependencies, takes the files changed since a base commit, maps them to projects and walks the graph to everything that depends on them.</p></details>
+<details class="ask"><summary>What makes a cached result wrong?</summary><p>A task input the cache key does not include: an environment variable, a tool version, a file outside the project. You get a green replay of a stale build. Declare all inputs and outputs explicitly.</p></details>
+<details class="ask example"><summary>declaring a hidden input</summary><pre><code>// nx.json: the build reads API_URL, so make it part of the cache key
+{ "targetDefaults": { "build": {
+  "inputs": ["production", "^production", { "env": "API_URL" }]
+} } }
+// change API_URL: new key, real rebuild (not a stale replay)</code></pre></details>
+<details class="ask"><summary>How would you move from polyrepo to monorepo, or retire a legacy app, without a big bang?</summary><p>Move one project at a time, keeping it building, and for a legacy application put the new code around it and shift routes or features across gradually: the <a href="https://martinfowler.com/bliki/StranglerFigApplication.html">strangler fig</a> approach.</p></details>
+
+<h2 id="boundaries"><span class="secno">4. </span>Module boundaries: the part most answers skip</h2>
+<p>A monorepo without enforced boundaries is a monolith with extra steps. Three mechanisms, weakest to strongest:</p>
+<ol>
+<li><strong>Public API per library:</strong> one entry file exports what others may use; deep imports (<code>@acme/payments/src/lib/internal/…</code>) are forbidden by lint and by TS path mapping.</li>
+<li><strong>Tag constraints:</strong> <code>@nx/enforce-module-boundaries</code> with <code>depConstraints</code> on scope and type tags (code below). Fails in the editor and in CI.</li>
+<li><strong>Conformance / ownership:</strong> <code>@nx/conformance</code> rules on the project graph (also for non-JS projects) and CODEOWNERS so the owning team reviews changes to its public API (<a href="https://nx.dev/docs/features/enforce-module-boundaries">Nx docs</a>).</li>
+</ol>
+<p>Rules of thumb that interviewers like: no circular dependencies; features never import other features (compose them in the app or communicate through shared data-access/events); <code>util</code> depends only on <code>util</code>; <code>ui</code> components are presentational (inputs/outputs, no data fetching); the design system has no domain knowledge.</p>
+
+<div class="plain"><p>A <strong>module boundary</strong> is a fence with a gate. The library's <code>index.ts</code> is the gate; the lint rule stops people climbing the fence.</p></div>
+<table>
+<tr><th>Import</th><th>Allowed?</th><th>Why</th></tr>
+<tr><td>payments feature → payments data-access</td><td>yes</td><td>same scope, lower layer</td></tr>
+<tr><td>payments feature → shared ui</td><td>yes</td><td>shared, lower layer</td></tr>
+<tr><td>payments feature → cards data-access</td><td>no</td><td>other team's scope</td></tr>
+<tr><td>ui → data-access</td><td>no</td><td>ui must stay presentational</td></tr>
+<tr><td>util → feature</td><td>no</td><td>dependencies only point down</td></tr>
+</table>
+<details class="ask"><summary>Two features need the same thing. Where does it go?</summary><p>Down a layer: the data part into a data-access library, the pure part into util, the visual part into ui. If only one domain needs it, it stays in that scope; promoting to <code>shared</code> creates a shared ownership cost.</p></details>
+<details class="ask"><summary>Why are circular dependencies so harmful?</summary><p>Neither side can be built, tested, cached or understood alone, and any change in the loop affects all of it. Break it by moving the shared piece down or inverting one dependency (<a href="0026-solid-and-principles.html#dip">DIP</a>).</p></details>
+<details class="ask example"><summary>a cycle and the fix</summary><pre><code>// payments/index.ts
+import { cardLabel } from '@acme/cards';      // payments -&gt; cards
+// cards/index.ts
+import { formatAmount } from '@acme/payments'; // cards -&gt; payments: cycle
+
+// fix: move formatAmount down into a shared util library that both import</code></pre></details>
+
+<h2 id="mfe"><span class="secno">5. </span>Micro-frontends: when, how, and the bill</h2>
+<p>Lead with the trade-off, not the technology. Micro-frontends buy <strong>independent deployment and team autonomy</strong>; they cost runtime integration, duplicated dependencies, cross-app consistency and a harder local dev story (<a href="https://martinfowler.com/articles/micro-frontends.html">Fowler/Jackson</a> lists payload size, environment differences and operational complexity as the main downsides).</p>
+<table>
+<tr><th>Integration style</th><th>How</th><th>Good for</th><th>Watch out</th></tr>
+<tr><td>Build-time (packages)</td><td>Teams publish libraries; one app builds them together</td><td>Shared code, one deploy</td><td>Not independent deployment, so not really micro-frontends; a release train</td></tr>
+<tr><td>Server/edge composition</td><td>Routes or fragments assembled by a server, CDN or edge worker; each path is a different app</td><td>Coarse slices (marketing vs app vs help centre)</td><td>Full page loads between slices; shared header/session</td></tr>
+<tr><td>Runtime (Module Federation, import maps)</td><td>Shell loads remote modules on demand</td><td>Many teams inside one SPA shell</td><td>Version negotiation, shared singletons, remote outages, type contracts</td></tr>
+<tr><td>iframes / web components</td><td>Hard isolation</td><td>Third-party or legacy embeds</td><td>Accessibility, focus, routing, styling and performance across the boundary</td></tr>
+</table>
+<p><strong>Rules that keep it sane:</strong> split by business domain, not by technical layer; one framework version via shared singletons (polyglot is possible but rarely worth it); communicate through the URL, a small typed event bus or custom DOM events, not shared global stores; the shell owns routing, auth, error boundaries and the design-system version; contract tests or typed manifests for exposed modules; each remote must be deployable <em>and rollback-able</em> on its own.</p>
+<p><strong>When not to:</strong> fewer than roughly a handful of teams, one release cadence, or performance-critical first load. A well-bounded modular monolith in a monorepo gives you 80% of the autonomy (boundaries, CODEOWNERS, affected CI) with none of the runtime cost. Many companies that adopted micro-frontends for org reasons now run "modular monolith + one or two federated islands for genuinely independent products".</p>
+
+<details class="ask"><summary>Your company wants micro-frontends because "the monolith is slow to build". What do you say?</summary><p>That is a build problem, not a deployment problem. Try affected builds, remote caching and lazy routes first. Federation adds runtime cost and does not by itself make a tangled codebase modular.</p></details>
+<details class="ask"><summary>How do two micro-frontends keep looking like one product?</summary><p>One design system with tokens, shared as a singleton or versioned package, a shell that owns navigation and layout, and visual tests on the composed pages.</p></details>
+
+<h2 id="rendering"><span class="secno">6. </span>Rendering strategies</h2>
+<table>
+<tr><th>Strategy</th><th>HTML produced</th><th>Strengths</th><th>Costs</th></tr>
+<tr><td>CSR</td><td>In the browser by JS</td><td>Simple hosting (static files), rich interactivity, cheap servers</td><td>JS grows with the app; slow first content on weak devices; SEO depends on crawler JS</td></tr>
+<tr><td>SSR</td><td>Per request on the server</td><td>Fast FCP, personalised content, less client JS if done well</td><td>Server cost, TTFB grows with server work; hydration cost</td></tr>
+<tr><td>SSG (static)</td><td>At build time</td><td>CDN-cacheable, fast and consistent TTFB</td><td>Impractical for huge or unpredictable URL sets; stale until rebuild</td></tr>
+<tr><td>ISR / on-demand revalidation</td><td>Static, regenerated after a TTL or a webhook</td><td>Static speed with fresher data (CMS pages, <a href="0034-multi-cms-frontend.html">lesson <span data-ln="0034">35</span></a>)</td><td>Framework-specific (Next.js term); staleness window</td></tr>
+<tr><td>Streaming SSR</td><td>Server sends HTML in chunks as data resolves</td><td>Shell paints early; slow sections stream later behind Suspense</td><td>Status codes and headers are fixed once streaming starts</td></tr>
+<tr><td>Hydration (and progressive/selective)</td><td>Client attaches JS to server HTML</td><td>Interactivity on top of SSR</td><td>Page looks ready but may not respond until scripts run (TBT/INP); duplicated data in HTML and JS</td></tr>
+<tr><td>Islands / partial hydration</td><td>Mostly static HTML, only interactive "islands" ship JS</td><td>Content sites with small interactive parts</td><td>Harder shared state between islands</td></tr>
+</table>
+<div class="plain"><p><strong>CSR</strong>: the server sends an empty plate and the recipe; the browser cooks. <strong>SSR</strong>: the server cooks on each order. <strong>SSG</strong>: cooked in advance.</p><p><strong>Hydration</strong>: the HTML is a picture of the app; JavaScript then attaches the behaviour to it.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 250" width="100%" role="img" aria-label="When is HTML made and when can the user act: CSR shows content late after JavaScript; SSR shows content early but is not interactive until hydration; SSG serves prebuilt HTML from the CDN earliest and also hydrates." style="min-width:590px">
+<defs><marker id="g28r-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g28r-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g28r-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<text x="35" y="53" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--fg)">CSR</text>
+<rect x="80" y="30" width="90" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="125" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">HTML shell</text>
+<rect x="176" y="30" width="230" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="291" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">download + run JS</text>
+<rect x="412" y="30" width="120" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="472" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">fetch data</text>
+<rect x="538" y="30" width="80" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="578" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">usable</text>
+<text x="35" y="118" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--fg)">SSR</text>
+<rect x="80" y="95" width="130" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="145" y="115" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">server renders</text>
+<rect x="216" y="95" width="100" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="266" y="115" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">content seen</text>
+<rect x="322" y="95" width="210" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="427" y="115" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">JS + hydrate</text>
+<rect x="538" y="95" width="80" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="578" y="115" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">usable</text>
+<text x="35" y="183" text-anchor="middle" font-size="14" font-weight="700" style="fill:var(--fg)">SSG</text>
+<rect x="80" y="160" width="90" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="125" y="180" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">from CDN</text>
+<rect x="176" y="160" width="140" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="246" y="180" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">content seen</text>
+<rect x="322" y="160" width="210" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/>
+<text x="427" y="180" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">JS + hydrate</text>
+<rect x="538" y="160" width="80" height="34" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="578" y="180" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">usable</text>
+<text x="380" y="235" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">time →   (widths are illustrative, not measurements)</text>
+</svg>
+</div>
+<figcaption>With SSR and SSG there is a gap where the page looks ready but clicks may do nothing.</figcaption>
+</figure>
+
+<p>Definitions and the TTFB/FCP/INP trade-offs come from <a href="https://web.dev/articles/rendering-on-the-web">web.dev: Rendering on the Web</a>, which describes SSR as "rendering an app on the server to send HTML, rather than JavaScript, to the client". The term "islands" comes from <a href="https://jasonformat.com/islands-architecture/">Jason Miller: Islands Architecture</a>. React Server Components are a further step: components that run only on the server and send no JS for themselves (React course <a href="../React/reference/syllabus.html">Day 24</a>).</p>
+<p><strong>Fintech default:</strong> the logged-in banking app is usually CSR or SSR-for-shell behind auth (no SEO need, data is personal and must not be cached at a shared CDN); the marketing site and help centre are SSG/ISR; the two are often separate deployables.</p>
+
+<details class="ask"><summary>What is a hydration mismatch and what causes it?</summary><p>The client's first render produces different markup from the server: <code>Date.now()</code>, random ids, <code>window</code> checks, locale or time-zone formatting. React treats these as bugs, warns in development, and does not promise to repair them (<a href="https://react.dev/reference/react-dom/client/hydrateRoot">react.dev: hydrateRoot</a>).</p></details>
+<details class="ask example"><summary>a hydration mismatch</summary><pre><code>// server renders at 10:00:00, the browser hydrates at 10:00:02
+&lt;span&gt;{new Date().toLocaleTimeString()}&lt;/span&gt;
+// the two strings differ: React reports a mismatch
+// fix: render a placeholder first, set the time after mounting</code></pre></details>
+<details class="ask"><summary>Which Web Vital does each strategy tend to help or hurt?</summary><p>Server or static HTML usually helps LCP. Heavy hydration can hurt INP, because the main thread is busy when the user first interacts. Measure per route (<a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>).</p></details>
+<p class="muted"><strong>Quick reminder:</strong> <strong>LCP</strong> = when the largest content appears, <strong>INP</strong> = how quickly the page responds to input, <strong>CLS</strong> = how much the layout jumps. Thresholds and fixes: <a href="0011-web-performance.html#vocab">Core Web Vitals (lesson <span data-ln="0011">20</span>)</a>.</p>
+<details class="ask"><summary>Why can't you just cache SSR pages of a banking app at the CDN?</summary><p>The HTML contains one user's data. A shared cache keyed on the URL would serve it to the next user. Use <code>Cache-Control: private, no-store</code> for personalised responses (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>).</p></details>
+
+<h2 id="delivery"><span class="secno">7. </span>Build, CI/CD, observability, i18n, decisions</h2>
+<h3>Build tooling</h3>
+<p>Vite for apps (native-ESM dev server, Rolldown production bundle in Vite 8), esbuild/Rolldown/SWC-class compilers for speed, webpack/Rspack where Module Federation or legacy loaders demand it. Angular CLI's application builder uses esbuild and Vite under the hood. What matters in an answer: <strong>fast feedback</strong> (dev server, affected tests), <strong>reproducible builds</strong> (lockfile, pinned Node), <strong>budgets</strong> (bundle-size checks fail CI), and <strong>code splitting by route</strong>.</p>
+<h3>CI/CD</h3>
+<ul>
+<li>PR pipeline: lint (incl. boundaries) → type-check → affected unit/integration tests → affected builds → Storybook interaction/a11y/visual tests for changed components (<a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span></a>) → preview deployment per PR.</li>
+<li>Main: build once, promote the same artefact through environments; immutable, content-hashed assets on a CDN (<code>Cache-Control: immutable</code>, <a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>) and a short-cached <code>index.html</code>.</li>
+<li>Release: trunk-based development + feature flags; canary or percentage rollout; automatic rollback on error-rate or Web Vitals regression; source maps uploaded privately to the error tracker, not served publicly.</li>
+</ul>
+<h3>Observability</h3>
+<p>Error tracking with release and user-journey context (no PII or card data in breadcrumbs: fintech), RUM for Core Web Vitals per route and release, business events (transfer started/completed) to spot silent failures, and synthetic checks for critical journeys. Correlate front-end errors with back-end traces through a request id header.</p>
+<h3>Internationalisation</h3>
+<p>Externalised messages with ICU plural/select syntax; locale-aware formatting through <code>Intl.NumberFormat</code> (currency, minor units), <code>Intl.DateTimeFormat</code>, <code>Intl.PluralRules</code>; RTL support with CSS logical properties; lazy-load message bundles per locale. Never format money with string concatenation (<a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>). Angular's built-in i18n compiles one bundle per locale at build time; React apps typically load messages at runtime (FormatJS/react-intl, i18next).</p>
+<details class="ask example"><summary>locale-aware formatting</summary><pre><code>const rules = new Intl.PluralRules('pl');
+rules.select(1); // 'one'
+rules.select(2); // 'few'
+rules.select(5); // 'many'
+
+new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' })
+  .format(1234.5); // '1.234,50 €'</code></pre></details>
+<h3>Architecture decision records</h3>
+<pre><code># ADR-014: Use Module Federation only for the Trading product
+Status: Accepted (2026-11-20)
+Context: Trading ships daily under different regulatory sign-off; other teams ship on the main train.
+Decision: Trading is a federated remote; everything else stays in the modular monolith.
+Consequences: + independent releases for Trading; − shared React singleton must be upgraded in lockstep;
+              − contract tests for the exposed module; revisit if a second team asks for the same.</code></pre>
+
+<details class="ask"><summary>Why content-hashed assets with a short-cached <code>index.html</code>?</summary><p>A hashed file never changes, so it can be cached forever. <code>index.html</code> names the current hashes, so it must be revalidated for a new release to be picked up.</p></details>
+<details class="ask example"><summary>the two cache headers</summary><pre><code>index.html       Cache-Control: no-cache    // may be stored, must be revalidated
+main.3f9a1c.js   Cache-Control: max-age=31536000, immutable
+// a new release: index.html now names main.8b02de.js</code></pre></details>
+<p class="muted"><strong>Quick reminder:</strong> what <code>Cache-Control</code>, <code>immutable</code> and revalidation mean is taught in <a href="0012-networking-storage.html#caching">HTTP caching (lesson <span data-ln="0012">17</span>)</a>.</p>
+<details class="ask"><summary>A user has the old tab open during a deploy. What breaks?</summary><p>A lazy route asks for a chunk hash that no longer exists. Keep previous assets for a while, and catch chunk load errors and offer a reload.</p></details>
+<details class="ask"><summary>What goes into an ADR, and what does not?</summary><p>A decision that is expensive to reverse, with its context, the options rejected and the consequences. Not coding style, which belongs in lint.</p></details>
+
+<h2 id="tiers"><span class="secno">8. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>A library's public API and its tags</h3>
+<pre><code>// libs/payments/feature-transfer/src/index.ts  (the ONLY import path others may use)
+export { TransferPage } from './lib/transfer-page';
+export type { TransferDraft } from './lib/transfer-draft';
+// internal helpers are simply not exported
+
+// libs/payments/feature-transfer/project.json (excerpt)
+{
+  "name": "payments-feature-transfer",
+  "tags": ["scope:payments", "type:feature"]
+}</code></pre>
+
+<h3><span class="tier t2">Intermediate</span>Enforce the layers and the domains (ESLint flat config)</h3>
+<pre><code>// eslint.config.mjs
+import nx from '@nx/eslint-plugin';
+
+export default [
+  ...nx.configs['flat/base'],
+  ...nx.configs['flat/typescript'],
+  {
+    files: ['**/*.ts', '**/*.tsx'],
+    rules: {
+      '@nx/enforce-module-boundaries': ['error', {
+        enforceBuildableLibDependency: true,
+        depConstraints: [
+          // layers
+          { sourceTag: 'type:app',         onlyDependOnLibsWithTags: ['type:feature', 'type:ui', 'type:data-access', 'type:util'] },
+          { sourceTag: 'type:feature',     onlyDependOnLibsWithTags: ['type:ui', 'type:data-access', 'type:util'] },
+          { sourceTag: 'type:data-access', onlyDependOnLibsWithTags: ['type:data-access', 'type:util'] },
+          { sourceTag: 'type:ui',          onlyDependOnLibsWithTags: ['type:ui', 'type:util'] },
+          { sourceTag: 'type:util',        onlyDependOnLibsWithTags: ['type:util'] },
+          // domains: a team's code may use its own scope and shared, nothing else
+          { sourceTag: 'scope:payments', onlyDependOnLibsWithTags: ['scope:payments', 'scope:shared'] },
+          { sourceTag: 'scope:cards',    onlyDependOnLibsWithTags: ['scope:cards', 'scope:shared'] },
+          { sourceTag: 'scope:shared',   onlyDependOnLibsWithTags: ['scope:shared'] },
+        ],
+      }],
+    },
+  },
+];</code></pre>
+<p>Both dimensions apply at once: a project tagged <code>scope:payments</code> + <code>type:feature</code> must satisfy both constraints. Note that this layering deliberately forbids feature → feature (Nx's own docs are more permissive; this is a team choice, and saying so shows judgement). Config shape from <a href="https://nx.dev/docs/features/enforce-module-boundaries">Nx: Enforce module boundaries</a>.</p>
+
+<div class="plain"><p>A <strong>feature flag</strong> separates two moments: putting code on the servers (deploy) and letting users see it (release).</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 220" width="100%" role="img" aria-label="Deploy versus release: code is deployed to production with the flag off, then released to a percentage of users and then everyone by changing the flag, and rolled back by turning it off, without a new deployment." style="min-width:590px">
+<defs><marker id="g28f-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g28f-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g28f-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="15" y="30" width="165" height="75" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="97.5" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">deploy</text>
+<path d="M15,59 H180" style="stroke:var(--rule)"/>
+<text x="97.5" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">code is live</text>
+<text x="97.5" y="93" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">flag off</text>
+<path d="M180,67 H202" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g28f-arr)"/>
+<rect x="205" y="30" width="165" height="75" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="287.5" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">release 5%</text>
+<path d="M205,59 H370" style="stroke:var(--rule)"/>
+<text x="287.5" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">flag on for few</text>
+<text x="287.5" y="93" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">watch errors</text>
+<path d="M370,67 H392" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g28f-arr)"/>
+<rect x="395" y="30" width="165" height="75" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="477.5" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">release 100%</text>
+<path d="M395,59 H560" style="stroke:var(--rule)"/>
+<text x="477.5" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">flag on for all</text>
+<path d="M560,67 H582" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g28f-arr)"/>
+<rect x="585" y="30" width="165" height="75" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="667.5" y="50" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">clean up</text>
+<path d="M585,59 H750" style="stroke:var(--rule)"/>
+<text x="667.5" y="76" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">delete the flag</text>
+<text x="667.5" y="93" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">and old code</text>
+<path d="M290,105 C270,160 130,160 100,108" fill="none" style="stroke:var(--bad)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g28f-bad)"/>
+<text x="195" y="170" text-anchor="middle" font-size="11.5" style="fill:var(--bad)">problem? flip the flag off: seconds, no redeploy</text>
+</svg>
+</div>
+<figcaption>Deploy and release are separate switches. The last box is the one teams forget.</figcaption>
+</figure>
+<details class="ask"><summary>What is the cost of flags?</summary><p>Every flag doubles the paths: with <em>n</em> independent flags there are 2ⁿ combinations. Test the current production set and the set you are about to release, default to the old path, and delete flags on schedule.</p></details>
+<details class="ask"><summary>Where should the flag be evaluated?</summary><p>For anything that guards money or permissions, on the server. A client flag only decides what to draw. Also decide what happens if the flag service is down: a safe default must exist in code.</p></details>
+
+<h3><span class="tier t2">Intermediate</span>A typed feature-flag guard that cannot leak dead flags</h3>
+<pre><code>// util-flags: one registry, so unknown or retired flags are compile errors
+const FLAGS = {
+  'payments.instant-sepa':   { kind: 'release',    owner: 'payments', expires: '2027-03-01' },
+  'cards.freeze-v2':         { kind: 'release',    owner: 'cards',    expires: '2027-01-15' },
+  'ops.disable-fx-quotes':   { kind: 'ops',        owner: 'fx',       expires: null },          // kill switch
+  'exp.onboarding-copy-b':   { kind: 'experiment', owner: 'growth',   expires: '2027-02-01' },
+} as const satisfies Record&lt;string, { kind: 'release' | 'ops' | 'experiment' | 'permission'; owner: string; expires: string | null }&gt;;
+
+export type FlagKey = keyof typeof FLAGS;
+
+export interface FlagClient { isOn(key: FlagKey): boolean; }   // backed by LaunchDarkly, Unleash, an in-house service…
+
+// React usage
+export function Flag({ name, children, fallback = null }: { name: FlagKey; children: ReactNode; fallback?: ReactNode }) {
+  return useFlags().isOn(name) ? children : fallback;
+}
+// &lt;Flag name="cards.freeze-v2" fallback={&lt;FreezeV1 /&gt;}&gt;&lt;FreezeV2 /&gt;&lt;/Flag&gt;</code></pre>
+<p>Flags are technical debt with an interest rate: give each an owner and an expiry, and fail CI (or open a ticket) when a release flag outlives its date. Release toggles live days to weeks, ops toggles (kill switches) can be permanent, experiment toggles need consistent per-user bucketing (<a href="https://martinfowler.com/articles/feature-toggles.html">Hodgson: Feature Toggles</a>). In fintech, evaluate permission and compliance flags on the server too; a client-side flag is a UI hint, never an authorisation check (<a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>).</p>
+
+<div class="plain"><p><strong>Module Federation</strong>: the app downloads part of itself from another team's latest build while it is running, instead of compiling that part in.</p></div>
+<figure>
+<div style="overflow-x:auto" tabindex="0">
+<svg viewBox="0 0 760 230" width="100%" role="img" aria-label="Module Federation at runtime: the browser loads the shell, the shell fetches remoteEntry.js from the CDN, shares one React copy, then downloads the exposed FreezeCard chunk when it is needed." style="min-width:620px">
+<defs><marker id="g28m-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker><marker id="g28m-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--bad)"/></marker><marker id="g28m-tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path d="M1,1L11,6L1,11z" style="fill:var(--code-bg);stroke:var(--muted)"/></marker></defs>
+<rect x="20" y="60" width="190" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="115" y="80" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">shell (host)</text>
+<path d="M20,89 H210" style="stroke:var(--rule)"/>
+<text x="115" y="106" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">routing, auth</text>
+<text x="115" y="123" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">error boundary</text>
+<rect x="290" y="20" width="190" height="70" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="385" y="40" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">remoteEntry.js</text>
+<path d="M290,49 H480" style="stroke:var(--rule)"/>
+<text x="385" y="66" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">what cards exposes</text>
+<text x="385" y="83" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">what it shares</text>
+<rect x="560" y="20" width="180" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="650" y="40" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">FreezeCard chunk</text>
+<path d="M560,49 H740" style="stroke:var(--rule)"/>
+<text x="650" y="66" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">loaded on demand</text>
+<rect x="290" y="150" width="190" height="53" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="385" y="170" text-anchor="middle" font-size="13" font-weight="700" style="fill:var(--fg)">shared: react</text>
+<path d="M290,179 H480" style="stroke:var(--ok)"/>
+<text x="385" y="196" text-anchor="middle" font-size="11.5" style="fill:var(--muted)">one copy for both</text>
+<path d="M210,75 L287,50" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g28m-arr)"/>
+<text x="245" y="40" text-anchor="middle" font-size="11" style="fill:var(--muted)">1 fetch</text>
+<path d="M480,50 H557" fill="none" style="stroke:var(--muted)" stroke-width="1.6" marker-end="url(#g28m-arr)"/>
+<text x="518" y="40" text-anchor="middle" font-size="11" style="fill:var(--muted)">2 import</text>
+<path d="M160,121 L287,170" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g28m-arr)"/>
+<path d="M620,73 L483,165" fill="none" style="stroke:var(--muted)" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#g28m-arr)"/>
+</svg>
+</div>
+<figcaption>Two builds, one running page. Everything that crosses the line is decided at runtime, so it can fail at runtime.</figcaption>
+</figure>
+
+<h3><span class="tier t3">Advanced</span>Module Federation: host and remote with shared singletons</h3>
+<pre><code>// remote: apps/cards-mfe/vite.config.ts
+import { federation } from '@module-federation/vite';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+  plugins: [
+    react(),
+    federation({
+      name: 'cards',
+      filename: 'remoteEntry.js',
+      exposes: { './FreezeCard': './src/freeze-card.tsx' },
+      shared: {
+        react:      { singleton: true, requiredVersion: '^19.2.0' },
+        'react-dom': { singleton: true, requiredVersion: '^19.2.0' },
+        '@acme/design-system': { singleton: true },
+      },
+    }),
+  ],
+});
+
+// host: apps/shell/vite.config.ts (excerpt)
+federation({
+  name: 'shell',
+  remotes: { cards: { type: 'module', name: 'cards', entry: 'https://cdn.acme.com/cards/remoteEntry.js' } },
+  shared: { react: { singleton: true }, 'react-dom': { singleton: true } },
+});
+
+// host code: a remote is a network dependency, so treat it like one
+const FreezeCard = lazy(() =&gt; import('cards/FreezeCard'));
+
+export function CardsSlot() {
+  return (
+    &lt;ErrorBoundary fallback={&lt;p&gt;Card controls are temporarily unavailable.&lt;/p&gt;}&gt;
+      &lt;Suspense fallback={&lt;Spinner /&gt;}&gt;&lt;FreezeCard /&gt;&lt;/Suspense&gt;
+    &lt;/ErrorBoundary&gt;
+  );
+}</code></pre>
+<p>Remote config shape per the <a href="https://github.com/module-federation/vite">@module-federation/vite README</a> (which also shows optional <code>entryGlobalName</code> and <code>shareScope</code>). What to say about it: <code>singleton</code> prevents two copies of React (two copies break hooks and context); <code>requiredVersion</code> makes version mismatches visible at runtime instead of silently loading a second copy; the error boundary turns "remote is down" into a degraded UI instead of a white screen. Option names follow the <a href="https://github.com/module-federation/vite">@module-federation/vite README</a> and the <a href="https://module-federation.io/guide/start/index.html">Module Federation 2.0 docs</a>; check them against the version you use, because the plugin moves quickly.</p>
+
+<details class="ask"><summary>What happens when the host and a remote need different React versions?</summary><p>With <code>singleton: true</code> only one copy is used and an unsatisfied <code>requiredVersion</code> produces a warning, not a failure. <code>strictVersion: true</code> turns that into a runtime error, and it is off by default for singletons (<a href="https://webpack.js.org/plugins/module-federation-plugin/#sharing-hints">webpack: ModuleFederationPlugin</a>). Bundler plugins and runtimes differ on which copy wins, so test your own setup and upgrade shared libraries in step.</p></details>
+<details class="ask"><summary>The remote type-checks locally. What guarantees it still fits the host in production?</summary><p>Nothing from the compiler: the two builds never met. Publish types or a contract for exposed modules, keep props small and backwards compatible, and run a contract or smoke test against the real remote before promoting it.</p></details>
+<details class="ask"><summary>How do you roll back one remote?</summary><p>Keep previous builds on the CDN under versioned paths and point the manifest or remote entry back. That is why remote URLs come from configuration and <code>remoteEntry.js</code> is not cached for long.</p></details>
+
+<h3><span class="tier t3">Advanced</span>Field telemetry: Core Web Vitals and errors with release tags</h3>
+<pre><code>import { onCLS, onINP, onLCP, type Metric } from 'web-vitals';
+
+const RELEASE = import.meta.env.VITE_RELEASE;   // the same id your error tracker and source maps use
+
+function send(metric: Metric) {
+  const body = JSON.stringify({
+    name: metric.name, value: metric.value, rating: metric.rating, id: metric.id,
+    route: location.pathname, release: RELEASE,
+  });
+  // sendBeacon survives page unload; fall back to keepalive fetch
+  if (!navigator.sendBeacon?.('/rum', body)) fetch('/rum', { method: 'POST', body, keepalive: true });
+}
+
+onLCP(send); onINP(send); onCLS(send);
+
+window.addEventListener('unhandledrejection', (e) =&gt; reportError(e.reason, { release: RELEASE }));</code></pre>
+<p>Tagging every metric and error with the release id is what makes canary analysis and fast rollback possible: "INP p75 for <code>/transfer</code> regressed 40 ms in release 2026.12.06-3" is an actionable alert. Thresholds (LCP ≤ 2.5 s, INP ≤ 200 ms, CLS ≤ 0.1 at p75) are in <a href="https://web.dev/articles/vitals">web.dev: Web Vitals</a> and <a href="0011-web-performance.html">lesson <span data-ln="0011">20</span></a>.</p>
+
+<h2 id="quiz"><span class="secno">9. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. What is the defining property of a micro-frontend architecture?</p>
+<button>Each team may pick a different UI framework</button>
+<button>Every route is rendered inside its own iframe</button>
+<button data-correct>UI parts ship and deploy independently per team</button>
+<button>All shared code is published as npm packages</button>
+<div class="why">Independent deliverability is the definition used by Fowler/Jackson. Multiple frameworks are possible but usually a cost, and build-time package integration is explicitly not independent deployment.</div></div>
+
+<div class="q"><p>2. Why mark React as a shared singleton in Module Federation?</p>
+<button>It makes the remote load before the shell</button>
+<button data-correct>Two React copies break hooks and shared context</button>
+<button>It lets each remote pin its own version</button>
+<button>It removes React from the production bundle entirely</button>
+<div class="why">Hooks and context rely on module-level state in React itself; a second copy means a component's hooks talk to the wrong dispatcher and providers are invisible across the boundary.</div></div>
+
+<div class="q"><p>3. A monorepo's CI now takes forty minutes per PR. The first fix is:</p>
+<button>Split the monorepo into one repo per team</button>
+<button>Run the end-to-end suite only once every night</button>
+<button>Move every library into a single shared package</button>
+<button data-correct>Run only affected tasks and use remote caching</button>
+<div class="why">The project graph tells you which projects a change can affect; remote caching replays unchanged task results. Splitting repos trades CI time for coordination cost.</div></div>
+
+<div class="q"><p>4. Which rendering strategy suits a logged-in banking dashboard best?</p>
+<button data-correct>CSR or SSR, nothing cached at CDN edges</button>
+<button>Static generation at build time for all users</button>
+<button>ISR pages regenerated on a one hour TTL</button>
+<button>Islands, with each balance baked into the HTML</button>
+<div class="why">The data is personal, behind auth and changes constantly, and SEO is irrelevant. Static or ISR output would be either stale or a data leak if cached publicly.</div></div>
+
+<div class="q"><p>5. What does <code>@nx/enforce-module-boundaries</code> actually check?</p>
+<button>Runtime network calls between the deployed applications</button>
+<button>Bundle size of each library against budgets</button>
+<button data-correct>Imports between projects against their tag constraints</button>
+<button>Each file's owner against the CODEOWNERS list</button>
+<div class="why">It is a lint rule over TypeScript imports and package.json dependencies, evaluated against <code>depConstraints</code> on project tags.</div></div>
+
+<h2 id="answer"><span class="secno">10. </span>Your spoken answer (5 minutes)</h2>
+<p>Say your own version out loud first, timed (aim for 4–5 minutes, then stop and invite questions). Then open the model answer and compare.</p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="arch">
+<p>"I'd start from the organisation, because the architecture will mirror it. Teams own vertical business domains end to end (payments, cards, onboarding) and a platform team owns the design system, build, CI and shared infrastructure.</p>
+<p><strong>Code:</strong> one monorepo with Nx or Turborepo, so cross-cutting changes are atomic and there is one version of React or Angular. Inside it, everything is a library with a public API, tagged on two axes: <em>scope</em> (domain) and <em>type</em> (feature, data-access, ui, util). The boundary lint rule enforces that layers only point down, features don't import other features, and domains only share through <code>scope:shared</code>. CODEOWNERS makes the owning team review its public API. CI runs only affected projects with a remote cache, so it stays fast as we grow.</p>
+<p><strong>Deployment:</strong> I'd start with a modular monolith: one deployable, many libraries, lazy-loaded routes per domain. I'd introduce micro-frontends, with Module Federation or server-side composition, only where a team genuinely needs an independent release cadence, and then with a shell that owns routing, auth, error boundaries and shared singletons, plus contract tests for exposed modules. Independent deployment is the benefit; runtime integration, version negotiation and consistency are the cost.</p>
+<p><strong>Shared UI:</strong> a design system with tokens and accessible primitives, developed and tested in Storybook with interaction, accessibility and visual tests, versioned and consumed by everyone.</p>
+<p><strong>Rendering:</strong> chosen per surface: SSG or ISR for marketing and help content, CSR or SSR for the authenticated app, streaming where data is slow, never caching personal data at shared CDNs.</p>
+<p><strong>Delivery and safety:</strong> trunk-based development, feature flags with owners and expiry dates to decouple deploy from release, preview environments per PR, canary rollouts with automatic rollback on error rate and Core Web Vitals regressions, and observability (error tracking, RUM, business events) tagged by release. i18n through ICU messages and <code>Intl</code> formatting from day one.</p>
+<p><strong>Governance:</strong> ADRs for every significant decision, a small architecture forum rather than a gatekeeper, and paved-road generators so the right structure is also the easiest one. And I'd revisit: if two domains keep needing each other's internals, the boundary is wrong, not the lint rule."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"How do micro-frontends share state, like the logged-in user?"</summary>
+<p>As little as possible. Auth and session belong to the shell and reach remotes through props or a tiny typed API (or an HTTP-only cookie the remotes simply rely on). Cross-app notifications go through the URL, custom DOM events or a small typed event bus. A shared global store couples deployments again and defeats the point.</p></details>
+<details><summary>"How do you roll out a breaking change to the design system?"</summary>
+<p>In a monorepo: codemod plus one PR that updates all consumers, with visual tests proving nothing else moved. If consumers are separately deployed: semantic versioning, deprecate first (console warning in dev, lint rule), support old and new side by side for a window, provide a codemod, track adoption, then remove. Tokens make theme-level changes non-breaking.</p></details>
+<details><summary>"How do you stop a monorepo becoming a big ball of mud?"</summary>
+<p>Tags and boundary rules enforced in CI, public APIs only, no circular dependencies, generators that scaffold the right library types, CODEOWNERS, and periodic graph reviews (<code>nx graph</code>) to spot accidental coupling. Treat a disabled lint rule as an ADR-worthy event.</p></details>
+<details><summary>"SSR or CSR for a new product?"</summary>
+<p>Ask: does it need SEO or a fast first paint on weak devices? Is the content personalised? Where are the users and servers? Then state the costs: SSR adds server cost, TTFB and hydration complexity; CSR adds JS cost and slower first content. Many apps mix: static marketing, SSR shell, client-rendered interactive areas.</p></details>
+<details><summary>"How do you keep many teams consistent without slowing them down?"</summary>
+<p>Paved roads over policies: generators, shared lint/TS configs, a design system that is easier than rolling your own, golden-path templates, and automated checks (boundaries, budgets, a11y). Reserve human review for decisions that change boundaries, captured as ADRs.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Read the primary sources: <a href="https://martinfowler.com/articles/micro-frontends.html">Micro Frontends (martinfowler.com)</a>, <a href="https://web.dev/articles/rendering-on-the-web">Rendering on the Web</a>, <a href="https://nx.dev/docs/features/enforce-module-boundaries">Nx module boundaries</a>, <a href="https://martinfowler.com/articles/feature-toggles.html">Feature Toggles</a>.</li>
+<li>Back: <a href="0027-design-patterns.html">lesson <span data-ln="0027">32</span>, design patterns</a> (Facade and Adapter at module boundaries, Mediator as event bus). Forward: <a href="0029-testing-strategy-storybook.html">lesson <span data-ln="0029">34</span>, testing strategy and Storybook</a>, and the system-design method in <a href="0036-system-design-method.html">lesson <span data-ln="0036">36</span></a>.</li>
+<li>Cheat sheet: <a href="../reference/principles-patterns.html">principles, patterns and architecture reference</a>. React-side architecture (state placement, error boundaries): React course <a href="../React/reference/syllabus.html">Day 28</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "grill me on micro-frontend trade-offs as a Staff interviewer" or "draw the boundaries for a trading app with five teams".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

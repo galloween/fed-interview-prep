@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>System design cheat sheet</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · Part 7 · from lessons <a href="../lessons/0036-system-design-method.html"><span data-ln="0036">36</span></a>, <a href="../lessons/0037-frontend-system-design-case.html"><span data-ln="0037">37</span></a>, <a href="../lessons/0038-backend-primer-money.html"><span data-ln="0038">38</span></a>, <a href="../lessons/0039-concurrency-consistency.html"><span data-ln="0039">39</span></a>, <a href="../lessons/0040-multi-currency-fx.html"><span data-ln="0040">40</span></a>, <a href="../lessons/0041-transfers-onboarding.html"><span data-ln="0041">41</span></a>, <a href="../lessons/0042-cards-auth-fraud-settlement.html"><span data-ln="0042">42</span></a>, <a href="../lessons/0043-scam-detection-trading.html"><span data-ln="0043">43</span></a></p>
+<h1>System design cheat sheet</h1>
+<p class="muted">Printable. Everything fintech-specific here is "a reasonable design", not any company's internals. Regulatory facts are dated; re-check before interviews.</p>
+
+<h2 id="method">The method and time boxes (45-minute round)</h2>
+<table>
+<tr><th>Min</th><th>Step</th><th>Say / do</th></tr>
+<tr><td>0–5</td><td>Clarify</td><td>Users, core flows, what's out of scope; functional vs non-functional (latency, availability, consistency, compliance). Write assumptions down.</td></tr>
+<tr><td>5–8</td><td>Scale</td><td>Users → requests/s at peak (×10 average), read/write ratio, data size. Round numbers; say which constraint dominates (here usually correctness and tail latency, not throughput).</td></tr>
+<tr><td>8–18</td><td>High-level architecture</td><td>Boxes and arrows: client, gateway, services, stores, queues/streams, external parties. Mark sync vs async edges.</td></tr>
+<tr><td>18–23</td><td>Data model + API</td><td>Tables with keys and unique constraints; endpoints with idempotency keys and status codes (201 vs 202).</td></tr>
+<tr><td>23–38</td><td>Deep dives</td><td>Latency budget, consistency, idempotency, concurrency, failure modes with timeouts and fallbacks, compliance. Let the interviewer pick, or pick the riskiest.</td></tr>
+<tr><td>38–43</td><td>Trade-offs</td><td>Two or three explicit "I chose X over Y because…, at the cost of…".</td></tr>
+<tr><td>43–45</td><td>Front end + wrap-up</td><td>States the user sees, intervention UX, what you'd monitor. Summarise.</td></tr>
+</table>
+<p>Front-end-only rounds: RADIO (Requirements, Architecture, Data model, Interface, Optimisations), see <a href="../lessons/0036-system-design-method.html#method">lesson <span data-ln="0036">36</span></a> and the worked case in <a href="../lessons/0037-frontend-system-design-case.html#fe-case">lesson <span data-ln="0037">37</span></a>.</p>
+<p><strong>Staff signals:</strong> you drive the conversation, state assumptions, prioritise deep dives by risk, name what you would <em>not</em> build, and connect design to operations (monitoring, reconciliation, on-call) and to the organisation (ownership, migration).</p>
+
+<div class="plain"><p>New to back ends? Picture a shop. The <strong>database</strong> is the account book, a <strong>cache</strong> is the chalkboard copy, a <strong>message queue</strong> is the rail of order tickets, a <strong>worker</strong> is the cook reading them, a <strong>load balancer</strong> is the host seating people. The eight boxes are explained in <a href="../lessons/0036-system-design-method.html#building-blocks">lesson <span data-ln="0036">36</span></a>; every term below has a tooltip or an entry in the <a href="glossary.html">glossary</a>.</p></div>
+
+<h2 id="vocab">Back-end vocabulary</h2>
+<table>
+<tr><th>Term</th><th>One-line meaning</th><th>Use it when</th></tr>
+<tr><td>Double-entry ledger</td><td>Every movement is a journal of postings that sum to zero per currency; balances are derived; corrections are new entries</td><td>Any money question (<a href="../lessons/0038-backend-primer-money.html#ledger"><span data-ln="0038">38</span></a>)</td></tr>
+<tr><td>Integer minor units</td><td>Store 1050 pence with currency GBP, never 10.5 as a float</td><td>Data model</td></tr>
+<tr><td>ACID transaction</td><td>All-or-nothing, isolated, durable change within one database</td><td>Both legs of a transfer in one ledger</td></tr>
+<tr><td>Isolation levels</td><td>Read committed, repeatable read / snapshot, serialisable: stronger levels prevent more anomalies (lost update, write skew) at more cost</td><td>Balance checks (<a href="../lessons/0039-concurrency-consistency.html#be5"><span data-ln="0039">39</span></a>)</td></tr>
+<tr><td>Pessimistic locking</td><td><code>SELECT … FOR UPDATE</code>: hold a row lock while deciding</td><td>Short, contended critical sections</td></tr>
+<tr><td>Optimistic concurrency</td><td>Version column / compare-and-set; retry on conflict</td><td>Low contention, user edits</td></tr>
+<tr><td>Conditional update</td><td><code>UPDATE … SET bal = bal - x WHERE bal &gt;= x</code>; rows affected = 0 means declined</td><td>Holds, limits, BE5</td></tr>
+<tr><td>Single writer per partition</td><td>Route all writes for one account to one owner, serialising them</td><td>Card auth, high throughput per account</td></tr>
+<tr><td>Idempotency key</td><td>Client-sent unique id per intent; server stores result, returns it on retry (<a href="https://stripe.com/blog/idempotency">Stripe</a>)</td><td>Every money-moving POST</td></tr>
+<tr><td>At-least-once delivery</td><td>Messages may arrive more than once; consumers must dedupe (by event id)</td><td>Queues, webhooks, notifications</td></tr>
+<tr><td>Transactional outbox</td><td>Write the event in the same DB transaction as the change; a relay publishes it (<a href="https://microservices.io/patterns/data/transactional-outbox.html">microservices.io</a>)</td><td>No "committed but never announced"</td></tr>
+<tr><td>Saga</td><td>Sequence of local transactions with compensating actions on failure; orchestrated or choreographed (<a href="https://microservices.io/patterns/data/saga.html">microservices.io</a>)</td><td>Cross-service money flows, BE1</td></tr>
+<tr><td>Hold / reservation</td><td>Reduce available balance without final movement; release or convert later</td><td>Card auth, risk holds, orders</td></tr>
+<tr><td>Reconciliation</td><td>Compare two records of the same reality (ledger vs network vs bank), raise breaks, fix with adjustment entries</td><td>BE2, trading, inter-entity</td></tr>
+<tr><td>Retry with backoff + jitter</td><td>Exponential delays with randomness to avoid thundering herds (<a href="../lessons/0021-build-it-yourself-utilities.html"><span data-ln="0021">26</span></a>)</td><td>Any remote call; only idempotent ones</td></tr>
+<tr><td>Circuit breaker</td><td>Stop calling a failing dependency for a while; fail fast to a fallback</td><td>Vendors, venues</td></tr>
+<tr><td>Event sourcing / CQRS</td><td>State as an append-only event log; separate read models</td><td>Audit-heavy domains, feeds</td></tr>
+<tr><td>Eventual consistency</td><td>Replicas/read models converge later; say where it's acceptable (feeds) and where not (balances)</td><td>Read side</td></tr>
+</table>
+
+<table>
+<tr><th>Problem you hear</th><th>Reach for</th></tr>
+<tr><td>"The user might click twice / the request timed out"</td><td>Idempotency key; show unknown, then look up</td></tr>
+<tr><td>"Two things spend the same money"</td><td>Conditional update or row lock; single writer</td></tr>
+<tr><td>"Database saved, message lost"</td><td>Transactional outbox</td></tr>
+<tr><td>"Message arrived twice"</td><td>Idempotent consumer</td></tr>
+<tr><td>"Several services must all succeed"</td><td>One database if possible; else saga with compensation</td></tr>
+<tr><td>"A dependency is slow or down"</td><td>Timeout, fallback, circuit breaker, queue</td></tr>
+<tr><td>"Our numbers and theirs differ"</td><td>Reconciliation and adjustment entries</td></tr>
+</table>
+<details class="ask"><summary>Say the difference between retry, compensate and reconcile</summary><p>Retry: do the same thing again, safely, because it may not have happened. Compensate: do an opposite, visible action because something did happen and must be undone. Reconcile: compare two records afterwards to find what the first two missed.</p></details>
+
+<h2 id="sd">Fintech questions: one-screen summaries</h2>
+
+<h3 id="sd1">SD1 · Multi-currency accounts <span class="muted">→ <a href="../lessons/0040-multi-currency-fx.html#sd1">lesson <span data-ln="0040">40</span></a></span></h3>
+<ul>
+<li>Account with one balance (pocket) per currency, each a ledger account; balances derived from postings.</li>
+<li>Card spend: matching-currency pocket first; else the default pocket with conversion (rate + spread); a defined fallback order; never split silently without policy.</li>
+<li>Conversion = postings through house FX accounts in both currencies, in one transaction; record rate, quote id.</li>
+<li>FE: show which pocket paid and the rate used; pending vs settled amounts.</li>
+</ul>
+
+<h3 id="sd2">SD2 · FX on weekends <span class="muted">→ <a href="../lessons/0040-multi-currency-fx.html#sd2">lesson <span data-ln="0040">40</span></a></span></h3>
+<ul>
+<li>Rate source: last market close plus a weekend markup or wider spread; per-user and per-pair limits.</li>
+<li>Quote with id and short TTL; execute only with a valid quote, re-validated server-side; reject stale quotes.</li>
+<li>Monday gap: markup, exposure limits, hedging policy. Arbitrage: short TTL, limits, server-side checks, no client-supplied rates.</li>
+<li>FE: countdown, re-quote on expiry, never trust the displayed rate on the server.</li>
+</ul>
+
+<h3 id="sd3">SD3 · Instant cross-border P2P <span class="muted">→ <a href="../lessons/0041-transfers-onboarding.html#sd3">lesson <span data-ln="0041">41</span></a></span></h3>
+<ul>
+<li>On-us = ledger postings, hence instant. Different entities: inter-entity accounts, netted settlement later.</li>
+<li>Two lanes: inline (limits reserved atomically, cached sanctions flags + reference screen, fast fraud score with timeout/fallback); async behind a hold (heavy models, review).</li>
+<li>Sanctions fail closed (hold); fraud fails to a safer path; nothing skipped.</li>
+<li>One transaction: postings + transfer row + outbox. Idempotency key per confirm screen.</li>
+<li>FE: Sending → Sent / Checking (neutral copy) → Returned; step-up for new payees; quote countdown.</li>
+</ul>
+
+<h3 id="sd4">SD4 · Card authorisation in milliseconds <span class="muted">→ <a href="../lessons/0042-cards-auth-fraud-settlement.html#sd4">lesson <span data-ln="0042">42</span></a></span></h3>
+<ul>
+<li>Merchant → acquirer → network → issuer processor → issuer decision; processor deadline (Stripe Issuing: 2 s).</li>
+<li>Hot path: dedupe, card status/controls, pick balance, limits, fraud score with ~40 ms timeout and rules fallback, conditional-update hold. Target ~100 ms p99 (illustrative).</li>
+<li>State partitioned by account, single writer, authoritative (not a hopeful cache).</li>
+<li>STIP when we're down: our pre-configured rules decide; we must honour approvals later.</li>
+<li>FE: pending item that updates in place at clearing; controls confirmed by server; actionable decline reasons.</li>
+</ul>
+
+<h3 id="sd5">SD5 · APP scam detection <span class="muted">→ <a href="../lessons/0043-scam-detection-trading.html#sd5">lesson <span data-ln="0043">43</span></a></span></h3>
+<ul>
+<li>The real user authorises, so judge context. Decide by expected loss (P(scam) × amount) vs friction cost.</li>
+<li>Signals: payee (new, CoP mismatch, mule-like), amount vs history, session behaviour, device, active call, vulnerability.</li>
+<li>Pre-score while the form is filled; friction ladder: none → specific warning → questionnaire → delay → human → block. Server enforces completion.</li>
+<li>UK: reimbursement since 7 Oct 2024 for Faster Payments and CHAPS, 50:50 sending/receiving, max £85,000, optional excess up to £100, 13-month claim window (<a href="https://www.psr.org.uk/our-work/app-scams/">PSR</a>); PSR moving into the FCA (planned, April 2026 HMT response).</li>
+<li>FE: server-driven intervention components, specific calm copy, dominant Cancel, accessible modals.</li>
+</ul>
+
+<h3 id="sd6">SD6 · Stocks and crypto trading <span class="muted">→ <a href="../lessons/0043-scam-detection-trading.html#sd6">lesson <span data-ln="0043">43</span></a></span></h3>
+<ul>
+<li>State machine: new → submitted → partially filled → filled / cancelled / rejected; pending cancel; <strong>unknown → reconciled</strong>.</li>
+<li>Client order ID from the idempotency key; venue adapters with circuit breakers; executions applied idempotently by venue exec id.</li>
+<li>Cash/position reservation in the same transaction as the order; release remainder at terminal state.</li>
+<li>Price: limit orders, collars/slippage tolerance for market orders, quotes with TTL for crypto.</li>
+<li>Outage: mark unknown, never resend with a new ID, query by client order ID, reconcile; end-of-day reconciliation.</li>
+<li>FE: status from the state machine, honest "confirming with exchange", conflated ticks per frame.</li>
+</ul>
+
+<h3 id="be1">BE1 · EUR debit committed, GBP credit timed out <span class="muted">→ <a href="../lessons/0039-concurrency-consistency.html#be1">lesson <span data-ln="0039">39</span></a></span></h3>
+<ul>
+<li>Resolve: the operation has an id and a pending status; retry the credit idempotently; if it definitively fails, compensate (refund EUR with a new entry); a reconciler sweeps stuck pendings.</li>
+<li>Prevent: both legs in one ledger transaction; otherwise saga + outbox with explicit pending state.</li>
+<li>FE: show "Exchange in progress" with the pending leg, not money vanished.</li>
+</ul>
+
+<h3 id="be2">BE2 · Auth vs settlement amounts <span class="muted">→ <a href="../lessons/0042-cards-auth-fraud-settlement.html#be2">lesson <span data-ln="0042">42</span></a></span></h3>
+<ul>
+<li>Auth = hold (real time); clearing = final amount in files later; settlement moves money.</li>
+<li>Ingest idempotently; match cascade (lifecycle id → auth code + card + merchant → fuzzy within per-MCC tolerance, merchant currency first). No universal unique key.</li>
+<li>Per match: release/reduce hold, post cleared amount, record FX difference, outbox. Unmatched clearing: post + review; uncleared holds: expire.</li>
+<li>Daily three-way: ledger ↔ network settlement reports ↔ bank account. Adjustments, never edits.</li>
+</ul>
+
+<h3 id="be3">BE3 · Two countries in ten minutes <span class="muted">→ <a href="../lessons/0042-cards-auth-fraud-settlement.html#be3">lesson <span data-ln="0042">42</span></a></span></h3>
+<ul>
+<li>Gap: async scoring, lagging features, or concurrent decisions.</li>
+<li>Fix: write-through critical features in the hot partition; inline impossible-travel on card-present (weighted); serialise per account; step-up where possible.</li>
+<li>After approval: freeze, "Was this you?", dispute if fraud; issuer can't cancel an approved auth at the merchant.</li>
+</ul>
+
+<h3 id="be4">BE4 · KYC backlog after a viral campaign <span class="muted">→ <a href="../lessons/0041-transfers-onboarding.html#be4">lesson <span data-ln="0041">41</span></a></span></h3>
+<ul>
+<li>Decouple sign-up from verification with a durable queue; autoscale workers; token bucket per vendor; pre-approved second vendor; circuit breakers.</li>
+<li>Prioritise complete, high-intent, likely-auto-clear applications with a max-age guard. Auto-decide only clear results at unchanged thresholds.</li>
+<li>UK MLR 2017 reg. 30(4): account may be opened before verification only if no transactions happen until verified.</li>
+<li>Referral rewards after verification + qualifying transaction; velocity and duplicate-identity checks. Never skip or weaken checks.</li>
+</ul>
+
+<h3 id="be5">BE5 · Two services approve against one balance <span class="muted">→ <a href="../lessons/0039-concurrency-consistency.html#be5">lesson <span data-ln="0039">39</span></a></span></h3>
+<ul>
+<li>Gap: read-check-write race (lost update / write skew).</li>
+<li>Fixes: row lock <code>FOR UPDATE</code> (simple, contention); optimistic version/CAS (retries under load); conditional update <code>WHERE balance &gt;= x</code> (simplest, single row); single writer per account (scales, more infrastructure); holds/reservations owned by one balance service.</li>
+</ul>
+
+<h2 id="fe-money">Front-end checklist for money flows</h2>
+<table>
+<tr><th>Concern</th><th>Do</th><th>Don't</th></tr>
+<tr><td>Submit buttons</td><td>Idempotency key per intent (confirm screen / order ticket); disable after click; retry with the same key</td><td>Fresh key per click; re-enable on timeout and invite a second tap</td></tr>
+<tr><td>Optimistic UI</td><td>Optimistic for reversible, low-stakes UI (labels, favourites, list order)</td><td>Show "Sent", "Filled" or a new balance before the server confirms</td></tr>
+<tr><td>Pending / held / unknown states</td><td>Model as a discriminated union (<a href="../lessons/0024-discriminated-unions-typed-apis.html#q23"><span data-ln="0024">29</span></a>) with explicit copy, ETA and next update channel</td><td>A spinner with no explanation; collapsing "unknown" into "failed"</td></tr>
+<tr><td>Status updates</td><td>Push (WebSocket/SSE/push) as a hint, <code>GET</code> as the truth, polling fallback with backoff</td><td>Trusting the last event received</td></tr>
+<tr><td>Quotes and expiry</td><td>Show rate, fees and a countdown; re-quote on expiry; server re-validates quote id</td><td>Send the displayed rate to the server as the price</td></tr>
+<tr><td>Pending card transactions</td><td>One feed item that moves from pending to settled and may change amount, with explanation</td><td>Two items for one purchase</td></tr>
+<tr><td>Interventions (scams, step-up)</td><td>Server-driven components, specific copy, accessible focus management, a dominant safe action</td><td>Generic warnings on every payment; client-only enforcement</td></tr>
+<tr><td>Step-up auth</td><td>Biometric/PIN re-auth for new payees and large amounts (<a href="../lessons/0013-frontend-security.html"><span data-ln="0013">18</span></a>)</td><td>Long-lived sessions with no re-auth for sensitive actions</td></tr>
+<tr><td>Errors</td><td>Distinguish retryable (network, 5xx) from domain declines (limits, funds); show actionable reasons</td><td>"Something went wrong" for everything</td></tr>
+<tr><td>Copy under compliance</td><td>Neutral wording for held transfers ("routine check")</td><td>Hinting at suspicion (tipping-off risk)</td></tr>
+</table>
+
+<h2 id="numbers">Numbers you may quote (with source)</h2>
+<ul>
+<li>Stripe Issuing real-time authorisation webhook: 2 s to respond (<a href="https://docs.stripe.com/issuing/purchases/authorizations">Stripe</a>).</li>
+<li>Merchant-side authorisation validity: typically 7 days online, shorter in person, per network (<a href="https://docs.stripe.com/payments/place-a-hold-on-a-payment-method">Stripe</a>); captures normally within 24 h, hotels/airlines/car rental up to 31 days (<a href="https://docs.stripe.com/issuing/purchases/transactions">Stripe Issuing</a>).</li>
+<li>OFAC: report blocked property within 10 business days (<a href="https://ofac.treasury.gov/faqs/topic/1501">OFAC FAQ 9</a>).</li>
+<li>Everything else in these lessons (latency budgets, scale) is an illustrative assumption: say so.</li>
+</ul>
+
+<p class="muted">Sources: <a href="https://stripe.com/blog/idempotency">Stripe idempotency</a> · <a href="https://microservices.io/patterns/data/saga.html">saga</a> · <a href="https://docs.stripe.com/issuing/purchases/authorizations">Stripe Issuing</a> · <a href="https://developer.paymentology.com/docs/txn-clearing-settlement-reconciliation">Paymentology clearing</a> · <a href="https://www.psr.org.uk/our-work/app-scams/">PSR APP scams</a> · <a href="https://www.onixs.biz/fix-dictionary/4.4/tagNum_39.html">FIX OrdStatus</a> · <a href="https://www.legislation.gov.uk/uksi/2017/692/regulation/30">MLR 2017 reg. 30</a>.</p>
+<script src="../assets/nav.js"></script>
+</main></body></html>

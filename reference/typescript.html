@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TypeScript cheat sheet</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · Part 4 · from <a href="../lessons/0023-typescript-generics.html">lesson <span data-ln="0023">28</span></a>, <a href="../lessons/0024-discriminated-unions-typed-apis.html">lesson <span data-ln="0024">29</span></a>, <a href="../lessons/0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">30</span></a></p>
+<h1>TypeScript cheat sheet</h1>
+<p class="muted">Model answers: <a href="../lessons/0023-typescript-generics.html#q21">Q21 generics</a> · <a href="../lessons/0024-discriminated-unions-typed-apis.html#q22">Q22 typed API responses</a> · <a href="../lessons/0024-discriminated-unions-typed-apis.html#q23">Q23 discriminated unions</a> · <a href="../lessons/0025-utility-mapped-conditional-types.html#q24">Q24 utility types</a>.</p>
+
+<h2 id="plain">In plain words</h2>
+<table>
+<tr><th>Term</th><th>Plain meaning</th><th>Lesson</th></tr>
+<tr><td>generic / type parameter</td><td>a type you fill in later, remembered from input to output</td><td><a href="../lessons/0023-typescript-generics.html#model"><span data-ln="0023">28</span></a></td></tr>
+<tr><td>constraint</td><td>the minimum the filled-in type must have</td><td><a href="../lessons/0023-typescript-generics.html#tiers"><span data-ln="0023">28</span></a></td></tr>
+<tr><td>variance</td><td>does "Dog is an Animal" carry over to boxes and functions of them</td><td><a href="../lessons/0023-typescript-generics.html#tiers"><span data-ln="0023">28</span></a></td></tr>
+<tr><td>discriminated union</td><td>one of several shapes, with a label saying which</td><td><a href="../lessons/0024-discriminated-unions-typed-apis.html#model"><span data-ln="0024">29</span></a></td></tr>
+<tr><td>narrowing</td><td>after a check, the compiler knows which shape</td><td><a href="../lessons/0024-discriminated-unions-typed-apis.html#narrowing"><span data-ln="0024">29</span></a></td></tr>
+<tr><td>mapped type</td><td>a loop over keys</td><td><a href="../lessons/0025-utility-mapped-conditional-types.html#model"><span data-ln="0025">30</span></a></td></tr>
+<tr><td>conditional type</td><td>an <code>if</code> on types; runs per union member when the type is bare</td><td><a href="../lessons/0025-utility-mapped-conditional-types.html#conditional"><span data-ln="0025">30</span></a></td></tr>
+</table>
+
+<h2>Generics</h2>
+<pre><code>function first&lt;T&gt;(arr: readonly T[]): T | undefined                 // relate input and output
+function getProp&lt;T, K extends keyof T&gt;(o: T, k: K): T[K]            // keyof + indexed access
+function byId&lt;T extends { id: string }&gt;(xs: readonly T[]): Map&lt;string, T&gt;   // constrain the element
+interface ApiResponse&lt;TData = unknown&gt; { data: TData }               // default
+const cfg = { … } satisfies Record&lt;string, Route&gt;;                   // check, keep literal type
+function tuple&lt;const T extends readonly unknown[]&gt;(...xs: T): T      // as-const inference (5.0)
+function fsm&lt;S extends string&gt;(states: S[], initial: NoInfer&lt;S&gt;)     // block inference (5.4)
+type Getter&lt;out T&gt; = () =&gt; T;  type Setter&lt;in T&gt; = (v: T) =&gt; void;   // variance annotations (4.7)</code></pre>
+<ul>
+<li><strong>Use a generic</strong> when a type must flow through (input ↔ output, key ↔ value). A type parameter used once relates nothing: drop it. Push parameters down (<code>T[]</code>, not <code>T extends X[]</code>); use as few as possible (<a href="https://www.typescriptlang.org/docs/handbook/2/functions.html#guidelines-for-writing-good-generic-functions">Handbook guidelines</a>).</li>
+<li>A return-type-only generic (<code>parse&lt;T&gt;(s): T</code>, <code>http.get&lt;T&gt;()</code>) is an unchecked assertion. Angular: "HttpClient does not verify" the type.</li>
+<li>Types are erased: no <code>new T()</code>, no <code>instanceof T</code>. Pass a constructor, factory, schema or <code>InjectionToken&lt;T&gt;</code>.</li>
+<li>In <code>.tsx</code> write <code>&lt;T,&gt;(x: T) =&gt; …</code> for generic arrows.</li>
+<li>Arrays are covariant (unsound); method-shorthand params are bivariant. Prefer <code>readonly T[]</code> in read-only APIs.</li>
+</ul>
+
+<h2>Narrowing</h2>
+<table>
+<tr><th>Form</th><th>Example</th><th>Trap</th></tr>
+<tr><td>typeof</td><td><code>typeof x === 'string'</code></td><td><code>typeof null === 'object'</code></td></tr>
+<tr><td>truthiness</td><td><code>if (x)</code></td><td>drops <code>0</code>, <code>''</code>, <code>NaN</code></td></tr>
+<tr><td>equality</td><td><code>x != null</code></td><td>removes null and undefined</td></tr>
+<tr><td>in</td><td><code>'swim' in p</code></td><td>optional props stay in both branches</td></tr>
+<tr><td>instanceof</td><td><code>e instanceof HttpErrorResponse</code></td><td>classes only, not JSON</td></tr>
+<tr><td>discriminant</td><td><code>switch (s.status)</code></td><td>tag must be a literal type</td></tr>
+<tr><td>predicate</td><td><code>(x: unknown): x is Txn</code></td><td>body unchecked: as unsafe as <code>as</code></td></tr>
+<tr><td>assertion</td><td><code>asserts v is NonNullable&lt;T&gt;</code></td><td>call target needs explicit type</td></tr>
+<tr><td>inferred predicate (5.5)</td><td><code>.filter((x) =&gt; x !== undefined)</code></td><td>not from <code>!!x</code> on numbers</td></tr>
+</table>
+
+<h2>Discriminated unions and exhaustiveness</h2>
+<pre><code>type RemoteData&lt;T, E = Error&gt; =
+  | { status: 'idle' } | { status: 'loading' }
+  | { status: 'success'; data: T } | { status: 'error'; error: E };
+
+function assertNever(x: never): never { throw new Error('Unexpected: ' + JSON.stringify(x)); }
+switch (rd.status) { case 'idle': …; case 'loading': …; case 'success': …; case 'error': …;
+  default: return assertNever(rd); }                     // new member = compile error here
+
+type Result&lt;T, E = Error&gt; = { ok: true; value: T } | { ok: false; error: E };
+type Brand&lt;T, B extends string&gt; = T &amp; { readonly __brand: B };
+type AccountId = Brand&lt;string, 'AccountId'&gt;;  type MinorUnits = Brand&lt;number, 'MinorUnits'&gt;;</code></pre>
+<ul>
+<li>Model states, not flags: four explicit states beat <code>isLoading</code>/<code>error?</code>/<code>data?</code> (8 combinations).</li>
+<li>Angular templates: <code>@let s = state(); @switch (s.status) { … @default never; }</code> for exhaustive checking (current docs; not on a signal call directly).</li>
+<li>Prefer string-literal unions or <code>as const</code> objects over <code>enum</code>.</li>
+</ul>
+
+<h2>Typed API boundary (Q22 recipe)</h2>
+<ol>
+<li><code>const json: unknown = await res.json()</code> (or <code>http.get&lt;unknown&gt;()</code>).</li>
+<li>Validate: Zod <code>Schema.parse(json)</code> (throws) / <code>safeParse</code> (union on <code>success</code>); type from <code>z.infer&lt;typeof Schema&gt;</code>. Or generate types: openapi-typescript (OpenAPI 3.0/3.1), GraphQL Code Generator. Combine: codegen for breadth, runtime checks for untrusted and money paths.</li>
+<li>Map DTO (wire) → domain (<code>Date</code>, <code>Money</code> in minor units + currency, branded IDs) in one mapper per resource.</li>
+<li>Normalise errors into a typed union (network | http | validation); <code>catch (e)</code> is <code>unknown</code> under <code>strict</code>.</li>
+<li>Expose a <code>RemoteData</code>-style union to components.</li>
+</ol>
+
+<h2>Utility types</h2>
+<table>
+<tr><th>Type</th><th>Definition</th><th>Use</th></tr>
+<tr><td><code>Partial&lt;T&gt;</code></td><td><code>{ [K in keyof T]?: T[K] }</code></td><td>PATCH, patchValue, fixtures</td></tr>
+<tr><td><code>Required&lt;T&gt;</code></td><td><code>{ [K in keyof T]-?: T[K] }</code></td><td>config after defaults</td></tr>
+<tr><td><code>Readonly&lt;T&gt;</code></td><td><code>{ readonly [K in keyof T]: T[K] }</code></td><td>state (shallow!)</td></tr>
+<tr><td><code>Record&lt;K, V&gt;</code></td><td><code>{ [P in K]: V }</code></td><td>lookup by union: missing key = error</td></tr>
+<tr><td><code>Pick&lt;T, K&gt;</code></td><td><code>{ [P in K]: T[P] }</code></td><td>view models, props</td></tr>
+<tr><td><code>Omit&lt;T, K&gt;</code></td><td><code>Pick&lt;T, Exclude&lt;keyof T, K&gt;&gt;</code></td><td>create DTOs; K unchecked!</td></tr>
+<tr><td><code>Exclude&lt;U, X&gt;</code></td><td><code>U extends X ? never : U</code></td><td>drop union members</td></tr>
+<tr><td><code>Extract&lt;U, X&gt;</code></td><td><code>U extends X ? U : never</code></td><td>keep union members</td></tr>
+<tr><td><code>NonNullable&lt;T&gt;</code></td><td><code>T &amp; {}</code></td><td>after guards</td></tr>
+<tr><td><code>ReturnType&lt;F&gt;</code></td><td><code>F extends (...a: any) =&gt; infer R ? R : never</code></td><td>type from a factory</td></tr>
+<tr><td><code>Parameters&lt;F&gt;</code></td><td><code>F extends (...a: infer P) =&gt; any ? P : never</code></td><td>wrap functions</td></tr>
+<tr><td><code>Awaited&lt;T&gt;</code> (4.5)</td><td>recursive promise unwrap</td><td><code>Awaited&lt;ReturnType&lt;typeof f&gt;&gt;</code></td></tr>
+<tr><td><code>InstanceType&lt;C&gt;</code>, <code>ConstructorParameters&lt;C&gt;</code></td><td>conditional + infer on <code>new (...) =&gt; …</code></td><td>factories, DI helpers</td></tr>
+<tr><td><code>NoInfer&lt;T&gt;</code> (5.4)</td><td>intrinsic</td><td>steer inference</td></tr>
+<tr><td><code>Uppercase</code>, <code>Lowercase</code>, <code>Capitalize</code>, <code>Uncapitalize</code></td><td>intrinsic</td><td>template literal keys</td></tr>
+</table>
+
+<h2>Mapped, conditional, template literal</h2>
+<pre><code>type Mutable&lt;T&gt; = { -readonly [K in keyof T]: T[K] };
+type Getters&lt;T&gt; = { [K in keyof T as `get${Capitalize&lt;string &amp; K&gt;}`]: () =&gt; T[K] };   // rename (4.1)
+type PickByValue&lt;T, V&gt; = { [K in keyof T as T[K] extends V ? K : never]: T[K] };   // filter via never
+type FunctionKeys&lt;T&gt; = { [K in keyof T]-?: T[K] extends (...a: any[]) =&gt; any ? K : never }[keyof T];
+
+type ToArray&lt;T&gt; = T extends any ? T[] : never;          // ToArray&lt;string | number&gt; = string[] | number[]
+type NoDist&lt;T&gt; = [T] extends [any] ? T[] : never;       // (string | number)[]
+type IsNever&lt;T&gt; = [T] extends [never] ? true : false;   // distributive over never → never
+type Elem&lt;T&gt; = T extends readonly (infer E)[] ? E : T;
+
+type Pair = `${'EUR' | 'GBP'}/${'EUR' | 'GBP'}`;        // 4 members (cross product)
+type ParamNames&lt;P extends string&gt; = P extends `${string}:${infer N}/${infer R}` ? N | ParamNames&lt;`/${R}`&gt;
+  : P extends `${string}:${infer N}` ? N : never;
+
+type DeepPartial&lt;T&gt; = T extends (...a: any[]) =&gt; any ? T
+  : T extends readonly (infer E)[] ? readonly DeepPartial&lt;E&gt;[]
+  : T extends object ? { [K in keyof T]?: DeepPartial&lt;T[K]&gt; } : T;
+type Prettify&lt;T&gt; = { [K in keyof T]: T[K] } &amp; {};</code></pre>
+<ul>
+<li>Distribution only for a <em>naked</em> type parameter; <code>never</code> vanishes from unions; <code>IsString&lt;'a' | 1&gt;</code> is <code>boolean</code>.</li>
+<li><code>infer</code> on overloaded functions uses the last signature.</li>
+<li>Unions are capped (about 100,000 members): watch template literal cross products.</li>
+</ul>
+
+<h2 id="traps">Traps interviewers probe</h2>
+<table>
+<tr><th>Trap</th><th>Fix</th></tr>
+<tr><td>An <code>interface</code> does not satisfy <code>extends Record&lt;string, unknown&gt;</code></td><td>use a <code>type</code> alias or <code>extends object</code></td></tr>
+<tr><td><code>Omit</code> on a union loses per-member fields</td><td><code>T extends unknown ? Omit&lt;T, K&gt; : never</code></td></tr>
+<tr><td><code>Record&lt;string, V&gt;</code> read of a missing key is typed <code>V</code></td><td><code>noUncheckedIndexedAccess</code> or a finite key union</td></tr>
+<tr><td><code>ReturnType</code> of an overloaded function gives the last signature only</td><td>type the case you need explicitly</td></tr>
+<tr><td><code>pair(1, 'a')</code> with two <code>T</code> parameters is an error, not a union</td><td><code>pair&lt;number | string&gt;</code> or two type parameters</td></tr>
+</table>
+
+<h2>Angular and React touchpoints</h2>
+<table>
+<tr><th>Angular</th><th>React</th></tr>
+<tr><td><code>http.get&lt;T&gt;()</code> = assertion; validate in the data service</td><td>validate in the query function (TanStack Query, RTK Query)</td></tr>
+<tr><td>Typed forms (14+): <code>FormControl&lt;string | null&gt;</code> unless <code>nonNullable</code>; <code>value</code> is <code>Partial</code>, <code>getRawValue()</code> is full</td><td>React Hook Form + Zod resolver (<a href="../React/reference/syllabus.html">React Day 36</a>)</td></tr>
+<tr><td><code>signal&lt;T&gt;()</code> → <code>WritableSignal&lt;T&gt;</code>; <code>computed</code> → <code>Signal&lt;T&gt;</code>; <code>input.required&lt;T&gt;()</code>; <code>output&lt;T&gt;()</code></td><td><code>useState&lt;T | null&gt;(null)</code>, <code>useReducer</code> with a union action</td></tr>
+<tr><td><code>InjectionToken&lt;T&gt;</code> for interfaces/config; abstract class as token</td><td><code>createContext&lt;T | null&gt;(null)</code> + throwing hook</td></tr>
+<tr><td>Generic base store / <code>CrudStore&lt;T&gt;</code></td><td>Generic components <code>List&lt;T&gt;</code>, hooks <code>useFetch&lt;T&gt;</code> (<a href="../React/reference/syllabus.html">React Day 27</a>)</td></tr>
+<tr><td>Mapped form type: <code>FormGroup&lt;{ [K in keyof T]: FormControl&lt;T[K]&gt; }&gt;</code></td><td><code>ComponentProps&lt;typeof X&gt;</code>, <code>Omit&lt;ComponentPropsWithoutRef&lt;'button'&gt;, 'type'&gt;</code></td></tr>
+</table>
+
+<h2>Version cues</h2>
+<table>
+<tr><th>TS</th><th>Feature</th></tr>
+<tr><td>3.7</td><td>assertion functions, optional chaining</td></tr>
+<tr><td>4.1</td><td>template literal types, key remapping with <code>as</code></td></tr>
+<tr><td>4.5</td><td><code>Awaited</code></td></tr>
+<tr><td>4.6</td><td>narrowing destructured discriminated unions</td></tr>
+<tr><td>4.7</td><td><code>in</code>/<code>out</code> variance annotations</td></tr>
+<tr><td>4.8</td><td><code>NonNullable&lt;T&gt; = T &amp; {}</code></td></tr>
+<tr><td>4.9</td><td><code>satisfies</code></td></tr>
+<tr><td>5.0</td><td><code>const</code> type parameters, standard decorators</td></tr>
+<tr><td>5.3</td><td><code>const</code> T with a mutable array constraint infers a tuple</td></tr>
+<tr><td>5.4</td><td><code>NoInfer</code></td></tr>
+<tr><td>5.5</td><td>inferred type predicates</td></tr>
+</table>
+
+<p class="muted">Sources: <a href="https://www.typescriptlang.org/docs/handbook/2/generics.html">Generics</a> · <a href="https://www.typescriptlang.org/docs/handbook/2/narrowing.html">Narrowing</a> · <a href="https://www.typescriptlang.org/docs/handbook/utility-types.html">Utility types</a> · <a href="https://www.typescriptlang.org/docs/handbook/2/mapped-types.html">Mapped</a> · <a href="https://www.typescriptlang.org/docs/handbook/2/conditional-types.html">Conditional</a> · <a href="https://www.typescriptlang.org/docs/handbook/2/template-literal-types.html">Template literal</a> · release notes <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-9.html">4.9</a>, <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-0.html">5.0</a>, <a href="https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-5.html">5.5</a> · <a href="https://angular.dev/guide/forms/typed-forms">Angular typed forms</a> · <a href="https://angular.dev/guide/http/making-requests">Angular HttpClient</a> · <a href="https://zod.dev/basics">Zod</a> · <a href="https://openapi-ts.dev/introduction">openapi-typescript</a></p>
+<script src="../assets/nav.js"></script>
+</main></body></html>

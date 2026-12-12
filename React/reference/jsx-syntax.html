@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JSX Syntax Reference</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · JSX / TSX cheat sheet</p>
+<h1>JSX syntax, with the Angular equivalent</h1>
+<p>Rule of thumb: JSX is JavaScript. <code>{ }</code> opens a JavaScript <em>expression</em>; everything else is markup that becomes function calls. Print this one.</p>
+
+<table>
+<tr><th>You want</th><th>JSX / TSX</th><th>Angular</th></tr>
+<tr><td>Interpolate a value</td><td><code>&lt;p&gt;{user.name}&lt;/p&gt;</code></td><td><code>{{ user.name }}</code></td></tr>
+<tr><td>Dynamic attribute</td><td><code>&lt;img src={url} alt={alt} /&gt;</code></td><td><code>[src]="url"</code></td></tr>
+<tr><td>CSS class</td><td><code>className="box"</code> or <code>className={cls}</code></td><td><code>class</code> / <code>[class.x]</code></td></tr>
+<tr><td>Label target</td><td><code>htmlFor="id"</code></td><td><code>for</code></td></tr>
+<tr><td>Inline style</td><td><code>style={{ backgroundColor: 'red', marginTop: 8 }}</code> (object, camelCase)</td><td><code>[style.background-color]</code></td></tr>
+<tr><td>Event</td><td><code>onClick={handleClick}</code> (pass the function, do not call it)</td><td><code>(click)="handle()"</code></td></tr>
+<tr><td>Conditional</td><td><code>{ok ? &lt;A /&gt; : &lt;B /&gt;}</code>, <code>{ok &amp;&amp; &lt;A /&gt;}</code>, early <code>return null</code></td><td><code>@if</code> / <code>*ngIf</code></td></tr>
+<tr><td>Loop</td><td><code>{items.map(i =&gt; &lt;Row key={i.id} item={i} /&gt;)}</code></td><td><code>@for (i of items; track i.id)</code></td></tr>
+<tr><td>Group without wrapper</td><td><code>&lt;&gt;…&lt;/&gt;</code> or <code>&lt;Fragment key={k}&gt;</code></td><td><code>&lt;ng-container&gt;</code></td></tr>
+<tr><td>Pass content in</td><td><code>&lt;Card&gt;hi&lt;/Card&gt;</code> → <code>props.children</code></td><td><code>&lt;ng-content&gt;</code></td></tr>
+<tr><td>Named slots</td><td>Pass elements as props: <code>&lt;Layout header={&lt;H /&gt;} /&gt;</code></td><td><code>ng-content select=""</code></td></tr>
+<tr><td>Template-with-data</td><td>Function as child / render prop: <code>&lt;List render={(i) =&gt; &lt;b&gt;{i}&lt;/b&gt;} /&gt;</code></td><td><code>ng-template</code> + <code>ngTemplateOutlet</code> context</td></tr>
+<tr><td>Spread inputs</td><td><code>&lt;Input {...rest} /&gt;</code></td><td>(no direct equivalent)</td></tr>
+<tr><td>Boolean attribute</td><td><code>&lt;Input disabled /&gt;</code> = <code>disabled={true}</code></td><td><code>[disabled]="true"</code></td></tr>
+<tr><td>Raw HTML</td><td><code>dangerouslySetInnerHTML={{ __html: html }}</code></td><td><code>[innerHTML]</code> (sanitised)</td></tr>
+<tr><td>Comment</td><td><code>{/* note */}</code></td><td><code>&lt;!-- --&gt;</code></td></tr>
+<tr><td>Dynamic tag / component</td><td><code>const Tag = as ?? 'div'; &lt;Tag /&gt;</code> (variable must be capitalised)</td><td><code>ngComponentOutlet</code></td></tr>
+</table>
+
+<h2>Hard rules</h2>
+<ul>
+<li><strong>One root</strong> per return: wrap siblings in a Fragment.</li>
+<li><strong>Close every tag</strong>: <code>&lt;img /&gt;</code>, <code>&lt;br /&gt;</code>, <code>&lt;input /&gt;</code>.</li>
+<li><strong>Lowercase tag = DOM element</strong> (<code>&lt;div&gt;</code>); <strong>Capitalised = component</strong> (<code>&lt;Card&gt;</code>). <code>&lt;card&gt;</code> will not call your component.</li>
+<li><code>class</code> and <code>for</code> are reserved words in JavaScript, hence <code>className</code> and <code>htmlFor</code>. Most other attributes are camelCase (<code>tabIndex</code>, <code>onChange</code>), except <code>aria-*</code> and <code>data-*</code>, which stay hyphenated.</li>
+<li><code>{ }</code> accepts <strong>expressions only</strong>: values, ternaries, calls, <code>.map()</code>. No <code>if</code>, <code>for</code>, <code>switch</code> statements. Compute beforehand, or use an IIFE in desperation.</li>
+<li><code>null</code>, <code>undefined</code>, <code>true</code>, <code>false</code> render nothing. <code>0</code> and <code>NaN</code> render as text. Empty string renders nothing visible.</li>
+<li>JSX trims whitespace at line starts/ends and collapses line breaks. Use <code>{' '}</code> for a deliberate space at a line break.</li>
+<li>Objects are not renderable children (<code>{{a:1}}</code> throws); arrays of renderable things are.</li>
+<li>Keys: unique among siblings, stable, not the array index when the list can reorder (Day 5).</li>
+</ul>
+
+<h2>TSX typing cheat sheet</h2>
+<pre><code>import type { ReactNode, ComponentProps, PropsWithChildren } from 'react';
+
+type CardProps = { title: string; footer?: ReactNode; children: ReactNode };
+function Card({ title, footer, children }: CardProps) { /* … */ }
+
+// borrow all native button props
+type BtnProps = ComponentProps&lt;'button'&gt; &amp; { variant?: 'primary' | 'ghost' };
+
+// generic component (the trailing comma stops .tsx parsing &lt;T&gt; as a tag in arrow fns)
+const List = &lt;T,&gt;({ items, render }: { items: T[]; render: (i: T) =&gt; ReactNode }) =&gt;
+  &lt;ul&gt;{items.map(render)}&lt;/ul&gt;;</code></pre>
+<p>Prefer typing props directly over <code>React.FC</code>. <code>ReactNode</code> = anything renderable; <code>ReactElement</code> = specifically an element object; <code>JSX.Element</code> is an element with any props.</p>
+
+<h2>What JSX compiles to</h2>
+<pre><code>&lt;div id="a"&gt;{x}&lt;/div&gt;           →  jsx('div', { id: 'a', children: x })
+&lt;ul&gt;&lt;li /&gt;&lt;li /&gt;&lt;/ul&gt;             →  jsxs('ul', { children: [jsx('li', {}), jsx('li', {})] })
+// legacy transform: React.createElement('div', { id: 'a' }, x)</code></pre>
+<nav class="foot"><a href="syllabus.html">Course map</a> · <a href="vocabulary.html">Vocabulary</a></nav>
+</main><script src="../assets/nav.js"></script></body></html>

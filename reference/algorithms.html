@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Algorithms and coding-round cheat sheet</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · Part 3 · from lessons <a href="../lessons/0017-big-o-arrays-hashmaps.html"><span data-ln="0017">22</span></a>, <a href="../lessons/0018-recursion-trees-deep-diff.html"><span data-ln="0018">23</span></a>, <a href="../lessons/0019-stacks-queues-graphs.html"><span data-ln="0019">24</span></a>, <a href="../lessons/0020-algorithm-patterns.html"><span data-ln="0020">25</span></a>, <a href="../lessons/0021-build-it-yourself-utilities.html"><span data-ln="0021">26</span></a> · mock: <a href="../lessons/0022-mock-3-live-coding.html"><span data-ln="0022">27</span></a></p>
+<h1>Algorithms and coding-round cheat sheet</h1>
+
+<h2 id="words">The words, plainly</h2>
+<table>
+<tr><th>Word</th><th>In plain words</th></tr>
+<tr><td>Big-O</td><td>How the work grows as the input grows</td></tr>
+<tr><td>Amortised</td><td>Rare expensive steps averaged over many cheap ones</td></tr>
+<tr><td>Hash map</td><td>Numbered boxes; the key tells you which box</td></tr>
+<tr><td>Stack</td><td>Last in, first out (a pile of plates)</td></tr>
+<tr><td>Queue</td><td>First in, first out (a line at a till)</td></tr>
+<tr><td>Heap (data structure)</td><td>Always hands you the smallest (or largest) next; nothing to do with the memory heap</td></tr>
+<tr><td>Tree / graph</td><td>Branches with one parent each / any dots joined by lines, loops allowed</td></tr>
+<tr><td>DFS / BFS</td><td>Deep down one path first / everything near first</td></tr>
+<tr><td>Memoisation</td><td>Remember answers already computed</td></tr>
+<tr><td>Two pointers / sliding window</td><td>Two bookmarks moving one way / a stretchy slice over the array</td></tr>
+</table>
+
+<h2 id="method">The interview method (say every step out loud)</h2>
+<ol>
+<li><strong>Clarify:</strong> input types and size, empty/invalid input, duplicates/ties, case and Unicode, sorted?, mutate allowed?, return shape and "no answer" value.</li>
+<li><strong>Examples:</strong> 2–4 tiny cases including one edge case. They become your tests.</li>
+<li><strong>Brute force:</strong> state it and its Big-O. Do not code it unless asked.</li>
+<li><strong>Optimise:</strong> name the bottleneck (a repeated search) and the structure that removes it.</li>
+<li><strong>Code:</strong> typed signature first, small named steps, narrate invariants.</li>
+<li><strong>Test:</strong> trace the examples by hand, then edge cases. <strong>Finish with time and space.</strong></li>
+</ol>
+
+<h2 id="bigo">Big-O at a glance</h2>
+<table>
+<tr><th>Class</th><th>Typical source</th><th>Comfortable n (rule of thumb, ~10⁷–10⁸ simple steps per second)</th></tr>
+<tr><td>O(1)</td><td>Map/Set get/has, array index, push/pop</td><td>anything</td></tr>
+<tr><td>O(log n)</td><td>binary search, heap push/pop, balanced tree</td><td>anything</td></tr>
+<tr><td>O(n)</td><td>one pass, frequency map, two pointers, sliding window, BFS/DFS (V + E)</td><td>10⁷–10⁸</td></tr>
+<tr><td>O(n log n)</td><td>sort, n heap operations, sort-then-sweep</td><td>10⁶</td></tr>
+<tr><td>O(n²)</td><td>nested loops, <code>includes</code>/<code>indexOf</code>/<code>find</code> inside a loop, <code>shift</code> in a loop, spread in <code>reduce</code></td><td>10⁴</td></tr>
+<tr><td>O(2ⁿ), O(n!)</td><td>all subsets, all permutations, naive recursive Fibonacci</td><td>20–25 / 10</td></tr>
+</table>
+<p class="muted">Space counts too: maps and copies are O(n); recursion costs O(depth) stack (engine limit roughly 10⁴ frames; <code>RangeError: Maximum call stack size exceeded</code>).</p>
+<details class="ask"><summary>Worst case, average or amortised?</summary>
+<p>Hash map lookup: O(1) <em>average</em>, O(n) worst. <code>push</code>: O(1) <em>amortised</em>. Heap push and pop: O(log n) worst case (plus the array's occasional resize). Details: <a href="../lessons/0017-big-o-arrays-hashmaps.html#amortised">lesson <span data-ln="0017">22</span></a>.</p></details>
+
+
+<h2 id="builtins">JS built-ins: cost to quote</h2>
+<table>
+<tr><th>O(1)</th><th>O(n)</th><th>O(n log n)</th></tr>
+<tr><td><code>arr[i]</code>, <code>length</code>, <code>at</code>, <code>push</code>/<code>pop</code> (amortised); <code>Map</code>/<code>Set</code> <code>get set has delete add size</code> (average; spec: "sublinear"); object property access; <code>str[i]</code>, <code>str.length</code></td>
+<td><code>shift</code>, <code>unshift</code>, <code>splice</code>, <code>indexOf</code>, <code>includes</code>, <code>find</code>, <code>some</code>, <code>every</code>, <code>map</code>, <code>filter</code>, <code>reduce</code>, <code>slice</code>, spread, <code>concat</code>, <code>flat</code>, <code>Object.keys/entries</code>, <code>JSON.stringify</code>, <code>structuredClone</code>, <code>Object.groupBy</code>, string <code>split</code>/<code>includes</code>/<code>join</code></td>
+<td><code>sort</code>, <code>toSorted</code> (implementation-defined; V8 TimSort)</td></tr>
+</table>
+<ul>
+<li><code>sort()</code> without a comparator sorts <strong>as strings</strong>: <code>[10, 9, 1]</code> → <code>[1, 10, 9]</code>. Mutates and returns the same array. Stable since ES2019. <code>toSorted</code> copies (Baseline July 2023).</li>
+<li>Comparator returns a <strong>number</strong> (negative = a first). Multi-key: <code>a.x.localeCompare(b.x) || b.n - a.n</code>. Many strings: reuse <code>new Intl.Collator(undefined, { numeric: true }).compare</code>.</li>
+<li><code>Map</code>/<code>Set</code>: insertion order, SameValueZero keys (<code>NaN</code> = <code>NaN</code>, objects by reference). Re-<code>set</code> of an existing key keeps its position; delete + set moves it to the end.</li>
+<li>Objects: integer-like keys first (ascending), then strings in creation order. Prototype keys lurk: prefer <code>Map</code> for dynamic dictionaries.</li>
+<li>Strings: <code>str[i]</code>/<code>length</code> = UTF-16 code units; <code>for...of</code>/spread = code points; graphemes need <code>Intl.Segmenter</code>.</li>
+<li><code>Object.is</code>: like <code>===</code> but <code>NaN</code> equals itself and <code>+0 ≠ -0</code>.</li>
+</ul>
+
+<h2 id="structures">Data-structure picker</h2>
+<table>
+<tr><th>Need</th><th>Use</th><th>Ops</th></tr>
+<tr><td>Seen? count? group? lookup by id</td><td><code>Set</code> / <code>Map</code></td><td>O(1) avg</td></tr>
+<tr><td>Most recent first: brackets, undo, DFS</td><td>Stack (array push/pop)</td><td>O(1)</td></tr>
+<tr><td>First come first served: BFS, job queue</td><td>Queue (array + head index; never <code>shift</code> in a loop)</td><td>O(1) amortised</td></tr>
+<tr><td>Bounded cache with eviction</td><td>LRU on a <code>Map</code> (delete + set; evict <code>keys().next().value</code>)</td><td>O(1)</td></tr>
+<tr><td>Smallest/largest repeatedly, top-K, scheduling</td><td>Binary heap (size-k min-heap for top-K)</td><td>O(log n) push/pop</td></tr>
+<tr><td>Dependencies, routes, relationships</td><td>Graph: <code>Map&lt;node, neighbours[]&gt;</code></td><td>O(V + E) traversal</td></tr>
+<tr><td>Hierarchy: menu, comments, DOM, JSON</td><td>Tree (build from flat rows with a <code>Map</code> by id, O(n))</td><td>O(n) traversal</td></tr>
+<tr><td>Object-keyed cache that must not leak</td><td><code>WeakMap</code></td><td>O(1), GC-friendly</td></tr>
+<tr><td>Range sums over static data</td><td>Prefix-sum array</td><td>O(1) per query</td></tr>
+</table>
+
+<h3 id="stack-queue-heap">Stack, queue, heap</h3>
+<table>
+<tr><th></th><th>Stack</th><th>Queue</th><th>Binary min-heap</th></tr>
+<tr><td>Next out</td><td>newest</td><td>oldest</td><td>smallest</td></tr>
+<tr><td>Add / remove</td><td>O(1) / O(1)</td><td>O(1) / O(1)</td><td>O(log n) / O(log n)</td></tr>
+<tr><td>Peek</td><td>O(1)</td><td>O(1)</td><td>O(1)</td></tr>
+<tr><td>In JS</td><td>array <code>push</code>/<code>pop</code></td><td>array + head index, or linked list</td><td>write it: array read as a tree</td></tr>
+<tr><td>For</td><td>brackets, undo, DFS</td><td>BFS, jobs</td><td>top-K, scheduling, Dijkstra</td></tr>
+</table>
+<p>Heap in an array: parent of <code>i</code> is <code>Math.floor((i - 1) / 2)</code>, children are <code>2i + 1</code> and <code>2i + 2</code>. Push: append and sift up. Pop: move the last item to the root and sift down. Heapify: O(n). Drawings and code: <a href="../lessons/0019-stacks-queues-graphs.html#three">lesson <span data-ln="0019">24</span></a>.</p>
+<details class="ask"><summary>Is the "heap" in "stack and heap" the same thing?</summary>
+<p>No. That one is the memory region where objects live, managed by the garbage collector. The data structure here is a tree kept in an array, used as a priority queue.</p></details>
+
+<h2 id="recogniser">Pattern recogniser: if the problem says X, try Y</h2>
+<table>
+<tr><th>Wording</th><th>Pattern</th></tr>
+<tr><td>"first unique", "duplicates", "anagram", "count", "group by", "two-sum (unsorted)"</td><td>Frequency map / Set (<a href="../lessons/0017-big-o-arrays-hashmaps.html"><span data-ln="0017">22</span></a>)</td></tr>
+<tr><td>"sorted" + "pair/triplet sums to", "palindrome", "in place"</td><td>Two pointers (<a href="../lessons/0020-algorithm-patterns.html#two-pointers"><span data-ln="0020">25</span></a>)</td></tr>
+<tr><td>"longest/shortest contiguous substring/subarray such that…", "window of k"</td><td>Sliding window + map (<a href="../lessons/0020-algorithm-patterns.html#sliding-window"><span data-ln="0020">25</span></a>)</td></tr>
+<tr><td>"range sum", "subarray sums to k" (negatives allowed)</td><td>Prefix sums + map of prefixes</td></tr>
+<tr><td>"sorted" + "find / first / insert position"</td><td>Binary search, lower bound</td></tr>
+<tr><td>"minimum capacity/speed/time such that possible"</td><td>Binary search on the answer + greedy check</td></tr>
+<tr><td>"overlapping", "merge ranges", "rooms", "free slots"</td><td>Sort by start, sweep</td></tr>
+<tr><td>"top K", "K most frequent", "K closest"</td><td>Size-k heap, or sort when n is small</td></tr>
+<tr><td>"nested", "deep", "tree", "flatten", "compare objects", "all paths"</td><td>Recursion / DFS with a path argument (<a href="../lessons/0018-recursion-trees-deep-diff.html"><span data-ln="0018">23</span></a>)</td></tr>
+<tr><td>"level by level", "fewest steps", "nearest", grid moves</td><td>BFS with a queue and visited set (<a href="../lessons/0019-stacks-queues-graphs.html"><span data-ln="0019">24</span></a>)</td></tr>
+<tr><td>"dependencies", "prerequisites", "build/install order", "is it possible to finish"</td><td>Topological sort (Kahn) + cycle detection</td></tr>
+<tr><td>"matching brackets/tags", "undo", "evaluate expression"</td><td>Stack</td></tr>
+<tr><td>"max subarray sum", "best time to buy/sell"</td><td>One pass with running best (Kadane / running min)</td></tr>
+<tr><td>"implement debounce/emitter/memoize/Promise.all/retry/pool"</td><td>Utility round: call site first, then edge cases (<a href="../lessons/0021-build-it-yourself-utilities.html"><span data-ln="0021">26</span></a>)</td></tr>
+</table>
+
+<details class="ask"><summary>Two patterns seem to fit. Which first?</summary>
+<p>Prefer the one that needs no sorting and no extra assumptions: a hash map works on unsorted input; two pointers and binary search require order; a sliding window requires that shrinking can only help restore the rule (no negatives in sum problems).</p></details>
+
+<h2 id="canonical">The learner's three questions, compressed</h2>
+<pre><code>// C2 first non-repeating character: O(n) time, O(k) space
+const firstUnique = (s: string): string | null =&gt; {
+  const c = new Map&lt;string, number&gt;();
+  for (const ch of s) c.set(ch, (c.get(ch) ?? 0) + 1);
+  for (const ch of s) if (c.get(ch) === 1) return ch;
+  return null;
+};
+
+// C3 second-highest DISTINCT salary: O(n) time, O(1) space; null if none
+const secondHighest = (xs: readonly { salary: number }[]): number | null =&gt; {
+  let a = -Infinity, b = -Infinity;
+  for (const { salary: s } of xs) {
+    if (s &gt; a) { b = a; a = s; } else if (s &lt; a &amp;&amp; s &gt; b) b = s;
+  }
+  return b === -Infinity ? null : b;
+};
+// Nth: [...new Set(xs.map(e =&gt; e.salary))].sort((x, y) =&gt; y - x)[n - 1] ?? null   O(n log n)
+
+// C1 deep diff → [{ path, kind }]: O(n + m); Object.is leaves, Date by time, per-pair cycle guard
+type Change = { path: string; kind: 'added' | 'removed' | 'changed' };
+const plain = (v: unknown): v is Record&lt;string, unknown&gt; =&gt;
+  v !== null &amp;&amp; typeof v === 'object' &amp;&amp; [Object.prototype, null].includes(Object.getPrototypeOf(v));
+function diff(a: unknown, b: unknown, path = '', out: Change[] = [], seen = new WeakMap&lt;object, WeakSet&lt;object&gt;&gt;()): Change[] {
+  if (Object.is(a, b)) return out;
+  if (a instanceof Date &amp;&amp; b instanceof Date) { if (+a !== +b) out.push({ path, kind: 'changed' }); return out; }
+  const arr = Array.isArray(a) &amp;&amp; Array.isArray(b);
+  if (!arr &amp;&amp; !(plain(a) &amp;&amp; plain(b))) { out.push({ path, kind: 'changed' }); return out; }
+  const x = a as Record&lt;string, unknown&gt;, y = b as Record&lt;string, unknown&gt;;
+  if (seen.get(x)?.has(y)) return out;
+  if (!seen.has(x)) seen.set(x, new WeakSet());
+  seen.get(x)!.add(y);
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
+    const p = arr ? `${path}[${k}]` : path ? `${path}.${k}` : k;
+    if (!Object.hasOwn(y, k)) out.push({ path: p, kind: 'removed' });
+    else if (!Object.hasOwn(x, k)) out.push({ path: p, kind: 'added' });
+    else diff(x[k], y[k], p, out, seen);
+  }
+  seen.get(x)!.delete(y); // guard the current path only, so shared sub-objects are reported under each key
+  return out;
+}</code></pre>
+<p>Edge cases to say: C2 empty string, all repeated, case, emoji (<code>for...of</code>, <code>Intl.Segmenter</code>), stream (ordered <code>Map</code> of candidates). C3 ties, empty/one/all-equal, negatives (start at <code>-Infinity</code>), <code>sort()</code> traps, return employees via <code>filter</code>. C1 output shape, arrays by index vs by id (<code>track</code>/keys), type change at the parent, <code>undefined</code> vs missing, cycles, very deep input (explicit stack), JSON Patch.</p>
+
+<h2 id="classics">Other classics in one line each</h2>
+<table>
+<tr><th>Problem</th><th>Core idea</th><th>Cost</th></tr>
+<tr><td>Two-sum (unsorted)</td><td>Map value → index; check complement before inserting</td><td>O(n)</td></tr>
+<tr><td>Group anagrams</td><td>Map keyed by sorted letters</td><td>O(n · L log L)</td></tr>
+<tr><td>Valid brackets</td><td>Stack of openers; closer must match top; empty at end</td><td>O(n)</td></tr>
+<tr><td>Tree from flat list</td><td>Map by id, then attach to parent (orphans → roots)</td><td>O(n)</td></tr>
+<tr><td>Flatten array / object</td><td>Recurse on arrays/plain objects; or explicit stack</td><td>O(total)</td></tr>
+<tr><td>LRU cache</td><td>Map: get = delete + set; put = delete + set + evict first key</td><td>O(1)</td></tr>
+<tr><td>Shortest path (unweighted)</td><td>BFS, mark visited on enqueue, parent map to rebuild path</td><td>O(V + E)</td></tr>
+<tr><td>Build order</td><td>Kahn: queue of in-degree 0; fewer outputs than nodes = cycle</td><td>O(V + E)</td></tr>
+<tr><td>Cycle (directed)</td><td>DFS colours: edge to a "visiting" node = cycle</td><td>O(V + E)</td></tr>
+<tr><td>Longest substring w/o repeats</td><td>Window; last-seen map; jump start only if <code>prev &gt;= start</code></td><td>O(n)</td></tr>
+<tr><td>Merge intervals</td><td>Sort by start; extend last or push (<code>s &lt;= last.end</code>)</td><td>O(n log n)</td></tr>
+<tr><td>Ship capacity / min speed</td><td>Binary search [max, sum] with greedy check</td><td>O(n log range)</td></tr>
+<tr><td>Top-K</td><td>Min-heap of size k</td><td>O(n log k)</td></tr>
+</table>
+
+<h2 id="utilities">Utility round: the edge case they wait for</h2>
+<table>
+<tr><th>Utility</th><th>Must handle</th></tr>
+<tr><td>EventEmitter</td><td><code>Set</code> of listeners; emit over a snapshot; <code>once</code> removes before calling; <code>on</code> returns unsubscribe; <code>off(fn)</code> also removes a <code>once</code> wrapper</td></tr>
+<tr><td>memoize</td><td>Key resolver; <code>has</code> not truthiness; <code>this</code>; bounded (LRU) or <code>WeakMap</code>; async: cache the promise, evict on rejection</td></tr>
+<tr><td>curry / pipe / compose</td><td><code>fn.length</code> (defaults and rest not counted); several args per call; partials reusable; pipe = left to right</td></tr>
+<tr><td>get / set by path</td><td><code>a.b[0].c</code>; <code>null</code> mid-path; falsy values; numeric segment → array; reject <code>__proto__</code>/<code>constructor</code>/<code>prototype</code></td></tr>
+<tr><td>Promise.all</td><td>Results by index; empty → resolve <code>[]</code>; <code>Promise.resolve(item)</code>; first rejection; no cancellation</td></tr>
+<tr><td>allSettled / race / any</td><td>Map to status objects / first settle / first fulfil else <code>AggregateError</code></td></tr>
+<tr><td>retry</td><td><code>base × 2^n</code>, capped, full jitter; no 4xx (except 429); <code>AbortSignal</code>; idempotency key</td></tr>
+<tr><td>async pool</td><td>N workers on a shared cursor; results by index; <code>min(limit, n)</code> workers; RxJS <code>mergeMap(fn, n)</code></td></tr>
+<tr><td>debounce / throttle</td><td>Clear and reset timer; forward args and <code>this</code>; <code>cancel</code>/<code>flush</code>; leading/trailing (<a href="../lessons/0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>)</td></tr>
+<tr><td>signal</td><td>Track reads in the active effect; skip equal values; real ones are lazy, memoised, re-track dependencies, glitch-free, scheduled</td></tr>
+</table>
+
+<h2 id="frontend">Where it shows up in front-end work</h2>
+<ul>
+<li><strong>Hash maps:</strong> normalised entity state (<code>{ ids, entities }</code>), <code>@for … track item.id</code>, React <code>key</code>; replace <code>find</code> in templates with a precomputed <code>Map</code>.</li>
+<li><strong>Diffing:</strong> change detection and reconciliation (<code>KeyValueDiffers</code>/<code>IterableDiffers</code>, <a href="../React/lessons/0006-reconciliation-keys-state-identity.html">React reconciliation</a>), "unsaved changes" guards, PATCH payloads.</li>
+<li><strong>Trees:</strong> menus and comments from flat rows, breadcrumbs, DOM walking (<code>createTreeWalker</code>), focus traps.</li>
+<li><strong>Queues and LRU:</strong> the event loop's task queue, request queues with concurrency limits, bounded HTTP-cache interceptors.</li>
+<li><strong>Graphs:</strong> DI resolution (NG0200 circular dependency), ES module graphs, Nx task ordering, signal/computed graphs.</li>
+<li><strong>Windows and binary search:</strong> rate limiters, moving averages, virtual scrolling, insertion into sorted price books.</li>
+</ul>
+
+<h2 id="traps">Top traps</h2>
+<ul>
+<li><code>.sort()</code> on numbers without a comparator; comparator returning a boolean; sorting shared state in place.</li>
+<li><code>includes</code>/<code>find</code>/<code>indexOf</code> inside a loop (hidden O(n²)); <code>shift()</code> as a queue; <code>[...acc, x]</code> in <code>reduce</code>.</li>
+<li>Falsy checks on found values (<code>if (!map.get(k))</code> fails for 0); use <code>has</code> or <code>=== undefined</code>.</li>
+<li>Starting a max at 0 (negatives); duplicates counted twice (second-highest); <code>'abba'</code> in sliding windows.</li>
+<li>Recursion without a visited set on graphs or objects with cycles; recursion on unbounded depth.</li>
+<li>BFS marking visited on dequeue instead of enqueue (duplicates in the queue).</li>
+<li><code>JSON.stringify</code> as deep equality (key order, <code>undefined</code>, <code>NaN</code>, <code>Date</code>, <code>Map</code>, cycles).</li>
+</ul>
+
+<p class="muted">Sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map">MDN Map</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set">MDN Set</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort">MDN sort</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/toSorted">MDN toSorted</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String#utf-16_characters_unicode_code_points_and_grapheme_clusters">MDN String (UTF-16)</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Errors/Too_much_recursion">MDN too much recursion</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all">MDN Promise.all</a> · <a href="https://v8.dev/blog/array-sort">V8: TimSort</a> · <a href="https://nodejs.org/api/events.html">Node events</a> · <a href="https://angular.dev/guide/signals">Angular signals</a> · <a href="https://angular.dev/errors/NG0200">NG0200</a></p>
+<script src="../assets/nav.js"></script>
+</main></body></html>

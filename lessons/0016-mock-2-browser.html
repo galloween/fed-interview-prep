@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>21 · Mock interview 2: the browser platform</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 21</span><!--/crumbs--> · mock covering lessons <span data-ln="0010">11</span>–<span data-ln="0011">20</span> (Q13 framework-agnostic half, Q14, Q15)</p>
+<h1>Mock interview 2: the browser platform</h1>
+<p><strong>Today's win:</strong> a timed rehearsal of the browser round: events, the rendering pipeline, Core Web Vitals, HTTP caching and CORS, security, accessibility and CSS layout. You will find out which answers are fluent and which are still shaky, with a list of lessons to revisit.</p>
+<p class="muted">Time: about 50 minutes (aim for 2–4 minutes per question, 6–8 for the coding tasks). How to use it: start the timer, read each question, <strong>answer out loud</strong> (or type in a scratch file for coding tasks) before opening the model answer, then rate yourself honestly. The summary at the bottom collects the weak spots with links. Cheat sheet for afterwards: <a href="../reference/browser-platform.html">browser and platform reference</a>.</p>
+
+<p><span id="stopwatch"></span><button id="sw-toggle" type="button">Start timer</button></p>
+
+<div class="mq" data-topic="Event propagation and delegation" data-link="0009-dom-events.html">
+<p class="qtext">1. Walk me through what happens when a user clicks a button inside a list item inside a list, from the browser's point of view. Then: how would you handle clicks for a table with 10,000 rows?</p>
+<details><summary>Model answer</summary>
+<p>The browser hit-tests the click to the deepest element (the target) and dispatches the event in three phases: <strong>capture</strong> from <code>window</code> down through <code>document</code>, <code>ul</code>, <code>li</code>; <strong>target</strong>; then <strong>bubble</strong> back up (for events that bubble; <code>focus</code>, <code>mouseenter</code> do not). Listeners registered with <code>{ capture: true }</code> run on the way down. <code>stopPropagation</code> stops further propagation; <code>preventDefault</code> cancels the default action (navigation, form submit) and is a separate thing; passive listeners promise not to call it so scrolling is not blocked.</p>
+<p>For 10,000 rows: <strong>event delegation</strong>. One listener on the table body, then <code>(e.target as Element).closest('tr[data-id]')</code> to find the row and read its id. One listener instead of 10,000 means less memory, no attach/detach as rows render, and it works for rows added later. Virtualise the rows too (lesson <span data-ln="0011">20</span>). In Angular, one <code>(click)</code> on the container plus <code>closest</code>, or a host listener in a directive.</p>
+
+<p>Reminders: event phases, <a href="0009-dom-events.html#model">lesson <span data-ln="0009">13</span></a>; delegation, <a href="0009-dom-events.html#delegation">lesson <span data-ln="0009">13</span></a>; retargeting across shadow roots, <a href="0048-shadow-dom-forms-native-overrides.html#events">lesson <span data-ln="0048">15</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary><code>target</code> vs <code>currentTarget</code>?</summary><p><code>target</code> is where the event happened; <code>currentTarget</code> is the element whose listener is running. With delegation they usually differ.</p></details>
+<details class="ask"><summary>When does delegation not work?</summary><p>For events that do not bubble (use <code>focusin</code> instead of <code>focus</code>), when something in between calls <code>stopPropagation</code>, and across a shadow boundary, where <code>target</code> is retargeted to the host.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Listener leaks (Q13)" data-link="0009-dom-events.html">
+<p class="qtext">2. (Q13, framework-agnostic) How do event listeners cause memory leaks, how do you find them, and how do you prevent them? Write the modern removal pattern.</p>
+<details><summary>Model answer</summary>
+<p>A listener on a long-lived target (<code>window</code>, <code>document</code>, a global service, a WebSocket) holds a reference to its callback, the callback's closure holds the component and its DOM, so the component and a <strong>detached DOM subtree</strong> can never be garbage-collected after it is removed from the page. Classic causes: <code>addEventListener</code> without a matching remove (often because an inline arrow was passed, so you cannot remove the same reference), <code>setInterval</code> not cleared, RxJS subscriptions not unsubscribed, observers not disconnected.</p>
+<p>Find them: DevTools Memory panel, take a heap snapshot, open and close the component several times, snapshot again, compare, filter by "Detached" to find detached nodes and follow the retainers path to the listener. Performance monitor's "JS event listeners" count climbing is a quick signal.</p>
+<pre><code>const ac = new AbortController();
+window.addEventListener('resize', onResize, { signal: ac.signal });
+document.addEventListener('keydown', onKey, { signal: ac.signal });
+// teardown: removes every listener registered with this signal
+ac.abort();</code></pre>
+<p>In Angular: <code>DestroyRef.onDestroy(() =&gt; ac.abort())</code>, <code>takeUntilDestroyed()</code> for RxJS, <code>Renderer2.listen</code> returns an unlisten function, <code>@HostListener</code> is cleaned up automatically. React version: effect cleanup (<a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a>).</p>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Does removing an element remove its listeners?</summary><p>A listener on the removed element itself goes with it once nothing references the element. The leak is the opposite direction: a listener on <code>window</code> or a service still pointing into the removed part.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Pixel pipeline" data-link="0010-rendering-pipeline.html">
+<p class="qtext">3. What does the browser do between receiving HTML and showing pixels? Which CSS property changes are cheapest to animate and why?</p>
+<details><summary>Model answer</summary>
+<p>Parse HTML into the DOM and CSS into the CSSOM (CSS is render-blocking; classic scripts are parser-blocking unless <code>defer</code>/<code>async</code>/<code>type=module</code>), combine into a render tree of visible nodes, then per frame: <strong>style</strong> (compute styles) → <strong>layout</strong> (geometry) → <strong>paint</strong> (record draw commands into layers) → <strong>composite</strong> (the compositor thread combines layers on the GPU). Changing a geometric property (<code>width</code>, <code>top</code>, <code>margin</code>) reruns layout, paint and composite; a paint-only property (<code>color</code>, <code>background</code>) skips layout; <strong><code>transform</code> and <code>opacity</code></strong> on a promoted layer only need compositing, which can even run off the main thread, so they stay smooth when JS is busy. <code>will-change: transform</code> hints promotion; use sparingly because layers cost memory.</p>
+
+<p>Reminder: <code>async</code>, <code>defer</code> and modules, <a href="0010-rendering-pipeline.html#scripts">lesson <span data-ln="0010">11</span></a>; layers, <a href="0010-rendering-pipeline.html#layers">lesson <span data-ln="0010">11</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary><code>async</code> vs <code>defer</code>?</summary><p>Both download in parallel. <code>async</code> runs as soon as it arrives, in any order; <code>defer</code> runs after parsing, in document order.</p></details>
+<details class="ask"><summary>Why does CSS block rendering?</summary><p>Painting without it would show unstyled content that then jumps, so the browser waits for stylesheets that apply to the current media.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Layout thrashing (live coding)" data-link="0010-rendering-pipeline.html">
+<p class="qtext">4. Live coding: this code makes every card as tall as its own content plus 10 px and is very slow with 500 cards. Explain why and fix it.</p>
+<pre><code>cards.forEach((card) =&gt; {
+  const h = card.offsetHeight;          // read
+  card.style.height = `${h + 10}px`;    // write
+});</code></pre>
+<details><summary>Model answer</summary>
+<p>Each write invalidates layout; the next iteration's <code>offsetHeight</code> read forces the browser to recompute layout synchronously (<strong>forced synchronous layout</strong>). Alternating read/write 500 times means up to 500 layouts in one frame: <strong>layout thrashing</strong>. Fix: batch all reads, then all writes.</p>
+<pre><code>const heights = cards.map((c) =&gt; c.offsetHeight);                 // one layout
+cards.forEach((c, i) =&gt; (c.style.height = `${heights[i] + 10}px`)); // writes only
+// Across components: schedule reads/writes in rAF (fastdom pattern), or in Angular
+// use afterNextRender({ earlyRead, write }) phases.</code></pre>
+<p>Complexity goes from O(n) layouts to O(1). Better still: can CSS do it (<code>padding-block-end: 10px</code>)? Then no JS at all.</p>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Which other reads force layout?</summary><p><code>offsetWidth/Top</code>, <code>clientHeight</code>, <code>scrollTop</code>, <code>getBoundingClientRect()</code>, and <code>getComputedStyle()</code> for layout-dependent values.</p></details>
+<details class="ask"><summary>How would you prove it in DevTools?</summary><p>Record in the Performance panel: many small purple Layout blocks inside one task, with a forced reflow warning pointing at the line.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Core Web Vitals" data-link="0011-web-performance.html">
+<p class="qtext">5. Name the Core Web Vitals, their "good" thresholds, and one common cause and fix for each.</p>
+<details><summary>Model answer</summary>
+<p>Measured at the 75th percentile of real page loads (<a href="https://web.dev/articles/vitals">web.dev</a>):</p>
+<ul>
+<li><strong>LCP</strong> (Largest Contentful Paint) ≤ 2.5 s. Causes: slow server/TTFB, render-blocking CSS/JS, a hero image discovered late or lazy-loaded. Fixes: CDN and caching, preload or <code>fetchpriority="high"</code> on the hero image, never <code>loading="lazy"</code> above the fold, SSR, smaller images (AVIF/WebP, <code>srcset</code>).</li>
+<li><strong>INP</strong> (Interaction to Next Paint) ≤ 200 ms; replaced FID in March 2024. Causes: long tasks on the main thread, heavy event handlers, big re-renders. Fixes: break up long tasks and yield (<code>scheduler.yield</code>, <code>setTimeout</code>, <a href="0001-event-loop.html#tiers">lesson <span data-ln="0001">7</span></a>), debounce, move work to a Web Worker, render less (virtualise, OnPush/signals).</li>
+<li><strong>CLS</strong> (Cumulative Layout Shift) ≤ 0.1. Causes: images and ads without dimensions, late-loading fonts, content injected above existing content. Fixes: <code>width</code>/<code>height</code> or <code>aspect-ratio</code>, reserved slots, <code>font-display</code> with metric-matched fallbacks, insert below the fold or on user action.</li>
+</ul>
+<p>Mention lab (Lighthouse, DevTools) vs field (CrUX, the <code>web-vitals</code> library to your RUM): you optimise against field data.</p>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Which of the three can a lab tool not measure properly?</summary><p>INP: it needs real interactions, so Lighthouse reports Total Blocking Time as a proxy. CLS in the lab also misses shifts that happen later in a visit.</p></details>
+<details class="ask"><summary>Is a 90+ Lighthouse score "passing"?</summary><p>No. Core Web Vitals are judged on field data at the 75th percentile.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Performance investigation" data-link="0011-web-performance.html">
+<p class="qtext">6. "Our transactions page feels sluggish when typing in the filter box." Talk me through how you investigate and fix it, like a senior.</p>
+<details><summary>Model answer</summary>
+<p>Reproduce with CPU throttling, record in the Performance panel while typing, and look at the interaction track: INP breaks into <strong>input delay</strong> (main thread busy when the key arrived), <strong>processing time</strong> (my handlers), <strong>presentation delay</strong> (style/layout/paint of the result). Typical findings: the filter runs on every keystroke over thousands of rows (debounce it, lesson <span data-ln="0007">9</span>, and memoise), the whole list re-renders (virtualise; in Angular, OnPush/signals and <code>track</code> by id), a synchronous format of every amount with a new <code>Intl.NumberFormat</code> per row (cache the formatter), or layout thrash from measuring rows. Keep the input itself responsive (update the text immediately, defer the expensive list update, e.g. React's <code>useDeferredValue</code>). Confirm with field INP from RUM after shipping, and add a performance budget to CI so it does not regress.</p>
+
+<p>Reminders: input delay, processing and presentation delay, <a href="0011-web-performance.html#inp">lesson <span data-ln="0011">20</span></a>; debounce, <a href="0007-debounce-throttle.html#model">lesson <span data-ln="0007">9</span></a>.</p>
+<details class="ask example"><summary>debouncing the filter box</summary><pre><code>let timer;
+box.addEventListener('input', () =&gt; {
+  clearTimeout(timer);
+  timer = setTimeout(() =&gt; filterRows(box.value), 200);   // runs after typing pauses
+});</code></pre></details>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>It is fast on your laptop. Now what?</summary><p>Use CPU throttling and realistic data volume (the account with 20,000 transactions, not the test one), and look at field attribution for the slow element and interaction.</p></details>
+<details class="ask"><summary>Where would a Web Worker help, and where not?</summary><p>Helps for filtering or parsing large arrays. Not for rendering the rows: that is DOM work, which only virtualisation or rendering less will reduce.</p></details>
+</details></div>
+
+<div class="mq" data-topic="HTTP caching" data-link="0012-networking-storage.html">
+<p class="qtext">7. Design the caching headers for an Angular SPA: <code>index.html</code>, hashed JS/CSS bundles, and a <code>GET /api/accounts</code> response with personal balances.</p>
+<details><summary>Model answer</summary>
+<ul>
+<li><strong>Hashed bundles</strong> (<code>main.3f9a1c.js</code>): <code>Cache-Control: public, max-age=31536000, immutable</code>. The URL changes when the content changes, so cache forever and never revalidate.</li>
+<li><strong><code>index.html</code></strong>: <code>Cache-Control: no-cache</code> plus an <code>ETag</code>: may be stored, but must be revalidated every time (cheap <code>304 Not Modified</code>), so users pick up new bundle URLs right after a deploy. (<code>no-cache</code> ≠ <code>no-store</code>.)</li>
+<li><strong>Personal API data</strong>: <code>Cache-Control: private, no-store</code> for balances in a banking app (no shared caches, nothing on disk), or <code>private, no-cache</code> with ETags if revalidation is acceptable. Client-side freshness is then the app's job (TanStack Query / RTK Query / a signal store with stale times).</li>
+</ul>
+<p>Mention <code>stale-while-revalidate</code> for non-critical public data and that CDNs honour <code>s-maxage</code> separately (<a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching">MDN: HTTP caching</a>).</p>
+
+<p>Reminder: fresh, stale, ETag and <code>304</code>, <a href="0012-networking-storage.html#cache-trace">lesson <span data-ln="0012">17</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>What goes wrong if <code>index.html</code> gets <code>max-age=86400</code>?</summary><p>For up to a day users keep the old HTML, which names old bundles; if those were deleted, lazy routes fail to load.</p></details>
+<details class="ask"><summary>What does a 304 save and what does it not?</summary><p>It saves the body download, not the round trip. Only freshness (<code>max-age</code>) avoids the request.</p></details>
+</details></div>
+
+<div class="mq" data-topic="CORS" data-link="0012-networking-storage.html">
+<p class="qtext">8. The front end at <code>app.bank.com</code> calls <code>api.bank.com</code> with a JSON POST and cookies, and gets a CORS error. Explain what the browser is doing and what the server must send.</p>
+<details><summary>Model answer</summary>
+<p>Different origin (host differs), and the request is not "simple" (<code>Content-Type: application/json</code>), so the browser first sends a <strong>preflight</strong> <code>OPTIONS</code> with <code>Origin</code>, <code>Access-Control-Request-Method: POST</code> and <code>Access-Control-Request-Headers: content-type</code>. The server must answer with <code>Access-Control-Allow-Origin: https://app.bank.com</code> (an explicit origin, <strong>not <code>*</code></strong>, because credentials are involved), <code>Access-Control-Allow-Methods</code>, <code>Access-Control-Allow-Headers: content-type</code>, <code>Access-Control-Allow-Credentials: true</code>, optionally <code>Access-Control-Max-Age</code>, and <code>Vary: Origin</code> if it echoes from an allowlist. The client must use <code>credentials: 'include'</code> (<code>withCredentials: true</code> in Angular). Cookies are same-site here (same registrable domain), so <code>SameSite=Lax</code> still sends them. CORS protects the user's data from being read by other origins; it does not protect the server, which still receives requests (<a href="0013-frontend-security.html#other">lesson <span data-ln="0013">18</span></a>). Alternative: serve the API same-origin behind a reverse proxy (<code>/api</code>) and the problem disappears.</p>
+
+<p>Reminder: origin against site, <a href="0012-networking-storage.html#origin-site">lesson <span data-ln="0012">17</span></a>; simple and preflighted requests, <a href="0012-networking-storage.html#cors">lesson <span data-ln="0012">17</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>The preflight returns 401. Why?</summary><p>Preflights carry no credentials, so authentication must not be applied to <code>OPTIONS</code>.</p></details>
+<details class="ask"><summary>Why does it work with curl?</summary><p>CORS is enforced by browsers only; curl ignores the headers.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Storage choices" data-link="0012-networking-storage.html">
+<p class="qtext">9. Compare cookies, localStorage, sessionStorage, IndexedDB and the Cache API. Where would you keep a draft transfer form, the user's auth session, and offline transaction history?</p>
+<details><summary>Model answer</summary>
+<p>Cookies: small (about 4 KB), sent with every matching request, can be HttpOnly: the <strong>auth session</strong> goes here (<code>__Host-</code>, <code>HttpOnly; Secure; SameSite=Lax</code>). localStorage: synchronous, strings only, roughly 5 MB per origin, persists, readable by any script; sessionStorage: same but per tab and cleared when it closes: a <strong>draft form</strong> fits sessionStorage (survives reload and navigation, not shared across tabs; never store card numbers). IndexedDB: asynchronous, structured, large quotas, usable from workers: <strong>offline transaction history</strong>, ideally encrypted or limited and cleared on logout. Cache API: Request/Response pairs, used by service workers for offline app shell and API responses. Link: preserving state across navigation in <a href="0031-react-answers-2-state-across-navigation.html">lesson <span data-ln="0031">47</span></a>.</p>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Two tabs edit the same draft in <code>localStorage</code>. What happens?</summary><p>Last write wins. Other tabs get a <code>storage</code> event and can react. <code>sessionStorage</code> avoids it by being per tab.</p></details>
+<details class="ask"><summary>Can the browser delete your offline data?</summary><p>Yes: best-effort storage can be evicted under pressure. Ask for <code>navigator.storage.persist()</code> and treat the server as the source of truth.</p></details>
+</details></div>
+
+<div class="mq" data-topic="XSS and Angular" data-link="0013-frontend-security.html#xss">
+<p class="qtext">10. A product manager wants users to write rich-text notes on payees, rendered back on the payee page. What could go wrong and how do you build it safely in Angular?</p>
+<details><summary>Model answer</summary>
+<p>Stored XSS: a note containing <code>&lt;img src=x onerror=…&gt;</code> runs script in our origin for anyone who views it, with full access to the user's session via API calls. Angular protects us if we bind with <code>[innerHTML]</code>: it sanitises HTML (strips scripts, event handlers, <code>javascript:</code> URLs). The danger is the escape hatch <code>bypassSecurityTrustHtml</code> or writing to <code>nativeElement.innerHTML</code>; I would ban both via lint and review, and if we need richer HTML than Angular's sanitiser allows, sanitise with DOMPurify first (ideally on the server too, with an allowlist of tags). Better product option: store Markdown or a structured document and render it ourselves. Defence in depth: strict nonce CSP with <code>strict-dynamic</code>, Trusted Types (Angular supports them), HttpOnly session cookies, and length limits.</p>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Why does <code>innerHTML</code> with <code>&lt;script&gt;</code> not run, yet it is still dangerous?</summary><p>Inserted scripts are not executed, but event handlers such as <code>&lt;img onerror&gt;</code> are.</p></details>
+<details class="ask"><summary>Sanitise when saving or when displaying?</summary><p>Displaying is what protects the user, because it covers old rows and other writers. Doing it on save as well is a second layer.</p></details>
+</details></div>
+
+<div class="mq" data-topic="CSRF and tokens" data-link="0013-frontend-security.html#csrf">
+<p class="qtext">11. Your session is an HttpOnly cookie. Is the transfer endpoint vulnerable to CSRF? What does Angular give you, and what must the back end do?</p>
+<details><summary>Model answer</summary>
+<p>Potentially, yes: cookies are ambient, so a page on another site can make the browser send a request with them. <code>SameSite=Lax</code> blocks cross-site POSTs in browsers that honour it, but OWASP treats it as defence in depth (not every browser defaults to Lax, and GETs on top-level navigation still carry cookies). Primary defence: a token. Angular's <code>HttpClient</code> reads the <code>XSRF-TOKEN</code> cookie and sends it as <code>X-XSRF-TOKEN</code> on mutating requests to same-origin or relative URLs; the server sets that cookie (JS-readable) and rejects requests where the header is missing or does not match (signed, session-bound double submit). Add a <code>Sec-Fetch-Site</code> check with an <code>Origin</code> fallback, keep GETs side-effect free, require step-up auth for new payees and large amounts. Note: none of this helps if there is XSS.</p>
+
+<p>Reminder: the forged transfer step by step, <a href="0013-frontend-security.html#csrf-trace">lesson <span data-ln="0013">18</span></a>; <code>SameSite</code>, <a href="0012-networking-storage.html#cookies">lesson <span data-ln="0012">17</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Would CORS have stopped the forged form post?</summary><p>No. A form submission is a navigation; CORS does not apply, and the server executes it unless it checks something.</p></details>
+<details class="ask"><summary>Would a bearer token in a header be vulnerable?</summary><p>Not to CSRF, because the browser does not add it by itself. It is exposed to theft by XSS if script can read it.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Accessible modal" data-link="0014-accessibility.html#keyboard">
+<p class="qtext">12. Build (or describe) an accessible "Confirm transfer" modal. What must it do for keyboard and screen-reader users?</p>
+<details><summary>Model answer</summary>
+<ul>
+<li>Use <code>&lt;dialog&gt;</code> with <code>showModal()</code> (or CDK <code>Dialog</code>/<code>MatDialog</code>): top layer, background inert, Esc closes.</li>
+<li>Name it: <code>aria-labelledby</code> pointing at its heading; <code>aria-describedby</code> at the summary ("Send £250 to Ada").</li>
+<li>On open, focus the first sensible control (for a destructive confirm, often the safe "Cancel" or the heading); trap Tab inside (<code>cdkTrapFocus</code>); on close, return focus to the button that opened it.</li>
+<li>Buttons are real buttons with clear names; the confirm result is announced (a polite live region: "Transfer sent").</li>
+<li>Visible focus, 24 px targets, contrast, works at 400% zoom.</li>
+</ul>
+<pre><code>const opener = document.activeElement as HTMLElement;
+dialog.showModal();
+dialog.addEventListener('close', () =&gt; opener.focus(), { once: true });</code></pre>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>The button that opened the dialog was removed. Where does focus go?</summary><p>To a logical successor: the next row, the list heading or the page heading, never silently to <code>body</code>.</p></details>
+<details class="ask"><summary><code>alertdialog</code> or <code>dialog</code>?</summary><p><code>alertdialog</code> for an interruption that needs a response, such as confirming a transfer or a destructive action, with the message linked by <code>aria-describedby</code>.</p></details>
+</details></div>
+
+<div class="mq" data-topic="ARIA and testing" data-link="0014-accessibility.html#testing">
+<p class="qtext">13. A teammate built a custom dropdown from divs and added <code>role="listbox"</code> and <code>role="option"</code>. axe passes. Is it accessible? What would you check?</p>
+<details><summary>Model answer</summary>
+<p>Not necessarily: "a role is a promise". ARIA adds semantics, not behaviour, and axe only catches machine-detectable issues. I would check: it is reachable with Tab (one tab stop), arrows move the active option (roving tabindex or <code>aria-activedescendant</code>), Home/End and typeahead, Enter/Space selects, Esc closes and returns focus to the trigger; the trigger exposes <code>aria-expanded</code> and <code>aria-controls</code>/<code>aria-haspopup</code>; the selected option has <code>aria-selected</code>; it has an accessible name (label); it works with VoiceOver/NVDA. The APG combobox/listbox patterns define the exact keyboard table. My first question, though: would a native <code>&lt;select&gt;</code> (now increasingly stylable) or a CDK/Material component do? No ARIA is better than bad ARIA.</p>
+
+<p>Reminder: role, name and state, <a href="0014-accessibility.html#role-name-state">lesson <span data-ln="0014">16</span></a>; focus and <code>tabindex</code>, <a href="0014-accessibility.html#keyboard">lesson <span data-ln="0014">16</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Roving tabindex or <code>aria-activedescendant</code> here?</summary><p>If focus must stay in a text input (combobox), active-descendant. For a standalone list either works; roving is simpler.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Flexbox vs Grid (Q14)" data-link="0015-css-layout.html#q14">
+<p class="qtext">14. (Q14) How do you build responsive layouts with Flexbox and Grid? Sketch the CSS for a card gallery that needs no media queries, and a sidebar layout that collapses based on its container.</p>
+<details><summary>Model answer</summary>
+<p>Flexbox for one-dimensional, content-sized things (toolbars, chip lists), Grid for two-dimensional layout-driven things (shells, galleries, forms). Intrinsic first, then container queries for components, media queries for page-level changes.</p>
+<pre><code>.gallery { display: grid; gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+
+.slot  { container: slot / inline-size; }
+.layout { display: grid; gap: 1rem; }
+@container slot (width &gt;= 40rem) {
+  .layout { grid-template-columns: 14rem minmax(0, 1fr); }
+}</code></pre>
+<p>Full model answer: <a href="0015-css-layout.html#q14">lesson <span data-ln="0015">12</span></a>.</p>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary><code>auto-fit</code> or <code>auto-fill</code> for your gallery?</summary><p><code>auto-fit</code> stretches the existing cards over empty tracks; <code>auto-fill</code> keeps the empty tracks so two cards stay card-sized.</p></details>
+<details class="ask"><summary>Why <code>min(16rem, 100%)</code>?</summary><p>A 16rem minimum would overflow a container narrower than that; this lets the column shrink to the container.</p></details>
+</details></div>
+
+<div class="mq" data-topic="Subgrid forms (Q15)" data-link="0015-css-layout.html#q15">
+<p class="qtext">15. (Q15) Fields in a config-driven form are separate components; labels are translated and errors appear dynamically. How do you keep labels, inputs and errors aligned, and accessible?</p>
+<details><summary>Model answer</summary>
+<p>Form is a Grid with <code>max-content</code> and <code>minmax(0, 1fr)</code> columns; each field component's host spans both columns with <code>grid-template-columns: subgrid</code>; label in column 1, input/hint/error in column 2. The longest label sizes the column for all rows, errors only grow their own field, and a container query switches to one column when narrow. Accessibility: <code>&lt;label for&gt;</code>, <code>aria-describedby</code> to hint and error, <code>aria-invalid</code> after validation, focus to an error summary on submit.</p>
+<pre><code>.form  { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .5rem 1rem; }
+.field { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.field &gt; label { grid-column: 1; }
+.field &gt; :not(label) { grid-column: 2; }</code></pre>
+<p>Full model answer and live demo: <a href="0015-css-layout.html#q15">lesson <span data-ln="0015">12</span></a>.</p>
+
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Why not fix the label width?</summary><p>Translations and font settings change label length; a fixed width truncates or wastes space.</p></details>
+<details class="ask"><summary>Where does the field component put <code>grid-template-columns: subgrid</code> in Angular?</summary><p>On <code>:host</code>, because the host element is the grid item. Projected inputs are styled from the parent stylesheet.</p></details>
+</details></div>
+
+<div class="mq" data-topic="MutationObserver (D2, D9)" data-link="0047-dom-traversal-mutationobserver.html#d9">
+<p class="qtext">16. You need to act on elements a single-page app adds later, on a page you do not control. How?</p>
+<details><summary>Model answer</summary><p>If you only need to react to interaction, delegate events from a stable ancestor. Otherwise use a <code>MutationObserver</code> with <code>childList</code> and <code>subtree</code>, check both added nodes and their descendants with <code>matches</code>/<code>querySelectorAll</code>, scan once for elements already present, mark processed nodes to avoid repeats, batch work, and <code>disconnect()</code> when done. Callbacks run as microtasks, and shadow roots need their own observers.</p>
+<p>Reminder: microtasks, <a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>; observer options, <a href="0047-dom-traversal-mutationobserver.html#mo">lesson <span data-ln="0047">14</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Why can a <code>MutationObserver</code> loop forever?</summary><p>If the callback changes the nodes it observes, it triggers itself. Mark processed nodes or disconnect while editing.</p></details>
+</details></div>
+<div class="mq" data-topic="Shadow DOM and forms (D5, D6)" data-link="0048-shadow-dom-forms-native-overrides.html#d5">
+<p class="qtext">17. How do you intercept a form submission reliably, and what can bypass your listener?</p>
+<details><summary>Model answer</summary><p>Listen for <code>submit</code> in the capture phase and call <code>preventDefault()</code>. It will not fire for <code>form.submit()</code> (unlike <code>requestSubmit()</code>), for apps that send data with <code>fetch</code> without submitting a form, or be visible from the document for forms inside shadow roots because <code>submit</code> is not composed. Covering those means wrapping natives in the page's own world.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary><code>preventDefault</code> vs <code>stopPropagation</code> here?</summary><p><code>preventDefault</code> cancels the submission; <code>stopPropagation</code> only hides the event from other listeners and the form still submits.</p></details>
+</details></div>
+<div class="mq" data-topic="Overriding natives (D7)" data-link="0048-shadow-dom-forms-native-overrides.html#d7">
+<p class="qtext">18. How do you override <code>window.fetch</code> safely?</p>
+<details><summary>Model answer</summary><p>Keep a reference to the original, replace it with a wrapper that forwards <code>this</code> and all arguments (<code>Reflect.apply</code>), returns the original result and never swallows errors. Guard against double patching, install before page scripts run, and in an extension do it in the main world. Expect other code to patch it too, so restoring blindly can remove someone else's wrapper.</p>
+<p>Reminder: how <code>this</code> is chosen, <a href="0004-this-binding.html#callbacks">lesson <span data-ln="0004">3</span></a>.</p>
+<details class="ask example"><summary>a faithful fetch wrapper</summary><pre><code>const original = window.fetch;
+window.fetch = function (...args) {
+  console.log('fetch', args[0]);
+  return Reflect.apply(original, this, args);   // same this, arguments and result
+};</code></pre></details>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>What breaks if the wrapper drops <code>this</code>?</summary><p>Native functions check their receiver, so calling the original with the wrong <code>this</code> can throw "Illegal invocation". See <a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>.</p></details>
+</details></div>
+<div class="mq" data-topic="Memory leaks (D10)" data-link="0049-browser-memory-leaks.html#d10">
+<p class="qtext">19. A long-running page gets slower over an hour. How do you find a memory leak?</p>
+<details><summary>Model answer</summary><p>Reproduce with a repeatable action, watch the Performance monitor for heap and DOM node growth, take heap snapshots before and after several repetitions, compare them and filter for detached elements, then follow the retainers to the root: usually a listener, timer, observer, subscription, closure or unbounded cache. Fix the lifetime, not the symptom.</p>
+<p>Reminder: GC roots and retainers, <a href="0049-browser-memory-leaks.html#model">lesson <span data-ln="0049">19</span></a>.</p>
+<p><strong>Follow-ups:</strong></p>
+<details class="ask"><summary>Is growing memory always a leak?</summary><p>No. Caches and lazy initialisation grow and then level off. A leak keeps growing with each repetition of the same action after garbage collection.</p></details>
+</details></div>
+<div id="mock-summary"></div>
+
+<h2 id="after">After the mock</h2>
+<ul>
+<li>For every "shaky" or "missed": reread the linked lesson section, then re-answer out loud tomorrow (spaced retrieval beats rereading).</li>
+<li>Print the <a href="../reference/browser-platform.html">browser and platform cheat sheet</a> and the <a href="../reference/event-loop.html">event loop cheat sheet</a>.</li>
+<li>Lessons in this part: <a href="0010-rendering-pipeline.html"><span data-ln="0010">11</span> rendering</a> · <a href="0015-css-layout.html"><span data-ln="0015">12</span> CSS layout</a> · <a href="0009-dom-events.html"><span data-ln="0009">13</span> events</a> · <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> traversal and MutationObserver</a> · <a href="0048-shadow-dom-forms-native-overrides.html"><span data-ln="0048">15</span> Shadow DOM and forms</a> · <a href="0014-accessibility.html"><span data-ln="0014">16</span> accessibility</a> · <a href="0012-networking-storage.html"><span data-ln="0012">17</span> networking and storage</a> · <a href="0013-frontend-security.html"><span data-ln="0013">18</span> security</a> · <a href="0049-browser-memory-leaks.html"><span data-ln="0049">19</span> memory leaks</a> · <a href="0011-web-performance.html"><span data-ln="0011">20</span> performance</a>. Previous mock: <a href="0008-mock-1-javascript.html">mock 1, JavaScript</a>. Next part starts with <a href="0017-big-o-arrays-hashmaps.html">lesson <span data-ln="0017">22</span>, Big-O</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "run this mock with me as the interviewer and push back on my answers".</p>
+
+<script src="../assets/mock.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

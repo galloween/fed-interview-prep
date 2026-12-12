@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>13 · DOM events and listener hygiene</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#browser-and-platform">Part 2: Browser and platform</a> · Lesson 13</span><!--/crumbs--> · answers question 13, framework-agnostic half ("prevent memory leaks caused by event listeners")</p>
+<h1>DOM events: propagation, delegation and listener hygiene</h1>
+<p><strong>Today's win:</strong> you can predict the exact order in which capture, target and bubble listeners fire, explain <code>stopPropagation</code> vs <code>stopImmediatePropagation</code> vs <code>preventDefault</code> without hesitating, write event delegation and <code>AbortController</code>-based cleanup from memory, and give a crisp senior answer to "how do you prevent memory leaks caused by event listeners?", including how you would <em>prove</em> a leak with DevTools.</p>
+<p class="muted">Time: about 40 minutes. Primary source: <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling">MDN: Event bubbling</a> and <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener">MDN: addEventListener</a>; ground truth is the <a href="https://dom.spec.whatwg.org/#concept-event-dispatch">DOM Standard: dispatching events</a>. Cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Event target / <code>currentTarget</code></dt><dd><code>event.target</code> is the node the event was dispatched to (the deepest one, e.g. the clicked <code>&lt;span&gt;</code>). <code>event.currentTarget</code> is the node whose listener is running right now. In delegation they differ; that is the whole trick (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/currentTarget">MDN</a>).</dd>
+<dt>Event path / <code>composedPath()</code></dt><dd>The list of nodes from the target up to <code>window</code>, <strong>computed once before any listener runs</strong>. Moving or removing nodes during dispatch does not change who gets the event (<a href="https://dom.spec.whatwg.org/#concept-event-dispatch">DOM spec, dispatch steps</a>; <a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/composedPath">MDN</a>).</dd>
+<dt>Phases <span class="d">(eventPhase 1, 2, 3)</span></dt><dd><strong>Capturing</strong> (window → parent of target), <strong>at target</strong>, <strong>bubbling</strong> (parent of target → window). Capture listeners run on the way down, normal listeners on the way up (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/eventPhase">MDN: eventPhase</a>).</dd>
+<dt>Bubbles / cancelable / composed</dt><dd>Three flags on every event. <code>bubbles: false</code> means ancestors' bubble listeners are skipped (capture still runs). <code>cancelable</code> decides whether <code>preventDefault()</code> means anything. <code>composed</code> decides whether the event crosses a shadow-DOM boundary (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/Event">MDN: Event()</a>).</dd>
+<dt><code>stopPropagation()</code> / <code>stopImmediatePropagation()</code></dt><dd>The first stops the event moving to the <em>next node</em> (other listeners on the current node still run). The second also skips the remaining listeners <em>on the current node</em> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/stopImmediatePropagation">MDN</a>).</dd>
+<dt><code>preventDefault()</code> / default action</dt><dd>Cancels the browser's built-in behaviour (follow link, submit form, scroll on wheel/touch, check the box). It has nothing to do with propagation. Only works if the event is <code>cancelable</code> and the listener is not passive (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/preventDefault">MDN</a>).</dd>
+<dt>Event delegation</dt><dd>One listener on a stable ancestor handles events for many (including future) descendants, using bubbling plus <code>event.target.closest(selector)</code> (<a href="https://javascript.info/event-delegation">javascript.info</a>).</dd>
+<dt>Passive listener</dt><dd>A promise to the browser that you will not call <code>preventDefault()</code>, so scrolling can start without waiting for your JS. Defaults to <code>true</code> for <code>wheel</code>, <code>mousewheel</code>, <code>touchstart</code>, <code>touchmove</code> on <code>window</code>, <code>document</code>, <code>documentElement</code> and <code>body</code> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#passive">MDN</a>).</dd>
+<dt><code>once</code> / <code>signal</code></dt><dd>Listener options: <code>once</code> removes the listener after its first call; <code>signal</code> (an <code>AbortSignal</code>) removes it when the controller aborts. One controller can remove dozens of listeners at once (<a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#signal">MDN</a>).</dd>
+<dt>Trusted vs synthetic events</dt><dd>Events created by the user agent from real input have <code>isTrusted === true</code>. <code>dispatchEvent</code>/<code>el.click()</code> events are synthetic and are dispatched <strong>synchronously</strong> (<a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/dispatchEvent">MDN: dispatchEvent</a>).</dd>
+<dt>Detached DOM node</dt><dd>A node removed from the document but still reachable from JavaScript (a variable, a closure, a cache, a listener on <code>window</code> that closes over it), so it cannot be garbage-collected. The classic listener leak (<a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome DevTools: memory problems</a>).</dd>
+</dl>
+<p class="note"><strong>Reminder:</strong> the <strong>DOM</strong> is the page as a tree of nodes (covered later in <a href="0047-dom-traversal-mutationobserver.html#node-tree">lesson <span data-ln="0047">14</span></a>); a <strong>closure</strong> is a function that keeps the variables around it alive (<a href="0003-scope-closures.html#model">lesson <span data-ln="0003">2</span></a>); <strong>garbage collection</strong> frees what nothing can reach any more (covered later in <a href="0049-browser-memory-leaks.html#model">lesson <span data-ln="0049">19</span></a>).</p>
+
+<div class="plain"><p>An <strong>event</strong> is a message from the browser: "something happened here", for example a click. A <strong>listener</strong> is the function you asked it to call. The page is a tree (a button inside a list inside the body), so a click on the button is also a click inside the list and inside the page. <strong>Propagation</strong> is the rule for which of those listeners run, and in what order.</p></div>
+<h2 id="model"><span class="secno">2. </span>The model in one picture</h2>
+<p class="note"><strong>Reminder:</strong> a <em>task</em> is one turn of the event loop and a <em>microtask checkpoint</em> is where queued promise callbacks run (<a href="0001-event-loop.html#queues">lesson <span data-ln="0001">7</span></a>). A <em>shadow DOM</em> is a private subtree inside an element (covered later in <a href="0048-shadow-dom-forms-native-overrides.html#shadow">lesson <span data-ln="0048">15</span></a>).</p>
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 330" width="100%" role="img" aria-label="Event propagation: capture phase travels down from window through document, html, body, ul to the target button; at-target capture listeners then bubble listeners run; then the bubble phase travels back up to window.">
+  <defs><marker id="ev-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
+  <g style="stroke:var(--rule);fill:var(--code-bg)" stroke-width="1.5">
+    <rect x="300" y="14" width="160" height="34" rx="8"/>
+    <rect x="300" y="64" width="160" height="34" rx="8"/>
+    <rect x="300" y="114" width="160" height="34" rx="8"/>
+    <rect x="300" y="164" width="160" height="34" rx="8"/>
+    <rect x="300" y="214" width="160" height="34" rx="8"/>
+  </g>
+  <rect x="300" y="264" width="160" height="44" rx="8" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="2.5"/>
+  <g style="fill:var(--fg)" font-size="15" text-anchor="middle" font-family="ui-monospace,Menlo,monospace">
+    <text x="380" y="36">window</text><text x="380" y="86">document</text><text x="380" y="136">&lt;html&gt;</text>
+    <text x="380" y="186">&lt;body&gt;</text><text x="380" y="236">&lt;ul&gt;</text>
+    <text x="380" y="284">&lt;button&gt;</text>
+  </g>
+  <text x="380" y="301" font-size="12" text-anchor="middle" style="fill:var(--accent)">target</text>
+  <g stroke-width="3" fill="none" marker-end="url(#ev-ar)">
+    <path d="M250,30 V285" style="stroke:var(--accent)"/>
+    <path d="M510,285 V30" style="stroke:var(--ok)"/>
+  </g>
+  <g font-size="15" font-weight="700">
+    <text x="60" y="60" style="fill:var(--accent)">1. Capture</text>
+    <text x="580" y="60" style="fill:var(--ok)">3. Bubble</text>
+    <text x="60" y="292" style="fill:var(--fg)">2. At target</text>
+  </g>
+  <g style="fill:var(--muted)" font-size="13">
+    <text x="60" y="84">listeners with</text><text x="60" y="102">{ capture: true }</text><text x="60" y="120">eventPhase = 1</text>
+    <text x="580" y="84">normal listeners</text><text x="580" y="102">only if bubbles = true</text><text x="580" y="120">eventPhase = 3</text>
+    <text x="60" y="312">capture listeners, then bubble ones</text>
+    <text x="580" y="292">path fixed before</text><text x="580" y="310">dispatch starts</text>
+  </g>
+</svg></div>
+<figcaption>Dispatch walks the pre-computed path twice: down for capture listeners, up for bubble listeners. At the target, capture listeners run before non-capture ones (current spec and browsers; Chromium switched in 2021, around Chrome 89, so check the exact version if it matters; before that at-target listeners ran in registration order: <a href="https://groups.google.com/a/chromium.org/g/blink-dev/c/30jv38uD_84/m/q6I8ZXXTAwAJ">blink-dev intent to ship</a>). Ancestors' bubble listeners are skipped when <code>bubbles</code> is false. Source: <a href="https://dom.spec.whatwg.org/#concept-event-dispatch">DOM Standard, dispatch steps 13–14</a>.</figcaption>
+</figure>
+<p>Three rules answer most event questions:</p>
+<ol>
+<li><strong>Down, then up.</strong> Capture listeners from <code>window</code> to the target, then bubble listeners from the target back to <code>window</code>. Registration order only matters among listeners on the <em>same node in the same phase</em>.</li>
+<li><strong>Propagation and default action are independent.</strong> <code>stopPropagation</code> does not stop a link from navigating; <code>preventDefault</code> does not stop a parent's listener from running.</li>
+<li><strong>Synthetic dispatch is synchronous.</strong> <code>el.dispatchEvent(e)</code> and <code>el.click()</code> run every listener before returning, like a function call. A <em>real</em> user click is its own task, with a microtask checkpoint after each listener (that ordering puzzle lives in <a href="0001-event-loop.html#quiz">lesson <span data-ln="0001">7</span>, question 4</a>).</li>
+</ol>
+<details class="ask example"><summary>a synthetic click runs inside your code</summary><pre><code>btn.addEventListener('click', (e) =&gt; console.log(e.isTrusted));
+console.log('before');
+btn.click();
+console.log('after');
+// before, false, after</code></pre></details>
+
+<h3 id="trace">Worked trace: one click, sixteen calls</h3>
+<p>Markup: <code>&lt;ul&gt;&lt;li&gt;&lt;button&gt;&lt;span&gt;x&lt;/span&gt;&lt;/button&gt;&lt;/li&gt;&lt;/ul&gt;</code>. Every node from <code>window</code> to the <code>span</code> has one capture and one bubble listener; the script calls <code>span.click()</code>. This is the order Chrome 158 logged.</p>
+<table>
+<tr><th>Step</th><th><code>currentTarget</code></th><th>Listener</th><th><code>eventPhase</code></th><th><code>target</code></th></tr>
+<tr><td>1 to 7</td><td>window, document, html, body, ul, li, button</td><td>capture</td><td>1</td><td>span</td></tr>
+<tr><td>8</td><td>span</td><td>capture</td><td>2</td><td>span</td></tr>
+<tr><td>9</td><td>span</td><td>bubble</td><td>2</td><td>span</td></tr>
+<tr><td>10 to 16</td><td>button, li, ul, body, html, document, window</td><td>bubble</td><td>3</td><td>span</td></tr>
+</table>
+<p><code>target</code> never changes along the way (shadow DOM is the exception: <a href="0048-shadow-dom-forms-native-overrides.html#events">retargeting</a>). <code>currentTarget</code> changes at every step.</p>
+<details class="ask"><summary>Why does bubbling exist at all?</summary><p>Because the user clicks a <em>region</em> of the screen that belongs to many nested nodes at once: the text, the button around it, the row around that. Bubbling lets the node that cares (usually not the deepest one) respond without the deepest one knowing about it. Delegation is built entirely on this.</p></details>
+<details class="ask"><summary>If a listener adds or removes things during dispatch, what still happens?</summary><p>The path is fixed before the first listener runs, but each node's listener list is read when the event <em>arrives</em> at that node.</p><table><tr><th>Done inside a listener</th><th>Effect on the current dispatch</th></tr><tr><td>Add a listener to the same node, same phase</td><td>Not called this time</td></tr><tr><td>Add a listener to an ancestor not yet reached</td><td>Called</td></tr><tr><td>Remove a listener not yet called</td><td>Skipped</td></tr><tr><td>Remove the target node from the document</td><td>Ancestors on the original path still receive the event</td></tr></table><p>Source: <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#adding_a_listener_during_dispatch">MDN: adding a listener during dispatch</a>; rows 1, 2 and 4 were run in Chrome 158.</p></details>
+<details class="ask"><summary>One listener throws. Do the others still run?</summary><p>Yes. The exception is reported (console, <code>window.onerror</code>) and dispatch carries on with the next listener; <code>dispatchEvent</code> does not throw to its caller. So you cannot <code>try/catch</code> around <code>el.click()</code> to catch a handler's error.</p></details>
+<details class="ask"><summary>What is <code>this</code> inside a listener?</summary><p>For a normal <code>function</code> it equals <code>e.currentTarget</code>. An arrow function keeps the surrounding <code>this</code>, and a class method passed bare (<code>this.onClick</code>) therefore sees the element, not your object: use an arrow field or a stored <code>bind</code> result (<a href="0004-this-binding.html">lesson <span data-ln="0004">3</span></a>). With a <code>{ handleEvent(e) {} }</code> object, <code>this</code> is that object.</p></details>
+<details class="ask example"><summary>a method passed as a listener loses its object</summary><pre><code>class Menu {
+  onClick() { console.log(this === menu); }
+}
+const menu = new Menu();
+btn.addEventListener('click', menu.onClick);           // false: this is btn
+btn.addEventListener('click', () =&gt; menu.onClick());   // true</code></pre></details>
+<h2 id="table"><span class="secno">3. </span>Who stops what</h2>
+<details class="ask example"><summary>preventDefault and stopPropagation are independent</summary><pre><code>link.addEventListener('click', (e) =&gt; e.preventDefault());      // no navigation
+document.addEventListener('click', () =&gt; console.log('still'));
+link.click();   // "still": the event keeps travelling</code></pre></details>
+<table>
+<tr><th>Call</th><th>Other listeners on this node</th><th>Listeners on later nodes</th><th>Browser default action</th></tr>
+<tr><td><code>e.stopPropagation()</code></td><td>still run</td><td>skipped</td><td>still happens</td></tr>
+<tr><td><code>e.stopImmediatePropagation()</code></td><td>skipped (later-registered ones)</td><td>skipped</td><td>still happens</td></tr>
+<tr><td><code>e.preventDefault()</code></td><td>still run</td><td>still run</td><td>cancelled, if <code>cancelable</code> and not passive</td></tr>
+<tr><td><code>return false</code> in <code>onclick=""</code> / <code>el.onclick</code></td><td>still run</td><td>still run</td><td>cancelled (same as <code>preventDefault</code>; in jQuery it also stopped propagation)</td></tr>
+<tr><td><code>return false</code> in <code>addEventListener</code></td><td colspan="3">ignored completely</td></tr>
+</table>
+<p>Events that <strong>do not bubble</strong>, and what to use instead for delegation (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/focusin_event">MDN: focusin</a>, <a href="https://developer.mozilla.org/en-US/docs/Web/API/Element/mouseenter_event">mouseenter</a>):</p>
+<table>
+<tr><th>Non-bubbling</th><th>Bubbling alternative or approach</th></tr>
+<tr><td><code>focus</code> / <code>blur</code></td><td><code>focusin</code> / <code>focusout</code>, or a capture listener</td></tr>
+<tr><td><code>mouseenter</code> / <code>mouseleave</code></td><td><code>mouseover</code> / <code>mouseout</code> (or pointer equivalents) plus <code>relatedTarget</code> checks</td></tr>
+<tr><td><code>load</code>, <code>error</code> on <code>&lt;img&gt;</code>/<code>&lt;script&gt;</code></td><td>Capture listener on an ancestor (capture still visits ancestors)</td></tr>
+<tr><td><code>scroll</code> on an element</td><td>Listen on the scroller itself; capture on <code>document</code> catches all scrollers</td></tr>
+</table>
+<details class="ask example"><summary>delegating focus in a form</summary><pre><code>form.addEventListener('focus', () =&gt; console.log('focus'));
+form.addEventListener('focusin', (e) =&gt; console.log('focusin ' + e.target.name));
+// user tabs into &lt;input name="email"&gt;: only "focusin email" is logged</code></pre></details>
+<p class="note">"Capture still visits ancestors" is a favourite senior detail: a non-bubbling event still goes through the capture phase, so <code>document.addEventListener('error', handler, true)</code> sees every failed image on the page.</p>
+
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced</h2>
+<h3><span class="tier t1">Trivial</span>Listener options in one place</h3>
+<pre><code>const btn = document.querySelector&lt;HTMLButtonElement&gt;('#save')!;
+
+btn.addEventListener('click', onSave);                       // bubble phase, can preventDefault
+btn.addEventListener('click', onFirstClick, { once: true });  // auto-removed after first call
+document.addEventListener('keydown', onKey, { capture: true });// sees it before any target listener
+window.addEventListener('touchmove', onMove, { passive: true });// promises no preventDefault
+
+btn.removeEventListener('click', onSave);                     // same function reference AND same capture flag
+document.removeEventListener('keydown', onKey, true);         // capture must match, or nothing is removed</code></pre>
+<p>Listener identity is the triple <em>(type, callback, capture)</em>. <code>passive</code> and <code>once</code> are not part of it. Adding the same triple twice is a no-op (<a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#multiple_identical_event_listeners">MDN: multiple identical listeners</a>).</p>
+
+<h3 id="delegation"><span class="tier t2">Intermediate</span>Event delegation done properly</h3>
+<details class="ask example"><summary>closest() climbs from what was clicked</summary><pre><code>// &lt;li data-id="7"&gt;&lt;button&gt;&lt;span&gt;Delete&lt;/span&gt;&lt;/button&gt;&lt;/li&gt;, user clicks the text
+e.target.tagName;                        // "SPAN"
+e.target.closest('li[data-id]').dataset.id;   // "7"</code></pre></details>
+<div class="plain"><p><strong>Delegation</strong> means: instead of giving every row its own listener, give the list one listener and ask "which row did this click come from?". Rows added later work automatically, because their clicks bubble to the same list.</p></div>
+<pre><code>// One listener for a list of 10 000 rows, including rows added later
+const list = document.querySelector&lt;HTMLUListElement&gt;('#transactions')!;
+
+list.addEventListener('click', (e) =&gt; {
+  const target = e.target as Element;
+  const row = target.closest&lt;HTMLLIElement&gt;('li[data-id]'); // the click may land on a nested &lt;span&gt;
+  if (!row || !list.contains(row)) return;                  // ignore clicks outside a row / outside this list
+  if (target.closest('button.delete')) {
+    deleteTx(row.dataset.id!);
+  } else {
+    openTx(row.dataset.id!);
+  }
+});</code></pre>
+<p>Why it wins: one listener instead of N (memory, setup time), works for rows rendered later (no re-binding after every re-render), and nothing to clean up per row. Costs: <code>closest()</code> on every click, events that do not bubble need capture, and a child that calls <code>stopPropagation()</code> silently breaks you. The <code>list.contains(row)</code> check matters with nested lists that use the same selector.</p>
+
+<figure>
+<div style="overflow-x:auto"><svg style="display:block;min-width:600px" viewBox="0 0 760 300" width="100%" role="img" aria-label="DOM tree: a ul with one click listener, three li rows each containing a button with a span. A click on the span in the second row bubbles up to the ul, where closest finds that row.">
+<defs><marker id="dl-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" style="fill:var(--accent)"/></marker></defs>
+<rect x="270" y="10" width="220" height="44" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="380" y="30" font-size="13" text-anchor="middle" style="fill:var(--fg)">ul#transactions</text>
+<text x="380" y="47" font-size="12" text-anchor="middle" style="fill:var(--accent)">the one listener</text>
+<rect x="60" y="100" width="160" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="140" y="123" font-size="13" text-anchor="middle" style="fill:var(--fg)">li data-id="1"</text>
+<rect x="300" y="100" width="160" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/>
+<text x="380" y="123" font-size="13" text-anchor="middle" style="fill:var(--fg)">li data-id="2"</text>
+<rect x="540" y="100" width="160" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="620" y="123" font-size="13" text-anchor="middle" style="fill:var(--fg)">li added later</text>
+<rect x="300" y="170" width="160" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/>
+<text x="380" y="193" font-size="13" text-anchor="middle" style="fill:var(--fg)">button.delete</text>
+<rect x="300" y="240" width="160" height="36" rx="7" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.5"/>
+<text x="380" y="263" font-size="13" text-anchor="middle" style="fill:var(--fg)">span (clicked)</text>
+<path d="M300,54 L160,98" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M380,54 V98" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M460,54 L600,98" style="fill:none;stroke:var(--muted)" stroke-width="2" stroke-dasharray="5 4"/>
+<path d="M380,136 V170" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M380,206 V240" style="fill:none;stroke:var(--muted)" stroke-width="2"/>
+<path d="M462,258 C520,240 520,200 462,190" style="fill:none;stroke:var(--accent)" stroke-width="2" marker-end="url(#dl-ar)"/>
+<path d="M462,182 C505,170 505,135 462,122" style="fill:none;stroke:var(--accent)" stroke-width="2" marker-end="url(#dl-ar)"/>
+<path d="M462,112 C520,90 520,50 492,36" style="fill:none;stroke:var(--accent)" stroke-width="2" marker-end="url(#dl-ar)"/>
+<text x="530" y="230" font-size="12" text-anchor="start" style="fill:var(--accent)">bubbles up</text>
+<text x="60" y="190" font-size="12" text-anchor="start" style="fill:var(--muted)">e.target = span</text>
+<text x="60" y="210" font-size="12" text-anchor="start" style="fill:var(--muted)">closest("li[data-id]") = row 2</text>
+<text x="60" y="230" font-size="12" text-anchor="start" style="fill:var(--muted)">e.currentTarget = ul</text>
+</svg></div>
+<figcaption>Delegation: the event starts at the deepest node and climbs; <code>closest()</code> walks the same way to find the row.</figcaption>
+</figure>
+<details class="ask"><summary>When is delegation the wrong choice?</summary><p>When the event does not bubble and capture would be awkward; when a child you do not control calls <code>stopPropagation()</code>; when the event fires very often (<code>pointermove</code>, <code>scroll</code>) over a large container, so most calls do a <code>closest()</code> only to return; and when there are just two or three fixed buttons, where direct listeners are simpler to read.</p></details>
+<details class="ask"><summary>Why <code>closest()</code> and not <code>e.target.matches()</code>?</summary><code>matches</code> tests only the clicked node. With an icon or <code>&lt;span&gt;</code> inside the button, the target is that inner node and the test fails. <code>closest</code> tests the node itself and then each ancestor (<a href="0047-dom-traversal-mutationobserver.html#traverse">traversal table</a>).</details>
+<h3><span class="tier t2">Intermediate</span>One <code>AbortController</code> removes everything</h3>
+<div class="plain"><p>An <code>AbortController</code> is a remote "off" switch. You hand its <code>signal</code> to every listener you add; calling <code>abort()</code> once removes them all. You no longer need to remember which function you registered where.</p></div>
+<pre><code>class Tooltip {
+  #ac = new AbortController();
+
+  constructor(private anchor: HTMLElement, private tip: HTMLElement) {
+    const { signal } = this.#ac;
+    anchor.addEventListener('pointerenter', this.show, { signal });
+    anchor.addEventListener('pointerleave', this.hide, { signal });
+    window.addEventListener('scroll', this.reposition, { signal, passive: true, capture: true });
+    window.addEventListener('resize', this.reposition, { signal });
+    document.addEventListener('keydown', (e) =&gt; e.key === 'Escape' &amp;&amp; this.hide(), { signal });
+  }
+
+  show = () =&gt; { this.tip.hidden = false; };     // arrow fields: stable identity, correct `this`
+  hide = () =&gt; { this.tip.hidden = true; };
+  reposition = () =&gt; { /* read anchor rect, write tip position (see lesson <span data-ln="0010">11</span>) */ };
+
+  destroy() { this.#ac.abort(); }              // five listeners gone, no references to keep
+}</code></pre>
+<p>Without <code>signal</code> you must keep every function reference and repeat the exact capture flag in <code>removeEventListener</code>; the anonymous Escape handler above could not be removed at all. The <code>signal</code> option is widely supported since 2021 (Firefox 86, Chrome 90, Safari 15; <a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#browser_compatibility">MDN compat</a>). The same signal can be passed to <code>fetch</code>, so one <code>abort()</code> cancels the component's requests and listeners together (lesson <span data-ln="0002">8</span> covers cancellation).</p>
+
+<details class="ask"><summary>Does <code>abort()</code> remove listeners added later with the same signal?</summary><p>No listener is added at all: <code>addEventListener</code> with an already aborted signal does nothing (<a href="https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#signal">MDN</a>). A controller is single-use, so create a new one if the component can be re-attached.</p></details>
+<p class="note"><strong>Reminder:</strong> arrow functions and class fields keep <code>this</code>; how <code>this</code> is chosen is <a href="0004-this-binding.html#callbacks">lesson <span data-ln="0004">3</span></a>.</p>
+<details class="ask example"><summary>one abort removes two listeners</summary><pre><code>const ac = new AbortController();
+window.addEventListener('resize', () =&gt; console.log('resize'), { signal: ac.signal });
+document.addEventListener('keydown', () =&gt; console.log('key'), { signal: ac.signal });
+ac.abort();   // neither one fires any more</code></pre></details>
+<h3><span class="tier t2">Intermediate</span>Typed custom events</h3>
+<pre><code>interface TransferDoneDetail { id: string; amountMinor: number; currency: string }
+
+declare global {
+  interface HTMLElementEventMap { 'transfer-done': CustomEvent&lt;TransferDoneDetail&gt; }
+}
+
+// Producer (e.g. a web component)
+el.dispatchEvent(new CustomEvent&lt;TransferDoneDetail&gt;('transfer-done', {
+  detail: { id: 'tx_1', amountMinor: 1250, currency: 'EUR' },
+  bubbles: true,    // default is false: ancestors would not hear it
+  composed: true,   // default is false: would stop at a shadow root
+}));
+
+// Consumer: fully typed thanks to the map augmentation
+document.body.addEventListener('transfer-done', (e) =&gt; console.log(e.detail.amountMinor));</code></pre>
+<p>Custom events default to <code>bubbles: false, cancelable: false, composed: false</code>. Forgetting <code>bubbles: true</code> is the number-one "my parent never hears the event" bug. If the producer wants a veto (<code>if (!el.dispatchEvent(e)) return;</code>) it must set <code>cancelable: true</code>, because <code>dispatchEvent</code> returns <code>false</code> only for a cancelable event whose default was prevented (<a href="https://developer.mozilla.org/en-US/docs/Web/API/CustomEvent/CustomEvent">MDN: CustomEvent</a>).</p>
+
+<details class="ask"><summary>Custom event or a plain callback?</summary><p>A callback is simpler and typed when the parent holds a reference to the child. A DOM event fits when the producer must not know who listens (web components, third-party embeds), when several listeners may exist, or when it should travel up the tree. The cost: discovery and types are weaker.</p></details>
+<details class="ask"><summary>Can I <code>await</code> and then call <code>preventDefault()</code>?</summary><p>No. Dispatch does not wait for promises. By the time the code after <code>await</code> runs, <code>dispatchEvent</code> has returned and a link or form has already acted; <code>e.currentTarget</code> is also <code>null</code> by then. Cancel first, decide later, then redo the action yourself:</p><pre><code>form.addEventListener('submit', async (e) =&gt; {
+  e.preventDefault();          // synchronous, before any await
+  const _form = e.currentTarget as HTMLFormElement; // save it now
+  if (await isAllowed()) _form.submit(); // fires no submit event, so no loop
+});</code></pre><p>The full hold-and-release pattern is in <a href="0048-shadow-dom-forms-native-overrides.html#forms">lesson <span data-ln="0048">15</span></a>.</p></details>
+<h3><span class="tier t3">Advanced</span>Passive listeners and scroll jank</h3>
+<div class="plain"><p>A scroll can be cancelled by a <code>touchmove</code> or <code>wheel</code> listener, so a browser would have to run your function <em>before</em> moving the page. <code>passive: true</code> says "I will never cancel", and the page can scroll at once.</p></div>
+<pre><code>// Before passive defaults existed: the compositor had to wait for this JS
+// before scrolling, because it might call preventDefault()
+document.addEventListener('touchmove', trackFinger);            // now passive by default on document
+
+// A carousel that genuinely must block native scrolling while swiping:
+carousel.addEventListener('touchmove', onSwipe, { passive: false }); // explicit opt-out
+// Better still: declare intent in CSS so no JS is needed on the hot path
+// .carousel { touch-action: pan-y; }   // browser handles vertical scroll, you get horizontal pointer events
+
+// A passive listener that calls preventDefault() is ignored (console warning in Chromium)</code></pre>
+<figure id="passive-timeline">
+<svg viewBox="0 0 440 218" width="100%" style="display:block;max-width:500px;margin:0 auto" role="img" aria-label="Without passive, scrolling starts only after the busy task and then the listener finish. With passive true, scrolling starts immediately while the listener still runs later on the main thread.">
+  <text x="10" y="18" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">passive: false (scroll waits)</text>
+  <text x="92" y="44" font-size="11" text-anchor="end" style="fill:var(--muted)">main thread</text>
+  <rect x="100" y="28" width="140" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="170" y="44" font-size="11" text-anchor="middle" style="fill:var(--fg)">busy with a task</text>
+  <rect x="242" y="28" width="78" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="1.5"/><text x="281" y="44" font-size="11" text-anchor="middle" style="fill:var(--fg)">handler</text>
+  <text x="92" y="72" font-size="11" text-anchor="end" style="fill:var(--muted)">scrolling</text>
+  <rect x="322" y="56" width="98" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/><text x="371" y="72" font-size="11" text-anchor="middle" style="fill:var(--fg)">page moves</text>
+  <text x="100" y="98" font-size="11" text-anchor="start" style="fill:var(--bad)">finger starts moving at the left edge; the page stays still</text>
+  <text x="10" y="130" font-size="13" text-anchor="start" style="fill:var(--fg)" font-weight="700">passive: true (scroll does not wait)</text>
+  <text x="92" y="156" font-size="11" text-anchor="end" style="fill:var(--muted)">main thread</text>
+  <rect x="100" y="140" width="140" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--rule)" stroke-width="1.5"/><text x="170" y="156" font-size="11" text-anchor="middle" style="fill:var(--fg)">busy with a task</text>
+  <rect x="242" y="140" width="78" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--muted)" stroke-width="1.5"/><text x="281" y="156" font-size="11" text-anchor="middle" style="fill:var(--fg)">handler</text>
+  <text x="92" y="184" font-size="11" text-anchor="end" style="fill:var(--muted)">scrolling</text>
+  <rect x="100" y="168" width="320" height="24" rx="4" style="fill:var(--code-bg);stroke:var(--ok)" stroke-width="1.5"/><text x="260" y="184" font-size="11" text-anchor="middle" style="fill:var(--fg)">page moves at once</text>
+  <text x="420" y="210" font-size="11" text-anchor="end" style="fill:var(--muted)">time →</text>
+</svg>
+<figcaption>The handler runs at the same time in both cases. Only the start of scrolling changes.</figcaption>
+</figure>
+<p>Passive listeners let the compositor thread scroll without waiting for the main thread (<a href="https://developer.chrome.com/blog/scrolling-intervention">Chrome: passive-by-default intervention</a>; <a href="https://developer.mozilla.org/en-US/docs/Web/CSS/touch-action">MDN: touch-action</a>). For scroll-driven work, combine with rAF throttling from <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a> and remember that the rendering cost of what you do in the handler is lesson <span data-ln="0010">11</span>'s topic.</p>
+
+<details class="ask"><summary>Does <code>passive</code> make my handler cheaper or move it off the main thread?</summary><p>No. The handler still runs on the main thread and still costs the same. It only stops <em>scrolling</em> from waiting for it. A heavy passive handler still causes long tasks and poor INP (the responsiveness metric, covered later in <a href="0011-web-performance.html#inp">lesson <span data-ln="0011">20</span></a>).</p></details>
+<h3><span class="tier t3">Advanced</span>The four ways listeners leak</h3>
+<div class="plain"><p>A <strong>leak</strong> here means: you are finished with something, but something longer-lived still points at it, so the browser cannot throw it away. The longer-lived thing is usually <code>window</code> or <code>document</code>. Retention drawings and measured numbers come later, in <a href="0049-browser-memory-leaks.html#model">lesson <span data-ln="0049">19</span></a>.</p></div>
+<pre><code>// 1. Global target outlives the component: window keeps the closure, the closure keeps `this.el`
+class Chart {
+  constructor(private el: HTMLElement) {
+    window.addEventListener('resize', () =&gt; this.redraw()); // never removed -&gt; Chart + el leak
+  }
+}
+
+// 2. Removal that silently does nothing: a NEW function each time
+el.addEventListener('click', this.onClick.bind(this));
+el.removeEventListener('click', this.onClick.bind(this));   // different reference: no-op
+
+// 3. Capture flag mismatch
+el.addEventListener('focus', onFocus, true);
+el.removeEventListener('focus', onFocus);                    // capture false != true: no-op
+
+// 4. A JS-side cache keeps detached nodes alive
+const rowCache = new Map&lt;string, HTMLElement&gt;();              // rows removed from DOM stay here forever
+// fix: delete on removal, or key metadata by node with a WeakMap&lt;Element, Meta&gt;</code></pre>
+<p>Note what is <em>not</em> a leak: listeners on a node that is removed and no longer referenced are collected together with the node. Modern browsers do not need you to remove listeners from elements you are throwing away; the leak happens when something <strong>long-lived</strong> (<code>window</code>, <code>document</code>, a singleton service, a global store, a timer, an observable subject) references something <strong>short-lived</strong>. Timers (<code>setInterval</code>), observers (<code>ResizeObserver</code>, <code>IntersectionObserver</code>, <code>MutationObserver</code>) and RxJS subscriptions follow the same rule: disconnect/unsubscribe in teardown.</p>
+
+<details class="ask"><summary>If I remove an element from the DOM, are its listeners removed?</summary><p>They are not "removed", and need not be: they are attached to the element, so when nothing references the element both are collected together. If you keep a reference to the element and re-insert it, the listeners still work.</p></details>
+<details class="ask"><summary>How do you remove a listener when you no longer have the function?</summary><p>You cannot, from normal page code: there is no API that lists or removes listeners by type (<code>getEventListeners</code> exists only in the DevTools console). Plan for it at registration time with a <code>signal</code> or <code>once</code>. Cloning the node drops them, but breaks every reference to the old node.</p></details>
+<details class="ask"><summary>Is <code>once: true</code> enough cleanup?</summary><p>Only if the event actually fires. A <code>once</code> listener on <code>window</code> for an event that never comes stays for ever, so pair it with a <code>signal</code> when the owner can die first.</p></details>
+<h3><span class="tier t3">Advanced</span>Proving a leak in DevTools</h3>
+<ol>
+<li><strong>Reproduce in a loop.</strong> Open and close the suspect view 10 times (a small script or a Playwright loop).</li>
+<li><strong>Watch counters.</strong> Chrome's Performance monitor shows <em>DOM Nodes</em> and <em>JS event listeners</em>; a staircase that never comes down after you navigate away is the smell (<a href="https://developer.chrome.com/docs/devtools/performance-monitor">Chrome: Performance monitor</a>).</li>
+<li><strong>Heap snapshot.</strong> Memory panel → Heap snapshot, type <code>Detached</code> in the class filter, select a detached node and read the <em>Retainers</em> pane: it names the closure, Map or listener holding it (<a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome: Fix memory problems</a>). Take snapshots before and after the loop and use the Comparison view to see what grew.</li>
+<li><strong>Inspect listeners.</strong> In the Console, <code>getEventListeners(window)</code> lists every listener on a target (a DevTools-only utility, <a href="https://developer.chrome.com/docs/devtools/console/utilities#getEventListeners-function">Console Utilities</a>); the Elements panel has an Event Listeners tab.</li>
+</ol>
+
+<div class="angular"><p><strong>Angular ↔ DOM events.</strong> Template listeners <code>(click)="…"</code> and <code>host: { '(window:resize)': 'onResize()' }</code> are registered through the renderer and <strong>removed automatically</strong> when the view is destroyed; the current docs say to prefer the <code>host</code> property over <code>@HostListener</code>, and both support the <code>window:</code>, <code>document:</code> and <code>body:</code> global targets (<a href="https://angular.dev/guide/components/host-elements">Angular: host elements</a>). <code>Renderer2.listen(target, event, fn)</code> returns an <em>unlisten</em> function you must call yourself. For manual listeners and RxJS: <code>fromEvent(window, 'resize').pipe(takeUntilDestroyed())</code> (inject context, or pass a <code>DestroyRef</code>, <a href="https://angular.dev/api/core/rxjs-interop/takeUntilDestroyed">docs</a>), or <code>inject(DestroyRef).onDestroy(() =&gt; ac.abort())</code> with the <code>AbortController</code> pattern above (<a href="https://angular.dev/guide/components/lifecycle">lifecycle guide</a>). Performance angle: with zone.js, <em>every</em> patched listener triggers change detection, so high-frequency listeners (<code>mousemove</code>, <code>scroll</code>) belong in <code>NgZone.runOutsideAngular</code>, and <code>provideZoneChangeDetection({ eventCoalescing: true })</code> (<a href="https://angular.dev/api/core/provideZoneChangeDetection">Angular API</a>) merges CD runs for events that bubble through several handlers. The React side of Q13 (effect cleanup) is in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a> and the <a href="../React/lessons/0007-effects-as-synchronisation.html">React course, Day 7 (effects and cleanup)</a>.</p></div>
+
+<pre><code>@Component({
+  selector: 'app-price-chart',
+  host: { '(window:resize)': 'redraw()' },               // auto-removed on destroy
+  template: `&lt;canvas #c&gt;&lt;/canvas&gt;`,
+})
+export class PriceChartComponent {
+  private readonly zone = inject(NgZone);
+  private readonly el = inject(ElementRef&lt;HTMLElement&gt;);
+
+  constructor() {
+    const _ac = new AbortController();
+    inject(DestroyRef).onDestroy(() =&gt; _ac.abort());
+    this.zone.runOutsideAngular(() =&gt;                     // no change detection per pointermove
+      this.el.nativeElement.addEventListener('pointermove', (e) =&gt; this.crosshair(e), { signal: _ac.signal }),
+    );
+  }
+  redraw() { /* … */ }
+  private crosshair(e: PointerEvent) { /* draw directly on canvas, no bindings touched */ }
+}</code></pre>
+
+<h2 id="predict"><span class="secno">5. </span>Predict the output</h2>
+<p class="note"><strong>Reminder:</strong> <code>composedPath()</code> is the list of nodes the event visits, target first.</p>
+<details class="ask example"><summary>reading the path</summary><pre><code>// &lt;body&gt;&lt;ul id="u"&gt;&lt;li id="l"&gt;x&lt;/li&gt;&lt;/ul&gt;&lt;/body&gt;, click on the li
+e.composedPath().map((n) =&gt; n.nodeName ?? 'window');
+// ['LI', 'UL', 'BODY', 'HTML', '#document', 'window']</code></pre></details>
+<p>Every snippet uses this markup and a <code>log</code> helper; listeners fire from a synchronous <code>btn.click()</code> or <code>dispatchEvent</code>. All answers were run in Chrome.</p>
+<pre><code>&lt;div id="outer"&gt;&lt;div id="inner"&gt;&lt;button id="btn"&gt;Go&lt;/button&gt;&lt;/div&gt;&lt;/div&gt;</code></pre>
+
+<div class="predict" data-answer="outer-capture btn-capture btn-bubble inner-bubble outer-bubble">
+<pre><code>outer.addEventListener('click', () =&gt; log('outer-bubble'));
+outer.addEventListener('click', () =&gt; log('outer-capture'), true);
+btn.addEventListener('click', () =&gt; log('btn-bubble'));
+btn.addEventListener('click', () =&gt; log('btn-capture'), { capture: true });
+inner.addEventListener('click', () =&gt; log('inner-bubble'));
+btn.click();</code></pre>
+<div class="why">Capture goes down first (outer), then at the target capture listeners run before non-capture ones even though <code>btn-bubble</code> was registered first (current DOM spec; Chrome before its 2021 change, around version 89, used registration order at the target). Then bubbling up: inner, outer.</div></div>
+
+<div class="predict" data-answer="oc i1 i2">
+<pre><code>inner.addEventListener('click', (e) =&gt; { log('i1'); e.stopPropagation(); });
+inner.addEventListener('click', () =&gt; log('i2'));
+outer.addEventListener('click', () =&gt; log('o'));
+outer.addEventListener('click', () =&gt; log('oc'), true);
+btn.click();</code></pre>
+<div class="why">The capture listener on outer already ran on the way down. <code>stopPropagation</code> stops the event leaving <code>inner</code>, but <code>i2</code> is on the same node, so it still runs. Swap in <code>stopImmediatePropagation</code> and the output becomes <code>oc i1</code>.</div></div>
+
+<div class="predict" data-answer="a btn b btn outer c">
+<pre><code>outer.addEventListener('ping', () =&gt; log('outer'));
+btn.addEventListener('ping', () =&gt; log('btn'));
+log('a');
+btn.dispatchEvent(new CustomEvent('ping'));
+log('b');
+btn.dispatchEvent(new CustomEvent('ping', { bubbles: true }));
+log('c');</code></pre>
+<div class="why"><code>dispatchEvent</code> is synchronous, so each dispatch completes between the logs. Custom events do not bubble by default, so the first dispatch never reaches <code>outer</code>.</div></div>
+
+<div class="predict" data-answer="once true false">
+<pre><code>btn.addEventListener('go', () =&gt; log('once'), { once: true });
+btn.addEventListener('go', (e) =&gt; e.preventDefault());
+const r1 = btn.dispatchEvent(new Event('go'));
+const r2 = btn.dispatchEvent(new Event('go', { cancelable: true }));
+log(r1, r2);</code></pre>
+<div class="why"><code>once</code> fires on the first dispatch only. <code>dispatchEvent</code> returns <code>false</code> only when the event is cancelable <em>and</em> a listener prevented it; the first event is not cancelable, so <code>preventDefault</code> is a no-op there.</div></div>
+
+<div class="predict" data-answer="h h h h">
+<pre><code>const h = () =&gt; log('h');
+btn.addEventListener('click', h);
+btn.addEventListener('click', h);            // duplicate?
+btn.addEventListener('click', h.bind(null));
+btn.click();
+btn.removeEventListener('click', h.bind(null));
+btn.click();</code></pre>
+<div class="why">The second <code>h</code> is an identical (type, callback, capture) triple and is ignored, so each click runs <code>h</code> and the bound copy: two logs. <code>bind</code> creates a new function every time, so the removal matches nothing and the second click logs twice again. This is leak pattern 2 from section <span data-sec="tiers">4</span>.</div></div>
+
+<div class="predict" data-answer="x">
+<pre><code>const ac = new AbortController();
+btn.addEventListener('click', () =&gt; { log('x'); ac.abort(); }, { signal: ac.signal });
+btn.addEventListener('click', () =&gt; log('y'), { signal: ac.signal });
+btn.click();
+btn.click();</code></pre>
+<div class="why">Aborting removes both listeners immediately, and a listener removed during dispatch is flagged and skipped, so <code>y</code> never runs, not even in the current dispatch. The second click finds no listeners.</div></div>
+
+<h2 id="quiz"><span class="secno">6. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. A link's click handler calls <code>e.stopPropagation()</code>. What happens on click?</p>
+<button>The page never navigates; no ancestor listener will run</button>
+<button data-correct>The browser navigates, but ancestor listeners are all skipped</button>
+<button>The browser navigates, and every listener still runs too</button>
+<button>Nothing runs, not even the link's own click listener</button>
+<div class="why">Propagation and default actions are independent. Only <code>preventDefault()</code> stops the navigation.</div></div>
+
+<div class="q"><p>2. Your <code>focus</code> listener on a form never fires when inputs inside it get focus. Best fix?</p>
+<button>Call stopPropagation in each input's own focus listener</button>
+<button>Make the form focusable with a tabindex attribute</button>
+<button data-correct>Listen for focusin, or register focus with capture</button>
+<button>Dispatch a synthetic focus event from every input</button>
+<div class="why"><code>focus</code> does not bubble, so a bubble listener on an ancestor misses it. <code>focusin</code> bubbles; alternatively capture still visits ancestors.</div></div>
+
+<div class="q"><p>3. A passive <code>touchmove</code> listener calls <code>preventDefault()</code>. Result?</p>
+<button>Scrolling stops, and the browser logs a warning</button>
+<button>An exception is thrown and the listener removed</button>
+<button>Scrolling stops, but only for the first event</button>
+<button data-correct>The call is ignored and scrolling carries on</button>
+<div class="why">Passive means "I will not cancel". The call is ignored (Chromium logs a console warning), and <code>defaultPrevented</code> stays <code>false</code>.</div></div>
+
+<div class="q"><p>4. Which of these is a real memory leak?</p>
+<button data-correct>A component adds a window listener and never removes it</button>
+<button>A removed button with a listener is no longer referenced</button>
+<button>A list uses one delegated listener on its stable parent</button>
+<button>A listener registered with once true has already fired once</button>
+<div class="why">The leak is a long-lived target (<code>window</code>) holding a closure over a short-lived component. A removed, unreferenced element is collected along with its listeners.</div></div>
+
+<div class="q"><p>5. Why does <code>el.removeEventListener('click', this.fn.bind(this))</code> do nothing?</p>
+<button>Bound functions can never be registered as listeners</button>
+<button data-correct>bind returns a new function, so nothing matches</button>
+<button>Removal also needs the exact original options object</button>
+<button>Listeners can only be removed during a dispatch</button>
+<div class="why">Identity is (type, callback reference, capture). Every <code>bind</code> call returns a fresh function. Store the bound reference, use a class-field arrow, or use an <code>AbortSignal</code>.</div></div>
+
+<div class="q"><p>6. Main benefit of event delegation for a list whose rows re-render often?</p>
+<button>Events reach the handler sooner, in the capture phase</button>
+<button>It makes all stopPropagation calls unnecessary across the app</button>
+<button>It makes every listener passive, so scrolling is smoother</button>
+<button data-correct>New rows just work, needing no rebinding or cleanup</button>
+<div class="why">One listener on a stable ancestor handles current and future children via bubbling and <code>closest()</code>; there are no per-row listeners to attach or leak.</div></div>
+
+<h2 id="answer"><span class="secno">7. </span>Your spoken answers (60 seconds)</h2>
+<p>Say your own version out loud first, timed. Then open the model answer and compare.</p>
+<p><strong>Q13 (framework-agnostic): "How do you prevent memory leaks caused by event listeners?"</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="q13-dom">
+<p>"A listener leaks when something <strong>long-lived</strong> holds a reference to something <strong>short-lived</strong>. Typical case: a component adds a listener to <code>window</code> or <code>document</code>, or subscribes to a global service, and never removes it. The global target keeps the callback, the callback's closure keeps the component and its DOM, so the whole detached subtree can't be collected, and the handler keeps running on a dead view. Listeners on elements that are themselves discarded are not the problem; they go away with the element.</p>
+<p>Prevention: tie every listener to the owner's lifecycle. In plain DOM I create one <code>AbortController</code> per component and pass its <code>signal</code> to every <code>addEventListener</code> and <code>fetch</code>; teardown is a single <code>abort()</code>. If I use <code>removeEventListener</code>, I keep the exact same function reference and capture flag, because <code>bind</code> or inline arrows create new functions and removal silently fails. I prefer event delegation for lists so there are no per-row listeners, <code>once: true</code> for one-shot listeners, <code>WeakMap</code> for per-node metadata, and I disconnect observers, clear intervals and unsubscribe streams in the same teardown. In Angular that's template or <code>host</code> listeners, which are cleaned up automatically, plus <code>takeUntilDestroyed</code> or <code>DestroyRef.onDestroy</code>; in React it's the effect cleanup function.</p>
+<p>To prove a leak I repeat the open/close cycle, watch the DOM-node and listener counters in the Performance monitor, then take heap snapshots, filter for <code>Detached</code> and follow the retainer chain to the listener or cache that holds it."</p>
+</div></details>
+
+<p><strong>"Explain event bubbling, capturing and delegation."</strong></p>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="dom-propagation">
+<p>"When an event is dispatched, the browser computes the path from the target up to <code>window</code> and walks it twice: first down in the <strong>capture</strong> phase, running listeners registered with <code>capture: true</code>, then at the target, then back up in the <strong>bubble</strong> phase running normal listeners, if the event bubbles. <code>target</code> is where it started, <code>currentTarget</code> is where the current listener is attached. <code>stopPropagation</code> stops it moving to the next node, <code>stopImmediatePropagation</code> also skips remaining listeners on this node, and <code>preventDefault</code> is unrelated: it cancels the browser's default action if the event is cancelable and the listener isn't passive.</p>
+<p><strong>Delegation</strong> uses bubbling: one listener on a stable parent, then <code>event.target.closest('[data-id]')</code> to find the item. It handles dynamic children, saves memory and avoids cleanup. Caveats are non-bubbling events like <code>focus</code> or <code>mouseenter</code> (use <code>focusin</code> or capture) and children that stop propagation."</p>
+</div></details>
+
+<p class="note">More on the neighbours of this topic: traversal and <a href="0047-dom-traversal-mutationobserver.html#alternatives">delegation vs MutationObserver</a>, <a href="0048-shadow-dom-forms-native-overrides.html#events">events across shadow boundaries</a>, <a href="0049-browser-memory-leaks.html">memory leaks</a>.</p>
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"When would you use the capture phase on purpose?"</summary>
+<p>To see an event before any target handler can stop it: global "click outside to close" logic, analytics, focus tracking (<code>focus</code> doesn't bubble), catching <code>error</code>/<code>load</code> from all images, or intercepting keyboard shortcuts before inner widgets consume them. Use sparingly; capture handlers that stop propagation break everything below them.</p></details>
+<details><summary>"How do you implement 'click outside to close' without leaks or bugs?"</summary>
+<p>Add a <code>pointerdown</code> (or <code>click</code>) listener on <code>document</code> when the popup opens, with a <code>signal</code>; inside, close if <code>!popup.contains(e.target as Node)</code> (or <code>!e.composedPath().includes(popup)</code> when shadow DOM is involved). Abort on close and on destroy. Register it after the opening click has finished (e.g. on the next task), or the opening click itself will close it.</p><details class="ask example"><summary>click outside, with one abort to clean up</summary><pre><code>const ac = new AbortController();
+setTimeout(() =&gt; document.addEventListener('click', (e) =&gt; {
+  if (popup.contains(e.target)) return;   // inside: ignore
+  popup.hidden = true;
+  ac.abort();                             // removes this listener
+}, { signal: ac.signal }));</code></pre></details>
+</details>
+<details><summary>"What is <code>composed</code> and why does it matter for web components?"</summary>
+<p>A non-composed event stops at the shadow root. A composed event crosses it, and outside the component <code>event.target</code> is <em>retargeted</em> to the host element, hiding the internals. Built-in UI events like <code>click</code> are composed; your <code>CustomEvent</code>s are not unless you set <code>composed: true</code>. Use <code>composedPath()</code> to see the real inner path (<a href="https://developer.mozilla.org/en-US/docs/Web/API/Event/composed">MDN: composed</a>).</p></details>
+<details><summary>"Does <code>el.click()</code> behave like a real click?"</summary>
+<p>It runs the same listeners and the default activation behaviour, but synchronously from your script, with <code>isTrusted === false</code>. Because your script is still on the stack, microtasks queued by the listeners run after <em>all</em> listeners, not between them as with a real click (<a href="0001-event-loop.html#quiz">lesson <span data-ln="0001">7</span></a>). Some APIs that need user activation (popups, fullscreen, clipboard writes) refuse untrusted events.</p></details>
+<details><summary>"Why are many listeners slow, if they are just function pointers?"</summary>
+<p>Registration and memory cost scale with N, each one may close over large objects, and in zone-based Angular each patched listener triggers change detection. More important for UX: a slow listener on <code>input</code>/<code>click</code> directly inflates INP (input delay plus processing time). Delegate, keep handlers short, yield before heavy work (<a href="0011-web-performance.html#inp">lesson <span data-ln="0011">20</span></a>).</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary source again: <a href="https://developer.mozilla.org/en-US/docs/Learn_web_development/Core/Scripting/Event_bubbling">MDN: Event bubbling</a>, then skim the <a href="https://dom.spec.whatwg.org/#concept-event-dispatch">DOM spec's dispatch algorithm</a> once; it is shorter than you'd think.</li>
+<li>Extra practice: <a href="https://javascript.info/bubbling-and-capturing">javascript.info: Bubbling and capturing</a> and <a href="https://javascript.info/event-delegation">Event delegation</a> (both have tasks).</li>
+<li>Related: <a href="0001-event-loop.html">lesson <span data-ln="0001">7</span> (event loop)</a> for when listeners run, <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span> (debounce/throttle)</a> for high-frequency events, <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span> (security)</a> for clickjacking and untrusted events.</li>
+<li>Next lesson: <a href="0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span> · DOM traversal and MutationObserver</a>. Part cheat sheet: <a href="../reference/browser-platform.html">browser platform reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "give me five harder propagation puzzles with shadow DOM" or "review my click-outside directive for leaks".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>

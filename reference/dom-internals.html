@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DOM internals cheat sheet</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker">Reference · d1–d10 · from <a href="../lessons/0009-dom-events.html">lesson <span data-ln="0009">13</span></a>, <a href="../lessons/0047-dom-traversal-mutationobserver.html"><span data-ln="0047">14</span></a>, <a href="../lessons/0048-shadow-dom-forms-native-overrides.html"><span data-ln="0048">15</span></a>, <a href="../lessons/0010-rendering-pipeline.html"><span data-ln="0010">11</span></a>, <a href="../lessons/0049-browser-memory-leaks.html"><span data-ln="0049">19</span></a></p>
+<h1>DOM internals cheat sheet</h1>
+
+<h2 id="words">The words, in plain terms</h2>
+<table>
+<tr><th>Term</th><th>Meaning</th></tr>
+<tr><td>Node / element</td><td>Anything in the tree / a node made from a tag</td></tr>
+<tr><td>Capture / bubble</td><td>Event travelling down to the target / back up</td></tr>
+<tr><td>Delegation</td><td>One listener on an ancestor, <code>closest()</code> to find the item</td></tr>
+<tr><td>Retargeting / composed</td><td>Outside sees the host as target / may leave the shadow tree</td></tr>
+<tr><td>Reflow / repaint / composite</td><td>Recompute geometry / redraw pixels / move finished layers</td></tr>
+<tr><td>Retainer / GC root</td><td>What holds an object / what is always alive</td></tr>
+</table>
+<h2>d1 · Traversal and manipulation</h2>
+<table>
+<tr><th>Do</th><th>Remember</th></tr>
+<tr><td><code>children</code>, <code>parentElement</code>, <code>nextElementSibling</code></td><td><code>childNodes</code>/<code>firstChild</code> include text and comments</td></tr>
+<tr><td><code>closest</code> (includes self), <code>matches</code>, <code>querySelectorAll</code></td><td>None crosses a shadow boundary</td></tr>
+<tr><td><code>createTreeWalker(root, NodeFilter.SHOW_TEXT)</code></td><td><code>FILTER_REJECT</code> skips the subtree; collect, then mutate</td></tr>
+<tr><td>Live: <code>getElementsBy*</code>, <code>childNodes</code></td><td>Static: <code>querySelectorAll</code></td></tr>
+<tr><td><code>append</code>, <code>before</code>, <code>after</code>, <code>replaceWith</code>, <code>remove</code></td><td>Appending an attached node moves it</td></tr>
+<tr><td><code>&lt;template&gt;</code>, <code>DocumentFragment</code></td><td>Build off-document, insert once</td></tr>
+<tr><td><code>textContent</code> for data</td><td><code>innerHTML</code> with untrusted text is XSS; <code>cloneNode</code> drops listeners</td></tr>
+</table>
+
+<h2>d2 · MutationObserver</h2>
+<pre><code>const mo = new MutationObserver((records) =&gt; { /* batched */ });
+mo.observe(root, { childList: true, subtree: true, attributeFilter: ['class'] });
+mo.takeRecords();   // get pending
+mo.disconnect();    // drop pending</code></pre>
+<ul>
+<li>Delivered as a microtask, queued at the first change; before paint.</li>
+<li>Need one of <code>childList</code>/<code>attributes</code>/<code>characterData</code>. Re-observing a node replaces options.</li>
+<li>Same-value attribute writes are records; property changes (<code>input.value</code>) are not.</li>
+<li>Own writes re-trigger: idempotent work, filters, or disconnect while writing.</li>
+</ul>
+
+<h2 id="d3-d4">d3, d4 · Propagation and delegation</h2>
+<pre><code>window    1 capture v      ^ 5 bubble
+document  1 capture v      ^ 5 bubble
+parent    2 capture v      ^ 4 bubble
+button        3 target: listeners on the clicked element</code></pre>
+<ul>
+<li>Capture (window → target), target, bubble (target → window). <code>capture: true</code> or <code>{ capture }</code>.</li>
+<li><code>stopPropagation</code> (next node), <code>stopImmediatePropagation</code> (also same node), <code>preventDefault</code> (default action only).</li>
+<li>Delegate: one listener, <code>e.target.closest(sel)</code>, check <code>container.contains</code>. <code>focus</code> needs <code>focusin</code> or capture.</li>
+<li>Details: <a href="../lessons/0009-dom-events.html#dom-propagation">lesson <span data-ln="0009">13</span></a>.</li>
+</ul>
+
+<table>
+<tr><th>Inside a listener</th><th>Remember</th></tr>
+<tr><td>Throws</td><td>Reported; the other listeners still run</td></tr>
+<tr><td>Adds a listener on the same node</td><td>Not called for this event</td></tr>
+<tr><td>Removes the target from the page</td><td>Ancestors still get the event</td></tr>
+<tr><td><code>await</code> then <code>preventDefault()</code></td><td>Too late</td></tr>
+</table>
+<h2>d5 · Intercepting form submissions</h2>
+<ul>
+<li><code>window</code> capture <code>submit</code> → <code>preventDefault</code> + <code>stopImmediatePropagation</code> synchronously → check → <code>requestSubmit(submitter)</code> guarded by a <code>WeakSet</code>.</li>
+<li><code>form.submit()</code>: no event, no validation. <code>requestSubmit()</code>: both.</li>
+<li><code>new FormData(form, submitter)</code>; <code>formdata</code> event amends native submissions.</li>
+<li>Gaps: SPA <code>fetch</code> without a form; forms in shadow roots; a control named <code>submit</code> shadows the method.</li>
+</ul>
+
+<h2>d6 · Shadow DOM</h2>
+<ul>
+<li><code>attachShadow({ mode })</code>; closed → <code>host.shadowRoot === null</code>. Encapsulation, not security.</li>
+<li>Selectors stop at the boundary; inherited and custom properties pass. <code>:host</code>, <code>::slotted</code>, <code>::part</code>.</li>
+<li>Outside sees the host as <code>target</code>; <code>composedPath()</code> hides closed internals.</li>
+<li>Composed: <code>click</code>, <code>input</code>, <code>keydown</code>. Not composed: <code>change</code>, <code>submit</code>, custom events by default.</li>
+<li><code>&lt;template shadowrootmode&gt;</code> needs the parser or <code>setHTMLUnsafe</code>. Angular: <code>ViewEncapsulation.ShadowDom</code>.</li>
+</ul>
+
+<table>
+<tr><th>Custom event inside a shadow root</th><th>Heard by</th></tr>
+<tr><td>neither flag</td><td>element</td></tr>
+<tr><td><code>bubbles</code></td><td>element, shadow root</td></tr>
+<tr><td><code>composed</code></td><td>element, host</td></tr>
+<tr><td>both</td><td>element, shadow root, host, ancestors</td></tr>
+</table>
+<p>A shadow-tree input is not part of an outer form; a double click during an async hold fires two <code>submit</code> events, so guard with a second <code>WeakSet</code>.</p>
+<h2>d7 · Overriding natives</h2>
+<pre><code>const orig = window.fetch;
+window.fetch = function (...args) { /* never throw */ return Reflect.apply(orig, this, args); };</code></pre>
+<ul>
+<li>Main world + <code>document_start</code> to see page calls (<a href="../lessons/0051-extensions-content-scripts-worlds-iframes.html"><span data-ln="0051">53</span></a>).</li>
+<li>Keep <code>this</code>, args, return, errors; map original → wrapper for <code>removeEventListener</code>.</li>
+<li>Restore only if your wrapper is still installed. <code>[native code]</code> checks prove little (Proxy, bind).</li>
+<li>Risks: site breakage, stacking (zone.js), new frames, detection, hot-path cost.</li>
+</ul>
+
+<h2>d8 · Reflow, repaint, composite</h2>
+<table>
+<tr><th>Change</th><th>Cost</th></tr>
+<tr><td>Geometry (<code>width</code>, <code>top</code>, fonts, DOM insertion)</td><td>Style → layout → paint → composite</td></tr>
+<tr><td>Appearance (<code>color</code>, <code>box-shadow</code>)</td><td>Style → paint → composite</td></tr>
+<tr><td><code>transform</code>, <code>opacity</code> on own layer</td><td>Composite</td></tr>
+</table>
+<p>Reading layout (<code>offsetWidth</code>, <code>getBoundingClientRect</code>) after writes forces synchronous layout: batch reads, then writes. <a href="../lessons/0010-rendering-pipeline.html#reflow-repaint">Lesson <span data-ln="0010">11</span></a>.</p>
+
+<p>Write, read, write, read = one layout per read. Writes then reads = one layout. A read with nothing changed is cheap. <code>await</code> on a resolved promise does not let rendering happen.</p>
+<h2>d9 · Detecting added elements</h2>
+<ul>
+<li>Only interaction needed → delegation. Insertion → observer on <code>documentElement</code>, then initial scan.</li>
+<li>Check <code>node.matches</code> <em>and</em> <code>node.querySelectorAll</code>; remember with <code>WeakSet</code>.</li>
+<li><code>waitForElement</code> + <code>AbortSignal.timeout()</code>. Visibility → <code>IntersectionObserver</code>.</li>
+<li>Shadow roots: observe each. SPA routes: <code>navigation</code> <code>navigate</code> event; <code>pushState</code> fires no <code>popstate</code>.</li>
+</ul>
+
+<h2>d10 · Memory leaks</h2>
+<ul>
+<li>Leak = no longer needed but reachable from a root. Cycles alone are fine.</li>
+<li>Suspects: global listeners, timers, closures, detached DOM, unbounded caches, observers, subscriptions, sockets, iframes.</li>
+<li>Tools: <code>AbortController</code>, <code>WeakMap</code>; <code>WeakRef</code>/<code>FinalizationRegistry</code> only for optional work.</li>
+<li>DevTools: Performance monitor → snapshots before/after → Comparison → filter <code>Detached</code> → retainers.</li>
+</ul>
+
+<p class="muted">Sources: <a href="https://dom.spec.whatwg.org/">DOM standard</a> · <a href="https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-submit">HTML: form submission</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/API/MutationObserver">MDN: MutationObserver</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/API/Web_components/Using_shadow_DOM">MDN: shadow DOM</a> · <a href="https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts">Chrome: content scripts</a> · <a href="https://developer.chrome.com/docs/devtools/memory-problems">Chrome: memory</a></p>
+<script src="../assets/nav.js"></script>
+</main></body></html>

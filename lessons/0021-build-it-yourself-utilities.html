@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>26 · Build-it-yourself utilities</title><link rel="stylesheet" href="../assets/style.css"><script src="../assets/theme.js"></script></head>
+<body><main class="wide">
+<p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 26</span><!--/crumbs--> · the "implement this library function" round</p>
+<h1>Build it yourself: EventEmitter, memoize, curry, Promise.all, retry, async pool and friends</h1>
+<p><strong>Today's win:</strong> you can implement, typed and tested, the dozen utilities front-end coding rounds love (event emitter, memoize, curry, compose/pipe, deep <code>get</code>/<code>set</code>, <code>Promise.all</code>/<code>allSettled</code>/<code>race</code>/<code>any</code>, retry with backoff and jitter, a concurrency-limited pool, <code>classnames</code>, debounce, a tiny signal and a tiny Subject), and for each one name the edge case the interviewer is waiting for.</p>
+<p class="muted">Time: about 50 minutes (do them as timed drills over two sittings). Primary source: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all">MDN: Promise.all</a> and the <a href="https://nodejs.org/api/events.html">Node.js events docs</a>. Cheat sheet: <a href="../reference/algorithms.html#utilities">algorithms reference: utilities</a>.</p>
+
+<h2 id="vocab"><span class="secno">1. </span>Vocabulary (the words interviewers listen for)</h2>
+<dl class="vocab">
+<dt>Pub/sub, observer</dt><dd>Publishers emit named events; subscribers register callbacks. Node's <code>EventEmitter</code> "calls all listeners synchronously in the order in which they were registered" (<a href="https://nodejs.org/api/events.html">Node docs</a>); the DOM's <code>EventTarget</code> and RxJS <code>Subject</code> are the same idea.<details class="ask example"><summary>publish and subscribe</summary><pre><code>const subs = new Set&lt;(msg: string) =&gt; void&gt;();
+subs.add((m) =&gt; console.log('got', m));
+subs.forEach((fn) =&gt; fn('hi')); // got hi</code></pre></details></dd>
+<dt>Memoisation</dt><dd>Caching a pure function's result by its arguments. Needs a key strategy (first argument, a resolver, or a <code>WeakMap</code> keyed by object identity) and an eviction policy (<a href="0019-stacks-queues-graphs.html#lru">LRU, lesson <span data-ln="0019">24</span></a>). The closure that holds the cache is lesson <span data-ln="0003">2</span>.</dd>
+<dt>Currying, partial application</dt><dd>Currying turns <code>f(a, b, c)</code> into <code>f(a)(b)(c)</code>; partial application fixes some arguments now and the rest later. <code>fn.length</code> (declared parameter count, excluding rest and defaulted parameters) is how a generic <code>curry</code> knows when to call through.<details class="ask example"><summary>what fn.length counts</summary><pre><code>((a: number, b: number) =&gt; 0).length;       // 2
+((a: number, b = 1) =&gt; 0).length;           // 1  stops at the first default
+((...xs: number[]) =&gt; 0).length;            // 0</code></pre></details></dd>
+<dt>Composition</dt><dd><code>compose(f, g)(x) = f(g(x))</code> (right to left); <code>pipe(f, g)(x) = g(f(x))</code> (left to right, like RxJS <code>pipe</code>).<details class="ask example"><summary>the two directions</summary><pre><code>const inc = (x: number) =&gt; x + 1, dbl = (x: number) =&gt; x * 2;
+dbl(inc(3)); // 8 = pipe(inc, dbl)(3)
+inc(dbl(3)); // 7 = compose(inc, dbl)(3)</code></pre></details></dd>
+<dt>Promise combinators</dt><dd><code>all</code> (all fulfil, or first rejection), <code>allSettled</code> (every outcome), <code>race</code> (first to settle), <code>any</code> (first to fulfil, or <code>AggregateError</code>). Theory and table in <a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>.<details class="ask example"><summary>all against any with one failure</summary><pre><code>const ok = Promise.resolve('ok'), bad = Promise.reject(new Error('no'));
+Promise.all([ok, bad]).catch((e) =&gt; console.log(e.message)); // 'no'
+Promise.any([ok, bad]).then((v) =&gt; console.log(v));          // 'ok'</code></pre></details></dd>
+<dt>Exponential backoff with jitter</dt><dd>Wait <code>base × 2^attempt</code> (capped) between retries, randomised so thousands of clients do not retry in lockstep; retry only idempotent or idempotency-keyed operations (<a href="https://stripe.com/blog/idempotency">Stripe: idempotency</a>).<details class="ask example"><summary>the waits</summary><pre><code>[0, 1, 2, 3].map((i) =&gt; Math.min(5000, 200 * 2 ** i)); // [200, 400, 800, 1600]
+Math.random() * 800; // "full jitter": anywhere from 0 to under 800</code></pre></details></dd>
+<dt>Concurrency limit</dt><dd>At most N async tasks in flight; the rest wait in a queue. RxJS: <code>mergeMap(fn, N)</code>.<details class="ask example"><summary>200 jobs, 4 at a time</summary><pre><code>// start: jobs 1-4 run, 196 wait
+// job 2 finishes: job 5 starts at once (still 4 running)
+// never: 5 running, or a free slot while jobs wait</code></pre></details></dd>
+<dt>Signal</dt><dd>A reactive value that tracks who reads it and notifies them on change. Angular's <code>computed</code> signals "are both lazily evaluated and memoized", and only signals actually read during a derivation are tracked (<a href="https://angular.dev/guide/signals">angular.dev: signals</a>).</dd>
+</dl>
+
+<h2 id="model"><span class="secno">2. </span>How to run this round</h2>
+<p>These questions are not about algorithms; they test API design and edge cases. Use the same method as lessons <span data-ln="0017">22</span>–<span data-ln="0020">25</span>, with a twist: <strong>start from the call site</strong>. Write how the utility is used (two or three lines), agree it with the interviewer, then implement. Then list edge cases <em>before</em> they ask.</p>
+<div class="plain"><p>A <strong>utility</strong> here is a small reusable function a library would normally give you. The interviewer knows the library exists; they want to see whether you understand what it does inside.</p></div>
+
+<table>
+<tr><th>Utility</th><th>The edge case they are waiting for</th></tr>
+<tr><td>EventEmitter</td><td>A listener that removes itself (or another) during <code>emit</code>; <code>once</code>; <code>off</code> with the original function after <code>once</code>; errors in one listener.</td></tr>
+<tr><td>memoize</td><td>Multiple arguments and object arguments (key strategy); caching <code>undefined</code>; unbounded growth; <code>this</code>.</td></tr>
+<tr><td>curry</td><td>Calls with several arguments at once (<code>f(1, 2)(3)</code>); reusing partials; <code>fn.length</code> with defaults/rest.</td></tr>
+<tr><td>get / set by path</td><td><code>a.b[0].c</code> syntax; <code>null</code> along the path; falsy but present values (<code>0</code>, <code>''</code>); prototype pollution via <code>__proto__</code>.</td></tr>
+<tr><td>Promise.all</td><td>Result order = input order; empty input; non-promise values; reject on first failure.</td></tr>
+<tr><td>retry</td><td>Do not retry 4xx; cap the delay; jitter; cancellation; idempotency.</td></tr>
+<tr><td>async pool</td><td>Results in input order; never more than N running; one failure; empty input.</td></tr>
+</table>
+
+<h2 id="emitter"><span class="secno">3. </span>EventEmitter</h2>
+<p class="muted">Reminders: an unsubscribe function is a closure that remembers what to remove (<a href="0003-scope-closures.html#model">closures, lesson <span data-ln="0003">2</span></a>); <code>&lt;Events extends …&gt;</code> is a generic with a constraint (<a href="0023-typescript-generics.html#tiers">generics, lesson <span data-ln="0023">28</span></a>).</p>
+<div class="plain"><p>An <strong>event emitter</strong> is a noticeboard. Listeners pin up "call me when X happens"; <code>emit</code> announces X and calls each of them, one after another, right now.</p></div>
+
+<p class="note"><strong>Task:</strong> implement a typed <code>Emitter</code> with <code>on</code> (returns an unsubscribe function), <code>once</code>, <code>off</code> and <code>emit</code>. Try first (15 minutes).</p>
+<details><summary>Show solution</summary>
+<pre><code>type Listener&lt;A extends unknown[]&gt; = ((...args: A) =&gt; void) &amp; { original?: Function };
+
+class Emitter&lt;Events extends Record&lt;string, unknown[]&gt;&gt; {
+  private readonly listeners = new Map&lt;keyof Events, Set&lt;Listener&lt;any&gt;&gt;&gt;();
+
+  on&lt;E extends keyof Events&gt;(event: E, fn: Listener&lt;Events[E]&gt;): () =&gt; void {
+    let set = this.listeners.get(event);
+    if (!set) this.listeners.set(event, (set = new Set()));
+    set.add(fn);                                    // Set: adding the same fn twice is a no-op
+    return () =&gt; this.off(event, fn);
+  }
+
+  once&lt;E extends keyof Events&gt;(event: E, fn: Listener&lt;Events[E]&gt;): () =&gt; void {
+    const wrapper: Listener&lt;Events[E]&gt; = (...args) =&gt; {
+      this.off(event, wrapper);                     // remove BEFORE calling: safe if fn throws or re-emits
+      fn(...args);
+    };
+    wrapper.original = fn;                          // so off(event, fn) also removes the wrapper
+    return this.on(event, wrapper);
+  }
+
+  off&lt;E extends keyof Events&gt;(event: E, fn: Listener&lt;Events[E]&gt;): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    for (const l of set) if (l === fn || l.original === fn) set.delete(l);
+    if (set.size === 0) this.listeners.delete(event);
+  }
+
+  emit&lt;E extends keyof Events&gt;(event: E, ...args: Events[E]): boolean {
+    const set = this.listeners.get(event);
+    if (!set) return false;
+    for (const fn of [...set]) fn(...args);         // snapshot: removals during emit do not skip anyone
+    return true;
+  }
+
+  listenerCount(event: keyof Events): number {
+    return this.listeners.get(event)?.size ?? 0;
+  }
+}
+
+// Usage: events are typed by name, so emit('login', 42) is a compile error.
+type AuthEvents = { login: [user: string]; logout: [] };
+const auth = new Emitter&lt;AuthEvents&gt;();
+const stop = auth.on('login', (user) =&gt; console.log('hello', user));
+auth.emit('login', 'ana');   // hello ana
+stop();</code></pre>
+<p><strong>Design decisions to say:</strong> listeners in a <code>Set</code> (O(1) add/remove, insertion order); emit iterates a <em>snapshot</em>, which matches Node: "any <code>removeListener()</code>… calls after emitting and before the last listener finishes execution will not remove them from <code>emit()</code> in progress" (<a href="https://nodejs.org/api/events.html">Node docs</a>); <code>on</code> returns an unsubscribe function (like RxJS <code>Subscription</code> and Angular's <code>DestroyRef.onDestroy</code>), which makes leaks easy to avoid (<a href="0009-dom-events.html">lesson <span data-ln="0009">13</span></a>). <strong>Follow-ups:</strong> error isolation (wrap each call in <code>try/catch</code> and report, so one bad listener does not stop the rest; Node instead throws on an unhandled <code>'error'</code> event), a max-listeners warning for leak detection (Node defaults to 10), wildcard events, async <code>emit</code> that awaits listeners.</p></details>
+<details class="ask"><summary>Are the listeners called synchronously or asynchronously?</summary>
+<p>Synchronously: <code>emit</code> does not return until every listener has run, so an exception in one stops the rest unless you catch it. A listener that is <code>async</code> returns a promise that <code>emit</code> ignores, and its rejection goes unhandled.</p></details>
+<details class="ask"><summary>How does an emitter leak memory?</summary>
+<p>The emitter holds a reference to every listener, and the listener's closure holds whatever it uses, often a whole component. If a long-lived emitter is never told to remove it, none of that can be collected (<a href="0049-browser-memory-leaks.html">memory leaks</a>).</p></details>
+
+<div class="angular"><p>Angular's <code>EventEmitter</code> "extends RxJS <code>Subject</code> for Angular by adding the <code>emit()</code> method" (<a href="https://angular.dev/api/core/EventEmitter">angular.dev</a>), and modern components use <code>output()</code>. Prefer an RxJS <code>Subject</code> (or a signal) over a hand-rolled emitter in app code: you get operators, completion, error channels and <code>takeUntilDestroyed</code>. A hand-rolled emitter is still the right answer for a framework-agnostic library or a Web Component. The difference from a queue: an emitter or Subject delivers only to <em>current</em> subscribers and stores nothing (see the tiny Subject in section <span data-sec="subject">13</span>).</p></div>
+
+<h2 id="memoize"><span class="secno">4. </span>memoize</h2>
+<div class="plain"><p><strong>Memoisation</strong> is writing down the answers you have already worked out. Same question again: read the note instead of recalculating. It only works if the same input always gives the same output (a <strong>pure</strong> function).</p></div>
+
+<p class="note"><strong>Task:</strong> <code>memoize(fn, resolver?)</code> returns a function that caches results. Default key: the first argument. Then: a version for object arguments that does not leak memory, and an async version that dedupes in-flight requests.</p>
+<details class="ask example"><summary>why the default key is risky with two arguments</summary><pre><code>const cache = new Map&lt;number, number&gt;();
+const add = (a: number, b: number) =&gt;       // key = first argument only
+  cache.get(a) ?? (cache.set(a, a + b), a + b);
+add(1, 2); // 3
+add(1, 3); // 3  wrong: hit on key 1. Pass a resolver such as `${a},${b}`</code></pre></details>
+<details><summary>Show solution</summary>
+<pre><code>function memoize&lt;A extends unknown[], R&gt;(
+  fn: (...args: A) =&gt; R,
+  resolver: (...args: A) =&gt; unknown = (...args) =&gt; args[0],
+) {
+  const cache = new Map&lt;unknown, R&gt;();
+  const memoized = function (this: unknown, ...args: A): R {
+    const key = resolver(...args);
+    if (cache.has(key)) return cache.get(key)!;     // has(), so cached undefined/0/'' still hit
+    const result = fn.apply(this, args);             // forward this (lesson <span data-ln="0004">3</span>)
+    cache.set(key, result);
+    return result;
+  };
+  return Object.assign(memoized, { cache });          // expose for clearing / testing
+}
+
+const add = memoize((a: number, b: number) =&gt; a + b, (a, b) =&gt; `${a},${b}`); // multi-arg key
+
+// Recursive memoisation: the recursive calls must go through the memoised function.
+const fib: (n: number) =&gt; number = memoize((n: number) =&gt; (n &lt; 2 ? n : fib(n - 1) + fib(n - 2)));
+// fib(90) is instant; the naive version is O(2^n).
+
+// Object arguments: key by identity in a WeakMap, so entries die with their objects.
+function memoizeByObject&lt;T extends object, R&gt;(fn: (obj: T) =&gt; R): (obj: T) =&gt; R {
+  const cache = new WeakMap&lt;T, R&gt;();
+  return (obj) =&gt; {
+    if (cache.has(obj)) return cache.get(obj)!;
+    const result = fn(obj);
+    cache.set(obj, result);
+    return result;
+  };
+}
+
+// Async: cache the PROMISE (dedupes concurrent calls) and evict on failure (so errors are retried).
+function memoizeAsync&lt;K, V&gt;(fn: (key: K) =&gt; Promise&lt;V&gt;): (key: K) =&gt; Promise&lt;V&gt; {
+  const cache = new Map&lt;K, Promise&lt;V&gt;&gt;();
+  return (key) =&gt; {
+    const hit = cache.get(key);
+    if (hit) return hit;
+    const promise = fn(key).catch((err) =&gt; {
+      cache.delete(key);
+      throw err;
+    });
+    cache.set(key, promise);
+    return promise;
+  };
+}</code></pre>
+<p><strong>Points to make:</strong> only memoise pure functions; <code>JSON.stringify(args)</code> as a default key is tempting but slow, order-sensitive and lossy (lesson <span data-ln="0018">23</span>); an unbounded <code>Map</code> is a memory leak in a long-lived SPA, so bound it with the LRU from lesson <span data-ln="0019">24</span>; <code>WeakMap</code> works only with object keys, which is exactly how Reselect 5's default <code>weakMapMemoize</code> works (<a href="0032-redux-toolkit.html">lesson <span data-ln="0032">49</span></a>). Angular's pure pipes and <code>computed()</code> are memoisation with a cache size of one.</p></details>
+
+<p>Trace with <code>const sq = memoize((n: number) =&gt; n * n)</code>:</p>
+<table>
+<tr><th>Call</th><th>In cache?</th><th>Runs <code>fn</code>?</th><th>Cache after</th></tr>
+<tr><td><code>sq(4)</code></td><td>no</td><td>yes → 16</td><td>4 → 16</td></tr>
+<tr><td><code>sq(5)</code></td><td>no</td><td>yes → 25</td><td>4 → 16, 5 → 25</td></tr>
+<tr><td><code>sq(4)</code></td><td>yes</td><td>no → 16</td><td>unchanged</td></tr>
+</table>
+<details class="ask"><summary>When does memoisation make things worse?</summary>
+<p>When arguments rarely repeat (all cost, no hits), when the function is cheaper than building the key, when it is impure (stale answers), or when the cache is unbounded and simply grows.</p></details>
+<details class="ask"><summary>Why does the recursive Fibonacci drop from exponential to linear?</summary>
+<p>Plain <code>fib(n)</code> recalculates the same smaller values over and over. With a cache each value from 0 to n is computed once. (Past about <code>fib(78)</code> the result exceeds <code>Number.MAX_SAFE_INTEGER</code>, so it is approximate; use <code>bigint</code> if exactness matters.)</p></details>
+
+<h2 id="curry"><span class="secno">5. </span>curry, compose and pipe</h2>
+<p class="muted">Reminder: <code>fn.apply(this, args)</code> calls <code>fn</code> with a chosen <code>this</code> and an array of arguments (<a href="0004-this-binding.html#model">this binding, lesson <span data-ln="0004">3</span></a>).</p>
+<div class="plain"><p><strong>Currying</strong> lets a function take its arguments a few at a time: each call returns a new function still waiting for the rest. <strong>pipe</strong> chains functions so the output of one feeds the next.</p></div>
+
+<details><summary>Show solution</summary>
+<pre><code>function curry(fn: (...args: any[]) =&gt; any): any {
+  return function curried(this: unknown, ...args: unknown[]): unknown {
+    if (args.length &gt;= fn.length) return fn.apply(this, args);       // enough arguments: call
+    return (...more: unknown[]) =&gt; curried.apply(this, [...args, ...more]); // else: wait for more
+  };
+}
+const add3 = curry((a: number, b: number, c: number) =&gt; a + b + c);
+// add3(1)(2)(3) === add3(1, 2)(3) === add3(1)(2, 3) === add3(1, 2, 3) === 6
+
+const pipe = &lt;T&gt;(...fns: Array&lt;(x: T) =&gt; T&gt;) =&gt; (x: T): T =&gt; fns.reduce((acc, fn) =&gt; fn(acc), x);
+const compose = &lt;T&gt;(...fns: Array&lt;(x: T) =&gt; T&gt;) =&gt; (x: T): T =&gt; fns.reduceRight((acc, fn) =&gt; fn(acc), x);
+// pipe(inc, double)(3) === 8; compose(inc, double)(3) === 7</code></pre>
+<p>Typing <code>curry</code> precisely needs recursive conditional types, covered later (<a href="0025-utility-mapped-conditional-types.html">lesson <span data-ln="0025">30</span></a>); in an interview, <code>any</code> at the boundary plus a sentence about how you would type it is fine. The <code>fn.length</code> gotcha: parameters with defaults and rest parameters are not counted, so <code>curry((a, b = 1) =&gt; …)</code> calls through after one argument (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/length">MDN: Function.length</a>). Typed <code>pipe</code> with different types per step is done with overloads, which is exactly how RxJS types <code>pipe</code>.</p></details>
+
+<table>
+<tr><th>Call on a curried three-argument <code>add3</code></th><th>Arguments held</th><th>Returns</th></tr>
+<tr><td><code>add3(1)</code></td><td>1</td><td>a function</td></tr>
+<tr><td><code>add3(1)(2)</code></td><td>1, 2</td><td>a function</td></tr>
+<tr><td><code>add3(1)(2)(3)</code></td><td>1, 2, 3</td><td>6 (3 ≥ <code>fn.length</code>)</td></tr>
+</table>
+<details class="ask"><summary>Currying versus partial application: what is the difference?</summary>
+<p>Partial application fixes some arguments once (<code>fn.bind(null, 1)</code>) and gives a function of the rest. Currying turns the function into a chain that keeps collecting until it has enough. The <code>curry</code> above allows both styles.</p></details>
+
+<h2 id="get-set"><span class="secno">6. </span>Deep <code>get</code> and <code>set</code> by path</h2>
+<div class="plain"><p>A <strong>path</strong> such as <code>a.b[0].c</code> is a list of steps: into <code>a</code>, into <code>b</code>, item 0, field <code>c</code>. <strong>Prototype pollution</strong> is an attacker using a path to write onto the shared parent object that every plain object inherits from.</p></div>
+
+<p class="note"><strong>Task:</strong> <code>get(obj, 'a.b[0].c', fallback)</code> and <code>set(obj, 'a.b[0].c', value)</code> (lodash-style), creating arrays for numeric segments.</p>
+<details class="ask example"><summary>how a path reaches every object</summary><pre><code>const target: any = {};
+target['__proto__']['isAdmin'] = true;  // what an unguarded set() would do
+console.log(({} as any).isAdmin);       // true: a brand-new object has it
+delete (Object.prototype as any).isAdmin;</code></pre></details>
+<details><summary>Show solution</summary>
+<pre><code>function toPath(path: string | readonly PropertyKey[]): PropertyKey[] {
+  if (Array.isArray(path)) return [...path];
+  return (path as string).replace(/\[(\w+)\]/g, '.$1').split('.').filter(Boolean); // a.b[0] → a.b.0
+}
+
+function get&lt;T = unknown&gt;(obj: unknown, path: string | readonly PropertyKey[], fallback?: T): T {
+  let cur: any = obj;
+  for (const key of toPath(path)) {
+    if (cur == null) return fallback as T;          // null or undefined along the way
+    cur = cur[key];
+  }
+  return (cur === undefined ? fallback : cur) as T; // only undefined falls back, not 0 or ''
+}
+
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function set&lt;T extends object&gt;(obj: T, path: string | readonly PropertyKey[], value: unknown): T {
+  const keys = toPath(path);
+  if (keys.some((k) =&gt; UNSAFE_KEYS.has(String(k)))) throw new Error('Unsafe path'); // prototype pollution
+  let cur: any = obj;
+  keys.forEach((key, i) =&gt; {
+    if (i === keys.length - 1) { cur[key] = value; return; }
+    if (cur[key] == null || typeof cur[key] !== 'object') {
+      cur[key] = /^\d+$/.test(String(keys[i + 1])) ? [] : {};  // next segment numeric → array
+    }
+    cur = cur[key];
+  });
+  return obj;
+}
+// get({ a: { b: [{ c: 1 }] } }, 'a.b[0].c') → 1;  get(o, 'a.x.y', 'default') → 'default'
+// set({}, 'x.items[1].name', 'v') → { x: { items: [ &lt;empty&gt;, { name: 'v' } ] } }</code></pre>
+<p>The security point is the senior signal: a <code>set</code> that accepts user-controlled paths can write <code>__proto__.isAdmin = true</code> onto <code>Object.prototype</code> for the whole app (prototype pollution, <a href="0013-frontend-security.html">lesson <span data-ln="0013">18</span></a>). Also: this mutates; for NgRx/Redux state you want an immutable <code>setIn</code> that copies each level on the path (or Immer). Optional chaining (<code>a?.b?.[0]?.c ?? fallback</code>) is the built-in answer when the path is static.</p></details>
+
+<table>
+<tr><th>Step of <code>get(o, 'a.b[0].c')</code></th><th>Key</th><th>Now holding</th></tr>
+<tr><td>path</td><td></td><td><code>['a', 'b', '0', 'c']</code></td></tr>
+<tr><td>1</td><td>a</td><td><code>{ b: [{ c: 1 }] }</code></td></tr>
+<tr><td>2</td><td>b</td><td><code>[{ c: 1 }]</code></td></tr>
+<tr><td>3</td><td>0</td><td><code>{ c: 1 }</code></td></tr>
+<tr><td>4</td><td>c</td><td><code>1</code></td></tr>
+</table>
+
+<h2 id="promise-combinators"><span class="secno">7. </span><code>Promise.all</code>, <code>allSettled</code>, <code>race</code>, <code>any</code></h2>
+<p class="muted">Reminder: <code>then</code> callbacks run later, as microtasks, even for a value that is ready (<a href="0001-event-loop.html#queues">the event loop, lesson <span data-ln="0001">7</span></a>; <a href="0002-promises-async-await.html#combinators">combinators, lesson <span data-ln="0002">8</span></a>).</p>
+<div class="plain"><p>A promise is <strong>settled</strong> once it has either fulfilled (succeeded) or rejected (failed). A <strong>combinator</strong> turns many promises into one: wait for all of them, or for the first.</p></div>
+
+<p class="note"><strong>Task:</strong> implement <code>promiseAll</code> without using <code>Promise.all</code>. Then the other three. Semantics to match (<a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all">MDN</a>): results "in the order of the promises passed, regardless of completion order"; an empty input is already fulfilled; non-promise values are passed through; rejects with the first rejection reason.</p>
+<details><summary>Show solution</summary>
+<pre><code>function promiseAll&lt;T&gt;(items: Iterable&lt;T | PromiseLike&lt;T&gt;&gt;): Promise&lt;Awaited&lt;T&gt;[]&gt; {
+  return new Promise((resolve, reject) =&gt; {
+    const list = [...items];
+    const results = new Array(list.length);
+    let pending = list.length;
+    if (pending === 0) { resolve(results); return; }     // empty: fulfil immediately
+    list.forEach((item, i) =&gt; {
+      Promise.resolve(item).then((value) =&gt; {             // wraps plain values and thenables
+        results[i] = value;                                // by index, not push: keeps input order
+        if (--pending === 0) resolve(results);
+      }, reject);                                          // first rejection wins; later ones ignored
+    });
+  });
+}
+
+function promiseAllSettled&lt;T&gt;(items: Iterable&lt;T | PromiseLike&lt;T&gt;&gt;): Promise&lt;PromiseSettledResult&lt;Awaited&lt;T&gt;&gt;[]&gt; {
+  return promiseAll([...items].map((item) =&gt;
+    Promise.resolve(item).then(
+      (value) =&gt; ({ status: 'fulfilled' as const, value }),
+      (reason) =&gt; ({ status: 'rejected' as const, reason }),
+    ),
+  ));
+}
+
+function promiseRace&lt;T&gt;(items: Iterable&lt;T | PromiseLike&lt;T&gt;&gt;): Promise&lt;Awaited&lt;T&gt;&gt; {
+  return new Promise((resolve, reject) =&gt; {
+    for (const item of items) Promise.resolve(item).then(resolve, reject); // first settle wins
+  });
+}
+
+function promiseAny&lt;T&gt;(items: Iterable&lt;T | PromiseLike&lt;T&gt;&gt;): Promise&lt;Awaited&lt;T&gt;&gt; {
+  return new Promise((resolve, reject) =&gt; {
+    const list = [...items];
+    const errors = new Array(list.length);
+    let pending = list.length;
+    if (pending === 0) { reject(new AggregateError([], 'All promises were rejected')); return; }
+    list.forEach((item, i) =&gt;
+      Promise.resolve(item).then(resolve, (err) =&gt; {
+        errors[i] = err;
+        if (--pending === 0) reject(new AggregateError(errors, 'All promises were rejected'));
+      }),
+    );
+  });
+}</code></pre>
+<p><strong>Bugs this avoids:</strong> <code>results.push(value)</code> (completion order, not input order); checking <code>results.length === n</code> (a sparse array assigned at index n−1 first already has length n); forgetting the empty case (never resolves); calling <code>item.then</code> directly (breaks on plain values). Remember that <code>Promise.all</code> does not cancel the others on failure: pair it with an <code>AbortController</code> if they are fetches (<a href="0002-promises-async-await.html">lesson <span data-ln="0002">8</span></a>).</p></details>
+
+<p><code>promiseAll([slow('a', 30), slow('b', 10), 'c'])</code>:</p>
+<table>
+<tr><th>Time</th><th>Event</th><th><code>results</code></th><th><code>pending</code></th></tr>
+<tr><td>start</td><td>three handlers attached</td><td>[–, –, –]</td><td>3</td></tr>
+<tr><td>microtask</td><td>'c' is already a value</td><td>[–, –, c]</td><td>2</td></tr>
+<tr><td>10 ms</td><td>b fulfils</td><td>[–, b, c]</td><td>1</td></tr>
+<tr><td>30 ms</td><td>a fulfils: resolve</td><td>[a, b, c]</td><td>0</td></tr>
+</table>
+<details class="ask"><summary>Does a rejected <code>Promise.all</code> stop the other requests?</summary>
+<p>No. A promise is only a result, not the work. The others keep running and their results are ignored. To stop them, pass one <code>AbortSignal</code> to every fetch and abort it in the failure handler.</p></details>
+
+<h2 id="retry"><span class="secno">8. </span>Retry with exponential backoff, jitter and cancellation</h2>
+<p class="muted">Reminders: 4xx means the request itself is wrong, 5xx means the server failed, 429 means "too many requests" (<a href="0012-networking-storage.html#http">HTTP, lesson <span data-ln="0012">17</span></a>). <code>AbortController.abort()</code> signals cancellation through its <code>signal</code>.</p>
+<div class="plain"><p>Try again if it fails, waiting longer each time (<strong>backoff</strong>), and by a random amount (<strong>jitter</strong>) so that everyone does not knock again at the same instant. <strong>Idempotent</strong> means doing it twice has the same effect as doing it once: reading a balance is, sending money is not.</p></div>
+<figure>
+<svg viewBox="0 0 360 248" width="100%" style="max-width:440px" role="img" aria-label="Four attempts in a column. Between them the longest possible wait doubles: 200, 400, then 800 milliseconds. After the fourth failure the error is thrown.">
+<rect x="8" y="8" width="150" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/><text x="83" y="27" text-anchor="middle" font-size="14" style="fill:var(--fg)">attempt 0 fails</text>
+<rect x="28" y="44" width="80" height="16" rx="3" style="fill:var(--code-bg);stroke:var(--muted)" stroke-dasharray="4 3"/>
+<text x="116.0" y="57" text-anchor="start" font-size="13" style="fill:var(--muted)">wait 0 to 200 ms</text>
+<rect x="8" y="70" width="150" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/><text x="83" y="89" text-anchor="middle" font-size="14" style="fill:var(--fg)">attempt 1 fails</text>
+<rect x="28" y="106" width="160" height="16" rx="3" style="fill:var(--code-bg);stroke:var(--muted)" stroke-dasharray="4 3"/>
+<text x="196.0" y="119" text-anchor="start" font-size="13" style="fill:var(--muted)">wait 0 to 400 ms</text>
+<rect x="8" y="132" width="150" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/><text x="83" y="151" text-anchor="middle" font-size="14" style="fill:var(--fg)">attempt 2 fails</text>
+<rect x="28" y="168" width="320" height="16" rx="3" style="fill:var(--code-bg);stroke:var(--muted)" stroke-dasharray="4 3"/>
+<text x="28" y="201" text-anchor="start" font-size="13" style="fill:var(--muted)">wait 0 to 800 ms</text>
+<rect x="8" y="212" width="150" height="28" rx="6" style="fill:var(--code-bg);stroke:var(--bad)" stroke-width="1.5"/><text x="83" y="231" text-anchor="middle" font-size="14" style="fill:var(--fg)">attempt 3 fails</text>
+<text x="168" y="231" text-anchor="start" font-size="13" style="fill:var(--bad)">no retries left: throw</text>
+</svg>
+<figcaption>With the default 3 retries. The dashed bar is the longest possible wait and doubles each time; jitter picks a random point inside it.</figcaption>
+</figure>
+
+<details><summary>Show solution</summary>
+<pre><code>type RetryOptions = {
+  retries?: number;                          // extra attempts after the first
+  baseMs?: number;
+  maxMs?: number;
+  signal?: AbortSignal;
+  shouldRetry?: (err: unknown) =&gt; boolean;   // e.g. only network errors and 5xx/429
+};
+
+async function retry&lt;T&gt;(task: (attempt: number) =&gt; Promise&lt;T&gt;, opts: RetryOptions = {}): Promise&lt;T&gt; {
+  const { retries = 3, baseMs = 200, maxMs = 5_000, signal, shouldRetry = () =&gt; true } = opts;
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await task(attempt);            // await inside try, or rejections escape the catch
+    } catch (err) {
+      if (attempt &gt;= retries || !shouldRetry(err)) throw err;
+      const ceiling = Math.min(maxMs, baseMs * 2 ** attempt);   // exponential, capped
+      const delay = Math.random() * ceiling;                    // "full jitter"
+      await new Promise&lt;void&gt;((resolve, reject) =&gt; {
+        const id = setTimeout(resolve, delay);
+        signal?.addEventListener('abort', () =&gt; { clearTimeout(id); reject(signal.reason); }, { once: true });
+      });
+    }
+  }
+}
+
+// Usage: retry a GET, but never a 4xx, and stop when the component is destroyed.
+// await retry(() =&gt; fetchJson('/api/rates'), {
+//   shouldRetry: (e: any) =&gt; !(e?.status &gt;= 400 &amp;&amp; e?.status &lt; 500) || e?.status === 429,
+//   signal: controller.signal,
+// });</code></pre>
+<p><strong>What to say:</strong> exponential so a struggling server gets breathing room; capped so the user is not waiting minutes; jittered so a fleet of clients that failed together does not retry together (thundering herd); never retry client errors except 429 (and respect <code>Retry-After</code>); only retry idempotent requests, or send an idempotency key so the server can deduplicate a payment or transfer (<a href="https://stripe.com/blog/idempotency">Stripe</a>, <a href="0038-backend-primer-money.html">lesson <span data-ln="0038">38</span></a>). RxJS: <code>retry({ count, delay: (err, n) =&gt; timer(...) })</code>; Angular's <code>HttpClient</code> pipes compose with it.</p></details>
+
+<p>With the defaults (<code>retries = 3</code>, <code>baseMs = 200</code>):</p>
+<table>
+<tr><th>Attempt</th><th>Fails, then waits a random time up to</th></tr>
+<tr><td>0 (the first try)</td><td>200 ms</td></tr>
+<tr><td>1</td><td>400 ms</td></tr>
+<tr><td>2</td><td>800 ms</td></tr>
+<tr><td>3</td><td>no wait: the error is thrown</td></tr>
+</table>
+<details class="ask"><summary>What does the abort listener leave behind, and how would you tidy it?</summary>
+<p>Each wait adds a listener to the signal and, when the timer fires normally, never removes it. With <code>retries = 3</code> that is harmless; with a long-lived signal and many calls it accumulates. Call <code>removeEventListener</code> in the timer callback. Note too that the signal is only checked between attempts: to cancel a request in flight, pass the signal into <code>task</code> as well.</p></details>
+
+<h2 id="pool"><span class="secno">9. </span>Concurrency-limited async pool</h2>
+<div class="plain"><p>Like supermarket tills: with 4 tills open and 200 customers, a till takes the next customer the moment it is free. The <a href="0019-stacks-queues-graphs.html#def-queue">queue</a> here is just a counter saying who is next.</p></div>
+
+<p class="note"><strong>Task:</strong> <code>mapWithConcurrency(items, limit, fn)</code> runs <code>fn</code> over items with at most <code>limit</code> in flight and resolves to results in input order. (Uploading 200 files, prefetching 50 images, calling a rate-limited API.)</p>
+<details><summary>Show solution</summary>
+<pre><code>async function mapWithConcurrency&lt;T, R&gt;(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) =&gt; Promise&lt;R&gt;,
+): Promise&lt;R[]&gt; {
+  const results = new Array&lt;R&gt;(items.length);
+  let next = 0;                                       // shared cursor: the "queue"
+  const worker = async (): Promise&lt;void&gt; =&gt; {
+    while (next &lt; items.length) {
+      const i = next++;                               // claim synchronously: no two workers share i
+      results[i] = await fn(items[i], i);
+    }
+  };
+  const workers = Array.from({ length: Math.min(limit, items.length) }, worker);
+  await Promise.all(workers);                         // first failure rejects the whole map
+  return results;
+}
+// Time ≈ total work / limit; memory O(n) for results. Ordering by index, not completion.</code></pre>
+<p>Why it is safe without locks: JavaScript runs one callback at a time (<a href="0001-event-loop.html">lesson <span data-ln="0001">7</span></a>), so <code>next++</code> between <code>await</code>s cannot interleave. Variants: collect errors per item (<code>allSettled</code> style), stop scheduling after the first failure, an <code>AbortSignal</code> to cancel queued work, a priority queue instead of a cursor. RxJS equivalent: <code>from(items).pipe(mergeMap(fn, limit))</code> (completion order) or <code>concatMap</code> for limit 1.</p></details>
+
+<p>Four tasks taking 30, 10, 20 and 10 ms with <code>limit = 2</code>:</p>
+<table>
+<tr><th>Time</th><th>Worker 1</th><th>Worker 2</th><th><code>next</code></th></tr>
+<tr><td>0</td><td>starts item 0</td><td>starts item 1</td><td>2</td></tr>
+<tr><td>10</td><td>item 0 running</td><td>item 1 done, starts item 2</td><td>3</td></tr>
+<tr><td>30</td><td>item 0 done, takes item 3</td><td>item 2 done, nothing left, stops</td><td>4</td></tr>
+<tr><td>40</td><td>item 3 done</td><td>stopped</td><td>4</td></tr>
+</table>
+<figure>
+<svg viewBox="0 0 370 142" width="100%" style="max-width:450px" role="img" aria-label="Gantt chart of two workers. Worker 1 runs item 0 for 30 ms, then item 3. Worker 2 runs item 1 for 10 ms, then item 2 for 20 ms, then stops.">
+<text x="6" y="30" text-anchor="start" font-size="13" style="fill:var(--muted)">worker 1</text>
+<rect x="71" y="10" width="208" height="30" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.8"/><text x="175.0" y="30" text-anchor="middle" font-size="13" style="fill:var(--fg)">item 0</text>
+<rect x="281" y="10" width="68" height="30" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.8"/><text x="315.0" y="30" text-anchor="middle" font-size="13" style="fill:var(--fg)">item 3</text>
+<text x="6" y="70" text-anchor="start" font-size="13" style="fill:var(--muted)">worker 2</text>
+<rect x="71" y="50" width="68" height="30" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.8"/><text x="105.0" y="70" text-anchor="middle" font-size="13" style="fill:var(--fg)">item 1</text>
+<rect x="141" y="50" width="138" height="30" rx="4" style="fill:var(--code-bg);stroke:var(--accent)" stroke-width="1.8"/><text x="210.0" y="70" text-anchor="middle" font-size="13" style="fill:var(--fg)">item 2</text>
+<text x="286" y="70" text-anchor="start" font-size="13" style="fill:var(--muted)">no items left</text>
+<path d="M70,94 H350" style="stroke:var(--rule)" stroke-width="1.5"/>
+<path d="M70,90 V98" style="stroke:var(--muted)"/>
+<text x="70" y="114" text-anchor="middle" font-size="12" style="fill:var(--muted)">0</text>
+<path d="M140,90 V98" style="stroke:var(--muted)"/>
+<text x="140" y="114" text-anchor="middle" font-size="12" style="fill:var(--muted)">10</text>
+<path d="M210,90 V98" style="stroke:var(--muted)"/>
+<text x="210" y="114" text-anchor="middle" font-size="12" style="fill:var(--muted)">20</text>
+<path d="M280,90 V98" style="stroke:var(--muted)"/>
+<text x="280" y="114" text-anchor="middle" font-size="12" style="fill:var(--muted)">30</text>
+<path d="M350,90 V98" style="stroke:var(--muted)"/>
+<text x="350" y="114" text-anchor="middle" font-size="12" style="fill:var(--muted)">40</text>
+<text x="210" y="134" text-anchor="middle" font-size="12" style="fill:var(--muted)">time in ms</text>
+</svg>
+<figcaption>The same run as the table. A worker takes the next item the moment it is free, so neither waits for the other.</figcaption>
+</figure>
+<p>(At 30 ms both workers are free; which one takes item 3 does not matter.) Total 40 ms instead of 70 ms one at a time. Results are still <code>[0, 1, 2, 3]</code> by index.</p>
+<details class="ask"><summary>Why not split the items into chunks of <code>limit</code> and await each chunk?</summary>
+<p>Each chunk waits for its slowest member while the other slots sit idle. The worker pool refills a slot as soon as it frees up.</p></details>
+
+<h2 id="classnames"><span class="secno">10. </span>classnames</h2>
+<details><summary>Show solution</summary>
+<pre><code>type ClassValue = string | number | null | undefined | false | ClassValue[] | Record&lt;string, unknown&gt;;
+
+function cx(...args: ClassValue[]): string {
+  const out: string[] = [];
+  for (const arg of args) {
+    if (!arg) continue;                                       // null, undefined, false, 0, ''
+    if (typeof arg === 'string' || typeof arg === 'number') out.push(String(arg));
+    else if (Array.isArray(arg)) { const inner = cx(...arg); if (inner) out.push(inner); } // recursion
+    else for (const [name, on] of Object.entries(arg)) if (on) out.push(name);
+  }
+  return out.join(' ');
+}
+// cx('btn', { active: true, disabled: false }, ['lg', [null, 'x']]) → 'btn active lg x'</code></pre>
+<p>Angular gives you this natively: <code>[class]</code> bindings accept strings, arrays and <code>{ name: boolean }</code> objects, and <code>NgClass</code> diffs them with <code>KeyValueDiffers</code> (<a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">23</span></a>). React needs the <code>clsx</code>/<code>classnames</code> package, which is why this is a React-flavoured interview question.</p></details>
+
+<h2 id="debounce"><span class="secno">11. </span>debounce (recap)</h2>
+<div class="plain"><p><strong>Debounce</strong>: wait until the calls stop, then run once. <strong>Throttle</strong>: run at most once per time slot, however many calls arrive.</p></div>
+
+<pre><code>function debounce&lt;A extends unknown[]&gt;(fn: (...args: A) =&gt; void, ms: number) {
+  let timer: ReturnType&lt;typeof setTimeout&gt; | undefined;
+  const debounced = (...args: A): void =&gt; {
+    clearTimeout(timer);
+    timer = setTimeout(() =&gt; fn(...args), ms);   // only the last call in a burst runs
+  };
+  debounced.cancel = (): void =&gt; clearTimeout(timer);
+  return debounced;
+}</code></pre>
+<p>Leading/trailing options, <code>flush</code>, <code>this</code> forwarding, throttle, rAF throttle and the RxJS mapping are all in <a href="0007-debounce-throttle.html">lesson <span data-ln="0007">9</span></a>; the search-box use (debounce plus cancelling stale responses) comes later, in <a href="0030-react-answers-1.html">lesson <span data-ln="0030">46</span></a>.</p>
+
+<h2 id="signal"><span class="secno">12. </span>A tiny signal (and why Angular's is smarter)</h2>
+<div class="plain"><p>A <strong>signal</strong> is a value that remembers who reads it and tells them when it changes, like a spreadsheet cell: change A1 and every formula using A1 updates.</p></div>
+
+<details><summary>Show solution</summary>
+<pre><code>type Effect = () =&gt; void;
+let activeEffect: Effect | null = null;          // the effect currently running, if any
+
+function signal&lt;T&gt;(initial: T) {
+  let value = initial;
+  const subscribers = new Set&lt;Effect&gt;();
+  const read = (): T =&gt; {
+    if (activeEffect) subscribers.add(activeEffect);   // automatic dependency tracking
+    return value;
+  };
+  read.set = (next: T): void =&gt; {
+    if (Object.is(next, value)) return;                // no change, no notifications
+    value = next;
+    [...subscribers].forEach((run) =&gt; run());
+  };
+  return read;
+}
+
+function effect(fn: Effect): void {
+  const run: Effect = () =&gt; {
+    const previous = activeEffect;
+    activeEffect = run;                                // reads inside fn subscribe "run"
+    try { fn(); } finally { activeEffect = previous; }
+  };
+  run();
+}
+
+function computed&lt;T&gt;(derive: () =&gt; T): () =&gt; T {
+  const inner = signal&lt;T&gt;(undefined as T);
+  effect(() =&gt; inner.set(derive()));                   // eager: recomputes on every change
+  return () =&gt; inner();
+}
+
+const count = signal(1);
+const doubled = computed(() =&gt; count() * 2);
+effect(() =&gt; console.log('doubled is', doubled()));    // doubled is 2
+count.set(2);                                          // doubled is 4
+count.set(2);                                          // (nothing: same value)</code></pre>
+<p><strong>What this toy lacks, and Angular's signals do</strong> (<a href="https://angular.dev/guide/signals">angular.dev</a>): computed values are lazy and memoised (recomputed only when read after a dependency changed); dependencies are re-tracked on every run, so stale subscriptions from an <code>if</code> branch are dropped (ours only ever adds); updates are glitch-free in diamonds (A → B, A → C, B + C → D never sees a half-updated state), because the graph is evaluated in a consistent order (topological sort, <a href="0019-stacks-queues-graphs.html#topo">lesson <span data-ln="0019">24</span></a>); and effects are scheduled rather than run synchronously, so several <code>set</code>s produce one effect run. Naming those four gaps is the senior answer to "build a signal".</p></details>
+
+<details class="ask"><summary>How does the toy know which signals an effect depends on?</summary>
+<p>While an effect runs it is stored in <code>activeEffect</code>. Every signal that is read during that time adds it to its subscriber set. Reading is subscribing; there is no list of dependencies to declare.</p></details>
+<h2 id="subject"><span class="secno">13. </span>A tiny Subject (observable push)</h2>
+<div class="plain"><p>A <strong>Subject</strong> is a live broadcast: whoever is tuned in when a value is sent receives it; anyone who joins later has missed it. A <strong>BehaviorSubject</strong> also replays the latest value to newcomers.</p></div>
+
+<details><summary>Show solution</summary>
+<pre><code>type Observer&lt;T&gt; = { next: (value: T) =&gt; void; error?: (err: unknown) =&gt; void; complete?: () =&gt; void };
+
+class Subject&lt;T&gt; {
+  private readonly observers = new Set&lt;Observer&lt;T&gt;&gt;();
+  private closed = false;
+
+  subscribe(observerOrNext: Observer&lt;T&gt; | ((value: T) =&gt; void)): { unsubscribe(): void } {
+    const observer = typeof observerOrNext === 'function' ? { next: observerOrNext } : observerOrNext;
+    if (this.closed) { observer.complete?.(); return { unsubscribe() {} }; }
+    this.observers.add(observer);
+    return { unsubscribe: () =&gt; { this.observers.delete(observer); } };
+  }
+
+  next(value: T): void {
+    if (!this.closed) [...this.observers].forEach((o) =&gt; o.next(value));
+  }
+
+  error(err: unknown): void {
+    if (this.closed) return;
+    this.closed = true;
+    [...this.observers].forEach((o) =&gt; o.error?.(err));
+    this.observers.clear();
+  }
+
+  complete(): void {
+    if (this.closed) return;
+    this.closed = true;
+    [...this.observers].forEach((o) =&gt; o.complete?.());
+    this.observers.clear();
+  }
+}</code></pre>
+<p>Compared with the emitter: one channel instead of named events, plus the <code>error</code>/<code>complete</code> lifecycle (nothing is delivered after either). Compared with a signal: a Subject has no current value (a <code>BehaviorSubject</code> does), and it pushes every value, while a signal only exposes the latest. Angular guidance in one sentence: signals for state, RxJS for events over time (debounce, retry, cancellation), and <code>toSignal</code>/<code>toObservable</code> at the seams.</p></details>
+
+<h2 id="predict"><span class="secno">14. </span>Predict the output</h2>
+<div class="predict" data-answer="first second first">
+<pre><code>// using Emitter from section <span data-sec="emitter">3</span>
+const e = new Emitter&lt;{ ping: [] }&gt;();
+const second = () =&gt; console.log('second');
+e.on('ping', () =&gt; { console.log('first'); e.off('ping', second); });
+e.on('ping', second);
+e.emit('ping');
+e.emit('ping');</code></pre>
+<div class="why">The first emit iterates a snapshot, so <code>second</code> still runs even though it was removed mid-emit (Node behaves the same). The second emit no longer has it.</div></div>
+
+<div class="predict" data-answer="b ab">
+<pre><code>const wait = (ms, v) =&gt; new Promise((r) =&gt; setTimeout(() =&gt; r(v), ms));
+Promise.all([wait(30, 'a'), wait(10, 'b')]).then((v) =&gt; console.log(v.join('')));
+Promise.race([wait(30, 'a'), wait(10, 'b')]).then((v) =&gt; console.log(v));</code></pre>
+<div class="why"><code>race</code> settles first, at about 10 ms, with the fastest value <code>b</code>. <code>all</code> settles at about 30 ms and keeps input order regardless of timing: <code>ab</code>, not <code>ba</code>.</div></div>
+
+<div class="predict" data-answer="6 6 6">
+<pre><code>// using curry from section <span data-sec="curry">5</span>
+const add3 = curry((a, b, c) =&gt; a + b + c);
+const addDefault = curry((a, b = 5) =&gt; a + b);
+console.log(add3(1)(2)(3), add3(1, 2)(3), addDefault(1));</code></pre>
+<div class="why">A parameter with a default is not counted in <code>fn.length</code>, so <code>addDefault</code> has length 1 and calls through after one argument: 1 + 5 = 6. Handy here, a trap when you expected to supply <code>b</code> later.</div></div>
+
+<h2 id="quiz"><span class="secno">15. </span>Concept check</h2>
+<p class="score" id="score"></p>
+<div class="q"><p>1. In <code>promiseAll</code>, why store results by index instead of using push?</p>
+<button>Pushing to arrays inside promise callbacks is not allowed</button>
+<button data-correct>The results must follow input order, not completion order</button>
+<button>Index assignment is faster than push for sparse arrays</button>
+<button>Push would resolve the outer promise a tick early</button>
+<div class="why">Promises settle in any order; the spec (and MDN) require the output in input order.</div></div>
+
+<div class="q"><p>2. What is the main risk of a deep <code>set(obj, path, value)</code> with user input?</p>
+<button>Paths longer than ten segments overflow the stack</button>
+<button>Numeric segments silently convert the arrays into objects</button>
+<button data-correct>A __proto__ segment can pollute every object prototype</button>
+<button>Deep setting of values breaks Angular change detection</button>
+<div class="why">Writing through <code>__proto__</code> (or <code>constructor.prototype</code>) modifies <code>Object.prototype</code>, affecting every object in the app. Reject those keys or use <code>Object.create(null)</code> containers.</div></div>
+
+<div class="q"><p>3. Why does an async memoize cache the promise rather than the resolved value?</p>
+<button data-correct>Callers arriving together share one request instead of several</button>
+<button>Resolved values cannot be stored inside a JavaScript Map</button>
+<button>Promises take up less memory than values they resolve</button>
+<button>Caching values would make the function synchronous by mistake</button>
+<div class="why">Two components asking for the same key in the same tick get the same in-flight promise. Evict on rejection so a transient failure is not cached forever.</div></div>
+
+<div class="q"><p>4. Why add random jitter to exponential backoff?</p>
+<button>Random delays make each individual retry more likely to work</button>
+<button>Browsers throttle timers that share the very same delay value</button>
+<button>It keeps the total retry time below the configured maximum</button>
+<button data-correct>Clients that failed together stop retrying at the same moments</button>
+<div class="why">Without jitter, every client that failed at the same moment retries at the same moments, re-creating the spike that caused the failure (thundering herd).</div></div>
+
+<div class="q"><p>5. The async pool uses a shared <code>next++</code> cursor with no lock. Why is that safe?</p>
+<button>Promise.all serialises the workers so only one ever runs</button>
+<button data-correct>JavaScript runs one callback at a time between awaits</button>
+<button>The ++ operator is atomic in every JavaScript engine</button>
+<button>Each worker receives a private copy of the cursor</button>
+<div class="why">Run-to-completion: a worker reads and increments <code>next</code> synchronously before its next <code>await</code>, so no other worker can interleave there.</div></div>
+
+<h2 id="answer"><span class="secno">16. </span>Your spoken answer (60 seconds): "Implement Promise.all"</h2>
+<details><summary>Show the model answer</summary>
+<div class="answer" id="promise-all-answer">
+<p>"<code>Promise.all</code> takes an iterable and returns a promise that fulfils with an array of results in input order once every item fulfils, or rejects with the first rejection. So I return a new promise; inside, I materialise the iterable into an array, create a results array of the same length and a pending counter. If the input is empty I resolve immediately with an empty array. For each item I call <code>Promise.resolve(item)</code>, which handles plain values and thenables, and on fulfilment I write the value at its index and decrement the counter; when it hits zero I resolve. The rejection handler is just the outer <code>reject</code>, so the first failure wins and later settlements are ignored because a promise settles once.</p>
+<p>The bugs I avoid: pushing results (wrong order), checking <code>results.length</code> (sparse arrays), and forgetting the empty case. <code>allSettled</code> is <code>all</code> over items mapped to status objects; <code>race</code> resolves or rejects with the first to settle; <code>any</code> mirrors <code>all</code> with the roles swapped and rejects with an <code>AggregateError</code>. And in real code I would pair it with an <code>AbortController</code>, because <code>Promise.all</code> does not cancel the losers."</p>
+</div></details>
+
+<h3>Follow-ups to rehearse</h3>
+<details><summary>"How would you test the retry function without waiting real seconds?"</summary>
+<p>Inject the delay function or clock, or use fake timers: Jasmine's <code>jasmine.clock().install()</code> + <code>tick()</code> or Angular's <code>fakeAsync</code> + <code>tick</code>/<code>flush</code>. Inject <code>Math.random</code> too (or a <code>jitter</code> option) to make delays deterministic. Assert attempt counts, that 4xx is not retried, and that abort rejects promptly.</p></details>
+<details><summary>"Memoize vs cache vs HTTP caching?"</summary>
+<p>Memoisation caches a pure function in memory per process, keyed by arguments. An application cache (LRU, TanStack Query, Apollo) caches remote data with invalidation and staleness rules. HTTP caching is governed by headers (<code>Cache-Control</code>, <code>ETag</code>) in the browser and CDNs (<a href="0012-networking-storage.html">lesson <span data-ln="0012">17</span></a>). Same idea, different owner of invalidation.</p></details>
+<details><summary>"Why does your emitter's <code>on</code> return a function instead of requiring <code>off</code>?"</summary>
+<p>Because callers often subscribe with inline arrow functions they no longer have a reference to; returning a disposer makes cleanup trivial and composable (store disposers, call them all in <code>ngOnDestroy</code> or <code>DestroyRef.onDestroy</code>). It mirrors <code>addEventListener</code> with an <code>AbortSignal</code> and RxJS <code>Subscription</code>.</p></details>
+
+<h2 id="next">What next</h2>
+<ul>
+<li>Primary sources: <a href="https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/all">MDN: Promise.all</a>, <a href="https://nodejs.org/api/events.html">Node.js: events</a>, <a href="https://angular.dev/guide/signals">Angular: signals</a>.</li>
+<li>Related lessons: <a href="0002-promises-async-await.html"><span data-ln="0002">8</span> (promises)</a>, <a href="0003-scope-closures.html"><span data-ln="0003">2</span> (closures, memoize, once)</a>, <a href="0004-this-binding.html"><span data-ln="0004">3</span> (<code>this</code> forwarding)</a>, <a href="0007-debounce-throttle.html"><span data-ln="0007">9</span> (debounce/throttle)</a>, <a href="0027-design-patterns.html"><span data-ln="0027">32</span> (observer, command)</a>.</li>
+<li>Previous: <a href="0020-algorithm-patterns.html">lesson <span data-ln="0020">25</span>, algorithm patterns</a>. Next: <a href="0022-mock-3-live-coding.html">mock 3, live coding</a>. Cheat sheet: <a href="../reference/algorithms.html#utilities">algorithms reference</a>.</li>
+</ul>
+<p class="note">Stuck on anything? Ask your teacher (the agent) follow-up questions in the chat: for example "review my EventEmitter" or "give me a utility I have not seen and time me".</p>
+
+<script src="../assets/quiz.js"></script>
+<script src="../assets/predict.js"></script>
+<script src="../assets/nav.js"></script>
+</main></body></html>
