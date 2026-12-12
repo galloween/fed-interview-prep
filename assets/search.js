@@ -128,14 +128,18 @@
     open();
   });
 
-  // The button in the menu, and this page's tags under its title.
+  // A magnifier in the top-right corner (shared with the home and theme buttons), and this page's tags under its title.
   const drawer = document.querySelector('.nav-drawer');
   if (drawer) {
-    const b = mk('button', 'search-open', '🔍 Search');
-    b.type = 'button';
-    b.dataset.hint = 'Press / on any page';
-    b.addEventListener('click', () => { if (!document.documentElement.classList.contains('nav-pinned')) document.querySelector('.nav-close')?.click(); open(''); });
-    drawer.querySelector('.nav-bar').appendChild(b);
+    const button = mk('button', 'search-corner');
+    button.type = 'button';
+    button.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
+    button.dataset.hint = 'Search (or press /)';
+    button.setAttribute('aria-label', 'Search');
+    button.addEventListener('click', () => open(''));
+    let corner = document.querySelector('.top-right');
+    if (!corner) { corner = mk('div', 'top-right'); document.body.appendChild(corner); }
+    corner.prepend(button);
   }
   const key = location.pathname.split('/').pop().replace(/\.html$/, '');
   const h1 = document.querySelector('main h1');

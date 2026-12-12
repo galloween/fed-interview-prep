@@ -213,7 +213,8 @@
 
   // Home button, sharing the top-right corner with the theme switch.
   const corner = () => {
-    const box = document.createElement('div');
+    // search.js may have made the corner already.
+    const box = document.querySelector('.top-right') || document.createElement('div');
     box.className = 'top-right';
     const home = document.createElement('a');
     home.className = 'home-top';
@@ -229,6 +230,9 @@
   };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', corner);
   else corner();
+
+  // Lesson entries start with a number: mark them so a wrapped title lines up after it.
+  document.querySelectorAll('.nav-drawer li > a').forEach((a) => { if (/^\d+ · /.test(a.textContent)) a.classList.add('num'); });
 
   // "You are here": the current section and sub-section stay stacked under the page header.
   const bar = document.createElement('nav');
