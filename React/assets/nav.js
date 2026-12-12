@@ -74,7 +74,7 @@
     coffee.href = 'https://buymeacoffee.com/galloween';
     coffee.target = '_blank';
     coffee.rel = 'noopener';
-    coffee.title = 'Buy me a coffee';
+    coffee.dataset.hint = 'Buy me a coffee';
     coffee.setAttribute('aria-label', 'Buy me a coffee (opens in a new tab)');
     // Page header that stays on screen: course title, and where you are.
     const header = mk('header', 'topbar');

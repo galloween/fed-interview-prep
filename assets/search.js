@@ -133,7 +133,7 @@
   if (drawer) {
     const b = mk('button', 'search-open', '🔍 Search');
     b.type = 'button';
-    b.title = 'Press / on any page';
+    b.dataset.hint = 'Press / on any page';
     b.addEventListener('click', () => { if (!document.documentElement.classList.contains('nav-pinned')) document.querySelector('.nav-close')?.click(); open(''); });
     drawer.querySelector('.nav-bar').appendChild(b);
   }

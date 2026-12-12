@@ -1,6 +1,7 @@
 // Looks only: a pixel-art banner per page, a colour per course part, and code highlighting.
 (function () {
   const root = document.documentElement;
+  const here = document.currentScript.src;
   const main = document.querySelector('main');
   if (!main) return;
 
@@ -49,35 +50,109 @@
   }
   main.prepend(svg);
 
-  // A small highlighter for the course's TypeScript, JavaScript, HTML and CSS snippets.
-  const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->)|('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|(<\/?[A-Za-z][\w-]*|\/?>)|\b(const|let|var|function|return|if|else|for|of|in|while|do|switch|case|break|continue|new|class|extends|implements|interface|type|enum|import|export|from|default|async|await|try|catch|finally|throw|this|super|typeof|instanceof|keyof|readonly|public|private|protected|static|get|set|yield|true|false|null|undefined|void|never|unknown|string|number|boolean|as|satisfies)\b|\b(\d[\d_]*(?:\.\d+)?)\b|\b([A-Za-z_$][\w$]*)(?=\()/g;
-  const KIND = ['', 'c', 's', 't', 'k', 'n', 'f'];
+  // Code highlighting with highlight.js (BSD-3, kept in assets/vendor so nothing comes from a CDN).
+  const language = (text) => {
+    if (/[─│┌┐└┘├┤►▼▲◄]/.test(text)) return null; // a text diagram, not code
+    if (/^\s*(<|&lt;)/.test(text)) return 'xml';
+    if (/^\s*(SELECT|BEGIN|UPDATE|INSERT|DELETE|WITH|CREATE TABLE)\b/.test(text)) return 'sql';
+    if (/\b(public (static |final )?(class|void)|System\.out\.)/.test(text)) return 'java';
+    if (/^\s*(query|mutation|subscription|fragment)\b[^=]*\{/.test(text)) return 'graphql';
+    if (/^\s*[.#@:a-z][^{}()=;\n]*\{[^}]*:[^}]*;/i.test(text) && !/=>|\b(const|let|function|return|interface|type)\b/.test(text)) return 'css';
+    return 'typescript';
+  };
   const paint = (pre) => {
-    if (pre.dataset.hl) return;
+    if (!window.hljs || pre.dataset.hl) return;
     pre.dataset.hl = '1';
+    const lang = language(pre.textContent);
+    if (!lang || !window.hljs.getLanguage(lang)) return;
+    // Text node by text node, so numbers and links already inside a snippet survive.
     const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     nodes.forEach((node) => {
-      const text = node.data, out = document.createDocumentFragment();
-      let last = 0;
-      for (const m of text.matchAll(TOKEN)) {
-        const span = document.createElement('span');
-        span.className = 'hl-' + KIND[m.findIndex((g, i) => i && g !== undefined)];
-        span.textContent = m[0];
-        out.append(text.slice(last, m.index), span);
-        last = m.index + m[0].length;
-      }
-      if (!last) return;
-      out.append(text.slice(last));
-      node.replaceWith(out);
+      const box = document.createElement('template');
+      box.innerHTML = window.hljs.highlight(node.data, { language: lang, ignoreIllegals: true }).value; // escaped by hljs
+      node.replaceWith(box.content);
     });
   };
-  main.querySelectorAll('pre').forEach(paint);
-  // Tooltips and lazily filled boxes get the same treatment when they appear.
-  new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => {
-    if (n.nodeType !== 1) return;
-    if (n.matches('pre')) paint(n);
-    n.querySelectorAll('pre').forEach(paint);
-  }))).observe(document.body, { childList: true, subtree: true });
+  const script = document.createElement('script');
+  script.src = new URL('vendor/highlight.min.js', here).href + (window.ASSET_V || '');
+  script.onload = () => {
+    main.querySelectorAll('pre').forEach(paint);
+    // Tooltips and lazily filled boxes get the same treatment when they appear.
+    new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => {
+      if (n.nodeType !== 1) return;
+      if (n.matches('pre')) paint(n);
+      n.querySelectorAll('pre').forEach(paint);
+    }))).observe(document.body, { childList: true, subtree: true });
+  };
+  document.body.appendChild(script);
+
+  // Our own tooltips instead of the browser's grey ones: any title="" becomes a hint.
+  let hint = null;
+  const hide = () => { if (hint) hint.remove(); hint = null; };
+  const show = (el) => {
+    hide();
+    hint = document.createElement('div');
+    hint.className = 'hint-pop';
+    hint.setAttribute('role', 'tooltip');
+    hint.textContent = el.dataset.hint;
+    document.body.appendChild(hint);
+    const r = el.getBoundingClientRect(), w = hint.offsetWidth, h = hint.offsetHeight;
+    hint.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, root.clientWidth - w - 8)) + 'px';
+    hint.style.top = (r.bottom + h + 12 < innerHeight ? r.bottom + 8 : r.top - h - 8) + 'px';
+  };
+  const adopt = (el) => {
+    if (!el.title || el.tagName === 'IFRAME') return;
+    el.dataset.hint = el.title;
+    if (!el.hasAttribute('aria-label') && el.textContent.trim().length < 3) el.setAttribute('aria-label', el.title);
+    el.removeAttribute('title');
+  };
+  const find = (e) => {
+    const el = e.target.closest ? e.target.closest('[title], [data-hint]') : null;
+    if (el) adopt(el);
+    return el && el.dataset.hint ? el : null;
+  };
+  document.querySelectorAll('[title]').forEach(adopt);
+  document.addEventListener('mouseover', (e) => { const el = find(e); if (el) show(el); });
+  document.addEventListener('mouseout', (e) => { if (find(e)) hide(); });
+  document.addEventListener('focusin', (e) => { const el = find(e); if (el) show(el); });
+  document.addEventListener('focusout', hide);
+  addEventListener('scroll', hide, { passive: true });
+  document.addEventListener('click', hide);
+
+  // "You are here": the current section and sub-section stay stacked under the page header.
+  const bar = document.createElement('nav');
+  bar.className = 'where-bar';
+  bar.setAttribute('aria-label', 'Current section');
+  const rows = ['major', 'minor'].map((cls) => {
+    const a = document.createElement('a');
+    a.className = cls;
+    a.hidden = true;
+    bar.appendChild(a);
+    return a;
+  });
+  document.body.appendChild(bar);
+  const titleOf = (h) => { const c = h.cloneNode(true); c.querySelectorAll('.tier').forEach((t) => t.remove()); return c.textContent.trim(); };
+  const update = () => {
+    const header = document.querySelector('.topbar');
+    const line = (header ? header.getBoundingClientRect().bottom : 0) + 8;
+    let major = null, minor = null;
+    for (const h of main.querySelectorAll('h2, h3')) {
+      if (h.getBoundingClientRect().top > line) break;
+      if (h.tagName === 'H2') { major = h; minor = null; } else minor = h;
+    }
+    [major, minor].forEach((h, i) => {
+      const a = rows[i];
+      a.hidden = !h;
+      if (!h) return;
+      const text = titleOf(h);
+      if (a.textContent !== text) a.textContent = text;
+      if (h.id) a.href = '#' + h.id; else a.removeAttribute('href');
+    });
+    bar.classList.toggle('on', !!major);
+  };
+  addEventListener('scroll', update, { passive: true });
+  addEventListener('resize', update);
+  update();
 })();
