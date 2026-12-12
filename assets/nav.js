@@ -344,12 +344,14 @@
       try { last = JSON.parse(localStorage.getItem('lastRead')); } catch (e) {}
       // Only follow a link back into this same site.
       if (last && last.url && new URL(last.url, location.href).origin === location.origin) {
-        const box = mk('p', 'note continue', 'Continue reading: ');
-        const a = mk('a');
-        a.href = last.url;
-        a.textContent = last.title;
-        box.appendChild(a);
-        if (last.section) box.append(' · ' + last.section);
+        // One big card: the whole thing is the link.
+        const box = mk('a', 'continue');
+        box.href = last.url;
+        const line = (cls, text) => { const e = mk('span', cls); e.textContent = text; box.appendChild(e); };
+        line('go', '▶');
+        line('label', 'Continue reading');
+        line('name', last.title);
+        if (last.section) line('at', last.section);
         h1.after(box);
       }
     }
