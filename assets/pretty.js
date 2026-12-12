@@ -234,6 +234,11 @@
   // Lesson entries start with a number: mark them so a wrapped title lines up after it.
   document.querySelectorAll('.nav-drawer li > a').forEach((a) => { if (/^\d+ · /.test(a.textContent)) a.classList.add('num'); });
 
+  // The idle-time joke lives in its own file.
+  const idle = document.createElement('script');
+  idle.src = new URL('idle.js', here).href + (window.ASSET_V || '');
+  document.body.appendChild(idle);
+
   // "You are here": the current section and sub-section stay stacked under the page header.
   const bar = document.createElement('nav');
   bar.className = 'where-bar';
