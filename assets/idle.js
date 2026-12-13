@@ -343,7 +343,8 @@
   ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart', 'scroll', 'resize'].forEach((type) => addEventListener(type, wake, { passive: true }));
   ['visibilitychange', 'focusin', 'click', 'selectionchange'].forEach((type) => document.addEventListener(type, wake));
 
-  // The off switch, beside the credit lines (page foot, menu, cover). Not shown when motion is reduced anyway.
+  // The off switch, beside the credit lines (page foot, menu, cover). Hidden for now at the owner's request;
+  // to bring it back, set wrap.hidden = calm.matches in paintSwitches.
   const switches = [...document.querySelectorAll('.credit, .cover .foot')].map((line) => {
     const wrap = make('span', '', line);
     wrap.append(' · ');
@@ -359,7 +360,7 @@
     return { wrap, button };
   });
   const paintSwitches = () => switches.forEach(({ wrap, button }) => {
-    wrap.hidden = calm.matches;
+    wrap.hidden = true;
     button.textContent = off ? 'Turn surprises on' : 'Turn surprises off';
   });
   paintSwitches();
