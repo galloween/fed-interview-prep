@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>59 · Refs, DOM and layout effects</title><link rel="stylesheet" href="../assets/style.css?v=7d4f71af"><script src="../assets/theme.js?v=7d4f71af"></script></head>
+<title>59 · Refs, DOM and layout effects</title><link rel="stylesheet" href="../assets/style.css?v=aa123d04"><script src="../assets/theme.js?v=aa123d04"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-hooks-and-data-flow">Track: React: hooks and data flow</a> · Lesson 59</span><!--/crumbs--></p>
 <h1>Refs, DOM access and layout effects</h1>
@@ -242,6 +242,7 @@ function Parent() {
   );
 }</code></pre><details><summary>Show the answer</summary><p>A <code>TypeError</code>: <code>childRef.current</code> is still <code>null</code>. Since React 19 <code>ref</code> arrives as a prop, but a prop does nothing by itself. <code>Child</code> must put it on an element (<code>&lt;input ref={ref} /&gt;</code>) or fill it with <code>useImperativeHandle</code>. The <code>!</code> only silenced TypeScript.</p></details></div>
 <h3 id="handle"><span class="tier t3">Advanced</span>useImperativeHandle: hand out less</h3>
+<div class="plain"><p>Think of a remote control. Normally a ref hands the parent the whole television: the DOM node, with every property on it. <code>useImperativeHandle</code> hands over a remote with only the buttons you chose.</p></div>
 <p><strong>Imperative</strong> means "do this now" (<code>focus()</code>), as opposed to declarative "it should look like this". <code>useImperativeHandle</code> replaces what goes into the parent's ref with an object you build:</p>
 <pre><code>import { useImperativeHandle, useRef, type Ref } from 'react';
 
@@ -256,6 +257,36 @@ function Composer({ ref }: { ref?: Ref&lt;ComposerHandle&gt; }) {
   return &lt;textarea ref={input} /&gt;;
 }</code></pre>
 <p>The parent can focus and clear, but cannot restyle or remove the textarea. React's advice: if something can be expressed as a prop, use a prop (<code>&lt;Modal open={open}&gt;</code>, not <code>ref.current.open()</code>) (<a href="https://react.dev/reference/react/useImperativeHandle">useImperativeHandle</a>).</p>
+<p>The parent's side looks like any other ref. Only the type of what is inside changes:</p>
+<pre><code>function CommentPanel() {
+  const composer = useRef&lt;ComposerHandle&gt;(null);
+  return (
+    &lt;&gt;
+      &lt;button onClick={() =&gt; composer.current?.focus()}&gt;Reply&lt;/button&gt;
+      &lt;Composer ref={composer} /&gt;
+    &lt;/&gt;
+  );
+}</code></pre>
+<p>React fills <code>composer.current</code> while committing, so use it in event handlers and effects. During the parent's first render it is still <code>null</code>.</p>
+<details class="ask example"><summary>Example: the same thing before React 19</summary><pre><code>const Composer = forwardRef(function Composer(props, ref) {
+  const input = useRef(null);
+  useImperativeHandle(ref, () =&gt; ({ focus: () =&gt; input.current.focus() }), []);
+  return &lt;textarea ref={input} /&gt;;
+});</code></pre></details>
+<div class="iv" id="q-e56b458e"><p>What does the effect log?</p><pre><code>function Composer({ ref }) {
+  const input = useRef(null);
+  useImperativeHandle(ref, () =&gt; ({ focus: () =&gt; input.current.focus() }), []);
+  return &lt;textarea ref={input} /&gt;;
+}
+
+function Page() {
+  const box = useRef(null);
+  useEffect(() =&gt; {
+    console.log(typeof box.current.focus, box.current.value);
+  }, []);
+  return &lt;Composer ref={box} /&gt;;
+}</code></pre><details><summary>Show the answer</summary><p><code>function undefined</code>. <code>box.current</code> is the object returned by the handle, not the <code>&lt;textarea&gt;</code>. It has <code>focus</code> because <code>Composer</code> put it there, and nothing else, so <code>value</code> is <code>undefined</code>.</p></details></div>
+<p class="marvin">A whole hook for pretending your textarea has two buttons. Somebody will still expose <code>getInputElement()</code> and hand over the entire fucking television.</p>
 <details class="ask" id="q-01e6a6fa"><summary>When is an imperative handle justified?</summary><p>For one-off actions that are not a lasting state of the UI: focus, scroll into view, select text, start an animation, "scroll to the comment box and focus it". A dialog being open is lasting state, so it is a prop.</p></details>
 
 <div class="iv" id="q-859615a6"><p>The parent first renders <code>&lt;Meter limit={5}&gt;</code>, then <code>limit={10}</code>, and then calls <code>ref.current.read()</code>. What comes back?</p><pre><code>function Meter({ limit, ref }: { limit: number; ref: Ref&lt;{ read(): number }&gt; }) {
@@ -411,5 +442,5 @@ function onSubmit(event: SubmitEvent&lt;HTMLFormElement&gt;) {
 <li>Previous: <a href="0062-react-effects.html">lesson <span data-ln="0062">57</span>: effects</a>. Next: <a href="0065-react-stale-closures-effect-events.html">lesson <span data-ln="0065">60</span>: stale closures and Effect Events</a>.</li>
 </ul>
 </main>
-<script src="../assets/quiz.js?v=7d4f71af"></script><script src="../assets/predict.js?v=7d4f71af"></script><script src="../assets/nav.js?v=7d4f71af"></script>
+<script src="../assets/quiz.js?v=aa123d04"></script><script src="../assets/predict.js?v=aa123d04"></script><script src="../assets/nav.js?v=aa123d04"></script>
 </body></html>
