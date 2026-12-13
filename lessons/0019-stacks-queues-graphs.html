@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>28 · Stacks, queues, graphs, BFS/DFS</title><link rel="stylesheet" href="../assets/style.css?v=aa123d04"><script src="../assets/theme.js?v=aa123d04"></script></head>
+<title>28 · Stacks, queues, graphs, BFS/DFS</title><link rel="stylesheet" href="../assets/style.css?v=b02b9ace"><script src="../assets/theme.js?v=b02b9ace"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#algorithms">Part 3: Algorithms</a> · Lesson 28</span><!--/crumbs--> · data structures behind "valid brackets", "LRU cache", "build order" and "top-K"</p>
 <h1>Stacks, queues, LRU caches and graphs</h1>
@@ -346,6 +346,71 @@ function isBalanced(s: string): boolean {
 <p>Variants: return the index of the first error (push indices instead of characters); HTML tag matching (push tag names); minimum insertions to balance (count unmatched); evaluate a calculator expression (two stacks, operators and values).</p></details>
 <details class="ask" id="q-4155620e"><summary>To check that brackets are balanced, why is a counter not enough instead of a stack?</summary>
 <p>With one bracket type a counter works: add on open, subtract on close, never negative, zero at the end. With three types <code>([)]</code> gives three correct counts but the wrong nesting; only a stack remembers <em>which</em> opener is innermost.</p></details>
+
+<h3 id="longest-valid"><span class="tier t2">Intermediate</span>Longest valid parentheses: a stack of indices</h3>
+<p class="note"><strong>Prompt:</strong> "Given a string of only <code>(</code> and <code>)</code>, return the length of the longest substring that is valid (every bracket closed, in the right order)." Substring means one unbroken piece of the string. Clarify: empty string gives <code>0</code>. Edge cases: <code>')('</code> (nothing valid), <code>'()(())'</code> (two valid runs side by side join into one of 6), <code>'()(()'</code> (an unclosed <code>(</code> splits them).</p>
+<details class="ask example"><summary>inputs and expected answers</summary><pre><code>// '(()'      -&gt; 2    the inner "()"
+// ')()())'   -&gt; 4    "()()"
+// '()(())'   -&gt; 6    the whole string
+// '()(()'    -&gt; 2    the third "(" is never closed, so it splits the string
+// ')('       -&gt; 0
+// ''         -&gt; 0</code></pre></details>
+<p><strong>In plain words:</strong> the warm-up above only answers yes or no, so it can push characters. Here you need lengths, and a length is the distance between two positions, so push <em>indices</em> (positions in the string) instead. The bottom of the stack always holds a "wall": the index just before the current valid run. Start with <code>-1</code> as the wall, so a run that begins at index 0 measures correctly.</p>
+<ul>
+<li><code>(</code>: push its index.</li>
+<li><code>)</code>: pop. If the stack is now empty, this <code>)</code> had no partner, so it becomes the new wall (push its index). Otherwise the run that just closed reaches back to the index now on top: its length is <code>i - top</code>.</li>
+</ul>
+<p>Trace on <code>)()())</code>, top of the stack on the right:</p>
+<table>
+<tr><th>i</th><th>Char</th><th>Action</th><th>Stack after</th><th>Best</th></tr>
+<tr><td>start</td><td></td><td>wall at -1</td><td><code>-1</code></td><td>0</td></tr>
+<tr><td>0</td><td><code>)</code></td><td>pop -1, empty: new wall</td><td><code>0</code></td><td>0</td></tr>
+<tr><td>1</td><td><code>(</code></td><td>push 1</td><td><code>0 1</code></td><td>0</td></tr>
+<tr><td>2</td><td><code>)</code></td><td>pop 1, length 2 − 0</td><td><code>0</code></td><td>2</td></tr>
+<tr><td>3</td><td><code>(</code></td><td>push 3</td><td><code>0 3</code></td><td>2</td></tr>
+<tr><td>4</td><td><code>)</code></td><td>pop 3, length 4 − 0</td><td><code>0</code></td><td>4</td></tr>
+<tr><td>5</td><td><code>)</code></td><td>pop 0, empty: new wall</td><td><code>5</code></td><td>4</td></tr>
+</table>
+<details><summary>Show solution (stack of indices)</summary>
+<pre><code>function longestValid(s: string): number {
+  const stack: number[] = [-1];            // the wall: index just before the current run
+  let best = 0;
+  for (let i = 0; i &lt; s.length; i++) {
+    if (s[i] === '(') {
+      stack.push(i);
+    } else {
+      stack.pop();
+      if (stack.length === 0) {
+        stack.push(i);                     // unmatched ')': new wall
+      } else {
+        best = Math.max(best, i - stack[stack.length - 1]);
+      }
+    }
+  }
+  return best;
+}
+// O(n) time, O(n) space. Brute force (check every substring) is O(n³), O(n²) with a running count.</code></pre></details>
+<details><summary>Show the O(1)-space version (two counters, two passes)</summary>
+<pre><code>function longestValidTwoPass(s: string): number {
+  let best = 0;
+  let open = 0, close = 0;
+  for (let i = 0; i &lt; s.length; i++) {      // left to right
+    if (s[i] === '(') open++; else close++;
+    if (open === close) best = Math.max(best, 2 * close);
+    else if (close &gt; open) open = close = 0; // a ')' with no partner: start again
+  }
+  open = close = 0;
+  for (let i = s.length - 1; i &gt;= 0; i--) { // right to left
+    if (s[i] === '(') open++; else close++;
+    if (open === close) best = Math.max(best, 2 * open);
+    else if (open &gt; close) open = close = 0;
+  }
+  return best;
+}
+// O(n) time, O(1) space.</code></pre>
+<p>Why two passes: left to right, <code>'(()'</code> never has equal counts (2 against 1), so it records nothing. Reading it right to left finds the <code>()</code>. Each pass catches the runs the other misses. This works only because there is one bracket type; with <code>()[]{}</code> you are back to a stack (see the question above).</p></details>
+<div class="iv" id="q-a67807c9"><p>The string holds two valid pairs, <code>()</code> and <code>()</code>. Why does this return 2 and not 4?</p><pre><code>// the function above
+longestValid('()(()');</code></pre><details><summary>Show the answer</summary><p><code>2</code>. The <code>(</code> at index 2 is never closed, so its index stays on the stack and acts as a wall: the second pair measures <code>4 − 2 = 2</code>, not back to the start. The two pairs are not one unbroken valid substring, because that <code>(</code> sits between them. Compare <code>'()(())'</code>, where index 2 is closed at the end and the answer is 6.</p></details></div>
 
 
 <h3 id="undo"><span class="tier t1">Trivial</span>Undo/redo: two stacks</h3>
@@ -942,7 +1007,7 @@ console.log(isBalanced('([)]'), isBalanced('a(b[c]{d}e)f'), isBalanced('(('));</
 <li>Previous: <a href="0018-recursion-trees-deep-diff.html">lesson <span data-ln="0018">27</span>, recursion and trees</a>. Next: <a href="0020-algorithm-patterns.html">lesson <span data-ln="0020">29</span>, algorithm patterns</a>. Cheat sheet: <a href="../reference/algorithms.html">algorithms reference</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=aa123d04"></script>
-<script src="../assets/predict.js?v=aa123d04"></script>
-<script src="../assets/nav.js?v=aa123d04"></script>
+<script src="../assets/quiz.js?v=b02b9ace"></script>
+<script src="../assets/predict.js?v=b02b9ace"></script>
+<script src="../assets/nav.js?v=b02b9ace"></script>
 </main></body></html>
