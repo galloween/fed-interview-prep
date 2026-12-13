@@ -38,9 +38,11 @@
       const lanes = el.querySelector('.loop-lanes');
       const note = el.querySelector('.loop-note');
       const count = el.querySelector('.loop-count');
+      code.innerHTML = sc.code.map((l) => '<span class="ln">' + esc(l) + '</span>').join('\n');
       const paint = () => {
         const f = frames[i];
-        code.innerHTML = sc.code.map((l, n) => '<span class="' + (n === f.line ? 'cur' : '') + '">' + esc(l) + '</span>').join('\n');
+        // Only the marker moves: redrawing the lines would lose their colouring.
+        code.querySelectorAll('.ln').forEach((line, n) => line.classList.toggle('cur', n === f.line));
         lanes.innerHTML = LANES.map(([k, label]) =>
           '<div class="lane lane-' + k + '"><span class="lane-label">' + label + '</span>' +
           (f[k].length ? f[k].map((x) => '<span class="chip">' + esc(x) + '</span>').join('') : '<span class="muted">empty</span>') + '</div>'
