@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>42 · Front-end system design case</title><link rel="stylesheet" href="../assets/style.css?v=e2258c4c"><script src="../assets/theme.js?v=e2258c4c"></script></head>
+<title>42 · Front-end system design case</title><link rel="stylesheet" href="../assets/style.css?v=2a717b00"><script src="../assets/theme.js?v=2a717b00"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 42</span><!--/crumbs--> · answers "Design a real-time trading / portfolio dashboard" (front-end system design), plus autocomplete as "your turn"</p>
 <h1>Front-end system design: a real-time portfolio dashboard</h1>
@@ -23,17 +23,6 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <dt>Optimistic vs confirmed</dt><dd>Optimistic UI shows the expected result before the server confirms. Fine for a watchlist star; never for money. An order or an exchange shows <em>pending</em> until the server says so.</dd>
 <dt>Live region</dt><dd>An element whose changes screen readers announce, controlled by <code>aria-live</code>. For tickers, MDN advises against announcing every update unless that is the page's main purpose (<a href="https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-live">MDN: aria-live</a>).</dd>
 </dl>
-
-<table>
-<tr><th>Term</th><th>Plain meaning</th></tr>
-<tr><td>REST request</td><td>Ask once, get one answer. Like reading a noticeboard.</td></tr>
-<tr><td>WebSocket</td><td>A phone line left open: both sides can talk at any time.</td></tr>
-<tr><td>Heartbeat</td><td>A small "still here" message at fixed intervals; silence means the line is dead even if nobody hung up.</td></tr>
-<tr><td>Push gateway / fan-out</td><td>The server that holds all the open lines and copies one price update to everyone who asked for that instrument.</td></tr>
-<tr><td>Sequence number</td><td>Page numbers on the updates: if page 104 follows page 102, you know 103 is missing.</td></tr>
-<tr><td>Bid / ask / last</td><td>What buyers offer, what sellers want, and the price of the most recent trade.</td></tr>
-<tr><td>Market order / limit order</td><td>"Buy now at whatever the price is" versus "buy only at this price or better".</td></tr>
-</table>
 
 <h2 id="req"><span class="secno">2. </span>Requirements and clarifying questions</h2>
 <p>Prompt: <em>"Design the web dashboard of an investing app: a watchlist with live prices, the user's portfolio with live value, a price chart, and an order ticket."</em></p>
@@ -60,6 +49,16 @@ GET /orders?limit=2&amp;offset=2   // [o8, o7]: o8 shown twice</code></pre></det
 <details class="ask" id="q-4a638a1c"><summary>Is 2,000 updates a second really a problem for a browser?</summary><p>Each update that triggers change detection, style and layout costs milliseconds; a frame has about 16.7 ms at 60 Hz. Receiving 2,000 small messages is cheap; rendering 2,000 times is not. So you decouple receiving (store the latest value) from painting (once per frame).</p></details>
 
 <h2 id="arch"><span class="secno">4. </span>High-level architecture</h2>
+<div class="plain"><table>
+<tr><th>Term</th><th>Plain meaning</th></tr>
+<tr><td>REST request</td><td>Ask once, get one answer. Like reading a noticeboard.</td></tr>
+<tr><td>WebSocket</td><td>A phone line left open: both sides can talk at any time.</td></tr>
+<tr><td>Heartbeat</td><td>A small "still here" message at fixed intervals; silence means the line is dead even if nobody hung up.</td></tr>
+<tr><td>Push gateway / fan-out</td><td>The server that holds all the open lines and copies one price update to everyone who asked for that instrument.</td></tr>
+<tr><td>Sequence number</td><td>Page numbers on the updates: if page 104 follows page 102, you know 103 is missing.</td></tr>
+<tr><td>Bid / ask / last</td><td>What buyers offer, what sellers want, and the price of the most recent trade.</td></tr>
+<tr><td>Market order / limit order</td><td>"Buy now at whatever the price is" versus "buy only at this price or better".</td></tr>
+</table></div>
 <figure>
 <svg viewBox="0 0 760 400" width="100%" role="img" aria-label="Architecture. Browser on the left contains UI components (watchlist, portfolio, chart, order ticket), a store with normalised entities, a query layer for REST, a stream manager for the WebSocket, and a service worker. On the right: CDN for static assets, BFF for REST, push gateway for WebSocket, and behind them market data, portfolio and orders services. Solid arrows for requests, dashed for the stream.">
   <defs><marker id="ar37" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -397,6 +396,14 @@ function applyDeltas(quotes: Record&lt;string, Quote&gt;, deltas: Quote[]): Appl
   return { quotes: _next, resync: _resync };
 }</code></pre>
 <p>A delta is a change to something you already have, so without a snapshot it is ignored here. The caller must not lose it: the stream manager below holds such deltas and replays them when the snapshot arrives.</p>
+<div class="iv" id="q-1ce45d93"><p>Messages arrive as 11, 11, 13, 12 on top of a snapshot numbered 10. What is logged?</p><pre><code>let seq = 10;
+let resync = false;
+for (const next of [11, 11, 13, 12]) {
+  if (next &lt;= seq) continue;          // duplicate or old
+  if (next === seq + 1) seq = next;   // in order
+  else resync = true;                 // gap
+}
+console.log(seq, resync);</code></pre><details><summary>Show the answer</summary><p><code>12 true</code>. The second 11 is ignored. 13 arrives early: it is not applied and the flag goes up. 12 then applies normally, but the flag stays, and the message numbered 13 is gone, which is why the client re-fetches a snapshot instead of hoping.</p></details></div>
 
 <h3><span class="tier t3">Advanced</span>RxJS stream manager: snapshot, gap check, resync, then one paint per frame</h3>
 <p>The order of the pipeline is the point: every message goes through the sequence check first, and only the resulting state is conflated.</p>
@@ -511,6 +518,15 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <div class="answer"><p>Cursor pagination downwards; new items buffered at the top behind a "5 new posts" pill instead of shifting content (no layout shift, CLS); virtualised list with measured heights; images lazy-loaded with reserved aspect ratio; restore scroll position on back navigation; optimistic like/unlike with rollback (low-stakes, unlike money); IntersectionObserver for loading the next page and impression tracking.</p></div></details>
 
 <details class="ask" id="q-9a000d32"><summary>Why must autocomplete ignore or cancel old requests?</summary><p>Responses can arrive out of order: the request for "ap" may return after the one for "app" and overwrite newer results. <code>switchMap</code> or <code>AbortController</code> ensures only the latest query can write. Cancelling the browser request does not guarantee the server stopped working.</p></details>
+<div class="iv" id="q-57eb8a3a"><p>The slower, older search answers last. What is logged, and what would it be without the <code>if</code>?</p><pre><code>let latest = 0;
+let shown = '';
+async function search(query, ms) {
+  const mine = ++latest;
+  await new Promise((resolve) =&gt; setTimeout(resolve, ms));
+  if (mine === latest) shown = query;
+}
+Promise.all([search('re', 30), search('rev', 10)])
+  .then(() =&gt; console.log(shown));</code></pre><details><summary>Show the answer</summary><p><code>rev</code>. Each call remembers its ticket number, and only the newest may write. Without the check the slow <code>re</code> response arrives last and overwrites the newer results, so it would log <code>re</code>.</p></details></div>
 
 <h2 id="quiz"><span class="secno">13. </span>Concept check</h2>
 <p class="score" id="score"></p>
@@ -575,6 +591,6 @@ JSON.parse('{"p":"101.20"}').p;    // '101.20', exactly as sent</code></pre></de
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=e2258c4c"></script>
-<script src="../assets/nav.js?v=e2258c4c"></script>
+<script src="../assets/quiz.js?v=2a717b00"></script>
+<script src="../assets/nav.js?v=2a717b00"></script>
 </main></body></html>

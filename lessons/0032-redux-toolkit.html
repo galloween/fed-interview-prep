@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>86 · Redux Toolkit</title><link rel="stylesheet" href="../assets/style.css?v=e2258c4c"><script src="../assets/theme.js?v=e2258c4c"></script></head>
+<title>86 · Redux Toolkit</title><link rel="stylesheet" href="../assets/style.css?v=2a717b00"><script src="../assets/theme.js?v=2a717b00"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#react-ecosystem">Track: React: ecosystem</a> · Lesson 86</span><!--/crumbs--> · answers questions 17, 18, 19 and 20</p>
 <h1>Redux Toolkit: architecture, selectors, async and persistence</h1>
@@ -122,7 +122,7 @@ console.log(after.fx === before.fx);   // true: untouched branch, same reference
 </table>
 <p>A strong line for the interview: "NgRx effects are RxJS streams of actions; RTK's listener middleware gives the same <code>takeLatest</code>/debounce power with <code>async/await</code> and an <code>AbortSignal</code>, and RTK Query replaces most effects whose only job was fetching and caching."</p></div>
 
-<h2 id="arch"><span class="secno">3. </span>RTK architecture (Q18)</h2>
+<h2 id="arch"><span class="secno">3. </span>RTK architecture</h2>
 <table>
 <tr><th>API</th><th>What it does for you</th><th>Interview point</th></tr>
 <tr><td><a href="https://redux.js.org/toolkit/api/configureStore"><code>configureStore</code></a></td><td>Combines slice reducers, adds thunk, enables DevTools, and in development adds the immutability, serialisability and action-creator checks (<a href="https://redux.js.org/toolkit/api/getDefaultMiddleware">getDefaultMiddleware</a>). In production the default list is just thunk.</td><td>"Good defaults in one call; the dev checks catch mutation and non-serialisable values early."</td></tr>
@@ -286,7 +286,7 @@ configureStore({
   return result;
 };</code></pre></details>
 <details class="ask" id="q-605362c0"><summary>Listener middleware or a <code>useEffect</code> that dispatches?</summary><p>An Effect runs only while its component is mounted and reacts to renders. A listener reacts to actions, wherever the screen is, and can cancel or wait. Put workflow rules in listeners; keep Effects for connecting a component to the outside.</p></details>
-<h2 id="selectors"><span class="secno">4. </span>Selectors and re-renders (Q17)</h2>
+<h2 id="selectors"><span class="secno">4. </span>Selectors and re-renders</h2>
 <p>The rule everything follows: <strong>after every dispatched action, <code>useSelector</code> re-runs its selector and forces a re-render only if the result is not <code>===</code> the previous result</strong> (<a href="https://redux.js.org/react-redux/api/hooks">React Redux: useSelector</a>). React Redux 8+ subscribes through React's <code>useSyncExternalStore</code>, which is what makes it tear-free under concurrent rendering (<a href="0069-react-external-stores.html">lesson <span data-ln="0069">64</span></a> in the <a href="../reference/syllabus.html#react-mental-model">syllabus</a>). Three consequences:</p>
 <p class="muted">Reminder: <code>===</code> on objects asks "same object?", not "same contents?" (<a href="0006-copying-equality-immutability.html#equality">lesson <span data-ln="0006">5</span></a>).</p>
 <div class="plain"><p>After any action, every <code>useSelector</code> asks its question again. If the answer is <em>the very same value or object</em> as before, the component is left alone. A new array with the same items is not the same object, so it counts as a change.</p></div>
@@ -371,7 +371,7 @@ dispatch(pairSwapped());         // 4</code></pre>
 <div class="why">The selector returns a primitive string, and strings compare by value with <code>===</code>. 1: "EUR/GBP" unchanged → no. 2: "GBP/EUR" → yes. 3: amount does not affect the string → no. 4: back to "EUR/GBP" → yes. If the selector returned <code>{ base, quote }</code> instead, every one of the four would re-render.</div></div>
 
 <details class="ask" id="q-9976cc6d"><summary>"The list re-renders when it should not." How do you find out why?</summary><p>Record with the React DevTools Profiler and turn on "record why each component rendered"; check the console for the React Redux and Reselect development warnings about unstable results; then inspect the dispatched actions in Redux DevTools. Fix the selector before adding <code>memo</code>.</p></details>
-<h2 id="async"><span class="secno">5. </span>Async API calls and caching (Q19)</h2>
+<h2 id="async"><span class="secno">5. </span>Async API calls and caching</h2>
 <table>
 <tr><th></th><th>Thunk / <code>createAsyncThunk</code></th><th>Listener middleware</th><th>RTK Query</th></tr>
 <tr><td>Best for</td><td>One-off commands: submit a transfer, logout sequence</td><td>Reactive workflows: debounce, cancel, "when X then Y", polling a status until done</td><td>Server state: anything you GET and show</td></tr>
@@ -486,7 +486,7 @@ setupListeners(store.dispatch);   // required for refetchOnFocus / refetchOnReco
 <p>Pattern from <a href="https://redux.js.org/toolkit/rtk-query/usage/manual-cache-updates">RTK Query: manual cache updates</a>, which also recommends <code>undo({ ifUnchanged: true })</code> when mutations overlap. In a bank, be selective: optimistic for a nickname, <strong>pessimistic</strong> (wait for the server, show "pending") for anything that moves money (<a href="0039-concurrency-consistency.html">lesson <span data-ln="0039">44</span></a>).</p>
 
 <details class="ask" id="q-e6253290"><summary>Pessimistic or optimistic: how do you decide?</summary><p>Ask what a wrong screen costs. A nickname shown early and reverted is harmless; a balance or "sent" shown early is not. Side-by-side tools: <a href="0046-react-trade-offs.html#r6-q">R6: rollback</a>.</p></details>
-<h2 id="persist"><span class="secno">6. </span>Redux Persist (Q20)</h2>
+<h2 id="persist"><span class="secno">6. </span>Redux Persist</h2>
 <div class="plain"><p>Redux state lives in memory, so a reload empties it. Redux Persist copies chosen parts into browser storage after each change, and copies them back when the app starts. That copy-back is <strong>rehydration</strong>.</p></div>
 <p><strong>Maintenance status, stated honestly.</strong> The stable npm release is still <code>6.0.0</code> from 2019, and the Redux Toolkit usage guide calls the library "effectively unmaintained" and suggests also looking at <a href="https://github.com/zewish/redux-remember"><code>redux-remember</code></a> (<a href="https://redux.js.org/toolkit/usage/usage-guide#use-with-redux-persist">RTK usage guide</a>). In late 2026 the repository moved to <a href="https://github.com/endograph/redux-persist">endograph/redux-persist</a>, whose README says it is "maintained again" with <code>v7</code> in beta (<code>redux-persist@next</code>, currently <code>7.0.0-beta.2</code>, needs Redux 5 / RTK 2; it renames <code>whitelist/blacklist</code> to <code>allowlist/denylist</code> but keeps the old names working). In an interview: "v6 is what most codebases run; it works but was dormant for years; check v7's status before adopting it for something new."</p>
 
@@ -650,7 +650,7 @@ export const persistor = persistStore(store);
 <li>Next lesson: <a href="0033-graphql-apollo.html">GraphQL and Apollo Client</a>. Cheat sheet: <a href="../reference/react-redux-graphql.html">React, Redux, GraphQL</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=e2258c4c"></script>
-<script src="../assets/predict.js?v=e2258c4c"></script>
-<script src="../assets/nav.js?v=e2258c4c"></script>
+<script src="../assets/quiz.js?v=2a717b00"></script>
+<script src="../assets/predict.js?v=2a717b00"></script>
+<script src="../assets/nav.js?v=2a717b00"></script>
 </main></body></html>

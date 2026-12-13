@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>36 · Design patterns in front-end code</title><link rel="stylesheet" href="../assets/style.css?v=e2258c4c"><script src="../assets/theme.js?v=e2258c4c"></script></head>
+<title>36 · Design patterns in front-end code</title><link rel="stylesheet" href="../assets/style.css?v=2a717b00"><script src="../assets/theme.js?v=2a717b00"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#design-and-architecture">Part 5: Design and architecture</a> · Lesson 36</span><!--/crumbs--> · answers "Which design patterns do you use in front-end code?"</p>
 <h1>Design patterns in front-end code</h1>
@@ -222,6 +222,13 @@ class Subject&lt;T&gt; {
 </figure>
 <div class="plain"><p><strong>Observer</strong>: a newsletter. Sign up, get told when there is news, and unsubscribe when you no longer care (forgetting that last step is the memory leak of <a href="0049-browser-memory-leaks.html">lesson <span data-ln="0049">19</span></a>).</p></div>
 <details class="ask" id="q-dcb1fae5"><summary>Why copy the listeners before looping?</summary><p>A listener may subscribe or unsubscribe while being called. Iterating a copy means this round goes to exactly those who were subscribed when it started.</p></details>
+<div class="iv" id="q-e26d6208"><p>A listener subscribes another one while the event is being delivered. What is logged, and what changes without the copy <code>[...listeners]</code>?</p><pre><code>const listeners = new Set();
+listeners.add(() =&gt; {
+  console.log('a');
+  listeners.add(() =&gt; console.log('b'));
+});
+for (const listener of [...listeners]) listener();
+console.log(listeners.size);</code></pre><details><summary>Show the answer</summary><p><code>a</code>, then <code>2</code>. The loop walks a copy taken before the first call, so the newcomer waits for the next event. Looping over the Set itself would also visit entries added during the loop: it would log <code>a</code>, <code>b</code>, <code>2</code>.</p></details></div>
 <details class="ask" id="q-82c29f9a"><summary>What happens if one listener throws?</summary><p>In this small version the loop stops and later listeners miss the value. A robust emitter wraps each call in <code>try/catch</code> and reports the error.</p></details>
 <details class="ask" id="q-332d316c"><summary>Observer, Promise, Observable: what is the difference?</summary><p>A Promise delivers one value once. An observer can receive many values over time and can stop listening. An RxJS Observable adds completion, errors, cancellation and operators on top.</p></details>
 
@@ -265,6 +272,15 @@ const fee = (plan: Plan, amountMinor: number) =&gt; FEES[plan](amountMinor);</co
 <figcaption>Same signature, different rule. The caller never branches on the plan.</figcaption>
 </figure>
 <div class="plain"><p><strong>Strategy</strong>: the trip is the same, you pick the vehicle. The flow stays; one step is swappable.</p></div>
+<div class="iv" id="q-d8a61b54"><p>A strategy table with a default. What do the three lines log?</p><pre><code>const fees = {
+  standard: (amount) =&gt; Math.round(amount * 0.005),
+  free: () =&gt; 0,
+};
+const fee = (plan, amount) =&gt; (fees[plan] ?? fees.standard)(amount);
+
+console.log(fee('free', 10000));
+console.log(fee('gold', 10000));
+console.log(fee('toString', 10000));</code></pre><details><summary>Show the answer</summary><p><code>0</code>, <code>50</code>, <code>[object Undefined]</code>. An unknown plan falls back to <code>standard</code>, but <code>fees['toString']</code> is not missing: every plain object inherits it from <code>Object.prototype</code>. When keys come from outside, check <code>Object.hasOwn(fees, plan)</code> or use a <code>Map</code>.</p></details></div>
 <details class="ask" id="q-293c7aa3"><summary>Strategy or State: both swap behaviour?</summary><p>With Strategy the <em>caller</em> picks the algorithm and it usually stays. With State the object's own current state decides, and it moves between states by itself as events arrive.</p></details>
 
 <h3 id="command"><span class="tier t2">Intermediate</span>Command, with undo and redo</h3>
@@ -311,6 +327,17 @@ class History {
 <figcaption>Turning "do it" into an object is what lets you store, replay and reverse it.</figcaption>
 </figure>
 <div class="plain"><p><strong>Command</strong>: a written order slip instead of a shouted request. A slip can be queued, logged or torn up.</p></div>
+<div class="iv" id="q-75146813"><p>Two rename commands run, then the second is undone. What is logged?</p><pre><code>let name = 'Ann';
+const rename = (to) =&gt; {
+  const before = name;
+  return { execute: () =&gt; { name = to; }, undo: () =&gt; { name = before; } };
+};
+const first = rename('Bob');
+const second = rename('Cy');
+first.execute();
+second.execute();
+second.undo();
+console.log(name);</code></pre><details><summary>Show the answer</summary><p><code>Ann</code>, not <code>Bob</code>. <code>before</code> was read when each command was <em>created</em>, and both were created while the name was <code>Ann</code>. A command must record what it is about to overwrite inside <code>execute</code>.</p></details></div>
 <details class="ask" id="q-99407c7b"><summary>Why is <code>undone</code> cleared when a new command runs?</summary><p>After you undo and then do something new, the old future no longer follows from the present. Redoing it could apply a change to data it was not made for.</p></details>
 
 <details class="ask example"><summary>What does one concrete command look like?</summary><pre><code>const list: string[] = [];
@@ -708,6 +735,14 @@ class Ledger { @logged post(amountMinor: number) { return amountMinor; } }</code
 </figure>
 <div class="plain"><p><strong>Proxy</strong>: a receptionist who answers for the boss and only puts some calls through.</p></div>
 <details class="ask" id="q-b4ad28e2"><summary>What breaks when you proxy a class instance with <code>#private</code> fields?</summary><p>Methods called with <code>this</code> set to the proxy cannot read the private fields and throw a <code>TypeError</code>, because private fields are not forwarded. Bind methods to the target in a <code>get</code> trap.</p></details>
+<div class="iv" id="q-63648b98"><p>A read-only view made with a <code>Proxy</code>. What do the lines log?</p><pre><code>const user = { name: 'Ann', address: { city: 'York' } };
+const view = new Proxy(user, {
+  set() { throw new TypeError('read-only'); },
+});
+
+view.address.city = 'Leeds';
+console.log(user.address.city);
+try { view.name = 'Bob'; } catch (error) { console.log(error.message); }</code></pre><details><summary>Show the answer</summary><p><code>Leeds</code>, then <code>read-only</code>. The trap guards only writes to <code>view</code> itself. Reading <code>view.address</code> hands back the real nested object, and writing to that goes straight through. A deep read-only view has to wrap what <code>get</code> returns as well.</p></details></div>
 <details class="ask" id="q-1408e978"><summary>Where is a Proxy the wrong tool?</summary><p>When an explicit wrapper would do. Proxies hide behaviour, confuse debugging and add overhead on hot paths.</p></details>
 
 <h2 id="react"><span class="secno">5. </span>Component-level patterns (React and their Angular twins)</h2>
@@ -913,6 +948,6 @@ class WalletFacade {
 <li>Previous: <a href="0026-solid-and-principles.html">lesson <span data-ln="0026">35</span>, SOLID</a>. Next: <a href="0055-singleton-and-java-vs-javascript.html">lesson <span data-ln="0055">37</span>, singleton</a> in close-up. React reuse patterns in depth: <a href="../reference/syllabus.html#react-mental-model">the React lessons</a>. Cheat sheet: <a href="../reference/principles-patterns.html">principles and patterns reference</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=e2258c4c"></script>
-<script src="../assets/nav.js?v=e2258c4c"></script>
+<script src="../assets/quiz.js?v=2a717b00"></script>
+<script src="../assets/nav.js?v=2a717b00"></script>
 </main></body></html>

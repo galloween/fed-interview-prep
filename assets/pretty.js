@@ -83,6 +83,7 @@
   document.addEventListener('mouseout', (e) => { if (find(e)) hide(); });
   document.addEventListener('focusin', (e) => { const el = find(e); if (el) show(el); });
   document.addEventListener('focusout', hide);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hide(); });
   addEventListener('scroll', hide, { passive: true });
   document.addEventListener('click', hide);
 

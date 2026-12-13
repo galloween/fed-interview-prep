@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>44 · Concurrency and consistency</title><link rel="stylesheet" href="../assets/style.css?v=e2258c4c"><script src="../assets/theme.js?v=e2258c4c"></script></head>
+<title>44 · Concurrency and consistency</title><link rel="stylesheet" href="../assets/style.css?v=2a717b00"><script src="../assets/theme.js?v=2a717b00"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 44</span><!--/crumbs--> · answers BE5 (two services approve against the same balance) and BE1 (EUR debit commits, GBP credit times out)</p>
 <h1>Concurrency and consistency: races and half-committed exchanges</h1>
@@ -22,16 +22,7 @@
 <dt>Compensation</dt><dd>A new transaction that semantically undoes an earlier committed one (refund the EUR), used by sagas instead of rollback (<a href="https://microservices.io/patterns/data/saga.html">microservices.io</a>).</dd>
 </dl>
 
-<table>
-<tr><th>Word</th><th>Everyday picture</th></tr>
-<tr><td>Concurrency</td><td>Several things in progress at overlapping times</td></tr>
-<tr><td>Lock</td><td>The "engaged" sign on a toilet door: others wait</td></tr>
-<tr><td>Optimistic</td><td>Edit freely; at save time, refuse if someone changed it (like a Git push that is rejected until you pull)</td></tr>
-<tr><td>Pessimistic</td><td>Check the book out of the library before reading it, so nobody else can</td></tr>
-<tr><td>Atomic</td><td>Cannot be observed half done</td></tr>
-</table>
-
-<h2 id="race"><span class="secno">2. </span>BE5: where the concurrency gap is</h2>
+<h2 id="race"><span class="secno">2. </span>The double spend: where the gap is (question BE5)</h2>
 <p>Question: <em>"Two services read the same account balance and both approve a payment, and the balance goes negative. Where's the concurrency gap, and what are three fixes, with trade-offs?"</em></p>
 <figure>
 <svg viewBox="0 0 760 400" width="100%" role="img" aria-label="Sequence diagram. Lifelines: payment service A, payment service B, accounts database with balance 100. A reads balance 100. B reads balance 100. A checks 80 is at most 100 and approves. B checks 70 is at most 100 and approves. A writes balance minus 80, giving 20. B writes balance minus 70, giving minus 50. The window between read and write is shaded as the check-then-act gap.">
@@ -89,7 +80,15 @@ console.log(balance); // -50</code></pre></details>
 
 <p>Name the gap precisely: <strong>"The decision is made on a snapshot read outside any lock, and the write does not re-check the rule."</strong> Then name the design smell: <strong>two services share write ownership of one balance</strong>. Whatever the fix, one component should own "may this account be debited?".</p>
 
-<h2 id="fixes"><span class="secno">3. </span>BE5: the fixes, side by side</h2>
+<h2 id="fixes"><span class="secno">3. </span>The double spend: the fixes, side by side</h2>
+<div class="plain"><table>
+<tr><th>Word</th><th>Everyday picture</th></tr>
+<tr><td>Concurrency</td><td>Several things in progress at overlapping times</td></tr>
+<tr><td>Lock</td><td>The "engaged" sign on a toilet door: others wait</td></tr>
+<tr><td>Optimistic</td><td>Edit freely; at save time, refuse if someone changed it (like a Git push that is rejected until you pull)</td></tr>
+<tr><td>Pessimistic</td><td>Check the book out of the library before reading it, so nobody else can</td></tr>
+<tr><td>Atomic</td><td>Cannot be observed half done</td></tr>
+</table></div>
 <table>
 <tr><th>Fix</th><th>How</th><th>Gains</th><th>Costs / when not</th></tr>
 <tr><td><strong>1. Pessimistic row lock</strong></td><td><code>BEGIN; SELECT … FOR UPDATE;</code> check; write; <code>COMMIT</code></td><td>Simple to reason about; arbitrary logic between read and write</td><td>Concurrent payments on the same account queue up; deadlocks if two accounts are locked in different orders (lock in a consistent order, e.g. by account ID, as the <a href="https://www.postgresql.org/docs/current/explicit-locking.html">Postgres docs</a> advise); never hold a lock across a network call (e.g. a fraud API)</td></tr>
@@ -215,8 +214,15 @@ await Promise.all([
   _ledger.run('acc-1', () =&gt; approve(db, 'acc-1', 7000n)),      // sees 2000 and declines
 ]);</code></pre>
 <p>Point out the limit yourself: this only serialises within one process. Two instances of the service each have their own <code>Map</code>, which is exactly why the distributed version routes by key to one partition owner.</p>
+<div class="iv" id="q-4d092c81"><p>A queue built by chaining promises. The first task fails. What is logged?</p><pre><code>let tail = Promise.resolve();
+const run = (task) =&gt; (tail = tail.then(task));
 
-<h2 id="be1-walk"><span class="secno">5. </span>BE1: the half-committed exchange</h2>
+run(() =&gt; Promise.reject(new Error('boom')))
+  .catch(() =&gt; console.log('first failed'));
+run(() =&gt; console.log('second ran'))
+  .catch(() =&gt; console.log('second failed'));</code></pre><details><summary>Show the answer</summary><p><code>first failed</code>, then <code>second failed</code>. The second task never runs: <code>then(task)</code> on a rejected promise skips it and passes the rejection on, and every later task would be skipped too. That is why the executor above uses <code>then(task, task)</code> and keeps the tail alive with <code>catch</code>.</p></details></div>
+
+<h2 id="be1-walk"><span class="secno">5. </span>The half-committed exchange (question BE1)</h2>
 <p>Question: <em>"A user exchanges EUR to GBP. The EUR debit commits, the GBP credit times out. The app shows the money gone from one balance and missing from the other. How do you resolve it, and how do you design so it can't happen again?"</em></p>
 <div class="plain"><p>You move money between two jars kept in two different houses, by phone. You take the coins out of the first jar, ring the second house, and the line goes dead. Did they hear you? You do not know. Hanging up and doing it again might add the coins twice; giving up might lose them. The way out is to give each instruction a number, so they can say "number 42: already done".</p></div>
 
@@ -474,6 +480,6 @@ function bannerFor(v: ExchangeView): string {
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=e2258c4c"></script>
-<script src="../assets/nav.js?v=e2258c4c"></script>
+<script src="../assets/quiz.js?v=2a717b00"></script>
+<script src="../assets/nav.js?v=2a717b00"></script>
 </main></body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>45 · Multi-currency accounts and FX</title><link rel="stylesheet" href="../assets/style.css?v=e2258c4c"><script src="../assets/theme.js?v=e2258c4c"></script></head>
+<title>45 · Multi-currency accounts and FX</title><link rel="stylesheet" href="../assets/style.css?v=2a717b00"><script src="../assets/theme.js?v=2a717b00"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 45</span><!--/crumbs--> · answers SD1 (multi-currency accounts) and SD2 (real-time exchange on weekends)</p>
 <h1>Multi-currency accounts and FX</h1>
@@ -38,7 +38,7 @@
 console.log(100 * eurGbp);
 console.log((100 / eurGbp).toFixed(2));</code></pre><details><summary>Show the answer</summary><p><code>86</code>, then <code>116.28</code>. The second is right: the rate is in pounds per euro, so going from pounds to euros you divide. The first answers a different question (what EUR 100 buys in pounds). This is the inverted-rate bug; name the unit of every rate (&ldquo;GBP per EUR&rdquo;). Real code uses scaled integers, not floats, as further down.</p></details></div>
 
-<h2 id="sd1-req"><span class="secno">2. </span>SD1 accounts: requirements and clarifying questions</h2>
+<h2 id="sd1-req"><span class="secno">2. </span>Multi-currency accounts: requirements and clarifying questions (question SD1)</h2>
 <p><em>"Design multi-currency accounts, where one user holds balances in 30+ currencies and spends from whichever matches the purchase. How do you pick the right balance, convert on the fly, and keep every currency's ledger correct?"</em></p>
 <table>
 <tr><th>Ask</th><th>Assume</th><th>Consequence</th></tr>
@@ -52,7 +52,7 @@ console.log((100 / eurGbp).toFixed(2));</code></pre><details><summary>Show the a
 <p><strong>Non-functional:</strong> per-currency ledgers always balance; card decision within a few tens of milliseconds of our own budget (the network's overall timeout is out of our control); no double spend across concurrent authorisations; full audit of rates used.</p>
 <p><strong>Scale (assumptions):</strong> 10 M active users × 2 card payments/day ≈ 230 auths/s average, maybe 2,000/s peak; 30–40 currencies ⇒ ~1,500 pairs, but rates can be derived through a pivot (e.g. USD) from ~40 rates. Rate updates: many per second per major pair from LPs, conflated to what we need.</p>
 
-<h2 id="sd1-arch"><span class="secno">3. </span>SD1 accounts: architecture</h2>
+<h2 id="sd1-arch"><span class="secno">3. </span>Multi-currency accounts: architecture</h2>
 <figure>
 <svg viewBox="0 0 760 360" width="100%" role="img" aria-label="SD1 architecture. Card network calls the card authorisation service. It asks the funding selector, which reads the in-memory rates cache and the user's pocket balances and fallback order, and then places a guarded hold in the ledger with per-currency accounts. The rate engine feeds the rates cache from liquidity providers. The ledger writes events through an outbox to a stream consumed by treasury exposure and by the read model for the app. The app reads balances through a BFF.">
   <defs><marker id="ar40a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -120,7 +120,7 @@ console.log((100 / eurGbp).toFixed(2));</code></pre><details><summary>Show the a
 <details class="ask" id="q-1ab2451e"><summary>Why one account per currency rather than one balance converted on display?</summary><p>You owe the user specific currencies, not a value. A single converted balance would change with the market, lose or gain money silently, and be impossible to reconcile against the bank accounts that hold each currency.</p></details>
 <details class="ask" id="q-d856643b"><summary>What is the "balances read model" for?</summary><p>A copy arranged for screens: available and pending per currency, plus an approximate total. It can lag the ledger slightly, so the authorisation path never decides from it (<a href="0036-system-design-method.html#walkthrough">read models</a>).</p></details>
 
-<h2 id="sd1-data"><span class="secno">4. </span>SD1 accounts: data model and API</h2>
+<h2 id="sd1-data"><span class="secno">4. </span>Multi-currency accounts: data model and API</h2>
 <p class="muted"><strong>Quick reminder:</strong> a <em>hold</em> reserves money without moving it, and a <em>journal entry</em> is a set of postings that balances per currency; both are taught in <a href="0038-backend-primer-money.html#model">the money primer (lesson <span data-ln="0038">43</span>)</a>. An <em>idempotency key</em> makes a retry return the first result.</p>
 <pre><code>-- One customer account per (user, currency); internal accounts per currency (fx-position, fees, card clearing)
 accounts(id, owner_id, currency, kind, allow_negative)
@@ -142,7 +142,7 @@ PUT  /funding-preferences    { fallbackOrder: ["GBP","EUR","USD"], autoConvert: 
 
 <details class="ask" id="q-46664180"><summary>Why does the internal API need <code>idempotencyKey: authId</code>?</summary><p>The card processor or your own service may repeat the same authorisation after a timeout. Using the authorisation ID as key means the repeat returns the first decision instead of placing a second hold (<a href="0042-cards-auth-fraud-settlement.html#sd4-design">lesson <span data-ln="0042">47</span></a>).</p></details>
 
-<h2 id="sd1-deep"><span class="secno">5. </span>SD1 accounts: deep dives</h2>
+<h2 id="sd1-deep"><span class="secno">5. </span>Multi-currency accounts: deep dives</h2>
 <h3><span class="secno">5.1 </span>Picking the balance</h3>
 <ol>
 <li>If the pocket in the purchase currency has enough <em>available</em> balance (posted − held), use it. No FX.</li>
@@ -235,7 +235,7 @@ const customer = mid * (1 - 0.005);     // spread applied once: about 38.69</cod
 <!-- ============================ SD2 ============================ -->
 <details class="ask" id="q-1d7dd011"><summary>What is a nostro statement and why reconcile per currency?</summary><p>It is the other bank's list of what happened on your account with them. Your USD nostro should match what your ledger says about real dollars. Differences in one currency cannot be offset by another.</p></details>
 
-<h2 id="sd2-req"><span class="secno">6. </span>SD2 weekend FX: requirements and clarifying questions</h2>
+<h2 id="sd2-req"><span class="secno">6. </span>Weekend FX: requirements and clarifying questions (question SD2)</h2>
 <div class="plain"><p>A shop that stays open while its supplier is closed. It can keep selling at Friday's price plus a margin, but only limited quantities, and it stops if the news says the wholesale price is about to jump. A <strong>quote</strong> is a price tag with an expiry time and your name on it. <strong>TTL</strong> (time to live) is how long it stays valid. <strong>Arbitrage</strong> is buying where something is cheap and selling where it is dear for a near-certain profit.</p></div>
 
 <p><em>"Design real-time currency exchange that keeps working on weekends when FX markets are closed. How do you quote a rate, protect against the market gapping on Monday, and stop users from exploiting stale prices?"</em></p>
@@ -249,7 +249,7 @@ const customer = mid * (1 - 0.005);     // spread applied once: about 38.69</cod
 </table>
 <p><strong>Non-functional:</strong> quote in tens of milliseconds; execution atomic and idempotent; no execution at a rate other than the one the user confirmed; bounded loss from a weekend gap.</p>
 
-<h2 id="sd2-arch"><span class="secno">7. </span>SD2 weekend FX: architecture</h2>
+<h2 id="sd2-arch"><span class="secno">7. </span>Weekend FX: architecture</h2>
 <figure>
 <svg viewBox="0 0 760 380" width="100%" role="img" aria-label="SD2 architecture. Liquidity providers and market data feed the rate engine, which applies the market-hours calendar, spreads and weekend markup, and kill switches. The quote service issues single-use quotes with a TTL, stored in a fast store. The app requests a quote via the BFF and shows a countdown. On confirm, the exchange service validates the quote, checks drift against the latest rate, checks limits, and posts one journal entry to the ledger. Ledger events flow via an outbox to the exposure monitor, which hedges with liquidity providers at reopen and feeds back spread and limit adjustments.">
   <defs><marker id="ar40b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" style="fill:var(--muted)"/></marker></defs>
@@ -339,7 +339,7 @@ const customer = mid * (1 - 0.005);     // spread applied once: about 38.69</cod
 <details class="ask" id="q-b164a99e"><summary>Why store the quote on the server instead of signing it and sending it to the client?</summary><p>A signed token proves the price was yours and has not been altered, and expiry can be inside it. It cannot by itself guarantee single use: you still need a server-side record of used IDs. Storing the quote gives both, plus revocation (kill switch).</p></details>
 <details class="ask" id="q-22e7b99f"><summary>What does the kill switch look like in practice?</summary><p>A per-pair flag that both the quote service and the execute path check, set by treasury without a deployment. Execution must check it too, or quotes already issued would still go through.</p></details>
 
-<h2 id="sd2-data"><span class="secno">8. </span>SD2 weekend FX: data model and API</h2>
+<h2 id="sd2-data"><span class="secno">8. </span>Weekend FX: data model and API</h2>
 <pre><code>quotes(
   id uuid PK, user_id, sell_ccy, buy_ccy,
   rate numeric(20,10),            -- customer rate shown and promised
@@ -360,7 +360,7 @@ POST /exchanges  Idempotency-Key: &lt;uuid per confirm&gt;  { quoteId, sellAmoun
 → 409 { code: "QUOTE_EXPIRED" | "QUOTE_USED" | "RATE_MOVED" | "SESSION_CHANGED" }   // client re-quotes
 → 422 { code: "LIMIT_EXCEEDED", remaining: "…" }</code></pre>
 
-<h2 id="sd2-deep"><span class="secno">9. </span>SD2 weekend FX: deep dives</h2>
+<h2 id="sd2-deep"><span class="secno">9. </span>Weekend FX: deep dives</h2>
 <h3><span class="secno">9.1 </span>Where the rate comes from when markets are closed</h3>
 <ul>
 <li>Weekdays: a reference mid from LP streams (conflated, sanity-checked across sources, outliers rejected), plus the product spread.</li>
@@ -384,6 +384,14 @@ POST /exchanges  Idempotency-Key: &lt;uuid per confirm&gt;  { quoteId, sellAmoun
 <details class="ask" id="q-8fa59c7d"><summary>Why is the consume step an <code>UPDATE … WHERE status = 'open'</code> and not a read then an update?</summary><p>Two confirmations could both read "open". In one conditional statement only one changes the row; the other gets zero rows. It is the same fix as BE5 (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">44</span></a>). Run it inside the exchange transaction so a failed later check rolls the quote back.</p></details>
 <details class="ask example"><summary>single use in one statement</summary><pre><code>UPDATE quotes SET status = 'used'
 WHERE id = 'q1' AND status = 'open' AND expires_at &gt; now()
+<div class="iv" id="q-d94d27c9"><p>A quote may be used once. Two accepts arrive together. What is logged?</p><pre><code>let status = 'open';
+async function accept() {
+  if (status !== 'open') return 'rejected';
+  await null;                        // stands for any I/O
+  status = 'used';
+  return 'filled';
+}
+Promise.all([accept(), accept()]).then((results) =&gt; console.log(results));</code></pre><details><summary>Show the answer</summary><p><code>['filled', 'filled']</code>. Both calls read <code>open</code> before either writes. One thread is no protection across an <code>await</code>. Make the check and the write one step: <code>UPDATE quotes SET status = 'used' WHERE id = ? AND status = 'open'</code>, and fill only if one row changed.</p></details></div>
 RETURNING *;
 -- first confirm: 1 row, go on
 -- second confirm: 0 rows, reject</code></pre></details>
@@ -460,11 +468,14 @@ convert(10_000n, _rate, 2, 2);                                // EUR 100.00 → 
 <details class="ask" id="q-007bded3"><summary>Why does <code>convert</code> round down but <code>chooseFunding</code> round up?</summary><p>Both round in the company's favour on purpose: when paying out, give no more than quoted (floor); when working out how much to take to cover a fixed bill, take at least enough (ceiling). The difference is under one minor unit; the rule should be written in the product terms.</p></details>
 <details class="ask example"><summary>floor when paying, ceil when charging</summary><pre><code>const SCALE = 100_000_000n, rate = 93_240_000n;   // 0.9324
 const usd = 2501n;                                // USD 25.01 in cents
+<div class="iv" id="q-ebb2858f"><p>The same amount converted once and in two parts, rounding down each time. What is logged?</p><pre><code>const convert = (cents) =&gt; cents * 9324n / 10000n;   // rate 0.9324
+console.log(convert(2501n));
+console.log(convert(1006n) + convert(1495n));</code></pre><details><summary>Show the answer</summary><p><code>2331n</code>, then <code>2330n</code>. Each <code>bigint</code> division throws away its own remainder, so splitting an amount loses a cent. Convert the total once and then <em>allocate</em> the result, and make the ledger entry say who keeps the remainder.</p></details></div>
 console.log(usd * rate / SCALE);                  // 2331n (round down)
 console.log((usd * rate + SCALE - 1n) / SCALE);   // 2332n (round up)</code></pre></details>
 <details class="ask" id="q-0312d0de"><summary>Why scale the rate by 10<sup>8</sup>?</summary><p><code>bigint</code> has no fractions. Multiplying the rate up keeps 8 decimal places as integers; you divide the scale out at the end, so rounding happens once.</p></details>
 
-<h3><span class="tier t2">Intermediate</span>Choosing the funding pocket (SD1)</h3>
+<h3><span class="tier t2">Intermediate</span>Choosing the funding pocket</h3>
 <pre><code>interface Pocket { currency: CurrencyCode; availableMinor: bigint; exp: number }
 type FundingPlan =
   | { kind: 'direct'; currency: CurrencyCode }
@@ -623,6 +634,6 @@ console.log((expiresAt - receivedAt) / 1000);            // -150: looks expired<
 <li>Cheat sheet: <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=e2258c4c"></script>
-<script src="../assets/nav.js?v=e2258c4c"></script>
+<script src="../assets/quiz.js?v=2a717b00"></script>
+<script src="../assets/nav.js?v=2a717b00"></script>
 </main></body></html>

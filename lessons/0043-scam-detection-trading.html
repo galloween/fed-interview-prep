@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>48 · Scam detection and trading</title><link rel="stylesheet" href="../assets/style.css?v=e2258c4c"><script src="../assets/theme.js?v=e2258c4c"></script></head>
+<title>48 · Scam detection and trading</title><link rel="stylesheet" href="../assets/style.css?v=2a717b00"><script src="../assets/theme.js?v=2a717b00"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 48</span><!--/crumbs--> · answers SD5 (APP scam detection) and SD6 (stocks and crypto trading)</p>
 <h1>Stopping scams before money leaves, and orders that survive an exchange outage</h1>
@@ -43,7 +43,7 @@
 <tr><td>If it was a scam</td><td>hard to get back; hence the reimbursement rules</td><td>the scheme has its own dispute route</td></tr>
 </table></details>
 
-<h2 id="sd5-design"><span class="secno">2. </span>SD5 scam detection: authorised push payment (APP) fraud</h2>
+<h2 id="sd5-design"><span class="secno">2. </span>Scam detection: authorised push payment (APP) fraud (question SD5)</h2>
 <h3><span class="secno">2.1 </span>The mental model: expected loss versus friction cost</h3>
 <p>Blocking every risky-looking transfer is not "safe": each false positive costs a frustrated customer, support time, and sometimes a real emergency payment missed. Each false negative costs the reimbursed loss (half of it falling on you under the UK split) plus harm to the victim. So you decide per payment: intervene when <code>P(scam) × amount at risk</code> outweighs the cost of the friction you add, and pick the <em>lightest</em> intervention that changes the outcome. That framing is what separates a Staff answer from "we'd use machine learning".</p>
 
@@ -226,7 +226,7 @@ POST /v1/payments  Idempotency-Key  { draftId }              → 201 posted | 20
 <button>by the payment system operator, from a central fund</button>
 <div class="why">50:50 between sending and receiving PSPs (<a href="https://www.psr.org.uk/our-work/app-scams/">PSR</a>), which is why mule detection on incoming payments is part of the design.</div></div>
 
-<h3><span class="secno">2.10 </span>Model answer for SD5 scam detection</h3>
+<h3><span class="secno">2.10 </span>Model answer for scam detection</h3>
 <p>Say yours out loud first (5 minutes).</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="sd5">
@@ -246,7 +246,7 @@ POST /v1/payments  Idempotency-Key  { draftId }              → 201 posted | 20
 
 <details class="ask" id="q-94f5bbac"><summary>Why fail to a warning and short delay, not to a block, when scoring is down?</summary><p>A blanket block turns an outage of one internal service into an outage of payments. Restrict the fallback to the risky slice (new payee, large amount) and keep known payees flowing.</p></details>
 
-<h2 id="sd6-design"><span class="secno">3. </span>SD6 trading: stocks and crypto in one app</h2>
+<h2 id="sd6-design"><span class="secno">3. </span>Trading: stocks and crypto in one app (question SD6)</h2>
 <h3><span class="secno">3.1 </span>Clarifying questions</h3>
 <ul>
 <li>Are we a broker routing to external brokers/exchanges, or do we internalise? (Assume we route to external venues through adapters: a broker API for equities, one or more crypto exchanges.)</li>
@@ -446,7 +446,7 @@ const avg = fills.reduce((n, f) =&gt; n + f.qty * f.cents, 0) / qty;  // 10135</
 <li>Full worked front-end design for a trading dashboard: <a href="0037-frontend-system-design-case.html#fe-case">lesson <span data-ln="0037">42</span></a>.</li>
 </ul>
 
-<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced (SD6 trading)</h2>
+<h2 id="tiers"><span class="secno">4. </span>Code, from trivial to advanced (trading)</h2>
 <h3><span class="tier t1">Trivial</span>Order status as a union</h3>
 <p class="muted"><strong>Quick reminder:</strong> a discriminated union and the <code>never</code> exhaustiveness check are taught in <a href="0024-discriminated-unions-typed-apis.html#narrowing">typed unions (lesson <span data-ln="0024">33</span>)</a>.</p>
 <pre><code>type OrderStatus =
@@ -497,6 +497,15 @@ async function resolveUnknown(o: Order) {
 
 <details class="ask" id="q-25315be6"><summary>In <code>resolveUnknown</code>, what if the healthy check passes but the lookup had itself failed?</summary><p>An error is not "not found". Only an explicit not-found answer may lead to rejection; anything else leaves the order unknown for the next attempt. Make the adapter's return type say which it was.</p></details>
 <details class="ask" id="q-afac9565"><summary>Why lock the order row when applying a fill?</summary><p>Two execution reports processed at once would both read <code>filled_qty = 0</code> and one update would be lost. <code>FOR UPDATE</code> makes them take turns (<a href="0039-concurrency-consistency.html#fixes">lesson <span data-ln="0039">44</span></a>).</p></details>
+<div class="iv" id="q-594adf25"><p>The venue redelivers one execution report. Two genuine fills also look alike. What is logged?</p><pre><code>const reports = [
+  { execId: 'a', qty: 1, price: 100 },
+  { execId: 'b', qty: 1, price: 100 },
+  { execId: 'a', qty: 1, price: 100 },   // redelivered
+];
+const unique = (key) =&gt; new Map(reports.map((r) =&gt; [key(r), r])).size;
+
+console.log(unique((r) =&gt; `${r.qty}@${r.price}`));
+console.log(unique((r) =&gt; r.execId));</code></pre><details><summary>Show the answer</summary><p><code>1</code>, then <code>2</code>. Deduplicating by content throws away a real trade; deduplicating by the venue's execution id removes only the redelivery. Identity comes from the sender's id, never from what the message happens to say.</p></details></div>
 
 <div class="q"><p>4. Your order request to an exchange times out. What should happen next?</p>
 <button>Resend it straight away with a fresh client ID</button>
@@ -521,7 +530,7 @@ console.log(filled === orderQty, filled);
 const units = 10_000_000n + 20_000_000n;   // same amounts in 1e-8 units
 console.log(units === 30_000_000n);</code></pre><details><summary>Show the answer</summary><p><code>false 0.30000000000000004</code>, then <code>true</code>. <code>_filled === o.qty</code> never matches, so the order stays <code>partially_filled</code> for ever and the unused reservation is not released. Keep quantities as integers in the smallest unit (<code>bigint</code>) or use a decimal library, as for money.</p></details></div>
 
-<h3><span class="secno">4.1 </span>Model answer for SD6 trading</h3>
+<h3><span class="secno">4.1 </span>Model answer for trading</h3>
 <p>Say yours out loud first (5 minutes).</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="sd6">
@@ -554,6 +563,6 @@ console.log(units === 30_000_000n);</code></pre><details><summary>Show the answe
 <li>Related: <a href="0027-design-patterns.html">state machines and adapters (lesson <span data-ln="0027">36</span>)</a>, <a href="0021-build-it-yourself-utilities.html">retry with backoff (lesson <span data-ln="0021">30</span>)</a>, <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=e2258c4c"></script>
-<script src="../assets/nav.js?v=e2258c4c"></script>
+<script src="../assets/quiz.js?v=2a717b00"></script>
+<script src="../assets/nav.js?v=2a717b00"></script>
 </main></body></html>

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>47 · Cards: authorisation, fraud, settlement</title><link rel="stylesheet" href="../assets/style.css?v=e2258c4c"><script src="../assets/theme.js?v=e2258c4c"></script></head>
+<title>47 · Cards: authorisation, fraud, settlement</title><link rel="stylesheet" href="../assets/style.css?v=2a717b00"><script src="../assets/theme.js?v=2a717b00"></script></head>
 <body><main class="wide">
 <p class="kicker"><span class="crumbs"><a href="../reference/syllabus.html">Course map</a> · <a href="../reference/syllabus.html#system-design">Part 6: System design</a> · Lesson 47</span><!--/crumbs--> · answers SD4 (card authorisation), BE2 (auth vs settlement), BE3 (fraud gap)</p>
 <h1>Card authorisation in milliseconds, then reconciling what actually settles</h1>
@@ -122,7 +122,7 @@ clearing 34.50 held  0.00  posted 65.50, available 65.50  // tip added</code></p
 <tr><td>3. Settlement</td><td>n/a</td><td>money moves between the banks, in net totals</td></tr>
 </table><p>So &ldquo;pending&rdquo; in the app is step 1 and &ldquo;completed&rdquo; is step 2; the user never sees step 3.</p></details>
 
-<h2 id="sd4-design"><span class="secno">3. </span>SD4 card authorisation: a tap abroad, worked through</h2>
+<h2 id="sd4-design"><span class="secno">3. </span>Card authorisation: a tap abroad, worked through (question SD4)</h2>
 <p class="muted"><strong>Quick reminder:</strong> <em>idempotent</em> (a repeat has no extra effect) and <em>outbox</em> are taught in <a href="0038-backend-primer-money.html#distributed">the money primer (lesson <span data-ln="0038">43</span>)</a>; a <em>single writer</em> and conditional updates in <a href="0039-concurrency-consistency.html#fixes">concurrency and consistency (lesson <span data-ln="0039">44</span>)</a>.</p>
 <h3><span class="secno">3.1 </span>Clarifying questions</h3>
 <ul>
@@ -226,7 +226,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 
 <details class="ask" id="q-49c9f98f"><summary>Why does the app show "Freezing…" rather than flipping the switch at once?</summary><p>A freeze protects only if the authorisation service has it. An optimistic toggle could tell a user with a stolen card that they are safe when the request never arrived. Confirm, then show; on failure say so loudly.</p></details>
 
-<h3 id="sd4-model"><span class="secno">3.9 </span>Model answer for SD4 card authorisation</h3>
+<h3 id="sd4-model"><span class="secno">3.9 </span>Model answer for card authorisation</h3>
 <p>Say yours out loud first (5 minutes).</p>
 <details><summary>Show the model answer (SD4)</summary>
 <div class="answer" id="sd4">
@@ -236,7 +236,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <p>In the app: the authorisation appears as a pending transaction with the merchant amount and currency, and updates in place when clearing arrives. Card controls are real inputs to the decision, so 'Freeze' only shows as frozen after the server confirms, and declines push an actionable reason."</p>
 </div></details>
 
-<h2 id="be2-design"><span class="secno">4. </span>BE2: reconciling authorisations against settlements</h2>
+<h2 id="be2-design"><span class="secno">4. </span>Reconciling authorisations against settlements (question BE2)</h2>
 <p>The question: authorisations succeed, settlement files arrive days later with different amounts because of tips and currency conversion. How do you reconcile?</p>
 <figure>
 <svg viewBox="0 0 780 360" width="100%" role="img" aria-label="Reconciliation: day 0 an authorisation places a hold of 50 euros at a restaurant. Day 1 or 2 a clearing file arrives with a record for 57.50 euros including tip. The matching engine finds the hold, releases 50, posts 57.50 to the ledger. Outcomes: matched exactly, matched with a difference within tolerance, unmatched clearing posted and queued for review, and holds with no clearing that expire. A daily three-way check compares the ledger, network settlement reports and the bank settlement account.">
@@ -334,7 +334,7 @@ auth_decisions(id, hold_id null, request jsonb, decision, reasons text[], model_
 <button data-correct>post it, then review it and dispute if needed</button>
 <div class="why">Force captures exist (offline terminals) and the money will settle regardless. Post it so the ledger matches reality, then investigate; the remedy for an illegitimate one is a dispute.</div></div>
 
-<h3><span class="secno">4.3 </span>Model answer for BE2 reconciliation</h3>
+<h3><span class="secno">4.3 </span>Model answer for reconciliation</h3>
 <p>Say yours out loud first (4 minutes).</p>
 <details><summary>Show the model answer</summary>
 <div class="answer" id="be2">
@@ -370,7 +370,7 @@ const { value: risk, degraded } = await scoreWithin(
 
 <details class="ask" id="q-0e15de57"><summary>Does <code>AbortController</code> guarantee the 40 ms?</summary><p>Only if the client honours the signal. If <code>fraudClient.score</code> ignores it, the <code>await</code> waits as long as the call takes. Race the work against a timer as well. Aborting also does not necessarily stop work on the far server.</p></details>
 
-<h3><span class="tier t3">Advanced</span>Matching clearing records to holds (BE2's core)</h3>
+<h3><span class="tier t3">Advanced</span>Matching clearing records to holds (the core of reconciliation)</h3>
 <pre><code>type Clearing = { id: string; cardToken: string; authCode?: string; merchantId: string;
                   merchantAmount: Money; billingAmount: Money; lifecycleId?: string; isFinal: boolean };
 
@@ -399,7 +399,7 @@ const clearing: { authCode?: string } = {};
 console.log(hold.authCode === clearing.authCode);
 console.log(!!clearing.authCode &amp;&amp; hold.authCode === clearing.authCode);</code></pre><details><summary>Show the answer</summary><p><code>true</code>, then <code>false</code>. <code>undefined === undefined</code>, so the first version marries unrelated records. Require the value to exist before comparing it.</p></details></div>
 
-<h2 id="be3-design"><span class="secno">6. </span>BE3: two countries in ten minutes</h2>
+<h2 id="be3-design"><span class="secno">6. </span>Two countries in ten minutes (question BE3)</h2>
 <p>The question: a card is used in two countries within 10 minutes, the fraud service flags it, but the second payment was already approved. Where is the gap, and how do you close it?</p>
 <div class="plain"><p>A doorman checks tickets while a detective watches the cameras. If the detective only reviews footage afterwards, he can tell you who got in, not stop them. To stop someone, the check must happen at the door (<strong>inline</strong>), with up-to-date notes, and two doors must not admit the same ticket at once. <strong>Async</strong> means "after the decision"; <strong>velocity</strong> means "how much, how often, recently".</p></div>
 
@@ -460,7 +460,7 @@ console.log(kmh &gt; 1000 &amp;&amp; cardPresent.first &amp;&amp; cardPresent.se
 <button>Ask the acquirer to refund the cardholder immediately</button>
 <div class="why">An approved authorisation stays with the merchant. The issuer controls future authorisations (freeze) and recovers via the scheme's dispute/chargeback process after confirming with the cardholder.</div></div>
 
-<h3><span class="secno">6.3 </span>Model answer for BE3 fraud gap</h3>
+<h3><span class="secno">6.3 </span>Model answer for the fraud gap</h3>
 <p>Say yours out loud first (3 minutes).</p>
 <details><summary>Show the model answer (BE3)</summary>
 <div class="answer" id="be3">
@@ -496,6 +496,6 @@ console.log(kmh &gt; 1000 &amp;&amp; cardPresent.first &amp;&amp; cardPresent.se
 <li>Related: <a href="0039-concurrency-consistency.html#be5">BE5 concurrency</a>, <a href="0040-multi-currency-fx.html#sd1">SD1 balance selection</a>, <a href="0038-backend-primer-money.html#ledger">ledger primer</a>, cheat sheet <a href="../reference/system-design.html">system design reference</a>.</li>
 </ul>
 
-<script src="../assets/quiz.js?v=e2258c4c"></script>
-<script src="../assets/nav.js?v=e2258c4c"></script>
+<script src="../assets/quiz.js?v=2a717b00"></script>
+<script src="../assets/nav.js?v=2a717b00"></script>
 </main></body></html>
